@@ -64,12 +64,22 @@ public struct Reschedule: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.dueAt = after.dueAt
+            task.dueHasTime = after.dueHasTime
+            task.plannedFor = after.plannedFor
+            task.updatedAt = newUpdatedAt
+        }
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.dueAt = before.dueAt
+            task.dueHasTime = before.dueHasTime
+            task.plannedFor = before.plannedFor
+            task.updatedAt = previousUpdatedAt
+        }
     }
 }

@@ -96,6 +96,19 @@ public final class TaskStore {
     @ObservationIgnored
     public weak var undoManager: UndoManager?
 
+    /// The tail of the chain of hand-offs to ``writeQueue``.
+    ///
+    /// Every ``enqueue(_:)`` awaits the previous hand-off before making its own, so
+    /// changes reach the actor in the order the user made them. Without it two rapid
+    /// edits to one row could arrive out of order and persist the older value.
+    @ObservationIgnored
+    private var writeChain: _Concurrency.Task<Void, Never>?
+
+    /// Bumped by every ``enqueue(_:)``, so ``flush()`` can tell whether more work
+    /// arrived while it was waiting on the tail it had already seen.
+    @ObservationIgnored
+    private var writeChainGeneration = 0
+
     // MARK: - Derived
 
     /// `now` from the injected clock.
@@ -137,13 +150,27 @@ public final class TaskStore {
     /// Read the whole table into memory with one unordered `SELECT *`, then run any
     /// day roll that is due. No-op when ``database`` is `nil`.
     public func load() async throws {
-        fatalError("unimplemented")
+        if let database {
+            let loaded = try await _Concurrency.Task.detached(priority: .userInitiated) {
+                try database.loadAll()
+            }.value
+            replaceAll(loaded)
+            TickLog.store.info("loaded \(loaded.count) task(s) into memory")
+        }
+        rollDayForwardIfNeeded()
     }
 
     /// Write everything pending to disk and wait. Called at termination and by tests
     /// that assert on disk state.
     public func flush() async throws {
-        fatalError("unimplemented")
+        while let chain = writeChain {
+            let generation = writeChainGeneration
+            await chain.value
+            // Anything enqueued while that hand-off was in flight became the new tail.
+            guard writeChainGeneration == generation else { continue }
+            writeChain = nil
+        }
+        try await writeQueue?.flush()
     }
 
     // MARK: - Reads
@@ -160,14 +187,14 @@ public final class TaskStore {
     /// chronologically among its peers, and after that any manual drag is authoritative
     /// forever.
     public func tasks(in section: Section) -> [Task] {
-        fatalError("unimplemented")
+        rows(in: section).filter { matchesFilter($0) }
     }
 
     /// Sections to render, top to bottom.
     ///
     /// Empty sections are omitted, except ``Section/today`` which is always present.
     public func visibleSections() -> [Section] {
-        fatalError("unimplemented")
+        Section.displayOrder.filter { $0.isAlwaysVisible || !tasks(in: $0).isEmpty }
     }
 
     /// Row count in a section after filtering.
@@ -193,7 +220,34 @@ public final class TaskStore {
 
     /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers.
     public func orderedTaskIDs() -> [UUID] {
-        fatalError("unimplemented")
+        visibleSections().flatMap { tasks(in: $0).map(\.id) }
+    }
+
+    /// One section's rows, sorted by `sortKey` and *not* filtered.
+    ///
+    /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
+    /// position in the real section, not in whatever the filter happens to show.
+    func rows(in section: Section) -> [Task] {
+        tasks
+            .filter { Sectioning.section(for: $0, now: now, calendar: calendar) == section }
+            .sorted { Self.bySortKey($0, $1) }
+    }
+
+    /// Total order by `sortKey`, with `createdAt` then `id` breaking any tie so the list
+    /// never flickers between two equal keys.
+    private nonisolated static func bySortKey(_ lhs: Task, _ rhs: Task) -> Bool {
+        if lhs.sortKey != rhs.sortKey { return lhs.sortKey < rhs.sortKey }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    /// `true` when ``filterText`` is empty or the task's title or notes contain it.
+    private func matchesFilter(_ task: Task) -> Bool {
+        let needle = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return true }
+        if task.title.localizedCaseInsensitiveContains(needle) { return true }
+        if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }
+        return false
     }
 
     // MARK: - Intents
@@ -207,14 +261,35 @@ public final class TaskStore {
     /// - Returns: the task as it was inserted.
     @discardableResult
     public func add(_ parse: DueDateParse) -> Task {
-        fatalError("unimplemented")
+        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime)
     }
 
     /// Add a task from explicit values. Used by `Option-Return` (verbatim, no parsing)
     /// and by tests.
     @discardableResult
     public func add(title: String, dueAt: Date? = nil, hasTime: Bool = false, notes: String? = nil) -> Task {
-        fatalError("unimplemented")
+        var task = Task(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: notes,
+            dueAt: dueAt,
+            dueHasTime: hasTime,
+            // The user just chose this date, so the carry counter starts at zero.
+            plannedFor: dueAt,
+            createdAt: now,
+            updatedAt: now
+        )
+
+        let peers = rows(in: Sectioning.section(for: task, now: now, calendar: calendar))
+        let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
+        task.sortKey = placed.sortKey
+
+        let add = AddTask(task: task)
+        if let rebalance = placed.command {
+            perform(CompositeCommand(undoName: add.undoName, [rebalance, add]))
+        } else {
+            perform(add)
+        }
+        return task
     }
 
     /// Toggle completion. Completing sets `completedAt` to `now`; clearing sets it to `nil`.
@@ -222,7 +297,16 @@ public final class TaskStore {
     /// The row does not move or disappear: it dims and strikes through and stays exactly
     /// where it is until the next day boundary.
     public func toggleComplete(_ id: UUID) {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        perform(
+            ToggleComplete(
+                taskID: id,
+                previousCompletedAt: task.completedAt,
+                newCompletedAt: task.isCompleted ? nil : now,
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now
+            )
+        )
     }
 
     /// The one funnel every reschedule path goes through: the `T`/`M`/`W`/`N` keys, the
@@ -235,12 +319,22 @@ public final class TaskStore {
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
     public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        perform(
+            Reschedule(
+                taskID: id,
+                before: Reschedule.Schedule(of: task),
+                after: .chosen(date, hasTime: hasTime),
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now,
+                undoName: undoName
+            )
+        )
     }
 
     /// Clear the date, sending the task to Someday. The `X` key.
     public func clearDate(_ id: UUID) {
-        fatalError("unimplemented")
+        reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
     }
 
     /// Move a task's due date by whole days, keeping its time of day.
@@ -248,7 +342,9 @@ public final class TaskStore {
     ///
     /// No-op on a task with no date.
     public func nudge(_ id: UUID, byDays days: Int) {
-        fatalError("unimplemented")
+        guard let task = task(id: id), let dueAt = task.dueAt else { return }
+        guard let moved = calendar.date(byAdding: .day, value: days, to: dueAt) else { return }
+        reschedule(id, to: moved, hasTime: task.dueHasTime, undoName: "Change Date")
     }
 
     /// Move a task to `index` within `section`.
@@ -259,12 +355,45 @@ public final class TaskStore {
     ///
     /// `index` is the destination position among that section's rows, after removal.
     public func move(_ id: UUID, toIndex index: Int, in section: Section) {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        let origin = self.section(of: task)
+        guard section == origin || section.acceptsDrop else { return }
+
+        let destination = rows(in: section).filter { $0.id != id }
+        let placed = placement(atIndex: index, among: destination)
+        let move = MoveTask(
+            taskID: id,
+            previousSortKey: task.sortKey,
+            newSortKey: placed.sortKey,
+            rebalance: placed.keys,
+            previousKeys: placed.previousKeys,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now
+        )
+
+        guard section != origin else {
+            perform(move)
+            return
+        }
+
+        // Dropping under a different header applies that section's date. The date always
+        // lands all-day, because `dropDate` returns a start of day.
+        let reschedule = Reschedule(
+            taskID: id,
+            before: Reschedule.Schedule(of: task),
+            after: .chosen(Sectioning.dropDate(for: section, now: now, calendar: calendar), hasTime: false),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: move.undoName
+        )
+        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
     }
 
     /// Delete recoverably. `Cmd-Delete`. One Cmd-Z restores the row exactly.
     public func delete(_ id: UUID) {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        if selectedTaskID == id { selectedTaskID = nil }
+        perform(DeleteTask(task: task))
     }
 
     /// Commit an inline title edit.
@@ -273,12 +402,55 @@ public final class TaskStore {
     ///   the parser re-runs on the new text and any date it finds is applied through
     ///   ``reschedule(_:to:hasTime:undoName:)`` inside one composite undo entry.
     public func editTitle(_ id: UUID, to newTitle: String, reparse: Bool = true) {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        let verbatim = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !verbatim.isEmpty else { return }
+
+        let parse = reparse ? parser.parse(newTitle, now: now) : DueDateParse.verbatim(newTitle)
+        let title = parse.title.isEmpty ? verbatim : parse.title
+        let edit = EditTitle(
+            taskID: id,
+            previousTitle: task.title,
+            newTitle: title,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now
+        )
+
+        guard let resolved = parse.resolved else {
+            guard title != task.title else { return }
+            perform(edit)
+            return
+        }
+
+        let reschedule = Reschedule(
+            taskID: id,
+            before: Reschedule.Schedule(of: task),
+            after: .chosen(resolved.date, hasTime: resolved.hasTime),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: edit.undoName
+        )
+        perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
     }
 
     /// Set or clear a task's notes.
     public func editNotes(_ id: UUID, to notes: String?) {
-        fatalError("unimplemented")
+        guard let task = task(id: id) else { return }
+        let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        guard cleaned != task.notes else { return }
+        perform(
+            EditTitle(
+                taskID: id,
+                previousTitle: task.title,
+                newTitle: task.title,
+                previousNotes: task.notes,
+                newNotes: cleaned,
+                touchesNotes: true,
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now
+            )
+        )
     }
 
     // MARK: - Day boundary
@@ -291,17 +463,44 @@ public final class TaskStore {
     /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
     /// an entire day.
     public func rollDayForwardIfNeeded() {
-        fatalError("unimplemented")
+        guard lastSeenAt != nil else {
+            // No record of a previous session, so there is no earlier day to roll from.
+            // Start the record here; the next boundary has something to compare against.
+            lastSeenAt = now
+            return
+        }
+        guard DayBoundary.needsRoll(lastSeen: lastSeenAt, now: now, calendar: calendar) else { return }
+        guard !isInteracting else {
+            // Never yank rows out from under a drag or an inline edit.
+            hasPendingRoll = true
+            TickLog.boundary.debug("roll deferred until the interaction ends")
+            return
+        }
+        rollDayForward()
     }
 
     /// Force the roll, ignoring ``lastSeenAt``. Used by tests and by the menu item.
     public func rollDayForward() {
-        fatalError("unimplemented")
+        let plan = DayBoundary.plan(tasks: tasks, now: now, calendar: calendar)
+        let away = DayBoundary.awayDays(since: lastSeenAt, now: now, calendar: calendar)
+        lastSeenAt = now
+        hasPendingRoll = false
+
+        guard !plan.isEmpty else {
+            // Nothing moved, so no command and no undo entry. The footer count is still
+            // today's truth, and a long absence with nothing to carry still says so.
+            applyRollSummary(
+                doneYesterdayCount: plan.doneYesterdayCount,
+                awaySummary: away > 0 ? AwaySummary(days: away, carried: 0) : awaySummary
+            )
+            return
+        }
+        perform(RollDayForward(plan: plan, tasks: tasks, now: now, awayDays: away))
     }
 
     /// Dismiss the `Away N days · M carried` footer. Called on the first interaction.
     public func clearAwaySummary() {
-        fatalError("unimplemented")
+        awaySummary = nil
     }
 
     /// Mark the start of a drag or an inline edit, so a day roll arriving now is deferred.
@@ -311,7 +510,10 @@ public final class TaskStore {
 
     /// Mark the end of a drag or an inline edit, running any roll that was deferred.
     public func endInteraction() {
-        fatalError("unimplemented")
+        isInteracting = false
+        guard hasPendingRoll else { return }
+        hasPendingRoll = false
+        rollDayForward()
     }
 
     // MARK: - Commands and undo
@@ -319,7 +521,9 @@ public final class TaskStore {
     /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
     /// This is the single path every intent method funnels through.
     public func perform(_ command: any Command) {
-        fatalError("unimplemented")
+        let changes = command.apply(to: self)
+        registerUndo(for: command)
+        enqueue(changes)
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
@@ -327,12 +531,58 @@ public final class TaskStore {
     ///
     /// No-op when ``undoManager`` is `nil`.
     public func registerUndo(for command: any Command) {
-        fatalError("unimplemented")
+        register(command, replaying: .backward)
+    }
+
+    /// Which way the registered handler will replay the command.
+    private enum Replay {
+        /// Cmd-Z: run ``Command/revert(in:)``.
+        case backward
+        /// Cmd-Shift-Z: run ``Command/apply(to:)`` again.
+        case forward
+    }
+
+    /// Put one replay step on whichever of the undo manager's stacks is currently open.
+    ///
+    /// When the manager does not group by event - which is how tests drive it - each
+    /// step gets its own group, so one `undo()` reverses exactly one command.
+    private func register(_ command: any Command, replaying direction: Replay) {
+        guard let undoManager else { return }
+        let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+        if opensGroup { undoManager.beginUndoGrouping() }
+        undoManager.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated {
+                store.replay(command, direction)
+            }
+        }
+        undoManager.setActionName(command.undoName)
+        if opensGroup { undoManager.endUndoGrouping() }
+    }
+
+    /// Run one replay step and register the opposite one, which the undo manager files
+    /// on the other stack because it is mid-undo or mid-redo.
+    private func replay(_ command: any Command, _ direction: Replay) {
+        switch direction {
+        case .backward:
+            let changes = command.revert(in: self)
+            register(command, replaying: .forward)
+            enqueue(changes)
+        case .forward:
+            let changes = command.apply(to: self)
+            register(command, replaying: .backward)
+            enqueue(changes)
+        }
     }
 
     /// Hand row changes to the write queue. No-op when there is no queue.
     public func enqueue(_ changes: [TaskChange]) {
-        fatalError("unimplemented")
+        guard let writeQueue, !changes.isEmpty else { return }
+        writeChainGeneration += 1
+        let previous = writeChain
+        writeChain = _Concurrency.Task {
+            await previous?.value
+            await writeQueue.enqueue(changes)
+        }
     }
 
     /// `true` when the undo manager has something to undo.
@@ -388,5 +638,63 @@ public final class TaskStore {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
         body(&tasks[index])
         return tasks[index]
+    }
+
+    // MARK: - Command support
+
+    /// ``mutate(id:_:)`` reported as the row change to persist.
+    ///
+    /// Commands return this straight out of `apply` and `revert`; a missing row yields
+    /// no change rather than a crash, which is what makes replaying a stale command safe.
+    func changes(mutating id: UUID, _ body: (inout Task) -> Void) -> [TaskChange] {
+        guard let updated = mutate(id: id, body) else { return [] }
+        return [.upsert(updated)]
+    }
+
+    /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
+    func applyRollSummary(doneYesterdayCount: Int, awaySummary: AwaySummary?) {
+        self.doneYesterdayCount = doneYesterdayCount
+        self.awaySummary = awaySummary
+    }
+
+    // MARK: - Placement
+
+    /// Where a row is about to land, and the renumbering that had to happen first.
+    private struct Placement {
+        /// The key to give the row.
+        var sortKey: Double
+
+        /// Fresh keys for the section's other rows. Empty in the common case.
+        var keys: [UUID: Double] = [:]
+
+        /// The keys ``keys`` replaced. Empty in the common case.
+        var previousKeys: [UUID: Double] = [:]
+
+        /// The renumbering as a command, or `nil` when none was needed.
+        var command: RebalanceSection? {
+            keys.isEmpty ? nil : RebalanceSection(keys: keys, previousKeys: previousKeys)
+        }
+    }
+
+    /// The key that puts a row at `index` among `rows`, renumbering the section first if
+    /// the neighbours have run out of room to bisect.
+    private func placement(atIndex index: Int, among rows: [Task]) -> Placement {
+        if let key = SortKey.key(forInserting: index, into: rows) {
+            return Placement(sortKey: key)
+        }
+
+        TickLog.store.notice("rebalancing \(rows.count) row(s): no room left between neighbours")
+        let fresh = SortKey.rebalanced(count: rows.count)
+        var renumbered = rows
+        var keys: [UUID: Double] = [:]
+        var previousKeys: [UUID: Double] = [:]
+        for position in rows.indices {
+            keys[rows[position].id] = fresh[position]
+            previousKeys[rows[position].id] = rows[position].sortKey
+            renumbered[position].sortKey = fresh[position]
+        }
+        // After renumbering every neighbour is a full gap apart, so this cannot fail.
+        let key = SortKey.key(forInserting: index, into: renumbered) ?? Double(index) * SortKey.gap
+        return Placement(sortKey: key, keys: keys, previousKeys: previousKeys)
     }
 }

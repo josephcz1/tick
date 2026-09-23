@@ -43,7 +43,19 @@ public struct RollDayForward: Command {
 
     /// Build the command from a plan. `now` stamps `updatedAt` on every carried row.
     public init(plan: RollPlan, tasks: [Task], now: Date, awayDays: Int) {
-        fatalError("unimplemented")
+        let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var stamps: [UUID: Date] = [:]
+        for carry in plan.carries {
+            stamps[carry.taskID] = byID[carry.taskID]?.updatedAt
+        }
+        self.init(
+            carries: plan.carries,
+            pruned: plan.pruned,
+            previousUpdatedAt: stamps,
+            newUpdatedAt: now,
+            doneYesterdayCount: plan.doneYesterdayCount,
+            awayDays: awayDays
+        )
     }
 
     public var undoName: String { "Roll Day Forward" }
@@ -51,12 +63,45 @@ public struct RollDayForward: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        var changes: [TaskChange] = []
+        for carry in carries {
+            changes += store.changes(mutating: carry.taskID) { task in
+                task.dueAt = carry.newDueAt
+                // A carried task becomes all-day: the 9:30 appointment did not happen,
+                // and keeping the hour would show a red row nobody could have avoided.
+                task.dueHasTime = false
+                // plannedFor is deliberately untouched. That is what keeps the carry
+                // counter a derived value that cannot drift.
+                task.updatedAt = newUpdatedAt
+            }
+        }
+        for task in pruned where store.remove(id: task.id) != nil {
+            changes.append(.delete(id: task.id))
+        }
+        store.applyRollSummary(
+            doneYesterdayCount: doneYesterdayCount,
+            awaySummary: awayDays > 0 ? AwaySummary(days: awayDays, carried: carries.count) : nil
+        )
+        TickLog.boundary.info("rolled forward: carried \(carries.count), pruned \(pruned.count)")
+        return changes
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        var changes: [TaskChange] = []
+        for carry in carries {
+            changes += store.changes(mutating: carry.taskID) { task in
+                task.dueAt = carry.previousDueAt
+                task.dueHasTime = carry.previousDueHasTime
+                task.updatedAt = previousUpdatedAt[carry.taskID] ?? task.updatedAt
+            }
+        }
+        for task in pruned {
+            store.upsert(task)
+            changes.append(.upsert(task))
+        }
+        store.applyRollSummary(doneYesterdayCount: 0, awaySummary: nil)
+        return changes
     }
 }

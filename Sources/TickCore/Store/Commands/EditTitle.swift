@@ -45,12 +45,20 @@ public struct EditTitle: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.title = newTitle
+            if touchesNotes { task.notes = newNotes }
+            task.updatedAt = newUpdatedAt
+        }
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.title = previousTitle
+            if touchesNotes { task.notes = previousNotes }
+            task.updatedAt = previousUpdatedAt
+        }
     }
 }

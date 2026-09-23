@@ -14,12 +14,14 @@ public struct DeleteTask: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.remove(id: task.id)
+        return [.delete(id: task.id)]
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.upsert(task)
+        return [.upsert(task)]
     }
 }

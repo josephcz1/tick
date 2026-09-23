@@ -46,12 +46,37 @@ public struct MoveTask: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        move(in: store, to: newSortKey, keys: rebalance, updatedAt: newUpdatedAt)
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        move(in: store, to: previousSortKey, keys: previousKeys, updatedAt: previousUpdatedAt)
+    }
+
+    /// Write `keys` to the section, then put the moved row at `key`.
+    ///
+    /// The moved row is written last so its own key wins even when the rebalance map
+    /// also covers it. Peers renumbered by a rebalance keep their `updatedAt`: their
+    /// position changed, nothing the user typed did, and the revert restores the keys
+    /// exactly from ``previousKeys``.
+    @MainActor
+    private func move(
+        in store: TaskStore,
+        to key: Double,
+        keys: [UUID: Double],
+        updatedAt: Date
+    ) -> [TaskChange] {
+        var changes: [TaskChange] = []
+        for id in keys.keys.sorted(by: { $0.uuidString < $1.uuidString }) where id != taskID {
+            guard let renumbered = keys[id] else { continue }
+            changes += store.changes(mutating: id) { $0.sortKey = renumbered }
+        }
+        changes += store.changes(mutating: taskID) { task in
+            task.sortKey = key
+            task.updatedAt = updatedAt
+        }
+        return changes
     }
 }

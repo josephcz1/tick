@@ -38,12 +38,18 @@ public struct ToggleComplete: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.completedAt = newCompletedAt
+            task.updatedAt = newUpdatedAt
+        }
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        store.changes(mutating: taskID) { task in
+            task.completedAt = previousCompletedAt
+            task.updatedAt = previousUpdatedAt
+        }
     }
 }

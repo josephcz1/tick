@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The whole day boundary as one command, animated with `.snappy(duration: 0.22)`,
 /// so one Cmd-Z reverses an entire day.
@@ -25,13 +26,22 @@ public struct RollDayForward: Command {
     /// `Away N days · M carried` footer.
     public let awayDays: Int
 
+    /// The footer state before the roll, so `revert` restores what it found instead of
+    /// blanking it. Every other command in the package captures both sides; so does this.
+    public let previousDoneYesterdayCount: Int
+
+    /// The `Away N days · M carried` summary before the roll, restored by `revert`.
+    public let previousAwaySummary: AwaySummary?
+
     public init(
         carries: [RollPlan.Carry],
         pruned: [Task],
         previousUpdatedAt: [UUID: Date],
         newUpdatedAt: Date,
         doneYesterdayCount: Int,
-        awayDays: Int
+        awayDays: Int,
+        previousDoneYesterdayCount: Int = 0,
+        previousAwaySummary: AwaySummary? = nil
     ) {
         self.carries = carries
         self.pruned = pruned
@@ -39,10 +49,19 @@ public struct RollDayForward: Command {
         self.newUpdatedAt = newUpdatedAt
         self.doneYesterdayCount = doneYesterdayCount
         self.awayDays = awayDays
+        self.previousDoneYesterdayCount = previousDoneYesterdayCount
+        self.previousAwaySummary = previousAwaySummary
     }
 
     /// Build the command from a plan. `now` stamps `updatedAt` on every carried row.
-    public init(plan: RollPlan, tasks: [Task], now: Date, awayDays: Int) {
+    public init(
+        plan: RollPlan,
+        tasks: [Task],
+        now: Date,
+        awayDays: Int,
+        previousDoneYesterdayCount: Int = 0,
+        previousAwaySummary: AwaySummary? = nil
+    ) {
         let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var stamps: [UUID: Date] = [:]
         for carry in plan.carries {
@@ -54,7 +73,9 @@ public struct RollDayForward: Command {
             previousUpdatedAt: stamps,
             newUpdatedAt: now,
             doneYesterdayCount: plan.doneYesterdayCount,
-            awayDays: awayDays
+            awayDays: awayDays,
+            previousDoneYesterdayCount: previousDoneYesterdayCount,
+            previousAwaySummary: previousAwaySummary
         )
     }
 
@@ -63,6 +84,12 @@ public struct RollDayForward: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
+        // The boundary's 220 ms budget at 500 carried tasks, as an interval Instruments
+        // can see next to the ones the capture bar and the popover emit.
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        os_signpost(.begin, log: TickLog.signposts, name: "boundary.roll", signpostID: signpost)
+        defer { os_signpost(.end, log: TickLog.signposts, name: "boundary.roll", signpostID: signpost) }
+
         var changes: [TaskChange] = []
         for carry in carries {
             changes += store.changes(mutating: carry.taskID) { task in
@@ -101,7 +128,10 @@ public struct RollDayForward: Command {
             store.upsert(task)
             changes.append(.upsert(task))
         }
-        store.applyRollSummary(doneYesterdayCount: 0, awaySummary: nil)
+        store.applyRollSummary(
+            doneYesterdayCount: previousDoneYesterdayCount,
+            awaySummary: previousAwaySummary
+        )
         return changes
     }
 }

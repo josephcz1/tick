@@ -186,6 +186,44 @@ final class MergeSeamTests: XCTestCase {
         }
     }
 
+    /// The other half of that invariant: closing an edit must not close somebody else's
+    /// interaction. A drag begun while an edit is open holds its own guard, and the
+    /// edit's commit - which the drag itself triggers by selecting the row - must leave
+    /// it standing, or a wake notification arriving mid-gesture rolls the day under the
+    /// pointer.
+    func testADragBegunDuringAnEditKeepsItsOwnGuard() {
+        let (store, undo) = populated()
+        withExtendedLifetime(undo) {
+            let controller = AppController(store: store)
+            guard let edited = store.tasks.first(where: { $0.title == "taxes" }) else {
+                return XCTFail("fixture missing")
+            }
+            guard let dragged = store.tasks.first(where: { $0.title == "overdue standup" }) else {
+                return XCTFail("fixture missing")
+            }
+
+            controller.beginInlineEdit(for: edited.id)
+            XCTAssertTrue(store.isInteracting)
+
+            // What the list does when a drag starts: open a guard, then select the row,
+            // which commits whatever edit was open.
+            store.beginInteraction()
+            controller.setFocus(.browsing)
+
+            XCTAssertTrue(store.isInteracting, "the edit's close released the drag's guard")
+
+            store.lastSeenAt = AppFixtures.date(2026, 9, 21, 18, 0)
+            store.rollDayForwardIfNeeded()
+            XCTAssertTrue(store.hasPendingRoll, "the roll ran mid-drag")
+            XCTAssertEqual(store.task(id: dragged.id)?.dueAt, AppFixtures.date(2026, 9, 19))
+
+            // The drag ends.
+            store.endInteraction()
+            XCTAssertFalse(store.isInteracting)
+            XCTAssertEqual(store.task(id: dragged.id)?.dueAt, AppFixtures.date(2026, 9, 22))
+        }
+    }
+
     /// The reason the invariant matters: a deferred day roll must actually run once the
     /// edit ends, rather than waiting for an interaction that is never closed.
     func testADayRollDeferredByAnEditRunsWhenTheEditEnds() {

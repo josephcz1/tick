@@ -169,7 +169,7 @@ It runs on every keystroke and must parse a 300-character worst case in under 4 
 Used in three places: the capture bar, the date popover's text field, and inline title editing.
 
 ```
-PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) TIME?
+PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) PREP? TIME?
           | PREP? TIME
 
 PREP     := "by" | "on" | "at" | "due" | "before" | "@"

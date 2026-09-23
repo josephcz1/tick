@@ -59,12 +59,19 @@ public final class TaskStore {
     /// The selected row, or `nil`. Scroll position anchors on this row across a day roll.
     public var selectedTaskID: UUID?
 
+    /// How many interactions are open right now.
+    ///
+    /// A counter and not a flag, because interactions overlap: starting a drag on one row
+    /// closes an inline edit on another, and a flag would let that close release the
+    /// drag's own guard mid-gesture.
+    private var interactionDepth: Int
+
     /// `true` while a drag or an inline edit is in progress.
     ///
     /// A day roll arriving during an interaction is deferred rather than applied, so
     /// rows are never yanked out from under the cursor. Drive it through
     /// ``beginInteraction()`` and ``endInteraction()`` so the deferred roll actually runs.
-    public private(set) var isInteracting: Bool
+    public var isInteracting: Bool { interactionDepth > 0 }
 
     /// `true` when a day roll arrived during an interaction and is still waiting.
     public private(set) var hasPendingRoll: Bool
@@ -75,7 +82,13 @@ public final class TaskStore {
 
     /// The last instant the app was known to be running, used to decide whether a roll
     /// is due and how many days were missed.
-    public var lastSeenAt: Date?
+    ///
+    /// Written through to ``session`` on every assignment, so it survives a quit: without
+    /// that, every launch looks like the first one and `Away N days · M carried` - the
+    /// footer that exists for a long absence - could never appear after a relaunch.
+    public var lastSeenAt: Date? {
+        didSet { session?.lastSeenAt = lastSeenAt }
+    }
 
     /// Number of tasks completed on the previous calendar day, for the
     /// `N done yesterday` footer.
@@ -90,6 +103,11 @@ public final class TaskStore {
     /// The debounced writer, or `nil` when there is no database.
     @ObservationIgnored
     public let writeQueue: WriteQueue?
+
+    /// Where ``lastSeenAt`` is remembered between launches, or `nil` for a store that
+    /// forgets (tests, previews).
+    @ObservationIgnored
+    public let session: (any SessionState)?
 
     /// The window's undo manager. Weak: the window owns it, not the store.
     /// `nil` in tests that do not exercise undo.
@@ -126,21 +144,24 @@ public final class TaskStore {
     ///   - clock: The clock every date rule reads. Tests pass a ``FixedClock``.
     ///   - database: `nil` for an in-memory-only store.
     ///   - writeQueue: `nil` for an in-memory-only store.
+    ///   - session: Where ``lastSeenAt`` survives a quit. `nil` for a store that forgets.
     ///   - tasks: Seed rows, for tests and previews. Production starts empty and calls ``load()``.
     public init(
         clock: any TickClock,
         database: TaskDatabase? = nil,
         writeQueue: WriteQueue? = nil,
+        session: (any SessionState)? = nil,
         tasks: [Task] = []
     ) {
         self.clock = clock
         self.database = database
         self.writeQueue = writeQueue
+        self.session = session
         self.tasks = tasks
         self.filterText = ""
         self.focus = .capturing
         self.selectedTaskID = nil
-        self.isInteracting = false
+        self.interactionDepth = 0
         self.hasPendingRoll = false
         self.awaySummary = nil
         self.lastSeenAt = nil
@@ -157,7 +178,19 @@ public final class TaskStore {
             replaceAll(loaded)
             TickLog.store.info("loaded \(loaded.count) task(s) into memory")
         }
+        // Seeded *before* the roll decision: `lastSeenAt` is how the roll knows how many
+        // days were missed, and a launch that forgets it can never show `Away N days`.
+        if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         rollDayForwardIfNeeded()
+        // `N done yesterday` is today's truth whether or not a roll was due, so a second
+        // launch on the same day still shows it. The roll writes the same number.
+        refreshDoneYesterdayCount()
+    }
+
+    /// Record that the app is running right now, so the next launch can tell how long it
+    /// was away. Called at termination.
+    public func markSeen() {
+        lastSeenAt = now
     }
 
     /// Write everything pending to disk and wait. Called at termination and by tests
@@ -435,6 +468,40 @@ public final class TaskStore {
         perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
     }
 
+    /// `Cmd-Up` / `Cmd-Down`: move a row within its section, re-dating it when it crosses
+    /// a section edge.
+    ///
+    /// The index arithmetic runs on ``rows(in:)`` and never on ``tasks(in:)``, for the
+    /// same reason a drop index does: a `Cmd-F` filter changes what is on screen, not
+    /// where the row actually sits. Computing the move from the filtered list would place
+    /// it against the wrong neighbours, and - worse - would read the last *visible* row as
+    /// the last row of the section and re-date it into the next one. An edge the filter
+    /// invented is not an edge.
+    public func moveWithinSection(_ id: UUID, by delta: Int) {
+        guard delta != 0, let task = task(id: id) else { return }
+        let section = self.section(of: task)
+        let peers = rows(in: section)
+        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
+
+        let target = index + delta
+        if peers.indices.contains(target) {
+            // A pure reorder: it never touches the date.
+            move(id, toIndex: target, in: section)
+            return
+        }
+
+        // Crossing a real section edge re-dates the row to the neighbouring section's date.
+        guard let position = Section.displayOrder.firstIndex(of: section) else { return }
+        let neighbourPosition = position + (delta < 0 ? -1 : 1)
+        guard Section.displayOrder.indices.contains(neighbourPosition) else { return }
+        let neighbour = Section.displayOrder[neighbourPosition]
+        guard neighbour.acceptsDrop else { return }
+
+        // Up lands at the bottom of the section above; down lands at the top of the one below.
+        let destination = delta < 0 ? rows(in: neighbour).count : 0
+        move(id, toIndex: destination, in: neighbour)
+    }
+
     /// Delete recoverably. `Cmd-Delete`. One Cmd-Z restores the row exactly.
     public func delete(_ id: UUID) {
         guard let task = task(id: id) else { return }
@@ -538,7 +605,31 @@ public final class TaskStore {
             )
             return
         }
-        perform(RollDayForward(plan: plan, tasks: tasks, now: now, awayDays: away))
+        perform(
+            RollDayForward(
+                plan: plan,
+                tasks: tasks,
+                now: now,
+                awayDays: away,
+                // Captured so undo restores the footer it found, rather than blanking it.
+                previousDoneYesterdayCount: doneYesterdayCount,
+                previousAwaySummary: awaySummary
+            )
+        )
+    }
+
+    /// Force the roll from the `Date ▸ Roll Day Forward` menu item.
+    ///
+    /// Like ``rollDayForward()`` it ignores ``lastSeenAt``, but unlike it the roll is
+    /// still deferred while a drag or an inline edit is open: a menu item is not a reason
+    /// to yank rows out from under the cursor.
+    public func requestRollDayForward() {
+        guard !isInteracting else {
+            hasPendingRoll = true
+            TickLog.boundary.debug("forced roll deferred until the interaction ends")
+            return
+        }
+        rollDayForward()
     }
 
     /// Dismiss the `Away N days · M carried` footer. Called on the first interaction.
@@ -546,15 +637,27 @@ public final class TaskStore {
         awaySummary = nil
     }
 
-    /// Mark the start of a drag or an inline edit, so a day roll arriving now is deferred.
-    public func beginInteraction() {
-        isInteracting = true
+    /// Recount the tasks completed on the previous calendar day, for the footer.
+    private func refreshDoneYesterdayCount() {
+        let plan = DayBoundary.plan(tasks: tasks, now: now, calendar: calendar)
+        applyRollSummary(doneYesterdayCount: plan.doneYesterdayCount, awaySummary: awaySummary)
     }
 
-    /// Mark the end of a drag or an inline edit, running any roll that was deferred.
+    /// Mark the start of a drag or an inline edit, so a day roll arriving now is deferred.
+    ///
+    /// Balanced by ``endInteraction()``. Interactions nest: a drag begun while an inline
+    /// edit is open opens a second one, and the edit's close must not release the drag's
+    /// guard.
+    public func beginInteraction() {
+        interactionDepth += 1
+    }
+
+    /// Mark the end of a drag or an inline edit, running any roll that was deferred once
+    /// the last open interaction closes.
     public func endInteraction() {
-        isInteracting = false
-        guard hasPendingRoll else { return }
+        guard interactionDepth > 0 else { return }
+        interactionDepth -= 1
+        guard interactionDepth == 0, hasPendingRoll else { return }
         hasPendingRoll = false
         rollDayForward()
     }
@@ -590,6 +693,9 @@ public final class TaskStore {
     /// When the manager does not group by event - which is how tests drive it - each
     /// step gets its own group, so one `undo()` reverses exactly one command.
     private func register(_ command: any Command, replaying direction: Replay) {
+        // Every registration and every replay passes through here, so this is the one
+        // place the stacks can change: bump the revision the menu observes.
+        undoRevision &+= 1
         guard let undoManager else { return }
         let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
         if opensGroup { undoManager.beginUndoGrouping() }
@@ -628,11 +734,30 @@ public final class TaskStore {
         }
     }
 
+    /// Bumped whenever the undo stacks could have changed.
+    ///
+    /// `UndoManager` is not `@Observable`, so a menu item that asks ``canUndo`` inside a
+    /// SwiftUI `Commands` body is built once and then keeps whatever enabled state it had
+    /// at launch - disabled, for ever. Reading this inside ``canUndo`` and ``canRedo``
+    /// gives that body something observable to depend on.
+    public private(set) var undoRevision: Int = 0
+
     /// `true` when the undo manager has something to undo.
-    public var canUndo: Bool { undoManager?.canUndo ?? false }
+    public var canUndo: Bool {
+        observeUndoStacks()
+        return undoManager?.canUndo ?? false
+    }
 
     /// `true` when the undo manager has something to redo.
-    public var canRedo: Bool { undoManager?.canRedo ?? false }
+    public var canRedo: Bool {
+        observeUndoStacks()
+        return undoManager?.canRedo ?? false
+    }
+
+    /// Take the observation dependency on ``undoRevision`` without doing anything else.
+    private func observeUndoStacks() {
+        _ = undoRevision
+    }
 
     /// Undo the last command. `Cmd-Z`.
     public func undo() {

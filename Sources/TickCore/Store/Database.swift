@@ -114,31 +114,6 @@ public struct TaskDatabase: Sendable {
         }
     }
 
-    /// Delete completed rows whose `completed_at` is strictly before `cutoff`.
-    /// - Returns: the rows that were deleted, so the caller can make the prune undoable.
-    @discardableResult
-    public func pruneDone(completedBefore cutoff: Date) throws -> [Task] {
-        try writer.write { db in
-            let condition = """
-                \(Migrations.Column.completedAt) IS NOT NULL \
-                AND \(Migrations.Column.completedAt) < ?
-                """
-            let doomed = try Row
-                .fetchAll(
-                    db,
-                    sql: "SELECT * FROM \(Migrations.taskTableName) WHERE \(condition)",
-                    arguments: [cutoff.timeIntervalSince1970]
-                )
-                .map(Self.task(from:))
-            guard !doomed.isEmpty else { return [] }
-            try db.execute(
-                sql: "DELETE FROM \(Migrations.taskTableName) WHERE \(condition)",
-                arguments: [cutoff.timeIntervalSince1970]
-            )
-            return doomed
-        }
-    }
-
     /// Close the underlying connection. Idempotent.
     public func close() throws {
         do {

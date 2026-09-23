@@ -58,6 +58,9 @@ final class AppController {
             in: store.focus,
             hasSelection: store.selectedTaskID != nil
         ) else { return false }
+        // A command that cannot run right now must not swallow the key either: `Cmd-Z`
+        // with a half-typed capture belongs to the field editor, not to the undo stack.
+        guard canPerform(action) else { return false }
         perform(action)
         return true
     }
@@ -71,12 +74,29 @@ final class AppController {
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
-        case .undo: return store.canUndo
-        case .redo: return store.canRedo
+        case .undo: return store.canUndo && undoBelongsToTheList
+        case .redo: return store.canRedo && undoBelongsToTheList
         case .nudge: return selectedTask?.dueAt != nil
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         default: return true
+        }
+    }
+
+    /// `false` when `Cmd-Z` belongs to the text the user is typing rather than to the
+    /// app's command history.
+    ///
+    /// An enabled menu item's key equivalent is matched before the focused field editor
+    /// ever sees the key, so leaving Undo enabled mid-typing means `Cmd-Z` deletes the
+    /// last task instead of the last typo. Mid inline edit it is worse: the row undo
+    /// removes can be the row being edited. Disabled, the key falls through to the field.
+    private var undoBelongsToTheList: Bool {
+        switch store.focus {
+        case .browsing: return true
+        case .editing: return false
+        // An empty capture bar has no text to undo, so the history is the only sensible
+        // meaning of the key. A filter field showing at all means the same as typing.
+        case .capturing: return captureText.isEmpty && !isFilterActive
         }
     }
 
@@ -160,7 +180,9 @@ final class AppController {
             store.nudge(id, byDays: days)
 
         case .rollDayForward:
-            store.rollDayForward()
+            // Deferred while a drag or an inline edit is open: a menu item is not a
+            // reason to yank rows out from under the cursor.
+            store.requestRollDayForward()
         }
     }
 
@@ -338,30 +360,12 @@ final class AppController {
         transition(.editingEnded)
     }
 
+    /// `Cmd-Up` / `Cmd-Down`. The index arithmetic lives in the store, on the unfiltered
+    /// section: a `Cmd-F` filter changes what is on screen, not where the row sits.
     private func moveWithinSection(by delta: Int) {
-        guard let id = store.selectedTaskID, let task = store.task(id: id) else { return }
-        let section = store.section(of: task)
-        let rows = store.tasks(in: section)
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-
+        guard let id = store.selectedTaskID else { return }
         touch()
-        let target = index + delta
-        if rows.indices.contains(target) {
-            // A pure reorder: it never touches the date.
-            store.move(id, toIndex: target, in: section)
-            return
-        }
-
-        // Crossing a section edge re-dates the row to the neighbouring section's date.
-        guard let position = Section.displayOrder.firstIndex(of: section) else { return }
-        let neighbourPosition = position + (delta < 0 ? -1 : 1)
-        guard Section.displayOrder.indices.contains(neighbourPosition) else { return }
-        let neighbour = Section.displayOrder[neighbourPosition]
-        guard neighbour.acceptsDrop else { return }
-
-        // Up lands at the bottom of the section above; down lands at the top of the one below.
-        let destination = delta < 0 ? store.tasks(in: neighbour).count : 0
-        store.move(id, toIndex: destination, in: neighbour)
+        store.moveWithinSection(id, by: delta)
     }
 
     private func deleteSelection() {
@@ -380,6 +384,11 @@ final class AppController {
 
     private func schedule(_ shortcut: DateShortcut) {
         guard let id = store.selectedTaskID else { return }
+        // A date key to the row settled in its new section is a 180 ms budget.
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        os_signpost(.begin, log: TickLog.signposts, name: "date.reschedule", signpostID: signpost)
+        defer { os_signpost(.end, log: TickLog.signposts, name: "date.reschedule", signpostID: signpost) }
+
         touch()
         guard let date = resolvedDate(for: shortcut) else {
             store.clearDate(id)
@@ -433,9 +442,10 @@ extension KeyChord {
 ///   equivalent is matched by AppKit before the responder chain sees it, so it would
 ///   steal the letter from every text field in the app. Those items name their key in
 ///   the title instead, and the key itself is routed by ``KeyRouter``.
-/// - Commands that do carry a key equivalent are disabled outside
-///   `FocusMode.browsing`, so `Cmd-Z` and `Cmd-Left` still mean text editing while the
-///   user is typing.
+/// - Commands that do carry a key equivalent are disabled while the user is typing, so
+///   `Cmd-Z` and `Cmd-Left` still mean text editing there. `Cmd-Delete` and the nudge
+///   arrows are browsing-only; Undo and Redo are disabled mid inline edit and while the
+///   capture or filter field holds text, and enabled again once it does not.
 struct TickCommands: Commands {
     let controller: AppController
 

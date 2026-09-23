@@ -53,7 +53,7 @@ struct TaskListView: View {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(blocks) { block in
                         SwiftUI.Section {
-                            rows(of: block, in: blocks)
+                            rows(of: block)
                         } header: {
                             header(of: block)
                         }
@@ -88,7 +88,7 @@ struct TaskListView: View {
     // MARK: - Content
 
     @ViewBuilder
-    private func rows(of block: SectionBlock, in blocks: [SectionBlock]) -> some View {
+    private func rows(of block: SectionBlock) -> some View {
         if block.isCollapsed {
             EmptyView()
         } else if block.rows.isEmpty {
@@ -120,14 +120,16 @@ struct TaskListView: View {
                 .zIndex(drag?.taskID == task.id ? 1 : 0)
                 .onTapGesture(count: 2) { beginEditing(task.id) }
                 .onTapGesture { select(task.id) }
-                .gesture(
-                    dragGesture(
-                        taskID: task.id,
-                        section: block.section,
-                        index: index,
-                        blocks: blocks
-                    )
-                )
+                .gesture(dragGesture(taskID: task.id))
+                // A `DragGesture` has no cancellation callback, and edge autoscroll can
+                // carry the dragged row out of the `LazyVStack`'s realized range, which
+                // destroys the view that owns the gesture: `onEnded` then never arrives,
+                // `drag` stays non-nil, the list freezes on its snapshot and the day roll
+                // is deferred forever. This is the escape hatch.
+                .onDisappear {
+                    guard drag?.taskID == task.id else { return }
+                    endDrag()
+                }
             }
         }
     }
@@ -294,28 +296,17 @@ struct TaskListView: View {
 
     private var listSpace: NamedCoordinateSpace { .named(Theme.listCoordinateSpace) }
 
-    private func dragGesture(
-        taskID: UUID,
-        section: TickCore.Section,
-        index: Int,
-        blocks: [SectionBlock]
-    ) -> some Gesture {
+    private func dragGesture(taskID: UUID) -> some Gesture {
         DragGesture(minimumDistance: Theme.dragMinimumDistance, coordinateSpace: listSpace)
             .onChanged { value in
-                updateDrag(taskID: taskID, section: section, index: index, blocks: blocks, value: value)
+                updateDrag(taskID: taskID, value: value)
             }
             .onEnded { _ in
                 endDrag()
             }
     }
 
-    private func updateDrag(
-        taskID: UUID,
-        section: TickCore.Section,
-        index: Int,
-        blocks: [SectionBlock],
-        value: DragGesture.Value
-    ) {
+    private func updateDrag(taskID: UUID, value: DragGesture.Value) {
         // A filtered list shows a subset of each section, so a drop index computed from
         // it would not mean what the store's reorder means. Reorder is disabled instead
         // of being subtly wrong.
@@ -329,13 +320,22 @@ struct TaskListView: View {
         } else {
             isStart = true
             store.clearAwaySummary()
+            // An open inline edit is closed *before* the snapshot and before this drag
+            // opens its own interaction. Committing re-runs the parser, so it can move a
+            // row into another section: a snapshot taken first would be one row out for
+            // the whole gesture, and the drop index computed against it would land wrong.
+            commitOpenEdit()
+
+            // Snapshotted once, here, and never recomputed for the rest of the gesture.
+            let blocks = sectionBlocks()
+            guard let origin = origin(of: taskID, in: blocks) else { return }
+
             store.beginInteraction()
             scroll.onScrolled = { refreshDropPlan() }
             state = DragState(
                 taskID: taskID,
-                originSection: section,
-                originIndex: index,
-                // Snapshotted once, here, and never recomputed for the rest of the gesture.
+                originSection: origin.section,
+                originIndex: origin.index,
                 blocks: blocks,
                 layout: ListLayout(blocks: blocks),
                 startContentY: value.location.y - value.translation.height,
@@ -351,10 +351,28 @@ struct TaskListView: View {
         drag = state
 
         // Selected only once `drag` is set, so the selection change does not also try to
-        // scroll the row the user is already holding back into view.
+        // scroll the row the user is already holding back into view. Any edit was already
+        // committed above, so this only moves the selection.
         if isStart { select(taskID) }
 
         scroll.setAutoscrollVelocity(autoscrollVelocity(viewportY: state.viewportY))
+    }
+
+    /// Close an inline edit before a gesture snapshots the list. It goes through the
+    /// editor rather than writing `focus`, so the edit's own interaction is closed too.
+    private func commitOpenEdit() {
+        guard focus.editingTaskID != nil else { return }
+        editor.commit()
+    }
+
+    /// Where a row sits in a snapshot: its section and its index within it.
+    private func origin(of taskID: UUID, in blocks: [SectionBlock]) -> (section: TickCore.Section, index: Int)? {
+        for block in blocks {
+            if let index = block.rows.firstIndex(where: { $0.id == taskID }) {
+                return (block.section, index)
+            }
+        }
+        return nil
     }
 
     /// Autoscroll moved the content under a stationary pointer, so the pointer is over a

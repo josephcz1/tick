@@ -102,6 +102,7 @@ Idle CPU confirms the mechanism the spec asks for: three notifications and no ti
 - Dark mode. Light was checked against the visual spec in the running app; dark was not, because checking it means changing a system-wide setting.
 
 Every one of those needs a pointer or the keyboard, and the remaining numbers above are the ones that do not.
+The budgets that *are* held by a test now, and the `os_signpost` intervals that stand in for the ones that cannot be, are listed row by row in `performance-contract.md`.
 
 What *is* covered by tests, since the merge gave the app target one:
 `DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the Someday dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).
@@ -123,6 +124,9 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
 - After each autoscroll step the drop is re-targeted from the stored viewport y - the content moved under a stationary pointer, so the pointer is over a different row. The geometry is not recomputed, only the answer.
 - Dropping under a different section header goes through `store.move`, which applies that section's date and the reorder as one composite undo entry. Dropping inside a section is a pure reorder and never touches the date.
 - Reorder is disabled while `Cmd-F` is filtering. A filtered section shows a subset, so a drop index computed from it does not mean what `TaskStore.move(_:toIndex:in:)` means by an index. Disabled beats subtly wrong.
+- The keyboard's `Cmd-Up` / `Cmd-Down` keeps working under a filter, because it does not compute an index here at all: `TaskStore.moveWithinSection(_:by:)` does the arithmetic on the unfiltered section. That matters most at the section edge, where reading the last *visible* row as the last row would re-date it into the next section - a `Reschedule` nobody asked for.
+- A drag begun while an inline edit is open commits that edit **before** it snapshots the list and before it opens its own interaction guard, because committing re-runs the parser and can move a row into another section. The guard itself is a depth counter in the store, so the edit's close cannot release the drag's guard.
+- `DragGesture` has no cancellation callback, and autoscroll can carry the dragged row out of the `LazyVStack`'s realised range, which destroys the view that owns the gesture. The row's `onDisappear` ends the drag for exactly that case; without it `drag` would stay non-nil, the list would freeze on its snapshot and the day roll would be deferred for the rest of the session.
 
 ## What would make me switch to `NSTableView`
 

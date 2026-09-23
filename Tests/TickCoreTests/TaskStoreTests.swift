@@ -201,6 +201,83 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertFalse(store.canUndo)
     }
 
+    /// The nudge arrows are a reschedule path, so they carry the rule every reschedule
+    /// path carries: `plannedFor` becomes the new date and the carry counter resets.
+    /// The behaviour is right today only because `nudge` delegates to `reschedule`; this
+    /// is what would catch a refactor that built the command inline instead.
+    func testNudgeResetsTheCarryCounterByAssigningPlannedFor() {
+        for days in [1, 7, -1, -7] {
+            let task = Fixtures.task(
+                dueAt: Fixtures.date(2026, 9, 22),
+                plannedFor: Fixtures.date(2026, 9, 19)
+            )
+            let store = Fixtures.store(tasks: [task])
+            XCTAssertEqual(store.carriedDays(for: task), 3, "fixture should start carried")
+
+            store.nudge(task.id, byDays: days)
+
+            guard let moved = store.task(id: task.id) else { return XCTFail("the row vanished") }
+            XCTAssertEqual(moved.plannedFor, moved.dueAt, "nudge by \(days) did not re-plan the row")
+            XCTAssertEqual(store.carriedDays(for: moved), 0, "nudge by \(days) left the counter running")
+        }
+    }
+
+    // MARK: - Interactions
+
+    /// The guard is a counter and not a flag, because interactions overlap: starting a
+    /// drag on one row closes an inline edit on another, and with a flag that close would
+    /// release the drag's own guard mid-gesture and let a day roll fire under the pointer.
+    func testInteractionsNestSoClosingOneDoesNotReleaseTheOther() {
+        let overdue = Fixtures.task(dueAt: Fixtures.date(2026, 9, 19), plannedFor: Fixtures.date(2026, 9, 19))
+        let store = Fixtures.store(tasks: [overdue])
+        store.lastSeenAt = Fixtures.date(2026, 9, 21, 18, 0)
+
+        store.beginInteraction()  // the inline edit
+        store.beginInteraction()  // the drag, begun on top of it
+
+        store.rollDayForwardIfNeeded()
+        XCTAssertTrue(store.hasPendingRoll, "the roll should be deferred")
+
+        store.endInteraction()  // the edit commits, mid-drag
+        XCTAssertTrue(store.isInteracting, "the drag's own guard was released by the edit")
+        XCTAssertTrue(store.hasPendingRoll, "the roll ran under the pointer")
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, Fixtures.date(2026, 9, 19))
+
+        store.endInteraction()  // the drag ends
+        XCTAssertFalse(store.isInteracting)
+        XCTAssertFalse(store.hasPendingRoll)
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, Fixtures.date(2026, 9, 22), "the deferred roll never ran")
+    }
+
+    func testClosingMoreInteractionsThanWereOpenedIsHarmless() {
+        let store = Fixtures.store()
+        store.endInteraction()
+        store.endInteraction()
+        XCTAssertFalse(store.isInteracting)
+
+        store.beginInteraction()
+        XCTAssertTrue(store.isInteracting, "the depth went negative and swallowed a real interaction")
+        store.endInteraction()
+        XCTAssertFalse(store.isInteracting)
+    }
+
+    /// The `Date ▸ Roll Day Forward` menu item forces the roll, but it is still not a
+    /// reason to yank rows out from under an open edit or drag.
+    func testTheForcedRollIsDeferredWhileAnInteractionIsOpen() {
+        let overdue = Fixtures.task(dueAt: Fixtures.date(2026, 9, 19), plannedFor: Fixtures.date(2026, 9, 19))
+        let store = Fixtures.store(tasks: [overdue])
+        store.lastSeenAt = Fixtures.now
+
+        store.beginInteraction()
+        store.requestRollDayForward()
+
+        XCTAssertTrue(store.hasPendingRoll)
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, Fixtures.date(2026, 9, 19))
+
+        store.endInteraction()
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, Fixtures.date(2026, 9, 22))
+    }
+
     // MARK: - Titles and notes
 
     func testEditTitleVerbatimLeavesTheDateAlone() {

@@ -200,24 +200,6 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(coalesced, [.upsert(firstAgain), .upsert(second)])
     }
 
-    func testPruneDoneRemovesOnlyOldCompletedRows() throws {
-        let database = try TaskDatabase.inMemory()
-        let cutoff = Fixtures.date(2026, 9, 15)
-        let old = Fixtures.task(title: "old", completedAt: Fixtures.date(2026, 9, 1))
-        let recent = Fixtures.task(title: "recent", completedAt: Fixtures.date(2026, 9, 20))
-        let open = Fixtures.task(title: "open")
-
-        try database.apply([.upsert(old), .upsert(recent), .upsert(open)])
-        let pruned = try database.pruneDone(completedBefore: cutoff)
-
-        XCTAssertEqual(pruned, [old], "the snapshots come back so the prune can be undone")
-        XCTAssertEqual(
-            Set(try database.loadAll().map(\.title)),
-            ["recent", "open"]
-        )
-        XCTAssertTrue(try database.pruneDone(completedBefore: cutoff).isEmpty)
-    }
-
     // MARK: - Write queue
 
     func testWriteQueueCoalescesBeforeItWrites() async throws {

@@ -8,24 +8,6 @@ import TickCore
 /// popover's presets so "next week" reads identically in both.
 @MainActor
 enum InputDateFormatting {
-    private static let weekday: DateFormatter = formatter("EEE")
-    private static let dayMonth: DateFormatter = formatter("d MMM")
-    private static let dayMonthYear: DateFormatter = formatter("d MMM yyyy")
-    private static let time: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .autoupdatingCurrent
-        formatter.timeStyle = .short
-        formatter.dateStyle = .none
-        return formatter
-    }()
-
-    private static func formatter(_ template: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = .autoupdatingCurrent
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter
-    }
-
     /// `Today`, `Tomorrow`, a weekday inside the rolling window, then a date.
     static func day(_ date: Date, now: Date, calendar: Calendar) -> String {
         let start = calendar.startOfDay(for: now)
@@ -35,10 +17,12 @@ enum InputDateFormatting {
         switch days {
         case 0: return "Today"
         case 1: return "Tomorrow"
-        case 2...Sectioning.rollingWindowDays: return weekday.string(from: date)
+        case 2...Sectioning.rollingWindowDays:
+            return formatter(template: "EEE", calendar: calendar).string(from: date)
         default:
             let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-            return (sameYear ? dayMonth : dayMonthYear).string(from: date)
+            let template = sameYear ? "dMMM" : "dMMMyyyy"
+            return formatter(template: template, calendar: calendar).string(from: date)
         }
     }
 
@@ -46,7 +30,30 @@ enum InputDateFormatting {
     static func resolved(_ resolved: ResolvedDate, now: Date, calendar: Calendar) -> String {
         let day = day(resolved.date, now: now, calendar: calendar)
         guard resolved.hasTime else { return day }
-        return "\(day), \(time.string(from: resolved.date))"
+        let time = formatter(template: "jmm", calendar: calendar).string(from: resolved.date)
+        return "\(day), \(time)"
+    }
+
+    /// Formatters are built *per calendar*, exactly as ``DateColumn`` builds them.
+    ///
+    /// The day arithmetic above runs in the injected calendar, so the text has to as
+    /// well: a formatter left on the system zone and locale would name a different
+    /// weekday and a different hour than the row the task is about to land on. Cached by
+    /// template, time zone and locale, because the chip is rebuilt on every keystroke.
+    private static var formatters: [String: DateFormatter] = [:]
+
+    private static func formatter(template: String, calendar: Calendar) -> DateFormatter {
+        let locale = calendar.locale ?? .autoupdatingCurrent
+        let key = "\(template)|\(calendar.timeZone.identifier)|\(locale.identifier)"
+        if let cached = formatters[key] { return cached }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = formatter
+        return formatter
     }
 }
 

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TickCore
+import os
 
 /// The app entry point.
 ///
@@ -54,7 +55,15 @@ final class AppEnvironment {
 
     private var hasStarted = false
 
+    /// Open interval for the 250 ms cold-launch budget, closed by the first painted
+    /// frame in ``RootView``.
+    private let launchSignpost = OSSignpostID(log: TickLog.signposts)
+
+    private var hasPaintedFirstFrame = false
+
     private init() {
+        os_signpost(.begin, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
+
         var database: TaskDatabase?
         var writeQueue: WriteQueue?
         do {
@@ -67,10 +76,26 @@ final class AppEnvironment {
             TickLog.database.error("could not open the database; running in memory: \(error, privacy: .public)")
         }
 
-        let store = TaskStore(clock: SystemClock(), database: database, writeQueue: writeQueue)
+        // `lastSeenAt` lives in `UserDefaults`, not in the task table: the schema is one
+        // table of ten columns, and without persisting it every launch looks like the
+        // first one, so `Away N days · M carried` could never appear after a quit.
+        let store = TaskStore(
+            clock: SystemClock(),
+            database: database,
+            writeQueue: writeQueue,
+            session: UserDefaultsSessionState()
+        )
         self.store = store
         self.controller = AppController(store: store)
         store.undoManager = undoManager
+    }
+
+    /// Called by the root view's first `onAppear`, closing the cold-launch interval.
+    /// Idempotent: later appearances are not launches.
+    func didPaintFirstFrame() {
+        guard !hasPaintedFirstFrame else { return }
+        hasPaintedFirstFrame = true
+        os_signpost(.end, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
     }
 
     /// Load the table and start watching for the day boundary. Idempotent.
@@ -92,6 +117,8 @@ final class AppEnvironment {
     /// Flush every pending write and stop the queue. Called from
     /// `applicationShouldTerminate`, which waits for it.
     func shutdown() async {
+        // The next launch measures the absence from here.
+        store.markSeen()
         do {
             try await store.flush()
         } catch {

@@ -476,6 +476,111 @@ final class AppControllerTests: XCTestCase {
         XCTAssertNil(store.awaySummary)
     }
 
+    // MARK: - Cmd-Up and Cmd-Down under a filter
+
+    /// `Cmd-Down` on the only row a filter leaves visible must not read that row as the
+    /// last row of its section. It is the filter's last row, not the section's, and the
+    /// edge branch of this command is a `Reschedule` - a date change nobody asked for.
+    func testCommandDownWithAFilterAppliedNeverRedatesTheRow() {
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = ["one", "two", "three", "four"].enumerated().map { index, title in
+            AppFixtures.task(title, dueAt: today, sortKey: Double(index) * 1024)
+        }
+        let controller = makeController(tasks: rows)
+        let store = controller.store
+
+        // Cmd-F, a filter that matches one row, then a click on it: the filter stays.
+        controller.perform(.beginFilter)
+        store.filterText = "two"
+        store.selectedTaskID = rows[1].id
+        controller.setFocus(.browsing)
+        XCTAssertEqual(store.tasks(in: .today).map(\.title), ["two"])
+
+        XCTAssertTrue(controller.handle(KeyChord(.downArrow, .command)))
+
+        let moved = XCTUnwrapped(store.task(id: rows[1].id))
+        XCTAssertEqual(moved.dueAt, today, "a filter artifact rescheduled the row")
+        XCTAssertEqual(store.section(of: moved), .today)
+        XCTAssertEqual(
+            store.rows(in: .today).map(\.title),
+            ["one", "three", "two", "four"],
+            "the move is placed among the real rows, not the visible ones"
+        )
+    }
+
+    // MARK: - Undo belongs to whatever is being typed
+
+    /// An enabled menu item's key equivalent is matched before the focused field editor
+    /// sees the key, so leaving Undo enabled while the user types means `Cmd-Z` deletes
+    /// the last task instead of the last typo.
+    func testCommandZWhileTypingInTheCaptureBarIsNotTheAppsUndo() {
+        let controller = makeController()
+        controller.store.focus = .capturing
+        controller.captureText = "call mom tomorrow"
+        controller.perform(.commitCapture(verbatim: false))
+        XCTAssertEqual(controller.store.tasks.count, 1)
+
+        controller.captureText = "buy mi"
+
+        XCTAssertFalse(controller.canPerform(.undo), "the menu item would eat the key")
+        XCTAssertFalse(controller.handle(KeyChord(.character("z"), .command)), "the key was swallowed")
+        XCTAssertEqual(controller.store.tasks.count, 1, "the typo undo deleted a task")
+        XCTAssertEqual(controller.captureText, "buy mi")
+    }
+
+    func testCommandZWithAnEmptyCaptureBarIsTheAppsUndo() {
+        let controller = makeController()
+        controller.store.focus = .capturing
+        controller.captureText = "call mom tomorrow"
+        controller.perform(.commitCapture(verbatim: false))
+
+        XCTAssertTrue(controller.captureText.isEmpty)
+        XCTAssertTrue(controller.canPerform(.undo), "there is no text to undo, so the history is the meaning")
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        XCTAssertTrue(controller.store.tasks.isEmpty)
+    }
+
+    func testCommandZDuringAnInlineEditIsNotTheAppsUndo() {
+        let controller = makeController(tasks: [AppFixtures.task("write the memo")])
+        let store = controller.store
+        guard let task = store.tasks.first else { return XCTFail("missing fixture task") }
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+        controller.perform(.toggleComplete)
+        XCTAssertTrue(store.canUndo)
+
+        controller.perform(.beginInlineEdit)
+
+        XCTAssertFalse(controller.canPerform(.undo))
+        XCTAssertFalse(controller.canPerform(.redo))
+        XCTAssertFalse(controller.handle(KeyChord(.character("z"), .command)), "the key was swallowed")
+        XCTAssertEqual(store.focus, .editing(taskID: task.id))
+        XCTAssertTrue(store.task(id: task.id)?.isCompleted ?? false, "undo ran while the title was being typed")
+    }
+
+    // MARK: - The Date menu's forced roll
+
+    /// `Date ▸ Roll Day Forward` forces the roll, but it is still not a reason to yank a
+    /// row out from under an open inline edit.
+    func testTheMenusForcedRollIsDeferredUntilAnOpenEditEnds() {
+        let overdue = AppFixtures.task("overdue", dueAt: AppFixtures.date(2026, 9, 19))
+        let controller = makeController(tasks: [overdue])
+        let store = controller.store
+        store.selectedTaskID = overdue.id
+        store.focus = .browsing
+        controller.perform(.beginInlineEdit)
+
+        controller.perform(.rollDayForward)
+
+        XCTAssertTrue(store.hasPendingRoll, "the roll ran under the open editor")
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, AppFixtures.date(2026, 9, 19))
+
+        controller.perform(.cancelInlineEdit)
+
+        XCTAssertFalse(store.hasPendingRoll)
+        XCTAssertEqual(store.task(id: overdue.id)?.dueAt, AppFixtures.date(2026, 9, 22))
+    }
+
     // MARK: - Helpers
 
     /// `XCTUnwrap` throws, which does not suit the non-throwing assertions above.

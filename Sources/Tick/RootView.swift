@@ -48,6 +48,10 @@ struct RootView: View {
         .task {
             AppEnvironment.shared.start()
         }
+        // Closes the cold-launch signpost interval: the window is on screen.
+        .onAppear {
+            AppEnvironment.shared.didPaintFirstFrame()
+        }
     }
 
     // MARK: List

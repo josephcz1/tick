@@ -73,18 +73,71 @@ public enum DayBoundary {
     ///    the user could not have avoided.
     /// 3. `plannedFor` is NOT touched. This is what keeps the carry counter derived.
     public static func plan(tasks: [Task], now: Date, calendar: Calendar) -> RollPlan {
-        fatalError("unimplemented")
+        let today = calendar.startOfDay(for: now)
+
+        var carries: [RollPlan.Carry] = []
+        var pruned: [Task] = []
+        var doneYesterdayCount = 0
+
+        for task in tasks {
+            if let completedAt = task.completedAt {
+                // Completed work is never deleted by the app except by this prune,
+                // which only reaches entries older than `donePruneDays` days.
+                let age = Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar)
+                if age > donePruneDays {
+                    pruned.append(task)
+                } else if age == 1 {
+                    doneYesterdayCount += 1
+                }
+                continue
+            }
+
+            guard let dueAt = task.dueAt else { continue }  // Someday is never carried.
+            guard Sectioning.dayDelta(from: dueAt, to: now, calendar: calendar) > 0 else { continue }
+
+            carries.append(
+                RollPlan.Carry(
+                    taskID: task.id,
+                    previousDueAt: dueAt,
+                    previousDueHasTime: task.dueHasTime,
+                    newDueAt: today
+                )
+            )
+        }
+
+        return RollPlan(carries: carries, pruned: pruned, doneYesterdayCount: doneYesterdayCount)
     }
 
     /// Whole calendar days between `lastSeen` and `now`, clamped at 0.
     ///
     /// `nil` `lastSeen` means the app has no record and the summary is suppressed.
     public static func awayDays(since lastSeen: Date?, now: Date, calendar: Calendar) -> Int {
-        fatalError("unimplemented")
+        guard let lastSeen else { return 0 }
+        return max(0, Sectioning.dayDelta(from: lastSeen, to: now, calendar: calendar))
     }
 
     /// `true` when `now` falls on a later calendar day than `lastSeen`, i.e. a roll is due.
+    ///
+    /// A `nil` `lastSeen` means the app has no record of when it last ran, so a roll is
+    /// due: rows loaded from disk may have been sitting there for days.
     public static func needsRoll(lastSeen: Date?, now: Date, calendar: Calendar) -> Bool {
-        fatalError("unimplemented")
+        guard let lastSeen else { return true }
+        return Sectioning.dayDelta(from: lastSeen, to: now, calendar: calendar) > 0
+    }
+
+    /// The derived carry counter:
+    ///
+    /// ```
+    /// carriedDays = max(0, calendarDays(from: startOfDay(plannedFor), to: startOfDay(dueAt)))
+    /// ```
+    ///
+    /// Derived on every read, never stored, so it cannot drift when the app misses a
+    /// midnight or sleeps for a week: there is nothing to catch up. `max(0, ...)` clamps
+    /// a westward timezone hop rather than going negative.
+    ///
+    /// ``Task/carriedDays(calendar:)`` is the public spelling; this is the rule it uses.
+    public static func carriedDays(plannedFor: Date?, dueAt: Date?, calendar: Calendar) -> Int {
+        guard let plannedFor, let dueAt else { return 0 }
+        return max(0, Sectioning.dayDelta(from: plannedFor, to: dueAt, calendar: calendar))
     }
 }

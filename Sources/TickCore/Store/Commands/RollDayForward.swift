@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The whole day boundary as one command, animated with `.snappy(duration: 0.22)`,
 /// so one Cmd-Z reverses an entire day.
@@ -43,7 +44,21 @@ public struct RollDayForward: Command {
 
     /// Build the command from a plan. `now` stamps `updatedAt` on every carried row.
     public init(plan: RollPlan, tasks: [Task], now: Date, awayDays: Int) {
-        fatalError("unimplemented")
+        let carriedIDs = Set(plan.carries.map(\.taskID))
+        var stamps: [UUID: Date] = [:]
+        stamps.reserveCapacity(plan.carries.count)
+        for task in tasks where carriedIDs.contains(task.id) {
+            stamps[task.id] = task.updatedAt
+        }
+
+        self.init(
+            carries: plan.carries,
+            pruned: plan.pruned,
+            previousUpdatedAt: stamps,
+            newUpdatedAt: now,
+            doneYesterdayCount: plan.doneYesterdayCount,
+            awayDays: awayDays
+        )
     }
 
     public var undoName: String { "Roll Day Forward" }
@@ -51,12 +66,61 @@ public struct RollDayForward: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        var changes: [TaskChange] = []
+        changes.reserveCapacity(carries.count + pruned.count)
+
+        for carry in carries {
+            let updated = store.mutate(id: carry.taskID) { task in
+                task.dueAt = carry.newDueAt
+                // A carried task becomes all-day, deliberately: the 9:30 appointment
+                // did not happen, and keeping the hour would show a red row the user
+                // could not have avoided.
+                task.dueHasTime = false
+                // `plannedFor` is NOT touched. That is what keeps the carry counter
+                // derived rather than stored, so it cannot drift.
+                task.updatedAt = newUpdatedAt
+            }
+            if let updated {
+                changes.append(.upsert(updated))
+            }
+        }
+
+        for task in pruned where store.remove(id: task.id) != nil {
+            changes.append(.delete(id: task.id))
+        }
+
+        TickLog.boundary.debug("roll applied: carried \(self.carries.count), pruned \(self.pruned.count)")
+        return changes
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        fatalError("unimplemented")
+        var changes: [TaskChange] = []
+        changes.reserveCapacity(carries.count + pruned.count)
+
+        // The mirror image of `apply`: put the pruned rows back first, then hand every
+        // carried row its exact previous date, time flag and stamp.
+        for task in pruned {
+            store.upsert(task)
+            changes.append(.upsert(task))
+        }
+
+        for carry in carries.reversed() {
+            let previousStamp = previousUpdatedAt[carry.taskID]
+            let reverted = store.mutate(id: carry.taskID) { task in
+                task.dueAt = carry.previousDueAt
+                task.dueHasTime = carry.previousDueHasTime
+                if let previousStamp {
+                    task.updatedAt = previousStamp
+                }
+            }
+            if let reverted {
+                changes.append(.upsert(reverted))
+            }
+        }
+
+        TickLog.boundary.debug("roll reverted: carried \(self.carries.count), pruned \(self.pruned.count)")
+        return changes
     }
 }

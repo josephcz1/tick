@@ -1,0 +1,56 @@
+import Foundation
+
+/// Change one task's title, or its notes, or both.
+///
+/// An inline edit whose re-parse also moves the date is a ``CompositeCommand`` of this
+/// plus ``Reschedule``.
+public struct EditTitle: Command {
+    public let taskID: UUID
+    public let previousTitle: String
+    public let newTitle: String
+
+    /// `nil` on both sides means the edit did not touch notes.
+    public let previousNotes: String?
+    public let newNotes: String?
+
+    /// `true` when this edit changed notes rather than only the title, which selects
+    /// the undo name.
+    public let touchesNotes: Bool
+
+    public let previousUpdatedAt: Date
+    public let newUpdatedAt: Date
+
+    public init(
+        taskID: UUID,
+        previousTitle: String,
+        newTitle: String,
+        previousNotes: String? = nil,
+        newNotes: String? = nil,
+        touchesNotes: Bool = false,
+        previousUpdatedAt: Date,
+        newUpdatedAt: Date
+    ) {
+        self.taskID = taskID
+        self.previousTitle = previousTitle
+        self.newTitle = newTitle
+        self.previousNotes = previousNotes
+        self.newNotes = newNotes
+        self.touchesNotes = touchesNotes
+        self.previousUpdatedAt = previousUpdatedAt
+        self.newUpdatedAt = newUpdatedAt
+    }
+
+    public var undoName: String { touchesNotes ? "Edit Notes" : "Edit Title" }
+
+    @MainActor
+    @discardableResult
+    public func apply(to store: TaskStore) -> [TaskChange] {
+        fatalError("unimplemented")
+    }
+
+    @MainActor
+    @discardableResult
+    public func revert(in store: TaskStore) -> [TaskChange] {
+        fatalError("unimplemented")
+    }
+}

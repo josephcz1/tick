@@ -1,0 +1,73 @@
+import Foundation
+
+/// One lexical unit of capture-bar input, with its range in the original string.
+public struct Token: Hashable, Sendable {
+    /// What the token is.
+    public enum Kind: Hashable, Sendable {
+        /// A run of letters, lowercased. `"Friday"` becomes `.word("friday")`.
+        case word(String)
+
+        /// A run of digits, parsed. `"15"` becomes `.integer(15)`.
+        /// Digit runs too long to fit in `Int` are emitted as ``word(_:)``.
+        case integer(Int)
+
+        /// A single non-alphanumeric, non-whitespace character, e.g. `/`, `:`, `@`.
+        case symbol(Character)
+    }
+
+    public let kind: Kind
+
+    /// The token's extent in the string it was scanned from.
+    /// Used to compute ``DueDateParse/matchedRange`` and to cut the title.
+    public let range: Range<String.Index>
+
+    public init(kind: Kind, range: Range<String.Index>) {
+        self.kind = kind
+        self.range = range
+    }
+
+    /// The lowercased text when this is a ``Kind/word(_:)``, else `nil`.
+    public var word: String? {
+        if case .word(let value) = kind { return value }
+        return nil
+    }
+
+    /// The value when this is an ``Kind/integer(_:)``, else `nil`.
+    public var integer: Int? {
+        if case .integer(let value) = kind { return value }
+        return nil
+    }
+
+    /// The character when this is a ``Kind/symbol(_:)``, else `nil`.
+    public var symbol: Character? {
+        if case .symbol(let value) = kind { return value }
+        return nil
+    }
+}
+
+/// A hand-written scanner over capture-bar input.
+///
+/// There is no `NSRegularExpression` anywhere in Tick. The tokenizer runs on every
+/// keystroke and must let the parser handle a 300-character worst case in under 4 ms,
+/// which is why the parser only ever looks at the last ``maximumTrailingTokens`` tokens:
+/// cost is O(1) in title length.
+public enum Tokenizer {
+    /// The parser scans backwards over at most this many trailing tokens.
+    public static let maximumTrailingTokens = 6
+
+    /// Every token in `input`, in source order.
+    ///
+    /// Whitespace separates tokens and is not itself emitted. Letters and digits never
+    /// share a token: `"3pm"` tokenizes as `.integer(3)`, `.word("pm")`.
+    public static func tokens(in input: String) -> [Token] {
+        fatalError("unimplemented")
+    }
+
+    /// The last `limit` tokens of `input`, in source order.
+    ///
+    /// Fewer than `limit` tokens are returned when the input is short.
+    /// This is the only entry point the parser uses.
+    public static func trailingTokens(in input: String, limit: Int = Tokenizer.maximumTrailingTokens) -> [Token] {
+        fatalError("unimplemented")
+    }
+}

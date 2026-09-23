@@ -1,0 +1,76 @@
+#!/bin/bash
+#
+# Assemble a real Tick.app around the SPM binary and install it.
+#
+# A SwiftUI `@main App` misbehaves when run as a bare SPM executable: the process has no
+# bundle, so NSApplication gets the wrong activation policy and never installs a menu bar.
+# Wrapping the same binary in a bundle with Resources/Info.plist fixes both.
+#
+# Usage: Scripts/make-app.sh [--no-install] [--open]
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_NAME="Tick"
+BUILD_CONFIG="release"
+STAGE_DIR="$REPO_ROOT/.build/bundle"
+APP_BUNDLE="$STAGE_DIR/$APP_NAME.app"
+INSTALL_DIR="$HOME/Applications"
+INSTALL_PATH="$INSTALL_DIR/$APP_NAME.app"
+
+DO_INSTALL=1
+DO_OPEN=0
+for arg in "$@"; do
+	case "$arg" in
+		--no-install) DO_INSTALL=0 ;;
+		--open) DO_OPEN=1 ;;
+		*) echo "unknown option: $arg" >&2; exit 2 ;;
+	esac
+done
+
+echo "==> swift build -c $BUILD_CONFIG"
+swift build --package-path "$REPO_ROOT" -c "$BUILD_CONFIG"
+
+BIN_PATH="$(swift build --package-path "$REPO_ROOT" -c "$BUILD_CONFIG" --show-bin-path)/$APP_NAME"
+if [[ ! -x "$BIN_PATH" ]]; then
+	echo "error: built binary not found at $BIN_PATH" >&2
+	exit 1
+fi
+
+echo "==> assembling $APP_NAME.app"
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS"
+mkdir -p "$APP_BUNDLE/Contents/Resources"
+
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$REPO_ROOT/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
+
+# Carry any SPM resource bundles (GRDB ships none today, but this keeps the
+# bundle correct if a target ever gains resources).
+BIN_DIR="$(dirname "$BIN_PATH")"
+while IFS= read -r -d '' resource_bundle; do
+	cp -R "$resource_bundle" "$APP_BUNDLE/Contents/Resources/"
+done < <(find "$BIN_DIR" -maxdepth 1 -name '*.bundle' -print0)
+
+echo "==> ad-hoc signing"
+codesign --force --sign - --timestamp=none "$APP_BUNDLE"
+codesign --verify --verbose=1 "$APP_BUNDLE"
+
+if [[ "$DO_INSTALL" -eq 1 ]]; then
+	echo "==> installing to $INSTALL_PATH"
+	mkdir -p "$INSTALL_DIR"
+	rm -rf "$INSTALL_PATH"
+	cp -R "$APP_BUNDLE" "$INSTALL_PATH"
+	echo "installed: $INSTALL_PATH"
+else
+	echo "built: $APP_BUNDLE"
+fi
+
+if [[ "$DO_OPEN" -eq 1 ]]; then
+	if [[ "$DO_INSTALL" -eq 1 ]]; then
+		open "$INSTALL_PATH"
+	else
+		open "$APP_BUNDLE"
+	fi
+fi

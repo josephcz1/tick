@@ -1,0 +1,49 @@
+import Foundation
+
+/// Set or clear one task's `completedAt`.
+///
+/// The row does not move: it dims and strikes through and stays exactly where it is
+/// until the next day boundary sweeps it into ``Section/done``.
+public struct ToggleComplete: Command {
+    public let taskID: UUID
+
+    /// `completedAt` before the toggle.
+    public let previousCompletedAt: Date?
+
+    /// `completedAt` after the toggle: `now` when completing, `nil` when reopening.
+    public let newCompletedAt: Date?
+
+    /// `updatedAt` before the toggle, so revert restores the original stamp.
+    public let previousUpdatedAt: Date
+
+    /// `updatedAt` after the toggle.
+    public let newUpdatedAt: Date
+
+    public init(
+        taskID: UUID,
+        previousCompletedAt: Date?,
+        newCompletedAt: Date?,
+        previousUpdatedAt: Date,
+        newUpdatedAt: Date
+    ) {
+        self.taskID = taskID
+        self.previousCompletedAt = previousCompletedAt
+        self.newCompletedAt = newCompletedAt
+        self.previousUpdatedAt = previousUpdatedAt
+        self.newUpdatedAt = newUpdatedAt
+    }
+
+    public var undoName: String { newCompletedAt == nil ? "Reopen Task" : "Complete Task" }
+
+    @MainActor
+    @discardableResult
+    public func apply(to store: TaskStore) -> [TaskChange] {
+        fatalError("unimplemented")
+    }
+
+    @MainActor
+    @discardableResult
+    public func revert(in store: TaskStore) -> [TaskChange] {
+        fatalError("unimplemented")
+    }
+}

@@ -463,12 +463,9 @@ public final class TaskStore {
     /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
     /// an entire day.
     public func rollDayForwardIfNeeded() {
-        guard lastSeenAt != nil else {
-            // No record of a previous session, so there is no earlier day to roll from.
-            // Start the record here; the next boundary has something to compare against.
-            lastSeenAt = now
-            return
-        }
+        // A `nil` `lastSeenAt` means this is the first look of the session, so the rows
+        // just read from disk may have been sitting there for days: `needsRoll` says yes.
+        // `awayDays` still returns 0 for that case, so no `Away N days` footer is invented.
         guard DayBoundary.needsRoll(lastSeen: lastSeenAt, now: now, calendar: calendar) else { return }
         guard !isInteracting else {
             // Never yank rows out from under a drag or an inline edit.

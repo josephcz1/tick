@@ -92,6 +92,6 @@ public struct Task: Identifiable, Hashable, Sendable {
     ///
     /// Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3 or more.
     public func carriedDays(calendar: Calendar) -> Int {
-        fatalError("unimplemented")
+        DayBoundary.carriedDays(plannedFor: plannedFor, dueAt: dueAt, calendar: calendar)
     }
 }

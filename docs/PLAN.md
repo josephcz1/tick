@@ -44,13 +44,13 @@ CREATE TABLE task (
     id            TEXT    PRIMARY KEY NOT NULL,   -- UUID string
     title         TEXT    NOT NULL,
     notes         TEXT,
-    due_at        DOUBLE,                         -- unix seconds; NULL means Someday
+    due_at        REAL,                           -- unix seconds; NULL means Someday
     due_has_time  INTEGER NOT NULL DEFAULT 0,     -- 0 all-day, 1 timed
-    planned_for   DOUBLE,                         -- the day the USER last chose
-    completed_at  DOUBLE,                         -- NULL means open
-    sort_key      DOUBLE  NOT NULL,
-    created_at    DOUBLE  NOT NULL,
-    updated_at    DOUBLE  NOT NULL
+    planned_for   REAL,                           -- the day the USER last chose
+    completed_at  REAL,                           -- NULL means open
+    sort_key      REAL    NOT NULL,
+    created_at    REAL    NOT NULL,
+    updated_at    REAL    NOT NULL
 ) STRICT;
 
 CREATE INDEX task_open_by_due ON task(completed_at, due_at);

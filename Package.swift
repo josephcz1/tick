@@ -34,6 +34,16 @@ let package = Package(
                 .enableUpcomingFeature("ExistentialAny"),
             ]
         ),
+        // The keyboard surface and the focus machine live in the app target, so the
+        // tests that lock them down have to reach into it.
+        .testTarget(
+            name: "TickAppTests",
+            dependencies: ["Tick", "TickCore"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
         .testTarget(
             name: "TickCoreTests",
             dependencies: ["TickCore"],

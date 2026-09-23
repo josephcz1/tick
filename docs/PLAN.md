@@ -1,0 +1,301 @@
+# Tick - implementation spec
+
+This is the authoritative spec.
+Where this file and any other document disagree, this file wins.
+The reviewable design rationale lives in `.lavish/todo-mac-app-plan-20260922.html`, but no agent needs to read it.
+
+Tick is a native macOS todo list.
+One window, one list, grouped by when things are due.
+You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a due date on it.
+
+## Non-goals
+
+No calendar view, no projects, no tags, no subtasks, no recurrence, no notifications, no sync, no iPhone app, no settings window.
+No network code is linked into the binary at all.
+
+## Platform and layout
+
+Swift 6, Xcode 16, macOS 14 deployment target, Apple Silicon.
+Swift Package Manager, not an Xcode project.
+Exactly one third-party dependency: GRDB.swift (SQLite toolkit).
+
+```
+Package.swift
+Sources/TickCore/          pure logic, no SwiftUI, fully unit tested
+Sources/Tick/              the SwiftUI app, thin
+Tests/TickCoreTests/
+Scripts/make-app.sh        assembles Tick.app around the SPM binary
+Resources/Info.plist
+docs/
+```
+
+`TickCore` must not import SwiftUI or AppKit.
+It is where every rule in this spec is tested.
+
+SwiftUI `@main App` types misbehave when run as a bare SPM executable (activation policy, menu bar).
+`Scripts/make-app.sh` therefore builds the binary with `swift build -c release` and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `~/Applications/Tick.app`.
+
+## Data model
+
+One table, ten columns.
+
+```sql
+CREATE TABLE task (
+    id            TEXT    PRIMARY KEY NOT NULL,   -- UUID string
+    title         TEXT    NOT NULL,
+    notes         TEXT,
+    due_at        DOUBLE,                         -- unix seconds; NULL means Someday
+    due_has_time  INTEGER NOT NULL DEFAULT 0,     -- 0 all-day, 1 timed
+    planned_for   DOUBLE,                         -- the day the USER last chose
+    completed_at  DOUBLE,                         -- NULL means open
+    sort_key      DOUBLE  NOT NULL,
+    created_at    DOUBLE  NOT NULL,
+    updated_at    DOUBLE  NOT NULL
+) STRICT;
+
+CREATE INDEX task_open_by_due ON task(completed_at, due_at);
+CREATE INDEX task_by_sort     ON task(sort_key);
+
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous  = NORMAL;
+```
+
+The database file lives at `~/Library/Application Support/Tick/tasks.sqlite`.
+
+`due_has_time` distinguishes an all-day task from a timed one.
+It picks the date column text, decides whether the red past-time treatment can apply at all, and sorts all-day tasks above timed ones on the same day.
+
+`planned_for` is the day the user last chose, carrying its original time of day.
+The midnight roll never touches it.
+Every reschedule path sets it to the new date.
+This is what makes the carry counter a derived value.
+
+## Architecture
+
+The UI never waits on the disk.
+Memory is the read path; SQLite is a durable log written behind the user.
+
+- `TaskStore` is `@Observable` and `@MainActor` and holds `[Task]` entirely in memory.
+- A mutation changes the in-memory array synchronously, so the view re-renders in the same frame.
+- Writes are coalesced with a 200 ms debounce and dispatched to a serial background queue.
+- The whole table is loaded with one unordered `SELECT *` at launch. There is no pagination, no cursors, no fetch windows.
+- GRDB `ValueObservation` is deliberately NOT used. One process, one window, one writer, so data flows one way: memory to disk.
+- Every mutation is a `Command` value type with `apply` and `revert`. Undo, the write queue and the tests all consume the same type.
+- `Command` instances are registered with the window's `NSUndoManager`, which gives Cmd-Z and the Edit menu for free.
+
+## Sections
+
+Sections are a pure function of a task's date and the current clock.
+Nothing about section membership is ever stored.
+
+| Section | Rule |
+|---|---|
+| Today | Due today, plus everything carried forward from any earlier day. Always shown even when empty. |
+| Tomorrow | Due tomorrow. |
+| Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
+| Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
+| Someday | `due_at IS NULL`. Rows still show a clickable dim dash in the date column. |
+| Done | Completed on an earlier day. Collapsed, at the very bottom, pruned after 7 days. |
+
+There is no Overdue section.
+This is the design, not an omission.
+
+Within a section, tasks sort by `sort_key` only.
+A new task gets a `sort_key` placing it chronologically among its peers, and after that any manual drag is authoritative forever.
+
+## Carry-forward
+
+The centrepiece behaviour. At the day boundary, for every open task whose due date is before today:
+
+1. `due_at` is set to today.
+2. `due_has_time` is cleared to 0. A carried task becomes all-day, because the 9:30 appointment did not happen and keeping the hour would show a red row the user could not have avoided.
+3. `planned_for` is NOT touched.
+
+The carry counter is derived, never stored:
+
+```
+carriedDays = max(0, calendarDays(from: startOfDay(planned_for), to: startOfDay(due_at)))
+```
+
+It cannot drift if the app misses a midnight or sleeps for a week, because there is nothing to catch up.
+`max(0, ...)` clamps a westward timezone hop rather than going negative.
+
+Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3 or more.
+
+The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
+
+Completed work is never deleted by the app.
+At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries older than 7 days are pruned.
+The footer shows `N done yesterday` through the following morning.
+
+### Boundary mechanics
+
+Driven by three notifications and no timer, so idle CPU stays at 0.0 %:
+
+- `.NSCalendarDayChanged`
+- `.NSSystemClockDidChange`
+- `NSWorkspace.didWakeNotification`
+
+The whole boundary is a single `RollDayForward` command, animated with `.snappy(duration: 0.22)`, so one Cmd-Z reverses an entire day.
+If a drag or an inline edit is in progress the transaction is deferred until the interaction ends; rows are never yanked out from under the cursor.
+Scroll position anchors on the selected row.
+After a long absence the footer shows `Away N days · M carried` until the first interaction. Never a modal, never a notification.
+
+All date arithmetic goes through `Calendar`, never arithmetic on seconds.
+
+## Ordering
+
+`sort_key` is a `Double`, not an integer position, so a drag rewrites exactly one row.
+
+```
+gap        = 1024
+minimumGap = 1e-4
+
+between(nil, b)  = b - gap        // dropped at the top
+between(a, nil)  = a + gap        // dropped at the bottom
+between(nil, nil)= 0              // first task in an empty list
+between(a, b)    = (b - a) > minimumGap ? a + (b - a)/2 : nil   // nil means rebalance
+```
+
+Rebalance renumbers a section at `index * gap`.
+It is expected to run approximately never.
+
+## The parser
+
+A hand-written scanner over the trailing tokens of the input.
+No `NSRegularExpression` anywhere.
+It runs on every keystroke and must parse a 300-character worst case in under 4 ms.
+
+Used in three places: the capture bar, the date popover's text field, and inline title editing.
+
+```
+PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) TIME?
+          | PREP? TIME
+
+PREP     := "by" | "on" | "at" | "due" | "before" | "@"
+RELDAY   := "today" | "tod" | "tonight" | "tomorrow" | "tmr" | "tom"
+WEEKDAY  := ("next" | "this")? ( "mon".."sun", 3-letter or full )
+MONTHDAY := MONTH INT | INT MONTH | INT "/" INT
+OFFSET   := "in" INT UNIT
+UNIT     := "min"|"h"|"hr"|"hour"|"d"|"day"|"w"|"week"|"mo"|"month"
+TIME     := INT (":" INT)? MERIDIEM? | "noon" | "midnight" | "morning" | "afternoon" | "evening"
+MERIDIEM := "am" | "pm" | "a" | "p"
+```
+
+Scan backwards over at most the last 6 tokens, so cost is O(1) in title length.
+
+If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trailing half of the string.
+It is looser and far slower, so it never goes first.
+
+The bias is always toward NOT matching.
+A task landing in Someday is a five-second fix; a silently butchered title is a lost thought.
+A bare integer becomes a time only when a preposition introduced it.
+This single rule is what keeps `read chapter 5` and `buy 2 tickets` intact.
+A bare hour in 1...7 with no meridiem means the evening, because nobody schedules "at 6" for 6am.
+
+Named times: noon 12:00, midnight 00:00, morning 09:00, afternoon 14:00, evening 19:00, tonight 20:00.
+
+### Required test cases
+
+With `now` pinned to Tuesday 22 September 2026, 10:00 local:
+
+| Input | Title | Due | hasTime |
+|---|---|---|---|
+| `ship the deck by friday 3pm` | ship the deck | Fri 25 Sep 15:00 | true |
+| `call mom tomorrow at 6` | call mom | Wed 23 Sep 18:00 | true |
+| `taxes oct 15` | taxes | 15 Oct | false |
+| `standup in 2 days` | standup | Thu 24 Sep | false |
+| `water the plants tonight` | water the plants | Tue 22 Sep 20:00 | true |
+| `renew passport next thu` | renew passport | Thu 1 Oct | false |
+| `dentist on 23/9` | dentist | Wed 23 Sep | false |
+| `review at noon` | review | Tue 22 Sep 12:00 | true |
+| `read chapter 5` | read chapter 5 | nil | false |
+| `buy 2 tickets` | buy 2 tickets | nil | false |
+| `section 3 review` | section 3 review | nil | false |
+| `pay invoice 5` | pay invoice 5 | nil | false |
+
+The four non-matches are as important as the eight matches and must be locked in tests.
+
+## Rescheduling
+
+Five paths, all funnelling into one `Reschedule` command so all five share one undo, one counter reset, and one test.
+
+1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` clear the date.
+2. `Cmd-Right` / `Cmd-Left` nudge one day, `Cmd-Shift-Right` / `Cmd-Shift-Left` nudge one week.
+3. `D` or a click on the date cell opens the date popover.
+4. Dragging a row under a different section header applies that section's date. Dropping within a section is a pure reorder and never touches the date.
+5. Editing a title inline re-runs the parser on commit.
+
+The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim `—` that is just as clickable.
+
+### The date popover
+
+Four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week.
+A text field running the full parser.
+A mini month grid with today outlined and the current value filled.
+`No date` at the bottom.
+Arrow keys and Return drive all of it.
+It must open within 60 ms.
+
+## Keyboard
+
+Every entry is a `Command` and gets a named item in the menu bar.
+
+Capture: `Cmd-N` or any letter focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
+
+List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` deletes recoverably; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+
+Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
+
+Single-letter shortcuts fire ONLY when the list has focus and no row is being edited.
+This needs an explicit three-state focus machine (`capturing`, `browsing`, `editing`), not scattered `@FocusState` booleans.
+Every single-letter command asserts the state before running.
+Typing each single letter during an inline edit must change nothing, and that is a required test.
+
+## Visual spec
+
+Native macOS, light and dark, following the system accent colour.
+Soft geometry with one deliberate exception: the date is a fixed-width right-aligned column so the eye finds it in the same place on every row.
+
+- Window 420 x 640 minimum, restoring its frame.
+- Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
+- Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
+- Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
+- Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
+- Carry marker sits immediately left of the date column, 10.5 pt semibold, 4 pt corner radius. Amber with a 10 % amber fill at 3 or more.
+- Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count.
+- Capture field has a 7 pt radius, 1 pt border, and a 3 pt accent glow when focused. The parse preview is a 5 pt rounded chip in accent at 9 %.
+- Footer is a 1 pt top rule over the bar background, 11 pt.
+- Colour is used for exactly three things: the system accent, red for a time that has already passed today, amber for a task carried 3 days or more. Nothing else is ever coloured.
+
+Completing a task does not make it disappear.
+It dims and strikes through and stays exactly where it is until the next day boundary.
+
+## Performance contract
+
+Each becomes an XCTest with a recorded baseline plus an `os_signpost`.
+
+| Interaction | Budget |
+|---|---|
+| Cold launch to first painted frame | 250 ms |
+| Keystroke to updated parse chip | 4 ms |
+| Return to new row on screen | 16 ms |
+| Date key to row settled in its new section | 180 ms |
+| Popover open | 60 ms |
+| Midnight transition, 500 carried tasks | 220 ms |
+| Drag frame time, 1,000 tasks | 8 ms |
+| Scroll through 5,000 tasks | 120 fps |
+| Resident memory, 5,000 tasks | 60 MB |
+| Idle CPU, window open and focused | 0.0 % |
+
+## Engineering standards
+
+These are not optional and apply to every agent touching this repo.
+
+- `swift build` and `swift test` must both be green before any slice is considered done. Never report success without having run them.
+- Zero warnings under Swift 6 strict concurrency.
+- Every rule in this spec that can be expressed as a test has one.
+- Tests inject the clock. No test may read the real wall clock, and none may sleep.
+- Date tests pin a timezone and cover both DST transitions plus a westward timezone hop.
+- No force unwraps outside tests.
+- No `print`. Use `os.Logger` if anything needs logging.

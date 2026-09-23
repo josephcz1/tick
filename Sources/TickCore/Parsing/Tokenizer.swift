@@ -60,14 +60,85 @@ public enum Tokenizer {
     /// Whitespace separates tokens and is not itself emitted. Letters and digits never
     /// share a token: `"3pm"` tokenizes as `.integer(3)`, `.word("pm")`.
     public static func tokens(in input: String) -> [Token] {
-        fatalError("unimplemented")
+        var result: [Token] = []
+        var index = input.startIndex
+        while index < input.endIndex {
+            let character = input[index]
+            if character.isWhitespace || character.isNewline {
+                index = input.index(after: index)
+                continue
+            }
+            if isDigit(character) || character.isLetter {
+                let digits = isDigit(character)
+                var end = input.index(after: index)
+                while end < input.endIndex, matches(input[end], digits: digits) {
+                    end = input.index(after: end)
+                }
+                result.append(token(in: input, range: index..<end, digits: digits))
+                index = end
+            } else {
+                let end = input.index(after: index)
+                result.append(Token(kind: .symbol(character), range: index..<end))
+                index = end
+            }
+        }
+        return result
     }
 
     /// The last `limit` tokens of `input`, in source order.
     ///
     /// Fewer than `limit` tokens are returned when the input is short.
     /// This is the only entry point the parser uses.
+    ///
+    /// The scan runs backwards from the end of the string and stops as soon as `limit`
+    /// tokens exist, so the cost is bounded by the length of the trailing phrase rather
+    /// than by the length of the whole title.
     public static func trailingTokens(in input: String, limit: Int = Tokenizer.maximumTrailingTokens) -> [Token] {
-        fatalError("unimplemented")
+        guard limit > 0 else { return [] }
+        var reversed: [Token] = []
+        reversed.reserveCapacity(limit)
+        var end = input.endIndex
+        while end > input.startIndex, reversed.count < limit {
+            let last = input.index(before: end)
+            let character = input[last]
+            if character.isWhitespace || character.isNewline {
+                end = last
+                continue
+            }
+            if isDigit(character) || character.isLetter {
+                let digits = isDigit(character)
+                var start = last
+                while start > input.startIndex, matches(input[input.index(before: start)], digits: digits) {
+                    start = input.index(before: start)
+                }
+                reversed.append(token(in: input, range: start..<end, digits: digits))
+                end = start
+            } else {
+                reversed.append(Token(kind: .symbol(character), range: last..<end))
+                end = last
+            }
+        }
+        return reversed.reversed()
+    }
+
+    /// ASCII digits only. An Arabic-Indic digit is neither a numeral nor a letter here,
+    /// so it becomes a symbol and can never be read as a date.
+    private static func isDigit(_ character: Character) -> Bool {
+        character.isASCII && character.isNumber
+    }
+
+    private static func matches(_ character: Character, digits: Bool) -> Bool {
+        digits ? isDigit(character) : character.isLetter
+    }
+
+    private static func token(in input: String, range: Range<String.Index>, digits: Bool) -> Token {
+        let text = String(input[range])
+        if digits {
+            if let value = Int(text) {
+                return Token(kind: .integer(value), range: range)
+            }
+            return Token(kind: .word(text), range: range)
+        }
+        return Token(kind: .word(text.lowercased()), range: range)
     }
 }

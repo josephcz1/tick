@@ -49,7 +49,15 @@ public struct TimeOfDay: Hashable, Comparable, Sendable {
     /// Recognises `noon`, `midnight`, `morning`, `afternoon`, `evening`, `tonight`.
     /// `word` is matched case-insensitively.
     public static func named(_ word: String) -> TimeOfDay? {
-        fatalError("unimplemented")
+        switch word.lowercased() {
+        case "noon": return .noon
+        case "midnight": return .midnight
+        case "morning": return .morning
+        case "afternoon": return .afternoon
+        case "evening": return .evening
+        case "tonight": return .tonight
+        default: return nil
+        }
     }
 
     /// This time of day on the calendar day containing `day`.
@@ -57,7 +65,17 @@ public struct TimeOfDay: Hashable, Comparable, Sendable {
     /// Returns `nil` only when the calendar cannot form the date, which happens for a
     /// wall-clock time that a DST spring-forward skips.
     public func applied(to day: Date, calendar: Calendar) -> Date? {
-        fatalError("unimplemented")
+        var components = calendar.dateComponents([.era, .year, .month, .day], from: day)
+        components.hour = hour
+        components.minute = minute
+        components.second = 0
+        components.nanosecond = 0
+        guard let date = calendar.date(from: components) else { return nil }
+        // `Calendar` silently shifts a wall-clock time a spring-forward skips, so the
+        // result is verified rather than trusted.
+        let resolved = calendar.dateComponents([.hour, .minute], from: date)
+        guard resolved.hour == hour, resolved.minute == minute else { return nil }
+        return date
     }
 
     /// Minutes since midnight, used for ordering.

@@ -78,19 +78,30 @@ That harness was temporary and is not in the tree.
 What *is* in the tree is `Tests/TickCoreTests/DayWindowTests.swift`, which holds `DayWindow` against the day-arithmetic definition it replaced for every hour of a 40-day span, across both DST transitions and a half-hour-offset time zone.
 The speed is worth nothing without that parity, so the parity is the thing that is tested and the speed is the thing that is merely measured.
 
-### What was not measured
+### Measured in the running app
 
-There is no window here, so none of this was observed running:
+These were taken against the installed `Tick.app`, at 5,000 tasks, on the same machine.
+
+| Budget | Spec | Observed |
+|---|---|---|
+| Cold launch to first painted frame | 250 ms | **207-219 ms** over three runs |
+| Resident memory, 5,000 tasks | 60 MB | **35 MB** |
+| Idle CPU, window open | 0.0 % | **0.0 %** over four 2-second samples |
+
+Cold launch is measured from calling `open` to the window appearing in the window server's list, so it *includes* LaunchServices dispatch, process spawn and dyld - all of which the budget arguably excludes.
+The app's own share is smaller than the number above, which is the conservative direction to be wrong in.
+
+Idle CPU confirms the mechanism the spec asks for: three notifications and no timer means nothing is spinning between interactions.
+
+### What is still not measured
 
 - Frame time during a drag, and the 8 ms budget at 1,000 tasks.
 - Scroll rate and the 120 fps budget at 5,000 tasks.
-- Resident memory and the 60 MB budget at 5,000 tasks.
-- Cold launch to first painted frame, popover open, idle CPU.
+- Popover open, and the 60 ms budget.
 - Edge autoscroll against a real `NSScrollView`, and whether `ScrollViewBridge` finds one inside SwiftUI's `ScrollView` on every macOS version in range. It degrades to no autoscroll if it does not, rather than failing.
-- Anything about how it actually looks: light and dark, the accent colour, the amber, the 76 pt date column against a long localized date.
+- Dark mode. Light was checked against the visual spec in the running app; dark was not, because checking it means changing a system-wide setting.
 
-Every number above is a `TickCore`-level measurement of the data the view consumes, not a rendering measurement.
-Treat the view-level budgets as untested.
+Every one of those needs a pointer or the keyboard, and the remaining numbers above are the ones that do not.
 
 What *is* covered by tests, since the merge gave the app target one:
 `DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the Someday dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).

@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// The whole keyboard table from the spec, locked down one row at a time.
+final class KeyRouterTests: XCTestCase {
+    private let taskID = UUID()
+
+    private func action(_ chord: KeyChord, _ mode: FocusMode, selection: Bool = true) -> AppAction? {
+        KeyRouter.action(for: chord, in: mode, hasSelection: selection)
+    }
+
+    // MARK: Capture
+
+    func testCaptureKeys() {
+        XCTAssertEqual(action(KeyChord(.return), .capturing), .commitCapture(verbatim: false))
+        XCTAssertEqual(action(KeyChord(.return, .option), .capturing), .commitCapture(verbatim: true))
+        XCTAssertEqual(action(KeyChord(.escape), .capturing), .clearCaptureAndBrowse)
+    }
+
+    func testCommandNAndCommandFWorkInEveryState() {
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
+            XCTAssertEqual(action(.letter("n", .command), mode), .focusCapture, "\(mode)")
+            XCTAssertEqual(action(.letter("f", .command), mode), .beginFilter, "\(mode)")
+        }
+    }
+
+    func testUndoAndRedo() {
+        XCTAssertEqual(action(.letter("z", .command), .browsing), .undo)
+        XCTAssertEqual(action(.letter("z", [.command, .shift]), .browsing), .redo)
+    }
+
+    // MARK: List
+
+    func testSelectionKeys() {
+        XCTAssertEqual(action(KeyChord(.upArrow), .browsing), .moveSelection(delta: -1))
+        XCTAssertEqual(action(KeyChord(.downArrow), .browsing), .moveSelection(delta: 1))
+        XCTAssertEqual(action(KeyChord(.space), .browsing), .toggleComplete)
+        XCTAssertEqual(action(KeyChord(.return), .browsing), .beginInlineEdit)
+    }
+
+    func testMoveWithinSectionKeys() {
+        XCTAssertEqual(action(KeyChord(.upArrow, .command), .browsing), .moveWithinSection(delta: -1))
+        XCTAssertEqual(action(KeyChord(.downArrow, .command), .browsing), .moveWithinSection(delta: 1))
+    }
+
+    func testDeleteKey() {
+        XCTAssertEqual(action(KeyChord(.delete, .command), .browsing), .deleteSelection)
+        // Bare Delete must not destroy anything.
+        XCTAssertNil(action(KeyChord(.delete), .browsing))
+    }
+
+    func testNudgeKeys() {
+        XCTAssertEqual(action(KeyChord(.leftArrow, .command), .browsing), .nudge(days: -1))
+        XCTAssertEqual(action(KeyChord(.rightArrow, .command), .browsing), .nudge(days: 1))
+        XCTAssertEqual(action(KeyChord(.leftArrow, [.command, .shift]), .browsing), .nudge(days: -7))
+        XCTAssertEqual(action(KeyChord(.rightArrow, [.command, .shift]), .browsing), .nudge(days: 7))
+    }
+
+    func testDateLetters() {
+        XCTAssertEqual(action(.letter("t"), .browsing), .schedule(.today))
+        XCTAssertEqual(action(.letter("m"), .browsing), .schedule(.tomorrow))
+        XCTAssertEqual(action(.letter("w"), .browsing), .schedule(.thisWeekend))
+        XCTAssertEqual(action(.letter("n"), .browsing), .schedule(.nextWeek))
+        XCTAssertEqual(action(.letter("x"), .browsing), .schedule(.clear))
+        XCTAssertEqual(action(.letter("d"), .browsing), .openDatePopover)
+    }
+
+    func testDateLettersAlsoFireWhenShiftIsHeld() {
+        // Shift is not a command modifier: Shift-T is still the letter T.
+        XCTAssertEqual(action(.letter("T", .shift), .browsing), .schedule(.today))
+        XCTAssertEqual(action(.letter("D", .shift), .browsing), .openDatePopover)
+    }
+
+    func testAnyOtherLetterStartsACapture() {
+        XCTAssertEqual(action(.letter("a"), .browsing), .typeIntoCapture("a"))
+        XCTAssertEqual(action(.letter("b"), .browsing), .typeIntoCapture("b"))
+        // The five date letters and D are commands, never captured text.
+        for letter in ["t", "m", "w", "n", "x", "d"] {
+            guard let character = letter.first else { return XCTFail("bad fixture") }
+            XCTAssertNotEqual(action(.letter(character), .browsing), .typeIntoCapture(character))
+        }
+    }
+
+    func testRowCommandsDeclineWithoutASelection() {
+        for chord in [KeyChord.letter("t"), .letter("d"), KeyChord(.space), KeyChord(.return), KeyChord(.delete, .command)] {
+            XCTAssertNil(action(chord, .browsing, selection: false), "\(chord)")
+        }
+        // Moving the selection still works: it picks the first row.
+        XCTAssertEqual(action(KeyChord(.downArrow), .browsing, selection: false), .moveSelection(delta: 1))
+    }
+
+    // MARK: The rule that matters
+
+    func testEverySingleLetterIsInertDuringAnInlineEdit() {
+        for letter in ["t", "m", "w", "n", "x", "d"] {
+            guard let character = letter.first else { return XCTFail("bad fixture") }
+            XCTAssertNil(
+                action(.letter(character), .editing(taskID: taskID)),
+                "\(letter) must be inserted as text, not run as a command"
+            )
+            XCTAssertNil(
+                action(.letter(Character(letter.uppercased()), .shift), .editing(taskID: taskID)),
+                "\(letter.uppercased()) must be inserted as text, not run as a command"
+            )
+        }
+    }
+
+    func testEverySingleLetterIsInertWhileCapturing() {
+        for letter in ["t", "m", "w", "n", "x", "d"] {
+            guard let character = letter.first else { return XCTFail("bad fixture") }
+            XCTAssertNil(action(.letter(character), .capturing), "\(letter)")
+        }
+    }
+
+    func testSpaceAndArrowsAreInertDuringAnInlineEdit() {
+        for chord in [KeyChord(.space), KeyChord(.upArrow), KeyChord(.downArrow), KeyChord(.leftArrow), KeyChord(.rightArrow)] {
+            XCTAssertNil(action(chord, .editing(taskID: taskID)), "\(chord)")
+        }
+    }
+
+    func testOnlyTwoKeysDoAnythingDuringAnInlineEdit() {
+        XCTAssertEqual(action(KeyChord(.return), .editing(taskID: taskID)), .commitInlineEdit)
+        XCTAssertEqual(action(KeyChord(.escape), .editing(taskID: taskID)), .cancelInlineEdit)
+        // Option-Return inserts a newline in the field rather than committing.
+        XCTAssertNil(action(KeyChord(.return, .option), .editing(taskID: taskID)))
+    }
+}

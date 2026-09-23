@@ -64,13 +64,25 @@ struct RootView: View {
                 set: { controller.setFocus($0) }
             ),
             editor: inlineEditor,
-            onRequestDatePopover: { controller.requestDatePopover(for: $0) }
+            datePopover: datePopover
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .popover(isPresented: isDatePopoverPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .trailing) {
-            DatePopover(controller: controller)
-                .id(controller.datePopoverTaskID)
-        }
+    }
+
+    /// The date popover. It is presented by the row's date cell rather than here, so the
+    /// arrow points at the control it is about; this is only where it is assembled.
+    private var datePopover: DatePopoverPresenter {
+        DatePopoverPresenter(
+            targetID: controller.datePopoverTaskID,
+            open: { controller.requestDatePopover(for: $0) },
+            close: { controller.datePopoverTaskID = nil },
+            content: {
+                AnyView(
+                    DatePopover(controller: controller)
+                        .id(controller.datePopoverTaskID)
+                )
+            }
+        )
     }
 
     /// The one inline-edit session, assembled here because this is the only place that
@@ -84,13 +96,6 @@ struct RootView: View {
             begin: { controller.beginInlineEdit(for: $0) },
             commit: { controller.perform(.commitInlineEdit) },
             cancel: { controller.perform(.cancelInlineEdit) }
-        )
-    }
-
-    private var isDatePopoverPresented: Binding<Bool> {
-        Binding(
-            get: { controller.datePopoverTaskID != nil },
-            set: { presented in if !presented { controller.datePopoverTaskID = nil } }
         )
     }
 

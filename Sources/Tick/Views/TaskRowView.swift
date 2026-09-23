@@ -20,8 +20,10 @@ struct TaskRowView: View {
     /// commit live on ``AppController``. See ``InlineEditor``.
     let editor: InlineEditor
 
+    /// The date popover, anchored to this row's date cell when it is this row's turn.
+    let datePopover: DatePopoverPresenter
+
     let onSelect: () -> Void
-    let onRequestDatePopover: (UUID) -> Void
 
     @FocusState private var editFieldFocused: Bool
 
@@ -33,8 +35,8 @@ struct TaskRowView: View {
         isLastInSection: Bool,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
-        onSelect: @escaping () -> Void,
-        onRequestDatePopover: @escaping (UUID) -> Void
+        datePopover: DatePopoverPresenter,
+        onSelect: @escaping () -> Void
     ) {
         self.store = store
         self.task = task
@@ -43,8 +45,8 @@ struct TaskRowView: View {
         self.isLastInSection = isLastInSection
         self._focus = focus
         self.editor = editor
+        self.datePopover = datePopover
         self.onSelect = onSelect
-        self.onRequestDatePopover = onRequestDatePopover
     }
 
     var body: some View {
@@ -164,7 +166,7 @@ struct TaskRowView: View {
         Button {
             store.clearAwaySummary()
             onSelect()
-            onRequestDatePopover(task.id)
+            datePopover.open(task.id)
         } label: {
             Text(DateColumn.text(for: task, now: store.now, calendar: store.calendar))
                 .font(.system(size: Theme.dateFontSize))
@@ -177,6 +179,14 @@ struct TaskRowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Change date")
+        // Attached here, not to the list, so the arrow points at the control the
+        // popover is about. Only one row can match `targetID`, so only one is ever open.
+        .popover(
+            isPresented: datePopover.isPresented(for: task.id),
+            arrowEdge: .bottom
+        ) {
+            datePopover.content()
+        }
     }
 
     private var dateStyle: AnyShapeStyle {

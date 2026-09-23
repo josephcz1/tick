@@ -18,7 +18,8 @@ struct TaskListView: View {
     /// The app's single inline-edit session, handed down to whichever row is editing.
     let editor: InlineEditor
 
-    let onRequestDatePopover: (UUID) -> Void
+    /// The date popover, handed down to whichever row's date cell it belongs to.
+    let datePopover: DatePopoverPresenter
 
     /// Sections the user has explicitly opened or closed, overriding the defaults
     /// (Done starts collapsed; Later collapses past 15 rows).
@@ -35,13 +36,13 @@ struct TaskListView: View {
         selection: Binding<UUID?>,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
-        onRequestDatePopover: @escaping (UUID) -> Void
+        datePopover: DatePopoverPresenter
     ) {
         self.store = store
         self._selection = selection
         self._focus = focus
         self.editor = editor
-        self.onRequestDatePopover = onRequestDatePopover
+        self.datePopover = datePopover
     }
 
     var body: some View {
@@ -70,6 +71,13 @@ struct TaskListView: View {
                 store.selectedTaskID = newValue
                 guard let newValue, drag == nil else { return }
                 reveal(newValue, using: proxy)
+            }
+            // The popover is presented by its row's date cell, so the row has to exist:
+            // in a `LazyVStack` a row scrolled far out of view does not. `D` on a row the
+            // user has scrolled away from would otherwise open nothing at all.
+            .onChange(of: datePopover.targetID) { _, target in
+                guard let target else { return }
+                reveal(target, using: proxy)
             }
             .onDisappear {
                 scroll.setAutoscrollVelocity(0)
@@ -100,8 +108,8 @@ struct TaskListView: View {
                     isLastInSection: index == block.rows.count - 1,
                     focus: $focus,
                     editor: editor,
-                    onSelect: { select(task.id) },
-                    onRequestDatePopover: onRequestDatePopover
+                    datePopover: datePopover,
+                    onSelect: { select(task.id) }
                 )
                 .opacity(drag?.taskID == task.id ? Theme.dragRowOpacity : 1)
                 .shadow(
@@ -169,7 +177,7 @@ struct TaskListView: View {
     ///
     /// One `store.sectionedTasks()` rather than six `store.tasks(in:)` calls, and one
     /// definition of what `Cmd-F` shows rather than a copy of the store's predicate here.
-    /// Measured at 5,000 tasks: 314 ms the naive way, 0.2 ms this way. See
+    /// Measured at 5,000 tasks, release: 232 ms the naive way, 1.03 ms this way. See
     /// `docs/renderer-notes.md`.
     ///
     /// Frozen for the duration of a drag. The store defers day rolls while an

@@ -1,0 +1,120 @@
+import Foundation
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// The list's drag geometry, which is arithmetic over fixed row and header heights
+/// rather than a measurement pass. No window, no clock.
+@MainActor
+final class ListLayoutTests: XCTestCase {
+    private let rowHeight = Theme.rowHeight
+    private let headerHeight = Theme.sectionHeaderHeight
+
+    private func block(
+        _ section: TickCore.Section,
+        _ count: Int,
+        collapsed: Bool = false
+    ) -> SectionBlock {
+        SectionBlock(
+            section: section,
+            rows: (0..<count).map { AppFixtures.task("t\($0)", sortKey: Double($0)) },
+            isCollapsed: collapsed,
+            isCollapsible: section == .done || section == .later
+        )
+    }
+
+    // MARK: - Geometry
+
+    func testContentHeightIsHeadersPlusRows() {
+        let layout = ListLayout(blocks: [block(.today, 2), block(.tomorrow, 3)])
+        XCTAssertEqual(layout.contentHeight, headerHeight * 2 + rowHeight * 5)
+    }
+
+    /// Today is the only section that can be visible and empty, and it renders a
+    /// one-row placeholder. The layout has to reserve that row or every offset below it
+    /// is 34 pt wrong.
+    func testEmptyTodayStillReservesOneRow() {
+        let layout = ListLayout(blocks: [block(.today, 0), block(.tomorrow, 1)])
+        XCTAssertEqual(layout.contentHeight, headerHeight * 2 + rowHeight * 2)
+        XCTAssertEqual(layout.blocks[1].headerMinY, headerHeight + rowHeight)
+    }
+
+    /// A collapsed section is a bare header: its rows occupy nothing and are not drop
+    /// targets, because they are not on screen.
+    func testCollapsedSectionIsJustItsHeader() {
+        let layout = ListLayout(blocks: [block(.today, 1), block(.done, 4, collapsed: true)])
+        XCTAssertEqual(layout.contentHeight, headerHeight * 2 + rowHeight)
+        XCTAssertEqual(layout.blocks[1].rowIDs, [])
+    }
+
+    // MARK: - Drop index
+
+    func testDropAboveTheFirstRowIsIndexZero() {
+        let layout = ListLayout(blocks: [block(.today, 3)])
+        let plan = layout.dropPlan(pointerY: headerHeight + 1, dragging: UUID())
+        XCTAssertEqual(plan?.index, 0)
+        XCTAssertEqual(plan?.section, .today)
+        XCTAssertEqual(plan?.indicatorY, headerHeight)
+    }
+
+    /// The index flips at each row's midpoint, which is what makes the indicator land
+    /// where the eye expects rather than a row late.
+    func testDropIndexFlipsAtEachRowMidpoint() {
+        let layout = ListLayout(blocks: [block(.today, 3)])
+        let rowsTop = headerHeight
+
+        XCTAssertEqual(layout.dropPlan(pointerY: rowsTop + rowHeight * 0.49, dragging: UUID())?.index, 0)
+        XCTAssertEqual(layout.dropPlan(pointerY: rowsTop + rowHeight * 0.51, dragging: UUID())?.index, 1)
+        XCTAssertEqual(layout.dropPlan(pointerY: rowsTop + rowHeight * 1.51, dragging: UUID())?.index, 2)
+        XCTAssertEqual(layout.dropPlan(pointerY: rowsTop + rowHeight * 2.51, dragging: UUID())?.index, 3)
+    }
+
+    func testIndicatorSitsOnTheRowBoundary() {
+        let layout = ListLayout(blocks: [block(.today, 3)])
+        let plan = layout.dropPlan(pointerY: headerHeight + rowHeight * 1.6, dragging: UUID())
+        XCTAssertEqual(plan?.index, 2)
+        XCTAssertEqual(plan?.indicatorY, headerHeight + rowHeight * 2)
+    }
+
+    /// Dropping into a later section resolves to that section, which is reschedule
+    /// path four: the row takes that section's date.
+    func testPointerInASecondSectionResolvesToThatSection() {
+        let layout = ListLayout(blocks: [block(.today, 2), block(.tomorrow, 2)])
+        let secondHeader = headerHeight + rowHeight * 2
+        let plan = layout.dropPlan(pointerY: secondHeader + headerHeight + 1, dragging: UUID())
+        XCTAssertEqual(plan?.section, .tomorrow)
+        XCTAssertEqual(plan?.index, 0)
+    }
+
+    /// A pointer over a section *header* belongs to that section, not the one above it:
+    /// the header is the drop target the user aimed at.
+    func testPointerOverAHeaderBelongsToThatSection() {
+        let layout = ListLayout(blocks: [block(.today, 1), block(.tomorrow, 1)])
+        let plan = layout.dropPlan(pointerY: headerHeight + rowHeight + 1, dragging: UUID())
+        XCTAssertEqual(plan?.section, .tomorrow)
+    }
+
+    // MARK: - Refusals
+
+    /// Done is not a drop target. Completing is how a task gets there; dragging is not.
+    func testDoneRefusesDrops() {
+        let layout = ListLayout(blocks: [block(.today, 1), block(.done, 2)])
+        let doneRows = headerHeight + rowHeight + headerHeight
+        XCTAssertNil(layout.dropPlan(pointerY: doneRows + 1, dragging: UUID()))
+    }
+
+    /// Past the end of the content the pointer still belongs to the last section, so a
+    /// drag released below everything drops at the bottom rather than vanishing.
+    func testBelowTheContentClampsToTheLastSection() {
+        let layout = ListLayout(blocks: [block(.today, 2), block(.someday, 2)])
+        let plan = layout.dropPlan(pointerY: layout.contentHeight + 500, dragging: UUID())
+        XCTAssertEqual(plan?.section, .someday)
+        XCTAssertEqual(plan?.index, 2)
+    }
+
+    func testAnEmptyListHasNoDropPlan() {
+        let layout = ListLayout(blocks: [])
+        XCTAssertNil(layout.dropPlan(pointerY: 0, dragging: UUID()))
+        XCTAssertEqual(layout.contentHeight, 0)
+    }
+}

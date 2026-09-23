@@ -16,10 +16,13 @@ struct TaskRowView: View {
 
     @Binding var focus: FocusMode
 
+    /// The app's single inline-edit session. The row draws the field; the draft and the
+    /// commit live on ``AppController``. See ``InlineEditor``.
+    let editor: InlineEditor
+
     let onSelect: () -> Void
     let onRequestDatePopover: (UUID) -> Void
 
-    @State private var editText = ""
     @FocusState private var editFieldFocused: Bool
 
     init(
@@ -29,6 +32,7 @@ struct TaskRowView: View {
         suppressesSeparator: Bool,
         isLastInSection: Bool,
         focus: Binding<FocusMode>,
+        editor: InlineEditor,
         onSelect: @escaping () -> Void,
         onRequestDatePopover: @escaping (UUID) -> Void
     ) {
@@ -38,6 +42,7 @@ struct TaskRowView: View {
         self.suppressesSeparator = suppressesSeparator
         self.isLastInSection = isLastInSection
         self._focus = focus
+        self.editor = editor
         self.onSelect = onSelect
         self.onRequestDatePopover = onRequestDatePopover
     }
@@ -97,20 +102,16 @@ struct TaskRowView: View {
     @ViewBuilder
     private var title: some View {
         if isEditing {
-            TextField("", text: $editText)
+            // The draft lives on the controller, not here: the same buffer the menu's
+            // Edit Title item and the focus machine see. `beginInlineEdit` has already
+            // seeded it from the title by the time this appears.
+            TextField("", text: editor.text)
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.rowTitleSize))
                 .focused($editFieldFocused)
-                .onSubmit(commitEdit)
-                .onExitCommand(perform: cancelEdit)
-                .onAppear {
-                    editText = task.title
-                    editFieldFocused = true
-                    store.beginInteraction()
-                }
-                .onDisappear {
-                    store.endInteraction()
-                }
+                .onSubmit(editor.commit)
+                .onExitCommand(perform: editor.cancel)
+                .onAppear { editFieldFocused = true }
         } else {
             Text(task.title)
                 .font(.system(size: Theme.rowTitleSize))
@@ -127,18 +128,6 @@ struct TaskRowView: View {
     private var isEditing: Bool {
         if case .editing(let id) = focus { return id == task.id }
         return false
-    }
-
-    private func commitEdit() {
-        let text = editText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty, text != task.title {
-            store.editTitle(task.id, to: editText)
-        }
-        focus = .browsing
-    }
-
-    private func cancelEdit() {
-        focus = .browsing
     }
 
     // MARK: - Carry marker

@@ -236,11 +236,32 @@ final class AppController {
 
     // MARK: - Internals
 
-    /// Move focus through the machine. The only writer of `store.focus`.
+    /// Move focus through the machine.
     private func transition(_ event: FocusEvent) {
-        let next = FocusMachine.next(store.focus, on: event)
+        write(FocusMachine.next(store.focus, on: event))
+    }
+
+    /// The only writer of `store.focus`.
+    ///
+    /// An inline edit holds a ``TaskStore/beginInteraction()`` open so a day roll cannot
+    /// yank the row out from under the cursor. Closing it lives here, in the single
+    /// place focus can change, rather than in each command that happens to end an edit:
+    /// `Cmd-N` mid-edit, a click on another row, `Esc`, `Return` and the menu's Edit
+    /// Title item all leave `.editing` by different routes, and an interaction left open
+    /// by any one of them would defer the day roll forever.
+    private func write(_ next: FocusMode) {
         guard next != store.focus else { return }
+        if store.focus.editingTaskID != nil, next.editingTaskID == nil {
+            inlineEditText = ""
+            store.endInteraction()
+        }
         store.focus = next
+    }
+
+    /// Focus moved by something other than a command - a click in the list picking a row.
+    /// It goes through ``write(_:)`` so it cannot strand an open edit.
+    func setFocus(_ mode: FocusMode) {
+        write(mode)
     }
 
     /// Any real interaction dismisses the `Away N days` footer.
@@ -280,6 +301,19 @@ final class AppController {
         store.selectedTaskID = ids[target]
     }
 
+    /// Start an inline edit on a specific row, which is what a double-click in the list
+    /// means.
+    ///
+    /// It selects first and then runs the ordinary action, so the mouse and `Return`
+    /// reach the identical state instead of the mouse writing `focus` behind the focus
+    /// machine's back.
+    func beginInlineEdit(for taskID: UUID) {
+        if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
+        store.selectedTaskID = taskID
+        if store.focus == .capturing { transition(.captureDismissed) }
+        perform(.beginInlineEdit)
+    }
+
     private func beginInlineEdit() {
         guard let task = selectedTask else { return }
         inlineEditText = task.title
@@ -299,10 +333,8 @@ final class AppController {
         endInlineEdit()
     }
 
+    /// Ending the edit is exactly the focus transition; `write(_:)` does the rest.
     private func endInlineEdit() {
-        guard store.focus.editingTaskID != nil else { return }
-        inlineEditText = ""
-        store.endInteraction()
         transition(.editingEnded)
     }
 

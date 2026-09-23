@@ -41,27 +41,42 @@ The harness was temporary and is not in the tree; these are its numbers.
 | | per render pass |
 |---|---|
 | A. Six `store.tasks(in:)` calls, one per section | **309 ms** |
-| B. One `Sectioning.group` + the filter (what the list does now) | **52 ms** |
+| B. One `Sectioning.group` + the filter | **52 ms** |
 | C. `Sectioning.section(for:)` alone, 5,000 calls | **49 ms** |
 | D. The same classification against day boundaries precomputed once | **0.21 ms** |
 | E. Sorting 5,000 tasks by `sortKey` | **1.7 ms** |
 
 Read C against D.
-They produce identical answers - the harness asserted parity - and D is 238x faster.
-Sectioning costs about 9.9 µs per task, and essentially all of it is `Calendar.startOfDay` and `Calendar.dateComponents`.
+They produce identical answers, and D is 238x faster.
+Sectioning cost about 9.9 µs per task, and essentially all of it was `Calendar.startOfDay` and `Calendar.dateComponents`.
 The sort (E) and the filter (B minus C) are noise by comparison.
 
-So the render pass is not slow because of the view layer.
-It is slow because classifying one task into one section asks `Calendar` two questions, and a render pass asks that 5,000 times - or 30,000 times if it asks per section, which is what A does.
+So the render pass was never slow because of the view layer.
+It was slow because classifying one task into one section asked `Calendar` two questions, and a render pass asked that 5,000 times - or 30,000 times if it asked per section, which is what A does.
 
-Two things came out of that:
+## What was done about it, and what it costs now
 
-- The list now groups once with `Sectioning.group` instead of six times with `store.tasks(in:)`. 309 ms to 52 ms, a 6x win, using only `TickCore`'s own public grouping so no rule is duplicated in the view. The cost is that the `Cmd-F` filter is applied in `TaskListView.matches(_:needle:)`, because `TaskStore`'s own predicate is private. An equivalence check across five filter strings, six sections and 1,200 tasks confirmed the two paths return identical ids in identical order before that harness was deleted.
-- The remaining 52 ms is `Sectioning`'s to fix and is reported up as an API change. Hoisting the four day boundaries out of the per-task loop is an internal change to `Sectioning.group` and `Sectioning.section(for:)` with no signature change, and D says it lands the render pass at well under a millisecond.
+Both fixes landed at merge, in `TickCore` rather than in the view.
 
-Until that lands, a render pass at 5,000 tasks costs 52 ms, which misses the spec's 16 ms "Return to new row on screen" budget.
-At a realistic few hundred tasks it is about 5 ms and fine.
-Drag frames are unaffected either way, because the drag freezes its data.
+- `Sectioning.DayWindow` resolves the four day boundaries once and classifies a task with three `Date` comparisons. `Sectioning.group`, `Sectioning.section(for:)` and `TaskStore.rows(in:)` all go through it; no signature changed.
+- `TaskStore.sectionedTasks()` is now the list's single read: one walk of the array, one `DayWindow`, one trim of the filter text, every visible section in display order. `TaskListView` calls it once per pass and no longer carries its own copy of the `Cmd-F` predicate - `TaskStore.matchesFilter(_:)` is the only definition.
+
+Measured again after the merge, same machine and method, 5,000 tasks, `swift test -c release`, 20 iterations:
+
+| | per render pass |
+|---|---|
+| The old six-pass read, reimplemented for comparison | **232 ms** |
+| The old per-task classification, 5,000 calls | **38.5 ms** |
+| `store.sectionedTasks()` - what the list does now | **1.03 ms** |
+| `Sectioning.group` | **0.79 ms** |
+| `DayWindow.section(for:)`, 5,000 calls | **0.23 ms** |
+
+225x on the read the list actually performs, and 1.03 ms is comfortably inside the spec's 16 ms "Return to new row on screen" budget at a list size nobody will have.
+Sorting is now the dominant term, as it should be.
+
+That harness was temporary and is not in the tree.
+What *is* in the tree is `Tests/TickCoreTests/DayWindowTests.swift`, which holds `DayWindow` against the day-arithmetic definition it replaced for every hour of a 40-day span, across both DST transitions and a half-hour-offset time zone.
+The speed is worth nothing without that parity, so the parity is the thing that is tested and the speed is the thing that is merely measured.
 
 ### What was not measured
 
@@ -76,6 +91,10 @@ There is no window here, so none of this was observed running:
 
 Every number above is a `TickCore`-level measurement of the data the view consumes, not a rendering measurement.
 Treat the view-level budgets as untested.
+
+What *is* covered by tests, since the merge gave the app target one:
+`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the Someday dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).
+Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
 

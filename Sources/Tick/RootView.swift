@@ -3,18 +3,9 @@ import SwiftUI
 import TickCore
 
 // MARK: - Metrics
-//
-// `Theme` is owned by the list agent; at merge each constant here becomes a `Theme.`
-// reference and this enum goes away.
 
-private enum ShellMetrics {
-    static let minimumWidth: CGFloat = 420
-    static let minimumHeight: CGFloat = 640
-    static let footerHeight: CGFloat = 26
-    static let footerSize: CGFloat = 11
-    static let hairlineOpacity: Double = 0.055
-    static let frameAutosaveName = "TickMainWindow"
-}
+/// The one shell constant the visual spec does not own: where AppKit saves the frame.
+private let frameAutosaveName = "TickMainWindow"
 
 // MARK: - The window
 
@@ -38,13 +29,12 @@ struct RootView: View {
             CaptureBar(controller: controller)
             hairline
             list
-            hairline
-            footer
+            FooterView(store: store)
         }
-        .frame(minWidth: ShellMetrics.minimumWidth, minHeight: ShellMetrics.minimumHeight)
+        .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
         .background(WindowConfigurator(
-            autosaveName: ShellMetrics.frameAutosaveName,
-            minSize: CGSize(width: ShellMetrics.minimumWidth, height: ShellMetrics.minimumHeight)
+            autosaveName: frameAutosaveName,
+            minSize: CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
         ))
         .focusable()
         .focusEffectDisabled()
@@ -62,16 +52,8 @@ struct RootView: View {
 
     // MARK: List
 
-    // INTEGRATION POINT.
-    //
-    // `TaskListView` is owned by the list agent, per the view contract:
-    //
-    //     TaskListView(store:selection:focus:onRequestDatePopover:)
-    //
-    // It does not exist in this worktree, so `PlaceholderList` below stands in with
-    // exactly those four parameters. Merging the two slices is this one call site.
     private var list: some View {
-        PlaceholderList(
+        TaskListView(
             store: store,
             selection: Binding(
                 get: { store.selectedTaskID },
@@ -79,8 +61,9 @@ struct RootView: View {
             ),
             focus: Binding(
                 get: { store.focus },
-                set: { store.focus = $0 }
+                set: { controller.setFocus($0) }
             ),
+            editor: inlineEditor,
             onRequestDatePopover: { controller.requestDatePopover(for: $0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,6 +71,20 @@ struct RootView: View {
             DatePopover(controller: controller)
                 .id(controller.datePopoverTaskID)
         }
+    }
+
+    /// The one inline-edit session, assembled here because this is the only place that
+    /// holds both the controller and the list.
+    private var inlineEditor: InlineEditor {
+        InlineEditor(
+            text: Binding(
+                get: { controller.inlineEditText },
+                set: { controller.inlineEditText = $0 }
+            ),
+            begin: { controller.beginInlineEdit(for: $0) },
+            commit: { controller.perform(.commitInlineEdit) },
+            cancel: { controller.perform(.cancelInlineEdit) }
+        )
     }
 
     private var isDatePopoverPresented: Binding<Bool> {
@@ -101,137 +98,8 @@ struct RootView: View {
 
     private var hairline: some View {
         Rectangle()
-            .fill(Color.primary.opacity(ShellMetrics.hairlineOpacity))
-            .frame(height: 1)
-    }
-
-    /// A 1 pt top rule over the bar background, 11 pt text.
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Text(footerText)
-                .font(.system(size: ShellMetrics.footerSize))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: ShellMetrics.footerHeight)
-        .background(.bar)
-    }
-
-    /// `Away N days · M carried` outranks the done count, and both outrank the open count.
-    private var footerText: String {
-        if let away = store.awaySummary {
-            return "Away \(plural(away.days, "day")) · \(away.carried) carried"
-        }
-        if store.doneYesterdayCount > 0 {
-            return "\(plural(store.doneYesterdayCount, "task")) done yesterday"
-        }
-        let open = store.tasks.filter { !$0.isCompleted }.count
-        return open == 0 ? "Nothing open" : "\(plural(open, "task")) open"
-    }
-
-    private func plural(_ count: Int, _ noun: String) -> String {
-        "\(count) \(noun)\(count == 1 ? "" : "s")"
-    }
-}
-
-// MARK: - Placeholder list
-
-/// Stands in for `TaskListView` until the list slice merges.
-///
-/// It honours the view contract exactly - same four parameters, same meanings - so the
-/// integration is a rename at one call site and nothing else.
-private struct PlaceholderList: View {
-    let store: TaskStore
-    @Binding var selection: UUID?
-    @Binding var focus: FocusMode
-    var onRequestDatePopover: (UUID) -> Void
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(store.visibleSections()) { section in
-                        header(section)
-                        ForEach(store.tasks(in: section)) { task in
-                            row(task)
-                                .id(task.id)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            .onChange(of: selection) { _, id in
-                guard let id else { return }
-                withAnimation(.snappy(duration: 0.22)) { proxy.scrollTo(id, anchor: .center) }
-            }
-        }
-    }
-
-    /// `Section` is ambiguous in any file that imports both SwiftUI and TickCore, so the
-    /// model type is always spelled in full here.
-    private func header(_ section: TickCore.Section) -> some View {
-        HStack(spacing: 6) {
-            Text(section.title.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .tracking(1.1)
-            Text("\(store.count(in: section))")
-                .font(.system(size: 11))
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.top, 16)
-        .padding(.bottom, 6)
-    }
-
-    private func row(_ task: Task) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 15))
-                .foregroundStyle(task.isCompleted ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
-                .onTapGesture { store.toggleComplete(task.id) }
-
-            Text(task.title)
-                .font(.system(size: 13))
-                .strikethrough(task.isCompleted)
-                .foregroundStyle(task.isCompleted ? AnyShapeStyle(HierarchicalShapeStyle.tertiary) : AnyShapeStyle(HierarchicalShapeStyle.primary))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-
-            Button {
-                onRequestDatePopover(task.id)
-            } label: {
-                Text(dateText(task))
-                    .font(.system(size: 11.5))
-                    .monospacedDigit()
-                    .foregroundStyle(store.isPastDue(task) ? AnyShapeStyle(Color.red) : AnyShapeStyle(HierarchicalShapeStyle.secondary))
-                    .frame(width: 76, alignment: .trailing)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(selection == task.id ? Color.accentColor.opacity(0.09) : .clear)
-                .padding(.horizontal, 6)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            selection = task.id
-            focus = .browsing
-        }
-    }
-
-    private func dateText(_ task: Task) -> String {
-        guard let dueAt = task.dueAt else { return "—" }
-        return InputDateFormatting.resolved(
-            ResolvedDate(date: dueAt, hasTime: task.dueHasTime),
-            now: store.now,
-            calendar: store.calendar
-        )
+            .fill(Theme.separatorColor)
+            .frame(height: Theme.separatorHeight)
     }
 }
 

@@ -133,7 +133,27 @@ enum Theme {
     static let captureFontSize: CGFloat = 13
     static let captureFieldHeight: CGFloat = 28
     static let capturePaddingX: CGFloat = 12
-    static let capturePaddingY: CGFloat = 10
+    static let capturePaddingY: CGFloat = 8
+
+    /// The unfocused border. The spec names the focused treatment only, so the resting
+    /// state is a quiet hairline that the accent ring replaces on focus.
+    static let captureBorderOpacity: Double = 0.18
+    static let captureChipFontSize: CGFloat = 11
+    static let captureHintFontSize: CGFloat = 10.5
+
+    // MARK: - Date popover
+
+    /// The popover is not in the visual spec's measurement list, so its numbers derive
+    /// from the ones that are: rows reuse the selection radius and the accent fill, and
+    /// the month grid is seven ``popoverCellWidth`` columns inside the popover's width.
+    static let popoverWidth: CGFloat = 268
+    static let popoverRowRadius: CGFloat = selectionRadius
+    static let popoverAccentOpacity: Double = selectionOpacity
+    static let popoverCellWidth: CGFloat = 30
+    static let popoverCellHeight: CGFloat = 26
+    static let popoverPresetFontSize: CGFloat = 12.5
+    static let popoverCellFontSize: CGFloat = 11.5
+    static let popoverHeaderFontSize: CGFloat = 11
 
     // MARK: - Footer
 

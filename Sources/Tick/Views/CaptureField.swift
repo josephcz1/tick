@@ -2,26 +2,6 @@ import AppKit
 import SwiftUI
 import TickCore
 
-// MARK: - Metrics
-//
-// These are the capture bar's numbers from the visual spec. `Theme` is owned by the list
-// agent; at merge each constant here becomes a `Theme.` reference and this enum goes away.
-
-private enum CaptureMetrics {
-    static let fieldRadius: CGFloat = 7
-    static let fieldBorder: CGFloat = 1
-    static let focusGlow: CGFloat = 3
-    static let chipRadius: CGFloat = 5
-    static let accentFill: Double = 0.09
-    static let borderOpacity: Double = 0.18
-    static let horizontalPadding: CGFloat = 12
-    static let verticalPadding: CGFloat = 8
-    static let fieldHeight: CGFloat = 28
-    static let hintSize: CGFloat = 10.5
-    static let chipSize: CGFloat = 11
-    static let fieldSize: CGFloat = 13
-}
-
 // MARK: - Date text
 
 /// The one place a resolved date becomes text, shared by the capture chip and the
@@ -85,8 +65,8 @@ struct CaptureBar: View {
             hintRow
             if controller.isFilterActive { filterField }
         }
-        .padding(.horizontal, CaptureMetrics.horizontalPadding)
-        .padding(.vertical, CaptureMetrics.verticalPadding)
+        .padding(.horizontal, Theme.capturePaddingX)
+        .padding(.vertical, Theme.capturePaddingY)
     }
 
     // MARK: Field
@@ -100,27 +80,27 @@ struct CaptureBar: View {
             text: $controller.captureText,
             placeholder: "What needs doing?",
             isFirstResponder: isFocused,
-            fontSize: CaptureMetrics.fieldSize,
+            fontSize: Theme.captureFontSize,
             onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
             onCancel: { controller.perform(.clearCaptureAndBrowse) },
             onFocus: { controller.perform(.focusCapture) }
         )
-        .frame(height: CaptureMetrics.fieldHeight)
+        .frame(height: Theme.captureFieldHeight)
         .padding(.horizontal, 8)
         .background(
-            RoundedRectangle(cornerRadius: CaptureMetrics.fieldRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.captureCornerRadius, style: .continuous)
                 .fill(Color(nsColor: .textBackgroundColor))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: CaptureMetrics.fieldRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.captureCornerRadius, style: .continuous)
                 .strokeBorder(
-                    isFocused ? Color.accentColor : Color.primary.opacity(CaptureMetrics.borderOpacity),
-                    lineWidth: CaptureMetrics.fieldBorder
+                    isFocused ? Color.accentColor : Color.primary.opacity(Theme.captureBorderOpacity),
+                    lineWidth: Theme.captureBorderWidth
                 )
         )
         .shadow(
             color: isFocused ? Color.accentColor.opacity(0.45) : .clear,
-            radius: isFocused ? CaptureMetrics.focusGlow : 0
+            radius: isFocused ? Theme.captureFocusGlowRadius : 0
         )
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
@@ -132,19 +112,19 @@ struct CaptureBar: View {
         HStack(spacing: 6) {
             if let chip = chipText {
                 Text(chip)
-                    .font(.system(size: CaptureMetrics.chipSize, weight: .medium))
+                    .font(.system(size: Theme.captureChipFontSize, weight: .medium))
                     .monospacedDigit()
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(
-                        RoundedRectangle(cornerRadius: CaptureMetrics.chipRadius, style: .continuous)
-                            .fill(Color.accentColor.opacity(CaptureMetrics.accentFill))
+                        RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                            .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
                     )
                     .foregroundStyle(Color.accentColor)
                     .transition(.opacity)
             }
             Text("Return adds · Option-Return adds verbatim")
-                .font(.system(size: CaptureMetrics.hintSize))
+                .font(.system(size: Theme.captureHintFontSize))
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)
         }
@@ -176,15 +156,15 @@ struct CaptureBar: View {
             text: filterText,
             placeholder: "Filter all sections",
             isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
-            fontSize: CaptureMetrics.fieldSize - 1,
+            fontSize: Theme.captureFontSize - 1,
             onSubmit: { _ in controller.perform(.clearFilter) },
             onCancel: { controller.perform(.clearFilter) },
             onFocus: { controller.perform(.focusCapture) }
         )
-        .frame(height: CaptureMetrics.fieldHeight - 4)
+        .frame(height: Theme.captureFieldHeight - 4)
         .padding(.horizontal, 8)
         .background(
-            RoundedRectangle(cornerRadius: CaptureMetrics.fieldRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.captureCornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
     }

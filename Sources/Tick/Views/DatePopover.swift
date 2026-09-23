@@ -1,22 +1,6 @@
 import SwiftUI
 import TickCore
 
-// MARK: - Metrics
-//
-// The popover's numbers. `Theme` is owned by the list agent; at merge each constant here
-// becomes a `Theme.` reference and this enum goes away.
-
-private enum PopoverMetrics {
-    static let width: CGFloat = 268
-    static let rowRadius: CGFloat = 5
-    static let accentFill: Double = 0.09
-    static let cellSide: CGFloat = 30
-    static let cellHeight: CGFloat = 26
-    static let presetSize: CGFloat = 12.5
-    static let cellSize: CGFloat = 11.5
-    static let headerSize: CGFloat = 11
-}
-
 // MARK: - Focus inside the popover
 
 /// Where the keyboard is inside the popover. Arrow keys and `Return` drive all of it.
@@ -75,7 +59,7 @@ struct DatePopover: View {
             noDateRow
         }
         .padding(10)
-        .frame(width: PopoverMetrics.width)
+        .frame(width: Theme.popoverWidth)
         .focusable()
         .focusEffectDisabled()
         .focused($hasKeyboard)
@@ -123,7 +107,7 @@ struct DatePopover: View {
                 text: $phrase,
                 placeholder: "or type a date",
                 isFirstResponder: focus == .field,
-                fontSize: PopoverMetrics.presetSize,
+                fontSize: Theme.popoverPresetFontSize,
                 onSubmit: { _ in commitPhrase() },
                 onCancel: { controller.datePopoverTaskID = nil },
                 onFocus: { focus = .field },
@@ -135,17 +119,17 @@ struct DatePopover: View {
             .frame(height: 22)
             .padding(.horizontal, 6)
             .background(
-                RoundedRectangle(cornerRadius: PopoverMetrics.rowRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: PopoverMetrics.rowRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                     .strokeBorder(focus == .field ? Color.accentColor : .clear, lineWidth: 1)
             )
 
             Text(phraseResult.map { InputDateFormatting.resolved($0, now: store.now, calendar: calendar) }
                  ?? (phrase.isEmpty ? " " : "No date in that"))
-                .font(.system(size: PopoverMetrics.headerSize))
+                .font(.system(size: Theme.popoverHeaderFontSize))
                 .foregroundStyle(
                     phraseResult == nil
                         ? AnyShapeStyle(HierarchicalShapeStyle.tertiary)
@@ -168,7 +152,7 @@ struct DatePopover: View {
                 .accessibilityLabel("Previous month")
             Spacer()
             Text(MonthGrid.title(of: monthStart, calendar: calendar))
-                .font(.system(size: PopoverMetrics.headerSize, weight: .semibold))
+                .font(.system(size: Theme.popoverHeaderFontSize, weight: .semibold))
             Spacer()
             Button { step(months: 1) } label: { Image(systemName: "chevron.right") }
                 .buttonStyle(.borderless)
@@ -184,7 +168,7 @@ struct DatePopover: View {
                 Text(symbols[index])
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .frame(width: PopoverMetrics.cellSide)
+                    .frame(width: Theme.popoverCellWidth)
             }
         }
     }
@@ -212,18 +196,18 @@ struct DatePopover: View {
             commit(ResolvedDate(date: calendar.startOfDay(for: date), hasTime: false))
         } label: {
             Text(MonthGrid.dayNumber(of: date, calendar: calendar))
-                .font(.system(size: PopoverMetrics.cellSize))
+                .font(.system(size: Theme.popoverCellFontSize))
                 .monospacedDigit()
                 .foregroundStyle(cellForeground(isValue: isValue, inMonth: inMonth))
-                .frame(width: PopoverMetrics.cellSide, height: PopoverMetrics.cellHeight)
+                .frame(width: Theme.popoverCellWidth, height: Theme.popoverCellHeight)
                 .background(
-                    RoundedRectangle(cornerRadius: PopoverMetrics.rowRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                         .fill(isValue ? AnyShapeStyle(Color.accentColor)
-                              : isFocused ? AnyShapeStyle(Color.accentColor.opacity(PopoverMetrics.accentFill))
+                              : isFocused ? AnyShapeStyle(Color.accentColor.opacity(Theme.popoverAccentOpacity))
                               : AnyShapeStyle(Color.clear))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: PopoverMetrics.rowRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                         .strokeBorder(isToday && !isValue ? Color.accentColor : .clear, lineWidth: 1)
                 )
         }
@@ -256,10 +240,10 @@ struct DatePopover: View {
         Button(action: action) {
             HStack {
                 Text(title)
-                    .font(.system(size: PopoverMetrics.presetSize))
+                    .font(.system(size: Theme.popoverPresetFontSize))
                 Spacer()
                 Text(trailing)
-                    .font(.system(size: PopoverMetrics.presetSize))
+                    .font(.system(size: Theme.popoverPresetFontSize))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -267,8 +251,8 @@ struct DatePopover: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: PopoverMetrics.rowRadius, style: .continuous)
-                    .fill(isFocused ? Color.accentColor.opacity(PopoverMetrics.accentFill) : .clear)
+                RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
+                    .fill(isFocused ? Color.accentColor.opacity(Theme.popoverAccentOpacity) : .clear)
             )
         }
         .buttonStyle(.plain)

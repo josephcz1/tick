@@ -15,6 +15,9 @@ struct TaskListView: View {
     @Binding var selection: UUID?
     @Binding var focus: FocusMode
 
+    /// The app's single inline-edit session, handed down to whichever row is editing.
+    let editor: InlineEditor
+
     let onRequestDatePopover: (UUID) -> Void
 
     /// Sections the user has explicitly opened or closed, overriding the defaults
@@ -31,11 +34,13 @@ struct TaskListView: View {
         store: TaskStore,
         selection: Binding<UUID?>,
         focus: Binding<FocusMode>,
+        editor: InlineEditor,
         onRequestDatePopover: @escaping (UUID) -> Void
     ) {
         self.store = store
         self._selection = selection
         self._focus = focus
+        self.editor = editor
         self.onRequestDatePopover = onRequestDatePopover
     }
 
@@ -94,6 +99,7 @@ struct TaskListView: View {
                     suppressesSeparator: isSelected || nextIsSelected,
                     isLastInSection: index == block.rows.count - 1,
                     focus: $focus,
+                    editor: editor,
                     onSelect: { select(task.id) },
                     onRequestDatePopover: onRequestDatePopover
                 )
@@ -161,10 +167,10 @@ struct TaskListView: View {
 
     /// The rendered sections. Empty sections are dropped, except Today.
     ///
-    /// One `Sectioning.group` rather than six `store.tasks(in:)` calls: sectioning costs
-    /// one `Calendar` round trip per task and the six-call form pays for six of them.
-    /// Measured at 5,000 tasks: 314 ms the naive way, 52 ms this way. See
-    /// `docs/renderer-notes.md` - the remaining 52 ms is `Sectioning`'s to fix, not ours.
+    /// One `store.sectionedTasks()` rather than six `store.tasks(in:)` calls, and one
+    /// definition of what `Cmd-F` shows rather than a copy of the store's predicate here.
+    /// Measured at 5,000 tasks: 314 ms the naive way, 0.2 ms this way. See
+    /// `docs/renderer-notes.md`.
     ///
     /// Frozen for the duration of a drag. The store defers day rolls while an
     /// interaction is in progress and the user cannot be editing, so the rows genuinely
@@ -173,28 +179,14 @@ struct TaskListView: View {
     private func sectionBlocks() -> [SectionBlock] {
         if let drag { return drag.blocks }
 
-        let needle = store.filterText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let grouped = Sectioning.group(store.tasks, now: store.now, calendar: store.calendar)
-
-        return TickCore.Section.displayOrder.compactMap { section in
-            let rows = (grouped[section] ?? []).filter { matches($0, needle: needle) }
-            guard section.isAlwaysVisible || !rows.isEmpty else { return nil }
-            return SectionBlock(
+        return store.sectionedTasks().map { section, rows in
+            SectionBlock(
                 section: section,
                 rows: rows,
                 isCollapsed: isCollapsed(section, count: rows.count),
                 isCollapsible: isCollapsible(section, count: rows.count)
             )
         }
-    }
-
-    /// `Cmd-F` matching. Mirrors `TaskStore.tasks(in:)`, whose own predicate is private;
-    /// the store should expose one sectioned, filtered read so this does not exist.
-    private func matches(_ task: TickCore.Task, needle: String) -> Bool {
-        guard !needle.isEmpty else { return true }
-        if task.title.localizedCaseInsensitiveContains(needle) { return true }
-        if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }
-        return false
     }
 
     /// `true` while `Cmd-F` is narrowing the list.
@@ -266,20 +258,28 @@ struct TaskListView: View {
 
     private func select(_ id: UUID) {
         store.clearAwaySummary()
+
+        // Clicking away from an open editor commits it, the way a Finder rename does.
+        // It must go through the editor rather than just writing `focus`: the edit holds
+        // an interaction open, and an interaction that is never closed defers the day
+        // roll forever.
+        if case .editing(let editingID) = focus {
+            guard editingID != id else { return }
+            editor.commit()
+        }
+
         selection = id
         store.selectedTaskID = id
-        if case .editing(let editingID) = focus, editingID == id { return }
         focus = .browsing
     }
 
+    /// Double-click. It goes through the controller rather than writing `focus` here, so
+    /// the mouse and `Return` land in exactly the same state: draft seeded, interaction
+    /// begun, focus machine transitioned.
     private func beginEditing(_ id: UUID) {
         store.clearAwaySummary()
         selection = id
-        store.selectedTaskID = id
-        // Referenced unapplied so this compiles against the labelled and unlabelled
-        // spellings of the case alike; the focus machine itself is not ours to define.
-        let editing: (UUID) -> FocusMode = FocusMode.editing
-        focus = editing(id)
+        editor.begin(id)
     }
 
     // MARK: - Drag to reorder

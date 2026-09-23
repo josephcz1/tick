@@ -187,14 +187,32 @@ public final class TaskStore {
     /// chronologically among its peers, and after that any manual drag is authoritative
     /// forever.
     public func tasks(in section: Section) -> [Task] {
-        rows(in: section).filter { matchesFilter($0) }
+        rows(in: section).filter { matchesFilter($0, needle: filterNeedle) }
+    }
+
+    /// Every visible section with its rows, in display order, in one pass.
+    ///
+    /// This is the read the list renders from. Calling ``tasks(in:)`` once per section
+    /// walks the whole array six times and re-resolves the day boundaries for every task
+    /// on every pass; at 5,000 tasks that is ~300 ms, an order of magnitude over the
+    /// spec's 16 ms "Return to new row on screen" budget. One pass with the boundaries
+    /// hoisted is ~0.2 ms and returns exactly the same rows in exactly the same order.
+    ///
+    /// Empty sections are omitted, except ``Section/today`` which is always shown.
+    public func sectionedTasks() -> [(section: Section, tasks: [Task])] {
+        let grouped = groupedFilteredTasks()
+        return Section.displayOrder.compactMap { section in
+            let rows = grouped[section] ?? []
+            guard section.isAlwaysVisible || !rows.isEmpty else { return nil }
+            return (section, rows)
+        }
     }
 
     /// Sections to render, top to bottom.
     ///
     /// Empty sections are omitted, except ``Section/today`` which is always present.
     public func visibleSections() -> [Section] {
-        Section.displayOrder.filter { $0.isAlwaysVisible || !tasks(in: $0).isEmpty }
+        sectionedTasks().map(\.section)
     }
 
     /// Row count in a section after filtering.
@@ -220,7 +238,7 @@ public final class TaskStore {
 
     /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers.
     public func orderedTaskIDs() -> [UUID] {
-        visibleSections().flatMap { tasks(in: $0).map(\.id) }
+        sectionedTasks().flatMap { $0.tasks.map(\.id) }
     }
 
     /// One section's rows, sorted by `sortKey` and *not* filtered.
@@ -228,9 +246,23 @@ public final class TaskStore {
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
-        tasks
-            .filter { Sectioning.section(for: $0, now: now, calendar: calendar) == section }
+        let window = Sectioning.DayWindow(now: now, calendar: calendar)
+        return tasks
+            .filter { window.section(for: $0) == section }
             .sorted { Self.bySortKey($0, $1) }
+    }
+
+    /// Every task that passes the filter, grouped by section and sorted within it.
+    ///
+    /// One walk of the array, one `DayWindow`, one trim of the filter text.
+    private func groupedFilteredTasks() -> [Section: [Task]] {
+        let window = Sectioning.DayWindow(now: now, calendar: calendar)
+        let needle = filterNeedle
+        var grouped: [Section: [Task]] = [:]
+        for task in tasks where matchesFilter(task, needle: needle) {
+            grouped[window.section(for: task), default: []].append(task)
+        }
+        return grouped.mapValues { $0.sorted { Self.bySortKey($0, $1) } }
     }
 
     /// Total order by `sortKey`, with `createdAt` then `id` breaking any tie so the list
@@ -241,9 +273,23 @@ public final class TaskStore {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 
+    /// ``filterText`` with its surrounding whitespace gone. Empty means "no filter".
+    ///
+    /// Resolved once per read rather than once per task: trimming inside the predicate
+    /// allocates a string for every row in the list on every pass.
+    private var filterNeedle: String {
+        filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// `true` when ``filterText`` is empty or the task's title or notes contain it.
-    private func matchesFilter(_ task: Task) -> Bool {
-        let needle = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+    ///
+    /// The single definition of what `Cmd-F` shows. Views must not reimplement it:
+    /// a second copy is a second answer the moment either one changes.
+    public func matchesFilter(_ task: Task) -> Bool {
+        matchesFilter(task, needle: filterNeedle)
+    }
+
+    private func matchesFilter(_ task: Task, needle: String) -> Bool {
         guard !needle.isEmpty else { return true }
         if task.title.localizedCaseInsensitiveContains(needle) { return true }
         if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }

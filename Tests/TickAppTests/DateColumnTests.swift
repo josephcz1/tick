@@ -150,3 +150,56 @@ final class DateColumnTests: XCTestCase {
         XCTAssertEqual(DateColumn.text(for: task, now: now, calendar: honolulu), "Sep 21")
     }
 }
+
+// MARK: - 24-hour locales
+
+/// The minutes are only dropped where the locale leaves a meridiem behind.
+///
+/// `en_GB` writes 24-hour times, so `15:00` must stay `15:00`: dropping the minutes
+/// leaves `15`, which in a column that also holds `15 Oct` reads as a day of the month,
+/// and `Wed 18` reads as a date outright. This was visible in the running app before it
+/// was fixed.
+@MainActor
+final class DateColumnTwentyFourHourTests: XCTestCase {
+    private let now = AppFixtures.now
+
+    private var calendar: Calendar {
+        var calendar = AppFixtures.calendar
+        calendar.locale = Locale(identifier: "en_GB")
+        return calendar
+    }
+
+    private func text(_ task: TickTask) -> String {
+        DateColumn.text(for: task, now: now, calendar: calendar)
+    }
+
+    func testOnTheHourKeepsTheMinutes() {
+        let task = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22, 15, 0), hasTime: true)
+        XCTAssertEqual(text(task), "15:00")
+    }
+
+    func testOffTheHourIsUnchanged() {
+        let task = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22, 23, 30), hasTime: true)
+        XCTAssertEqual(text(task), "23:30")
+    }
+
+    /// The one that read as a date.
+    func testAWeekdayAndAnHourIsNeverJustTwoNumbers() {
+        let task = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 23, 18, 0), hasTime: true)
+        XCTAssertEqual(text(task), "Wed 18:00")
+    }
+
+    /// The 12-hour locale still drops them, because `3 PM` is unmistakably a time.
+    func testATwelveHourLocaleStillDropsTheMinutes() {
+        var us = AppFixtures.calendar
+        us.locale = Locale(identifier: "en_US")
+        let task = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22, 15, 0), hasTime: true)
+        XCTAssertEqual(DateColumn.text(for: task, now: now, calendar: us), "3\u{202F}PM")
+    }
+
+    /// Midnight is the worst case in either locale: a bare `12` or a bare `0`.
+    func testMidnightIsStillATime() {
+        let task = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22, 0, 0), hasTime: true)
+        XCTAssertEqual(text(task), "00:00")
+    }
+}

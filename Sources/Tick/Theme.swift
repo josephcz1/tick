@@ -311,11 +311,36 @@ enum DateColumn {
         formatter(template: "EEE", calendar: calendar).string(from: date)
     }
 
-    /// `3 PM` on the hour, `3:30 PM` otherwise, in whatever form the locale uses.
+    /// `3 PM` on the hour, `3:30 PM` otherwise - but only where the locale writes a
+    /// meridiem.
+    ///
+    /// Dropping `:00` is only safe when something is left that still reads as a time.
+    /// In a 24-hour locale it is not: 15:00 becomes `15`, which in a column that
+    /// otherwise holds `Oct 15` reads as a day of the month, and `Wed 18:00` becomes
+    /// `Wed 18`, which reads as a date outright. So the minutes are dropped only when
+    /// the locale's own short time format carries an AM/PM marker.
     private static func timeText(_ date: Date, calendar: Calendar) -> String {
         let onTheHour = calendar.component(.minute, from: date) == 0
-        return formatter(template: onTheHour ? "j" : "jmm", calendar: calendar).string(from: date)
+        let template = onTheHour && usesMeridiem(calendar: calendar) ? "j" : "jmm"
+        return formatter(template: template, calendar: calendar).string(from: date)
     }
+
+    /// `true` when this locale writes times with an AM/PM marker.
+    ///
+    /// Asked of the resolved pattern rather than of the locale's name, because it is a
+    /// per-locale preference the user can also change in System Settings.
+    private static func usesMeridiem(calendar: Calendar) -> Bool {
+        let locale = calendar.locale ?? .autoupdatingCurrent
+        let key = locale.identifier
+        if let cached = meridiemByLocale[key] { return cached }
+
+        let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? ""
+        let result = pattern.contains("a") || pattern.contains("b") || pattern.contains("B")
+        meridiemByLocale[key] = result
+        return result
+    }
+
+    private static var meridiemByLocale: [String: Bool] = [:]
 
     /// Whole calendar days between two days, through `Calendar` and never through
     /// arithmetic on seconds.

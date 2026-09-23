@@ -1,0 +1,326 @@
+import AppKit
+import SwiftUI
+import TickCore
+
+/// Every number and colour in the visual spec, in one place.
+///
+/// The spec's values are exact, not approximate: a row is 34 pt, never "about 34".
+/// Anything the spec does not name is derived from something it does - the gap after the
+/// checkbox, for instance, is whatever makes the title start at the separator inset - so
+/// there is one source of truth per measurement and no drift between views.
+///
+/// Owned by the list agent, consumed by the list and the capture bar.
+enum Theme {
+    // MARK: - Window
+
+    /// "Window 420 x 640 minimum, restoring its frame."
+    static let windowMinWidth: CGFloat = 420
+    static let windowMinHeight: CGFloat = 640
+
+    // MARK: - Rows
+
+    /// "Row height 34 pt."
+    static let rowHeight: CGFloat = 34
+
+    /// Left gutter before the checkbox. Chosen so the title lands on ``separatorInset``.
+    static let rowLeadingPadding: CGFloat = 12
+
+    /// Right gutter after the date column.
+    static let rowTrailingPadding: CGFloat = 12
+
+    /// The title's point size. Not in the spec; the macOS control size for a list row.
+    static let rowTitleSize: CGFloat = 13
+
+    /// How far a completed row is dimmed. It still occupies its row and keeps its place.
+    static let completedOpacity: Double = 0.45
+
+    // MARK: - Selection
+
+    /// "Selection is a 5 pt rounded rect in accent at 9 % opacity."
+    static let selectionRadius: CGFloat = 5
+    static let selectionOpacity: Double = 0.09
+
+    /// Insets on the selection rect itself, so the corner radius reads as a pill inside
+    /// the row rather than running into the window edge. Not in the spec.
+    static let selectionInsetX: CGFloat = 6
+    static let selectionInsetY: CGFloat = 1
+
+    // MARK: - Checkbox
+
+    /// "Checkbox is a 15 pt circle, 1.25 pt stroke."
+    static let checkboxDiameter: CGFloat = 15
+    static let checkboxStroke: CGFloat = 1.25
+
+    /// The white check drawn inside the filled circle when a task is complete.
+    static let checkboxGlyphSize: CGFloat = 8.5
+
+    /// Derived, not chosen: whatever puts the title exactly on ``separatorInset``.
+    static let checkboxTrailingGap: CGFloat = separatorInset - rowLeadingPadding - checkboxDiameter
+
+    // MARK: - Separator
+
+    /// "Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it
+    /// starts after the checkbox. Suppressed above and below a selected row."
+    static let separatorHeight: CGFloat = 1
+    static let separatorOpacity: Double = 0.055
+    static let separatorInset: CGFloat = 34
+
+    // MARK: - Date column
+
+    /// "Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace."
+    ///
+    /// The one deliberate piece of structure in an otherwise soft design: it sits at a
+    /// fixed x on every row, including Someday rows, which show a dim clickable dash.
+    static let dateColumnWidth: CGFloat = 76
+    static let dateFontSize: CGFloat = 11.5
+
+    /// The dim, still-clickable placeholder a dateless row shows.
+    static let dateEmptyGlyph = "\u{2014}"
+
+    /// The date column never wraps; a long localized date shrinks a little instead.
+    static let dateMinimumScale: CGFloat = 0.8
+
+    // MARK: - Carry marker
+
+    /// "Carry marker sits immediately left of the date column, 10.5 pt semibold,
+    /// 4 pt corner radius. Amber with a 10 % amber fill at 3 or more."
+    static let carryFontSize: CGFloat = 10.5
+    static let carryCornerRadius: CGFloat = 4
+    static let carryFillOpacity: Double = 0.10
+
+    /// Nothing at 0, a quiet marker at 1 and 2, the same marker in amber at 3 or more.
+    static let carryAmberThreshold = 3
+
+    /// Padding inside the marker's rounded rect, and the gap to the date column.
+    static let carryPaddingX: CGFloat = 4
+    static let carryPaddingY: CGFloat = 1
+    static let carryTrailingGap: CGFloat = 6
+    static let carryGlyph = "\u{21BB}"
+
+    // MARK: - Section headers
+
+    /// "Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold,
+    /// uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count."
+    static let sectionHeaderTopPadding: CGFloat = 16
+    static let sectionHeaderBottomPadding: CGFloat = 6
+    static let sectionHeaderFontSize: CGFloat = 11
+
+    /// 0.1 em at 11 pt. `Font.tracking` takes points, so the em has to be resolved here.
+    static let sectionHeaderTracking: CGFloat = sectionHeaderFontSize * 0.1
+
+    /// The header's text box. Fixed, so the whole list's geometry stays computable
+    /// without measuring anything.
+    static let sectionHeaderContentHeight: CGFloat = 18
+
+    /// Total height a header occupies in the stack: 16 + 18 + 6.
+    static let sectionHeaderHeight: CGFloat =
+        sectionHeaderTopPadding + sectionHeaderContentHeight + sectionHeaderBottomPadding
+
+    /// The disclosure chevron lives in the gutter between the leading edge and the title,
+    /// so a collapsible header's title stays on the same x as every row title.
+    static let sectionHeaderGutter: CGFloat = separatorInset - rowLeadingPadding
+    static let sectionHeaderChevronSize: CGFloat = 9
+
+    // MARK: - Capture bar (consumed by the capture-bar agent)
+
+    /// "Capture field has a 7 pt radius, 1 pt border, and a 3 pt accent glow when focused.
+    /// The parse preview is a 5 pt rounded chip in accent at 9 %."
+    static let captureCornerRadius: CGFloat = 7
+    static let captureBorderWidth: CGFloat = 1
+    static let captureFocusGlowRadius: CGFloat = 3
+    static let captureChipCornerRadius: CGFloat = 5
+    static let captureChipOpacity: Double = 0.09
+    static let captureFontSize: CGFloat = 13
+    static let captureFieldHeight: CGFloat = 28
+    static let capturePaddingX: CGFloat = 12
+    static let capturePaddingY: CGFloat = 10
+
+    // MARK: - Footer
+
+    /// "Footer is a 1 pt top rule over the bar background, 11 pt."
+    static let footerRuleHeight: CGFloat = 1
+    static let footerFontSize: CGFloat = 11
+    static let footerHeight: CGFloat = 24
+    static let footerPaddingX: CGFloat = 12
+
+    // MARK: - Drag and drop
+
+    /// How far the pointer travels before a press becomes a reorder rather than a click.
+    static let dragMinimumDistance: CGFloat = 4
+
+    /// The 2 pt insertion indicator drawn between rows during a drag.
+    static let insertionIndicatorHeight: CGFloat = 2
+    static let insertionIndicatorRadius: CGFloat = 1
+
+    /// How lifted the dragged row looks while it is in the air.
+    static let dragShadowRadius: CGFloat = 8
+    static let dragShadowOpacity: Double = 0.18
+    static let dragRowOpacity: Double = 0.95
+
+    /// Autoscroll starts when the pointer comes within this much of a viewport edge and
+    /// ramps linearly to ``autoscrollMaxSpeed`` at the very edge.
+    static let autoscrollEdgeInset: CGFloat = 28
+    static let autoscrollMaxSpeed: CGFloat = 900
+    static let autoscrollTick: Duration = .milliseconds(12)
+
+    // MARK: - Colour
+    //
+    // Colour is used for exactly three things: the system accent, red for a time that has
+    // already passed today, amber for a task carried 3 days or more. Nothing else is ever
+    // coloured, so there are exactly three entries here.
+
+    /// The system accent, whatever the user picked in System Settings.
+    static let accent = Color.accentColor
+
+    /// A time that has already passed today, and only that.
+    static let pastDue = Color(nsColor: .systemRed)
+
+    /// A task carried 3 days or more, and only that.
+    ///
+    /// Hand-tuned per appearance rather than `.systemOrange`: the light variant has to
+    /// stay legible as 10.5 pt semibold text on white, which a saturated orange does not.
+    static let carryAmber = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return isDark
+            ? NSColor(srgbRed: 1.00, green: 0.74, blue: 0.33, alpha: 1.0)
+            : NSColor(srgbRed: 0.68, green: 0.44, blue: 0.02, alpha: 1.0)
+    })
+
+    // MARK: - Neutrals
+    //
+    // Not colour in the sense above: these are the system greys the whole app is drawn in.
+
+    /// The list surface. Opaque, because floating headers scroll over rows.
+    static let listBackground = Color(nsColor: .controlBackgroundColor)
+
+    /// The 1 pt hairline between rows.
+    static let separatorColor = Color.primary.opacity(separatorOpacity)
+
+    /// The rule above the footer. The system divider, not the row hairline.
+    static let footerRuleColor = Color(nsColor: .separatorColor)
+
+    // MARK: - Motion
+
+    /// "The whole boundary is a single `RollDayForward` command, animated with
+    /// `.snappy(duration: 0.22)`."
+    static var rollAnimation: Animation { .snappy(duration: 0.22) }
+
+    /// Selection and hover changes. Short enough to feel instant.
+    static var selectionAnimation: Animation { .easeOut(duration: 0.08) }
+
+    /// Scrolling a keyboard-selected row back into view.
+    static var revealAnimation: Animation { .easeOut(duration: 0.12) }
+
+    // MARK: - Coordinate spaces
+
+    /// The scroll content's coordinate space. Drag maths happens entirely in here, so a
+    /// gesture reading does not depend on how far the list has scrolled.
+    static let listCoordinateSpace = "tick.list.content"
+}
+
+// MARK: - Date column text
+
+/// The text of the fixed-width date column, and of the date beside a section header.
+///
+/// Pure, clock-injected and free of any view, so it can be reasoned about (and tested,
+/// once the app target has a test target) without a window.
+///
+/// The shape is `day` for an all-day task and `day time` for a timed one, with the day
+/// dropped entirely when the task is due today - the Today header has already said so,
+/// and dropping it is what keeps `3:00 PM` inside 76 pt.
+@MainActor
+enum DateColumn {
+    /// The column's text for one task, or ``Theme/dateEmptyGlyph`` when it has no date.
+    static func text(for task: TickCore.Task, now: Date, calendar: Calendar) -> String {
+        guard let dueAt = task.dueAt else { return Theme.dateEmptyGlyph }
+        let days = dayDelta(from: now, to: dueAt, calendar: calendar)
+
+        guard task.dueHasTime else {
+            return dayText(dueAt, days: days, now: now, calendar: calendar, abbreviated: false)
+        }
+
+        let time = timeText(dueAt, calendar: calendar)
+        guard days != 0 else { return time }
+        let day = dayText(dueAt, days: days, now: now, calendar: calendar, abbreviated: true)
+        return "\(day) \(time)"
+    }
+
+    /// The resolved date shown beside a section header, or `nil` for the headers that
+    /// span a range or have no date at all.
+    static func headerText(for section: TickCore.Section, now: Date, calendar: Calendar) -> String? {
+        guard let date = Sectioning.headerDate(for: section, now: now, calendar: calendar) else {
+            return nil
+        }
+        return formatter(template: "EEEdMMM", calendar: calendar).string(from: date)
+    }
+
+    /// The `↻ n` marker's text. The caller decides whether to draw it at all.
+    static func carryText(days: Int) -> String {
+        "\(Theme.carryGlyph) \(days)"
+    }
+
+    // MARK: - Internals
+
+    /// The day half of the column.
+    ///
+    /// Weekday names are only used inside 2...6 days: at exactly 7 the weekday repeats
+    /// today's, which would read as "this coming Tuesday" for a task a week out.
+    private static func dayText(
+        _ date: Date,
+        days: Int,
+        now: Date,
+        calendar: Calendar,
+        abbreviated: Bool
+    ) -> String {
+        switch days {
+        case 0:
+            return "Today"
+        case 1:
+            return abbreviated ? weekday(date, calendar: calendar) : "Tomorrow"
+        case 2...6:
+            return weekday(date, calendar: calendar)
+        default:
+            // Everything else, including a date in the past that has not been rolled yet.
+            let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+            let template = sameYear ? "dMMM" : "dMMMyy"
+            return formatter(template: template, calendar: calendar).string(from: date)
+        }
+    }
+
+    private static func weekday(_ date: Date, calendar: Calendar) -> String {
+        formatter(template: "EEE", calendar: calendar).string(from: date)
+    }
+
+    /// `3 PM` on the hour, `3:30 PM` otherwise, in whatever form the locale uses.
+    private static func timeText(_ date: Date, calendar: Calendar) -> String {
+        let onTheHour = calendar.component(.minute, from: date) == 0
+        return formatter(template: onTheHour ? "j" : "jmm", calendar: calendar).string(from: date)
+    }
+
+    /// Whole calendar days between two days, through `Calendar` and never through
+    /// arithmetic on seconds.
+    private static func dayDelta(from: Date, to: Date, calendar: Calendar) -> Int {
+        let start = calendar.startOfDay(for: from)
+        let end = calendar.startOfDay(for: to)
+        return calendar.dateComponents([.day], from: start, to: end).day ?? 0
+    }
+
+    /// `DateFormatter` is an order of magnitude cheaper than building a `FormatStyle` per
+    /// call, and a row formats its date on every frame of a drag, so they are cached by
+    /// template, time zone and locale. Main-actor isolated, like everything that draws.
+    private static var formatters: [String: DateFormatter] = [:]
+
+    private static func formatter(template: String, calendar: Calendar) -> DateFormatter {
+        let locale = calendar.locale ?? .autoupdatingCurrent
+        let key = "\(template)|\(calendar.timeZone.identifier)|\(locale.identifier)"
+        if let cached = formatters[key] { return cached }
+
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = formatter
+        return formatter
+    }
+}

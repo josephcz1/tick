@@ -145,7 +145,7 @@ final class AppEnvironment {
         }
     }
 
-    /// The day boundary is driven by three notifications and no timer, so idle CPU stays
+    /// The day boundary is driven by five notifications and no timer, so idle CPU stays
     /// at 0.0 %.
     private func observeDayBoundary() {
         let roll: @Sendable (Notification) -> Void = { [store, controller] _ in
@@ -156,7 +156,12 @@ final class AppEnvironment {
         }
 
         let center = NotificationCenter.default
-        for name in [NSNotification.Name.NSCalendarDayChanged, NSNotification.Name.NSSystemClockDidChange] {
+        for name in [
+            NSNotification.Name.NSCalendarDayChanged,
+            NSNotification.Name.NSSystemClockDidChange,
+            NSNotification.Name.NSSystemTimeZoneDidChange,
+            NSLocale.currentLocaleDidChangeNotification,
+        ] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main, using: roll))
         }
         observers.append(
@@ -167,7 +172,7 @@ final class AppEnvironment {
                 using: roll
             )
         )
-        TickLog.boundary.info("watching the day boundary on three notifications")
+        TickLog.boundary.info("watching the day boundary on five notifications")
     }
 }
 

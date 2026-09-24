@@ -44,7 +44,10 @@ public final class TaskStore {
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
     public private(set) var tasks: [Task]
-    public private(set) var sectionDate: Date
+    public private(set) var sectionContext: Sectioning.DayContext
+    public var sectionDate: Date { sectionContext.date }
+    public var sectionCalendar: Calendar { sectionContext.calendar }
+    private var lastBoundaryContext: Sectioning.DayContext
     public private(set) var boundaryRevision = 0
     @ObservationIgnored
     private var hydrationChanges: [UUID: TaskChange]?
@@ -162,7 +165,9 @@ public final class TaskStore {
         self.writeQueue = writeQueue
         self.session = session
         self.tasks = tasks
-        self.sectionDate = clock.calendar.startOfDay(for: clock.now)
+        let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
+        self.sectionContext = context
+        self.lastBoundaryContext = context
         self.hydrationChanges = database == nil ? nil : [:]
         self.filterText = ""
         self.focus = .capturing
@@ -278,7 +283,7 @@ public final class TaskStore {
 
     /// The section a given task is currently in.
     public func section(of task: Task) -> Section {
-        Sectioning.section(for: task, now: sectionDate, calendar: calendar)
+        Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
     }
 
     /// Derived carry count for the `↻ n` marker. See ``Task/carriedDays(calendar:)``.
@@ -302,7 +307,7 @@ public final class TaskStore {
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: calendar)
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         return tasks
             .filter { window.section(for: $0) == section }
             .sorted { Self.bySortKey($0, $1) }
@@ -312,7 +317,7 @@ public final class TaskStore {
     ///
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
     private func groupedFilteredTasks() -> [Section: [Task]] {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: calendar)
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         let needle = filterNeedle
         var grouped: [Section: [Task]] = [:]
         for task in tasks where matchesFilter(task, needle: needle) {
@@ -381,7 +386,7 @@ public final class TaskStore {
             updatedAt: now
         )
 
-        let peers = rows(in: Sectioning.section(for: task, now: sectionDate, calendar: calendar))
+        let peers = rows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -602,7 +607,9 @@ public final class TaskStore {
         // A `nil` `lastSeenAt` means this is the first look of the session, so the rows
         // just read from disk may have been sitting there for days: `needsRoll` says yes.
         // `awayDays` still returns 0 for that case, so no `Away N days` footer is invented.
-        guard DayBoundary.needsRoll(lastSeen: lastSeenAt, now: now, calendar: calendar) else { return }
+        let context = Sectioning.DayContext(now: now, calendar: calendar)
+        guard context != lastBoundaryContext
+            || DayBoundary.needsRoll(lastSeen: lastSeenAt, now: now, calendar: context.calendar) else { return }
         guard !isInteracting else {
             // Never yank rows out from under a drag or an inline edit.
             hasPendingRoll = true
@@ -614,12 +621,15 @@ public final class TaskStore {
 
     /// Force the roll, ignoring ``lastSeenAt``. Used by tests and by the menu item.
     public func rollDayForward() {
-        let plan = DayBoundary.plan(tasks: tasks, now: now, calendar: calendar)
-        let away = DayBoundary.awayDays(since: lastSeenAt, now: now, calendar: calendar)
-        lastSeenAt = now
+        let rollNow = now
+        let context = Sectioning.DayContext(now: rollNow, calendar: calendar)
+        let plan = DayBoundary.plan(tasks: tasks, now: rollNow, calendar: context.calendar)
+        let away = DayBoundary.awayDays(since: lastSeenAt, now: rollNow, calendar: context.calendar)
+        lastSeenAt = rollNow
+        lastBoundaryContext = context
         hasPendingRoll = false
 
-        guard !plan.isEmpty || sectionDate != calendar.startOfDay(for: now) else {
+        guard !plan.isEmpty || sectionContext != context else {
             // Nothing moved, so no command and no undo entry. The footer count is still
             // today's truth, and a long absence with nothing to carry still says so.
             applyRollSummary(
@@ -632,12 +642,13 @@ public final class TaskStore {
             RollDayForward(
                 plan: plan,
                 tasks: tasks,
-                now: now,
+                now: rollNow,
                 awayDays: away,
                 // Captured so undo restores the footer it found, rather than blanking it.
                 previousDoneYesterdayCount: doneYesterdayCount,
                 previousAwaySummary: awaySummary,
-                previousSectionDate: sectionDate
+                previousSectionContext: sectionContext,
+                sectionContext: context
             )
         )
     }
@@ -846,12 +857,12 @@ public final class TaskStore {
         return [.upsert(updated)]
     }
 
-    /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
-    func applySectionDate(_ date: Date) {
-        sectionDate = calendar.startOfDay(for: date)
+    func applySectionContext(_ context: Sectioning.DayContext) {
+        sectionContext = context
         boundaryRevision &+= 1
     }
 
+    /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
     func applyRollSummary(doneYesterdayCount: Int, awaySummary: AwaySummary?) {
         self.doneYesterdayCount = doneYesterdayCount
         self.awaySummary = awaySummary

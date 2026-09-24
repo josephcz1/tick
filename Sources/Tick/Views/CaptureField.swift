@@ -166,7 +166,7 @@ struct CaptureBar: View {
             fontSize: Theme.captureFontSize - 1,
             onSubmit: { _ in controller.perform(.clearFilter) },
             onCancel: { controller.perform(.clearFilter) },
-            onFocus: { controller.perform(.focusCapture) }
+            onFocus: { controller.perform(.beginFilter) }
         )
         .frame(height: Theme.captureFieldHeight - 4)
         .padding(.horizontal, 8)

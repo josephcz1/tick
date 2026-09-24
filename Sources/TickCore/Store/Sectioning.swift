@@ -3,6 +3,21 @@ import Foundation
 /// Sections are a pure function of a task's date and the current clock.
 /// Nothing about section membership is ever stored.
 public enum Sectioning {
+    public struct DayContext: Equatable, Sendable {
+        public let date: Date
+        public let calendar: Calendar
+
+        public init(now: Date, calendar: Calendar) {
+            var snapshot = Calendar(identifier: calendar.identifier)
+            snapshot.locale = calendar.locale.map { Locale(identifier: $0.identifier) }
+            snapshot.timeZone = TimeZone(identifier: calendar.timeZone.identifier) ?? calendar.timeZone
+            snapshot.firstWeekday = calendar.firstWeekday
+            snapshot.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
+            self.calendar = snapshot
+            self.date = snapshot.startOfDay(for: now)
+        }
+    }
+
     /// The width of the rolling ``Section/next7`` window, in days from today.
     public static let rollingWindowDays = 7
 

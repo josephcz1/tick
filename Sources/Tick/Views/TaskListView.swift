@@ -144,7 +144,7 @@ struct TaskListView: View {
             resolvedDate: DateColumn.headerText(
                 for: block.section,
                 now: store.sectionDate,
-                calendar: store.calendar
+                calendar: store.sectionCalendar
             ),
             count: block.rows.count,
             isCollapsible: block.isCollapsible,

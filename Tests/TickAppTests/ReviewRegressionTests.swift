@@ -92,7 +92,9 @@ final class ReviewRegressionTests: XCTestCase {
         let controller = AppController(store: store)
         controller.perform(.beginFilter)
         store.filterText = "hidden"
-        controller.perform(.focusCapture)
+        controller.perform(.beginFilter)
+        XCTAssertEqual(store.filterText, "hidden")
+        XCTAssertTrue(controller.handle(.letter("n", .command)))
         XCTAssertFalse(controller.isFilterActive)
         XCTAssertEqual(store.filterText, "")
         XCTAssertEqual(store.focus, .capturing)
@@ -101,4 +103,26 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertEqual(store.tasks.map(\.title), ["new thought"])
         withExtendedLifetime(undo) {}
     }
+
+    func testFocusingFilterPreservesQueryAndReturnsFromBrowsing() {
+        let task = AppFixtures.task("matching task")
+        let (store, undo) = AppFixtures.store(tasks: [task, AppFixtures.task("other task")])
+        let controller = AppController(store: store)
+        controller.captureText = "capture draft"
+        XCTAssertTrue(controller.handle(.letter("f", .command)))
+        store.filterText = "matching"
+        controller.perform(.beginFilter)
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.filterText, "matching")
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(store.tasks(in: .someday), [task])
+        controller.setFocus(.browsing)
+        controller.perform(.beginFilter)
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.filterText, "matching")
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(controller.captureText, "capture draft")
+        withExtendedLifetime(undo) {}
+    }
+
 }

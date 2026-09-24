@@ -98,7 +98,21 @@ final class ReviewRegressionTests: XCTestCase {
 
     func testTruncatedQualifiedPhrasesRejectInsteadOfParsingSuffixes() {
         let parser = DueDateParser(calendar: Fixtures.calendar)
-        for input in ["call next thu at 3:30pm", "call this thu at 3:30pm", "call by next thu at 3:30pm", "call next thu at 3:30pm."] {
+        for input in [
+            "call next thu at 3:30pm",
+            "call this thu at 3:30pm",
+            "call by next thu at 3:30pm",
+            "call next thu at 3:30pm.",
+            "taxes october 15th, 2027 at 3:30pm",
+            "taxes on october 15th, 2027 at 3:30pm",
+            "taxes october 15th, 2027 at 3:30pm.",
+            "taxes october 15th 2027 at 3:30pm",
+            "taxes 15th october, 2027 at 3:30pm",
+            "taxes on 15th october, 2027 at 3:30pm",
+            "taxes 10/15/2027 at 3:30pm",
+            "taxes october 15, 2027 at 3:30pm",
+            "taxes october 15th, 2027 at 3:30 pm",
+        ] {
             let parsed = parser.parse(input, now: Fixtures.now)
             XCTAssertNil(parsed.dueAt, input)
             XCTAssertEqual(parsed.title, input)
@@ -106,4 +120,86 @@ final class ReviewRegressionTests: XCTestCase {
         let valid = parser.parse("call next thu 3pm", now: Fixtures.now)
         XCTAssertEqual(valid.dueAt, Fixtures.date(2026, 10, 1, 15))
     }
+
+    func testLosAngelesToHonoluluReconcilesWithoutAForwardDay() throws {
+        let now = Fixtures.date(2026, 9, 22, 12)
+        let task = Fixtures.task(dueAt: now)
+        let store = Fixtures.store(tasks: [task], clock: FixedClock(now: now, calendar: Fixtures.calendar))
+        store.lastSeenAt = now
+        let honolulu = Fixtures.makeCalendar(timeZone: try XCTUnwrap(TimeZone(identifier: "Pacific/Honolulu")))
+        store.clock = FixedClock(now: now, calendar: honolulu)
+        XCTAssertFalse(DayBoundary.needsRoll(lastSeen: store.lastSeenAt, now: now, calendar: honolulu))
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.sectionDate, honolulu.startOfDay(for: now))
+        XCTAssertEqual(store.sectionCalendar.timeZone, honolulu.timeZone)
+        XCTAssertEqual(store.section(of: task), .today)
+        XCTAssertEqual(store.tasks(in: .today), [task])
+        XCTAssertEqual(store.boundaryRevision, 1)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.boundaryRevision, 1)
+    }
+
+    func testTimezoneBoundaryDefersAndUndoRestoresTheWholeCalendarContext() throws {
+        let now = Fixtures.date(2026, 9, 22, 12)
+        let future = Fixtures.task(title: "future", dueAt: Fixtures.date(2026, 9, 23, 0, 30))
+        let completed = Fixtures.task(title: "completed", dueAt: now, completedAt: Fixtures.date(2026, 9, 22, 1))
+        let store = Fixtures.store(tasks: [future, completed], clock: FixedClock(now: now, calendar: Fixtures.calendar))
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        store.lastSeenAt = now
+        let originalContext = store.sectionContext
+        let honolulu = Fixtures.makeCalendar(timeZone: try XCTUnwrap(TimeZone(identifier: "Pacific/Honolulu")))
+        store.beginInteraction()
+        store.clock = FixedClock(now: now, calendar: honolulu)
+        store.rollDayForwardIfNeeded()
+        XCTAssertTrue(store.hasPendingRoll)
+        XCTAssertEqual(store.sectionContext, originalContext)
+        XCTAssertEqual(store.section(of: future), .tomorrow)
+        XCTAssertEqual(store.section(of: completed), .today)
+        XCTAssertEqual(store.tasks(in: .tomorrow), [future])
+        XCTAssertEqual(store.sectionedTasks().first?.tasks, [completed])
+        XCTAssertEqual(store.boundaryRevision, 0)
+        store.endInteraction()
+        let movedContext = store.sectionContext
+        XCTAssertEqual(store.section(of: future), .today)
+        XCTAssertEqual(store.section(of: completed), .done)
+        XCTAssertEqual(store.doneYesterdayCount, 1)
+        XCTAssertEqual(store.boundaryRevision, 1)
+        store.undo()
+        XCTAssertEqual(store.sectionContext, originalContext)
+        XCTAssertEqual(store.section(of: future), .tomorrow)
+        XCTAssertEqual(store.section(of: completed), .today)
+        XCTAssertEqual(store.doneYesterdayCount, 0)
+        XCTAssertFalse(store.canUndo)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.sectionContext, originalContext)
+        XCTAssertEqual(store.boundaryRevision, 2)
+        store.redo()
+        XCTAssertEqual(store.sectionContext, movedContext)
+        XCTAssertEqual(store.section(of: future), .today)
+        XCTAssertEqual(store.section(of: completed), .done)
+        XCTAssertEqual(store.boundaryRevision, 3)
+        withExtendedLifetime(undo) {}
+    }
+
+    func testBackwardClockAndCalendarChangesUseTheSharedBoundary() {
+        let store = Fixtures.store()
+        store.lastSeenAt = Fixtures.now
+        store.clock = Fixtures.clock.advanced(byDays: -1)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.sectionDate, Fixtures.calendar.startOfDay(for: store.now))
+        XCTAssertEqual(store.boundaryRevision, 1)
+        var changedCalendar = Calendar(identifier: .buddhist)
+        changedCalendar.timeZone = Fixtures.timeZone
+        store.beginInteraction()
+        store.clock = FixedClock(now: store.now, calendar: changedCalendar)
+        store.rollDayForwardIfNeeded()
+        XCTAssertTrue(store.hasPendingRoll)
+        XCTAssertEqual(store.sectionCalendar.identifier, .gregorian)
+        store.endInteraction()
+        XCTAssertEqual(store.sectionCalendar.identifier, .buddhist)
+        XCTAssertEqual(store.boundaryRevision, 2)
+    }
+
 }

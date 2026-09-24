@@ -64,6 +64,11 @@ public struct DueDateParser: Sendable {
 
         let tokens = Tokenizer.trailingTokens(in: input, limit: Self.maximumPhraseTokens + 1)
         if let match = scan(tokens: tokens, now: now) {
+            let prefix = tokens.prefix { $0.range.lowerBound < match.range.lowerBound }
+            if tokens.count == Self.maximumPhraseTokens + 1,
+               !prefix.isEmpty, prefix.allSatisfy(isDatePhraseFragment) {
+                return DueDateParse(title: fallbackTitle)
+            }
             let retained = tokens.suffix(Tokenizer.maximumTrailingTokens)
             if let first = retained.first, match.range.lowerBound < first.range.lowerBound {
                 return DueDateParse(title: fallbackTitle)
@@ -521,6 +526,18 @@ public struct DueDateParser: Sendable {
     }
 
     // MARK: - Vocabulary
+
+    private func isDatePhraseFragment(_ token: Token) -> Bool {
+        if token.integer != nil || isPreposition(token) { return true }
+        if let symbol = token.symbol {
+            return Self.numericGlue.contains(symbol) || symbol == ","
+        }
+        guard let word = token.word else { return false }
+        if Self.weekday(for: word) != nil || Self.month(for: word) != nil
+            || Self.isOrdinalSuffix(word) || Self.unit(for: word) != nil
+            || Meridiem(word) != nil || TimeOfDay.named(word) != nil { return true }
+        return ["next", "this", "in", "weekend", "today", "tod", "tonight", "tomorrow", "tmr", "tmrw", "tom"].contains(word)
+    }
 
     private func isPreposition(_ token: Token) -> Bool {
         if let symbol = token.symbol { return symbol == "@" }

@@ -24,13 +24,14 @@ Package.swift
 Sources/TickCore/          pure logic, no SwiftUI, fully unit tested
 Sources/Tick/              the SwiftUI app, thin
 Tests/TickCoreTests/
+Tests/TickAppTests/
 Scripts/make-app.sh        assembles Tick.app around the SPM binary
 Resources/Info.plist
 docs/
 ```
 
 `TickCore` must not import SwiftUI or AppKit.
-It is where every rule in this spec is tested.
+Core rules are tested in `TickCoreTests`; keyboard routing, focus, and view helpers are tested in `TickAppTests`.
 
 SwiftUI `@main App` types misbehave when run as a bare SPM executable (activation policy, menu bar).
 `Scripts/make-app.sh` therefore builds the binary with `swift build -c release` and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `~/Applications/Tick.app`.
@@ -39,31 +40,13 @@ SwiftUI `@main App` types misbehave when run as a bare SPM executable (activatio
 
 One table, ten columns.
 
-```sql
-CREATE TABLE task (
-    id            TEXT    PRIMARY KEY NOT NULL,   -- UUID string
-    title         TEXT    NOT NULL,
-    notes         TEXT,
-    due_at        DOUBLE,                         -- unix seconds; NULL means Someday
-    due_has_time  INTEGER NOT NULL DEFAULT 0,     -- 0 all-day, 1 timed
-    planned_for   DOUBLE,                         -- the day the USER last chose
-    completed_at  DOUBLE,                         -- NULL means open
-    sort_key      DOUBLE  NOT NULL,
-    created_at    DOUBLE  NOT NULL,
-    updated_at    DOUBLE  NOT NULL
-) STRICT;
-
-CREATE INDEX task_open_by_due ON task(completed_at, due_at);
-CREATE INDEX task_by_sort     ON task(sort_key);
-
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous  = NORMAL;
-```
+The schema and indexes are owned by [Migrations.swift](../Sources/TickCore/Store/Migrations.swift); storage encoding and connection pragmas are owned by [Database.swift](../Sources/TickCore/Store/Database.swift).
+Dates are stored as Unix seconds; `NULL` due dates mean Someday.
 
 The database file lives at `~/Library/Application Support/Tick/tasks.sqlite`.
 
 `due_has_time` distinguishes an all-day task from a timed one.
-It picks the date column text, decides whether the red past-time treatment can apply at all, and sorts all-day tasks above timed ones on the same day.
+It picks the date column text, decides whether the red past-time treatment can apply at all, and places new all-day tasks above timed ones on the same day. Manual ordering takes precedence after insertion.
 
 `planned_for` is the day the user last chose, carrying its original time of day.
 The midnight roll never touches it.
@@ -72,7 +55,7 @@ This is what makes the carry counter a derived value.
 
 ## Architecture
 
-The UI never waits on the disk.
+Once saved tasks are loaded, edits update memory without waiting on disk.
 Memory is the read path; SQLite is a durable log written behind the user.
 
 - `TaskStore` is `@Observable` and `@MainActor` and holds `[Task]` entirely in memory.
@@ -80,8 +63,10 @@ Memory is the read path; SQLite is a durable log written behind the user.
 - Writes are coalesced with a 200 ms debounce and dispatched to a serial background queue.
 - The whole table is loaded with one unordered `SELECT *` at launch. There is no pagination, no cursors, no fetch windows.
 - GRDB `ValueObservation` is deliberately NOT used. One process, one window, one writer, so data flows one way: memory to disk.
-- Every mutation is a `Command` value type with `apply` and `revert`. Undo, the write queue and the tests all consume the same type.
-- `Command` instances are registered with the window's `NSUndoManager`, which gives Cmd-Z and the Edit menu for free.
+- Every task mutation is a `Command` value type with `apply` and `revert`. Undo, the write queue and the tests all consume the same type.
+- `Command` instances are registered with the app-owned `UndoManager`, which drives Cmd-Z and the Edit menu.
+
+Editing is disabled while saved tasks load and if storage cannot be opened or loaded; the status message asks the user to restart to retry. If saving fails during Quit, Tick stays open with the unsaved changes and asks the user to retry Quit.
 
 ## Sections
 
@@ -95,7 +80,7 @@ Nothing about section membership is ever stored.
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
 | Someday | `due_at IS NULL`. Rows still show a clickable dim dash in the date column. |
-| Done | Completed on an earlier day. Collapsed, at the very bottom, pruned after 7 days. |
+| Done | Completed on an earlier day. Collapsed, at the very bottom. See completed-history retention below. |
 
 There is no Overdue section.
 This is the design, not an omission.
@@ -124,20 +109,23 @@ Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3
 
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
-Completed work is never deleted by the app.
-At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries older than 7 days are pruned.
-The footer shows `N done yesterday` through the following morning.
+Completed work is never automatically deleted.
+At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries more than 7 calendar days old are hidden from memory while their SQLite records are retained. Undo restores their visibility. Explicit `Cmd-Delete` remains recoverable through undo.
+The footer shows `N done yesterday` for the following day when the count is nonzero, unless the away summary is showing.
 
 ### Boundary mechanics
 
-Driven by three notifications and no timer, so idle CPU stays at 0.0 %:
+Driven by notifications without an idle polling timer:
 
 - `.NSCalendarDayChanged`
 - `.NSSystemClockDidChange`
+- `.NSSystemTimeZoneDidChange`
+- `NSLocale.currentLocaleDidChangeNotification`
 - `NSWorkspace.didWakeNotification`
 
 The whole boundary is a single `RollDayForward` command, animated with `.snappy(duration: 0.22)`, so one Cmd-Z reverses an entire day.
 If a drag or an inline edit is in progress the transaction is deferred until the interaction ends; rows are never yanked out from under the cursor.
+The section date and calendar context change with the boundary command and are restored by undo, including across timezone changes.
 Scroll position anchors on the selected row.
 After a long absence the footer shows `Away N days · M carried` until the first interaction. Never a modal, never a notification.
 
@@ -169,7 +157,7 @@ It runs on every keystroke and must parse a 300-character worst case in under 4 
 Used in three places: the capture bar, the date popover's text field, and inline title editing.
 
 ```
-PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) TIME?
+PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) PREP? TIME?
           | PREP? TIME
 
 PREP     := "by" | "on" | "at" | "due" | "before" | "@"
@@ -182,10 +170,10 @@ TIME     := INT (":" INT)? MERIDIEM? | "noon" | "midnight" | "morning" | "aftern
 MERIDIEM := "am" | "pm" | "a" | "p"
 ```
 
-Scan backwards over at most the last 6 tokens, so cost is O(1) in title length.
+Capture accepts scanner matches within the last 6 tokens, with bounded extra lookback to reject a truncated date phrase rather than leaving its prefix in the title. See `DueDateParser.parse(_:now:)` and `Tokenizer.trailingTokens(in:limit:)` for the bounds; a bounded token count does not bound token length or the detector fallback cost.
 
 If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trailing half of the string.
-It is looser and far slower, so it never goes first.
+It is looser and far slower, so it never goes first. Only a trailing match containing an explicit four-digit year is accepted, keeping relative dates independent of the detector's wall clock.
 
 The bias is always toward NOT matching.
 A task landing in Someday is a five-second fix; a silently butchered title is a lost thought.
@@ -239,13 +227,15 @@ It must open within 60 ms.
 
 ## Keyboard
 
-Every entry is a `Command` and gets a named item in the menu bar.
+Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
-Capture: `Cmd-N` or any letter focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
+Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` deletes recoverably; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
+
+The known limitation when typing from the list is tracked in [known-issues.md](known-issues.md#1-typing-from-the-list-loses-the-first-letter).
 
 Single-letter shortcuts fire ONLY when the list has focus and no row is being edited.
 This needs an explicit three-state focus machine (`capturing`, `browsing`, `editing`), not scattered `@FocusState` booleans.
@@ -273,7 +263,7 @@ It dims and strikes through and stays exactly where it is until the next day bou
 
 ## Performance contract
 
-Each becomes an XCTest with a recorded baseline plus an `os_signpost`.
+These are the target budgets. [performance-contract.md](performance-contract.md) owns the implemented test and signpost coverage, measurement limits, and the Swift Package baseline constraint.
 
 | Interaction | Budget |
 |---|---|

@@ -1,0 +1,911 @@
+import Foundation
+import Observation
+
+/// The three-state focus machine.
+///
+/// Single-letter shortcuts fire ONLY in ``browsing``. Every single-letter command
+/// asserts the state before running, which is why this is one explicit enum and not
+/// scattered `@FocusState` booleans. Typing each single letter during an inline edit
+/// must change nothing.
+public enum FocusMode: Hashable, Sendable {
+    /// The capture field has the keyboard.
+    case capturing
+
+    /// The list has the keyboard and no row is being edited.
+    case browsing
+
+    /// A row's title is being edited inline.
+    case editing(taskID: UUID)
+
+    /// `true` only in ``browsing``.
+    public var allowsSingleLetterShortcuts: Bool { self == .browsing }
+
+    /// The row being edited, if any.
+    public var editingTaskID: UUID? {
+        if case .editing(let id) = self { return id }
+        return nil
+    }
+}
+
+/// The one place tasks live at runtime.
+///
+/// `@MainActor` and `@Observable`, holding the whole table in memory. A mutation
+/// changes ``tasks`` synchronously so the view re-renders in the same frame; the
+/// matching ``TaskChange`` values go to ``writeQueue`` to be written behind the user.
+///
+/// Call the intent methods (``add(_:)``, ``toggleComplete(_:)``, ...) from the UI. Each
+/// builds the matching ``Command``, applies it, registers it with ``undoManager`` and
+/// enqueues its changes. Commands call the storage primitives
+/// (``upsert(_:)``, ``remove(id:)``, ``mutate(id:_:)``) directly.
+@MainActor
+@Observable
+public final class TaskStore {
+    // MARK: - State
+
+    /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
+    public private(set) var tasks: [Task]
+    public private(set) var sectionContext: Sectioning.DayContext
+    public var sectionDate: Date { sectionContext.date }
+    public var sectionCalendar: Calendar { sectionContext.calendar }
+    private var lastBoundaryContext: Sectioning.DayContext
+    public private(set) var boundaryRevision = 0
+    @ObservationIgnored
+    private var hydrationChanges: [UUID: TaskChange]?
+
+    /// The injected clock. Assign a new value to move time in a test; nothing here
+    /// ever reads the wall clock directly.
+    public var clock: any TickClock
+
+    /// Free-text filter from `Cmd-F`, applied across all sections by ``tasks(in:)``.
+    /// Empty means no filtering.
+    public var filterText: String
+
+    /// Which of the three focus states the window is in.
+    public var focus: FocusMode
+
+    /// The selected row, or `nil`. Scroll position anchors on this row across a day roll.
+    public var selectedTaskID: UUID?
+
+    /// How many interactions are open right now.
+    ///
+    /// A counter and not a flag, because interactions overlap: starting a drag on one row
+    /// closes an inline edit on another, and a flag would let that close release the
+    /// drag's own guard mid-gesture.
+    private var interactionDepth: Int
+
+    /// `true` while a drag or an inline edit is in progress.
+    ///
+    /// A day roll arriving during an interaction is deferred rather than applied, so
+    /// rows are never yanked out from under the cursor. Drive it through
+    /// ``beginInteraction()`` and ``endInteraction()`` so the deferred roll actually runs.
+    public var isInteracting: Bool { interactionDepth > 0 }
+
+    /// `true` when a day roll arrived during an interaction and is still waiting.
+    public private(set) var hasPendingRoll: Bool
+
+    /// Set by the last roll when the app had been away more than a day.
+    /// Shown in the footer until the first interaction, then cleared.
+    public private(set) var awaySummary: AwaySummary?
+
+    /// The last instant the app was known to be running, used to decide whether a roll
+    /// is due and how many days were missed.
+    ///
+    /// Written through to ``session`` on every assignment, so it survives a quit: without
+    /// that, every launch looks like the first one and `Away N days · M carried` - the
+    /// footer that exists for a long absence - could never appear after a relaunch.
+    public var lastSeenAt: Date? {
+        didSet { session?.lastSeenAt = lastSeenAt }
+    }
+
+    /// Number of tasks completed on the previous calendar day, for the
+    /// `N done yesterday` footer.
+    public private(set) var doneYesterdayCount: Int
+
+    // MARK: - Collaborators
+
+    /// The durable store, or `nil` for a pure in-memory store (tests, previews).
+    @ObservationIgnored
+    public let database: TaskDatabase?
+
+    /// The debounced writer, or `nil` when there is no database.
+    @ObservationIgnored
+    public let writeQueue: WriteQueue?
+
+    /// Where ``lastSeenAt`` is remembered between launches, or `nil` for a store that
+    /// forgets (tests, previews).
+    @ObservationIgnored
+    public let session: (any SessionState)?
+
+    /// The undo manager retained by the app environment; the store holds it weakly.
+    /// `nil` in tests that do not exercise undo.
+    @ObservationIgnored
+    public weak var undoManager: UndoManager?
+
+    /// The tail of the chain of hand-offs to ``writeQueue``.
+    ///
+    /// Every ``enqueue(_:)`` awaits the previous hand-off before making its own, so
+    /// changes reach the actor in the order the user made them. Without it two rapid
+    /// edits to one row could arrive out of order and persist the older value.
+    @ObservationIgnored
+    private var writeChain: _Concurrency.Task<Void, Never>?
+
+    /// Bumped by every ``enqueue(_:)``, so ``flush()`` can tell whether more work
+    /// arrived while it was waiting on the tail it had already seen.
+    @ObservationIgnored
+    private var writeChainGeneration = 0
+
+    // MARK: - Derived
+
+    /// `now` from the injected clock.
+    public var now: Date { clock.now }
+
+    /// The calendar from the injected clock. Every date rule runs through it.
+    public var calendar: Calendar { clock.calendar }
+
+    /// A parser bound to this store's calendar.
+    public var parser: DueDateParser { DueDateParser(calendar: calendar) }
+
+    // MARK: - Lifecycle
+
+    /// - Parameters:
+    ///   - clock: The clock every date rule reads. Tests pass a ``FixedClock``.
+    ///   - database: `nil` for an in-memory-only store.
+    ///   - writeQueue: `nil` for an in-memory-only store.
+    ///   - session: Where ``lastSeenAt`` survives a quit. `nil` for a store that forgets.
+    ///   - tasks: Seed rows, for tests and previews. Production starts empty and calls ``load()``.
+    public init(
+        clock: any TickClock,
+        database: TaskDatabase? = nil,
+        writeQueue: WriteQueue? = nil,
+        session: (any SessionState)? = nil,
+        tasks: [Task] = []
+    ) {
+        self.clock = clock
+        self.database = database
+        self.writeQueue = writeQueue
+        self.session = session
+        self.tasks = tasks
+        let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
+        self.sectionContext = context
+        self.lastBoundaryContext = context
+        self.hydrationChanges = database == nil ? nil : [:]
+        self.filterText = ""
+        self.focus = .capturing
+        self.selectedTaskID = nil
+        self.interactionDepth = 0
+        self.hasPendingRoll = false
+        self.awaySummary = nil
+        self.lastSeenAt = nil
+        self.doneYesterdayCount = 0
+    }
+
+    /// Read the whole table into memory with one unordered `SELECT *`, then run any
+    /// day roll that is due. No-op when ``database`` is `nil`.
+    public func load() async throws {
+        if let database {
+            try await hydrate {
+                try await _Concurrency.Task.detached(priority: .userInitiated) {
+                    try database.loadAll()
+                }.value
+            }
+        }
+        // Seeded *before* the roll decision: `lastSeenAt` is how the roll knows how many
+        // days were missed, and a launch that forgets it can never show `Away N days`.
+        if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
+        rollDayForwardIfNeeded()
+        // `N done yesterday` is today's truth whether or not a roll was due, so a second
+        // launch on the same day still shows it. The roll writes the same number.
+        refreshDoneYesterdayCount()
+    }
+
+    /// Record that the app is running right now, so the next launch can tell how long it
+    /// was away. Called at termination.
+    public func markSeen() {
+        lastSeenAt = now
+    }
+
+    func hydrate(using read: () async throws -> [Task]) async throws {
+        if hydrationChanges == nil { hydrationChanges = [:] }
+        let loaded = try await read()
+        var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for change in (hydrationChanges ?? [:]).values {
+            switch change {
+            case .upsert(let task): merged[task.id] = task
+            case .delete(let id): merged[id] = nil
+            }
+        }
+        replaceAll(Array(merged.values))
+        hydrationChanges = nil
+    }
+
+    /// Write everything pending to disk and wait. Called at termination and by tests
+    /// that assert on disk state.
+    public func flush() async throws {
+        while true {
+            let flushedGeneration = writeChainGeneration
+            while let chain = writeChain {
+                let generation = writeChainGeneration
+                await chain.value
+                guard writeChainGeneration == generation else { continue }
+                writeChain = nil
+            }
+            try await writeQueue?.flush()
+            if flushedGeneration == writeChainGeneration { return }
+        }
+    }
+
+    // MARK: - Reads
+
+    /// The task with this id, or `nil`.
+    public func task(id: UUID) -> Task? {
+        tasks.first { $0.id == id }
+    }
+
+    /// The rows of one section, sorted by `sortKey` ascending and filtered by
+    /// ``filterText``.
+    ///
+    /// Within a section, tasks sort by `sortKey` only: a new task gets a key placing it
+    /// chronologically among its peers, and after that any manual drag is authoritative
+    /// forever.
+    public func tasks(in section: Section) -> [Task] {
+        rows(in: section).filter { matchesFilter($0, needle: filterNeedle) }
+    }
+
+    /// Every visible section with its rows, in display order, in one pass.
+    ///
+    /// This is the read the list renders from. Calling ``tasks(in:)`` once per section
+    /// walks the whole array six times and re-resolves the day boundaries for every task
+    /// on every pass; at 5,000 tasks that is ~300 ms, an order of magnitude over the
+    /// spec's 16 ms "Return to new row on screen" budget. One pass with the boundaries
+    /// hoisted is ~0.2 ms and returns exactly the same rows in exactly the same order.
+    ///
+    /// Empty sections are omitted, except ``Section/today`` which is always shown.
+    public func sectionedTasks() -> [(section: Section, tasks: [Task])] {
+        let grouped = groupedFilteredTasks()
+        return Section.displayOrder.compactMap { section in
+            let rows = grouped[section] ?? []
+            guard section.isAlwaysVisible || !rows.isEmpty else { return nil }
+            return (section, rows)
+        }
+    }
+
+    /// Sections to render, top to bottom.
+    ///
+    /// Empty sections are omitted, except ``Section/today`` which is always present.
+    public func visibleSections() -> [Section] {
+        sectionedTasks().map(\.section)
+    }
+
+    /// Row count in a section after filtering.
+    public func count(in section: Section) -> Int {
+        tasks(in: section).count
+    }
+
+    /// The section a given task is currently in.
+    public func section(of task: Task) -> Section {
+        Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
+    }
+
+    /// Derived carry count for the `↻ n` marker. See ``Task/carriedDays(calendar:)``.
+    public func carriedDays(for task: Task) -> Int {
+        task.carriedDays(calendar: calendar)
+    }
+
+    /// `true` when this row should render its time in red: a timed, open task whose
+    /// hour has already passed today.
+    public func isPastDue(_ task: Task) -> Bool {
+        Sectioning.isPastDue(task, now: now, calendar: calendar)
+    }
+
+    /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers.
+    public func orderedTaskIDs() -> [UUID] {
+        sectionedTasks().flatMap { $0.tasks.map(\.id) }
+    }
+
+    /// One section's rows, sorted by `sortKey` and *not* filtered.
+    ///
+    /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
+    /// position in the real section, not in whatever the filter happens to show.
+    func rows(in section: Section) -> [Task] {
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        return tasks
+            .filter { window.section(for: $0) == section }
+            .sorted { Self.bySortKey($0, $1) }
+    }
+
+    /// Every task that passes the filter, grouped by section and sorted within it.
+    ///
+    /// One walk of the array, one `DayWindow`, one trim of the filter text.
+    private func groupedFilteredTasks() -> [Section: [Task]] {
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        let needle = filterNeedle
+        var grouped: [Section: [Task]] = [:]
+        for task in tasks where matchesFilter(task, needle: needle) {
+            grouped[window.section(for: task), default: []].append(task)
+        }
+        return grouped.mapValues { $0.sorted { Self.bySortKey($0, $1) } }
+    }
+
+    /// Total order by `sortKey`, with `createdAt` then `id` breaking any tie so the list
+    /// never flickers between two equal keys.
+    private nonisolated static func bySortKey(_ lhs: Task, _ rhs: Task) -> Bool {
+        if lhs.sortKey != rhs.sortKey { return lhs.sortKey < rhs.sortKey }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    /// ``filterText`` with its surrounding whitespace gone. Empty means "no filter".
+    ///
+    /// Resolved once per read rather than once per task: trimming inside the predicate
+    /// allocates a string for every row in the list on every pass.
+    private var filterNeedle: String {
+        filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `true` when ``filterText`` is empty or the task's title or notes contain it.
+    ///
+    /// The single definition of what `Cmd-F` shows. Views must not reimplement it:
+    /// a second copy is a second answer the moment either one changes.
+    public func matchesFilter(_ task: Task) -> Bool {
+        matchesFilter(task, needle: filterNeedle)
+    }
+
+    private func matchesFilter(_ task: Task, needle: String) -> Bool {
+        guard !needle.isEmpty else { return true }
+        if task.title.localizedCaseInsensitiveContains(needle) { return true }
+        if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }
+        return false
+    }
+
+    // MARK: - Intents
+    //
+    // Each builds a Command, applies it, registers undo and enqueues the writes.
+
+    /// Add a task from a parse. Used by `Return` in the capture bar.
+    ///
+    /// The new task's `plannedFor` is set to its `dueAt`, so it starts at zero carried days.
+    /// Its `sortKey` places it chronologically among its section's peers.
+    /// - Returns: the task as it was inserted.
+    @discardableResult
+    public func add(_ parse: DueDateParse) -> Task {
+        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime)
+    }
+
+    /// Add a task from explicit values. Used by `Option-Return` (verbatim, no parsing)
+    /// and by tests.
+    @discardableResult
+    public func add(title: String, dueAt: Date? = nil, hasTime: Bool = false, notes: String? = nil) -> Task {
+        var task = Task(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: notes,
+            dueAt: dueAt,
+            dueHasTime: hasTime,
+            // The user just chose this date, so the carry counter starts at zero.
+            plannedFor: dueAt,
+            createdAt: now,
+            updatedAt: now
+        )
+
+        let peers = rows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
+        let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
+        task.sortKey = placed.sortKey
+
+        let add = AddTask(task: task)
+        if let rebalance = placed.command {
+            perform(CompositeCommand(undoName: add.undoName, [rebalance, add]))
+        } else {
+            perform(add)
+        }
+        return task
+    }
+
+    /// Toggle completion. Completing sets `completedAt` to `now`; clearing sets it to `nil`.
+    ///
+    /// The row does not move or disappear: it dims and strikes through and stays exactly
+    /// where it is until the next day boundary.
+    public func toggleComplete(_ id: UUID) {
+        guard let task = task(id: id) else { return }
+        perform(
+            ToggleComplete(
+                taskID: id,
+                previousCompletedAt: task.completedAt,
+                newCompletedAt: task.isCompleted ? nil : now,
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now
+            )
+        )
+    }
+
+    /// The one funnel every reschedule path goes through: the `T`/`M`/`W`/`N` keys, the
+    /// nudge arrows, the date popover, a cross-section drag, and an inline edit whose
+    /// re-parse moved the date.
+    ///
+    /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
+    /// Passing `nil` clears the date (Someday) and is what ``clearDate(_:)`` calls.
+    ///
+    /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
+    ///   sharing one command, one counter reset and one test.
+    public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
+        guard let task = task(id: id) else { return }
+        perform(
+            Reschedule(
+                taskID: id,
+                before: Reschedule.Schedule(of: task),
+                after: .chosen(date, hasTime: hasTime),
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now,
+                undoName: undoName
+            )
+        )
+    }
+
+    /// Clear the date, sending the task to Someday. The `X` key.
+    public func clearDate(_ id: UUID) {
+        reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
+    }
+
+    /// Move a task's due date by whole days, keeping its time of day.
+    /// `Cmd-Right` / `Cmd-Left` pass ±1, `Cmd-Shift-Right` / `Cmd-Shift-Left` pass ±7.
+    ///
+    /// No-op on a task with no date.
+    public func nudge(_ id: UUID, byDays days: Int) {
+        guard let task = task(id: id), let dueAt = task.dueAt else { return }
+        guard let moved = calendar.date(byAdding: .day, value: days, to: dueAt) else { return }
+        reschedule(id, to: moved, hasTime: task.dueHasTime, undoName: "Change Date")
+    }
+
+    /// Move a task to `index` within `section`.
+    ///
+    /// Dropping within the task's current section is a pure reorder and never touches
+    /// the date. Dropping into a different section also applies that section's date
+    /// (``Sectioning/dropDate(for:now:calendar:)``) as one composite undo entry.
+    ///
+    /// `index` is the destination position among that section's rows, after removal.
+    public func move(_ id: UUID, toIndex index: Int, in section: Section) {
+        guard let task = task(id: id) else { return }
+        let origin = self.section(of: task)
+        guard section == origin || section.acceptsDrop else { return }
+
+        let destination = rows(in: section).filter { $0.id != id }
+        let placed = placement(atIndex: index, among: destination)
+        let move = MoveTask(
+            taskID: id,
+            previousSortKey: task.sortKey,
+            newSortKey: placed.sortKey,
+            rebalance: placed.keys,
+            previousKeys: placed.previousKeys,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now
+        )
+
+        guard section != origin else {
+            perform(move)
+            return
+        }
+
+        // Dropping under a different header applies that section's date. The date always
+        // lands all-day, because `dropDate` returns a start of day.
+        let reschedule = Reschedule(
+            taskID: id,
+            before: Reschedule.Schedule(of: task),
+            after: .chosen(Sectioning.dropDate(for: section, now: now, calendar: calendar), hasTime: false),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: move.undoName
+        )
+        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
+    }
+
+    /// `Cmd-Up` / `Cmd-Down`: move a row within its section, re-dating it when it crosses
+    /// a section edge.
+    ///
+    /// The index arithmetic runs on ``rows(in:)`` and never on ``tasks(in:)``, for the
+    /// same reason a drop index does: a `Cmd-F` filter changes what is on screen, not
+    /// where the row actually sits. Computing the move from the filtered list would place
+    /// it against the wrong neighbours, and - worse - would read the last *visible* row as
+    /// the last row of the section and re-date it into the next one. An edge the filter
+    /// invented is not an edge.
+    public func moveWithinSection(_ id: UUID, by delta: Int) {
+        guard delta != 0, let task = task(id: id) else { return }
+        let section = self.section(of: task)
+        let peers = rows(in: section)
+        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
+
+        let target = index + delta
+        if peers.indices.contains(target) {
+            // A pure reorder: it never touches the date.
+            move(id, toIndex: target, in: section)
+            return
+        }
+
+        // Crossing a real section edge re-dates the row to the neighbouring section's date.
+        guard let position = Section.displayOrder.firstIndex(of: section) else { return }
+        let neighbourPosition = position + (delta < 0 ? -1 : 1)
+        guard Section.displayOrder.indices.contains(neighbourPosition) else { return }
+        let neighbour = Section.displayOrder[neighbourPosition]
+        guard neighbour.acceptsDrop else { return }
+
+        // Up lands at the bottom of the section above; down lands at the top of the one below.
+        let destination = delta < 0 ? rows(in: neighbour).count : 0
+        move(id, toIndex: destination, in: neighbour)
+    }
+
+    /// Delete recoverably. `Cmd-Delete`. One Cmd-Z restores the row exactly.
+    public func delete(_ id: UUID) {
+        guard let task = task(id: id) else { return }
+        if selectedTaskID == id { selectedTaskID = nil }
+        perform(DeleteTask(task: task))
+    }
+
+    /// Commit an inline title edit.
+    ///
+    /// - Parameter reparse: When `true` (the default, matching `Return` on an inline edit)
+    ///   the parser re-runs on the new text and any date it finds is applied through
+    ///   ``reschedule(_:to:hasTime:undoName:)`` inside one composite undo entry.
+    public func editTitle(_ id: UUID, to newTitle: String, reparse: Bool = true) {
+        guard let task = task(id: id) else { return }
+        let verbatim = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !verbatim.isEmpty else { return }
+
+        let parse = reparse ? parser.parse(newTitle, now: now) : DueDateParse.verbatim(newTitle)
+        let title = parse.title.isEmpty ? verbatim : parse.title
+        let edit = EditTitle(
+            taskID: id,
+            previousTitle: task.title,
+            newTitle: title,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now
+        )
+
+        guard let resolved = parse.resolved else {
+            guard title != task.title else { return }
+            perform(edit)
+            return
+        }
+
+        let reschedule = Reschedule(
+            taskID: id,
+            before: Reschedule.Schedule(of: task),
+            after: .chosen(resolved.date, hasTime: resolved.hasTime),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: edit.undoName
+        )
+        perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
+    }
+
+    /// Set or clear a task's notes.
+    public func editNotes(_ id: UUID, to notes: String?) {
+        guard let task = task(id: id) else { return }
+        let trimmed = notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        guard cleaned != task.notes else { return }
+        perform(
+            EditTitle(
+                taskID: id,
+                previousTitle: task.title,
+                newTitle: task.title,
+                previousNotes: task.notes,
+                newNotes: cleaned,
+                touchesNotes: true,
+                previousUpdatedAt: task.updatedAt,
+                newUpdatedAt: now
+            )
+        )
+    }
+
+    // MARK: - Day boundary
+
+    /// Run the day roll if one is due.
+    ///
+    /// Called from the app target's `AppEnvironment.observeDayBoundary()` observers
+    /// and from ``load()``. See `docs/PLAN.md` for the notification contract.
+    /// Defers to ``hasPendingRoll`` when ``isInteracting`` is `true`.
+    /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
+    /// an entire day.
+    public func rollDayForwardIfNeeded() {
+        // A `nil` `lastSeenAt` means this is the first look of the session, so the rows
+        // just read from disk may have been sitting there for days: `needsRoll` says yes.
+        // `awayDays` still returns 0 for that case, so no `Away N days` footer is invented.
+        let context = Sectioning.DayContext(now: now, calendar: calendar)
+        guard context != lastBoundaryContext
+            || DayBoundary.needsRoll(lastSeen: lastSeenAt, now: now, calendar: context.calendar) else { return }
+        guard !isInteracting else {
+            // Never yank rows out from under a drag or an inline edit.
+            hasPendingRoll = true
+            TickLog.boundary.debug("roll deferred until the interaction ends")
+            return
+        }
+        rollDayForward()
+    }
+
+    /// Force the roll, ignoring ``lastSeenAt``. Used by tests and by the menu item.
+    public func rollDayForward() {
+        let rollNow = now
+        let context = Sectioning.DayContext(now: rollNow, calendar: calendar)
+        let plan = DayBoundary.plan(tasks: tasks, now: rollNow, calendar: context.calendar)
+        let away = DayBoundary.awayDays(since: lastSeenAt, now: rollNow, calendar: context.calendar)
+        lastSeenAt = rollNow
+        lastBoundaryContext = context
+        hasPendingRoll = false
+
+        guard !plan.isEmpty || sectionContext != context else {
+            // Nothing moved, so no command and no undo entry. The footer count is still
+            // today's truth, and a long absence with nothing to carry still says so.
+            applyRollSummary(
+                doneYesterdayCount: plan.doneYesterdayCount,
+                awaySummary: away > 0 ? AwaySummary(days: away, carried: 0) : awaySummary
+            )
+            return
+        }
+        perform(
+            RollDayForward(
+                plan: plan,
+                tasks: tasks,
+                now: rollNow,
+                awayDays: away,
+                // Captured so undo restores the footer it found, rather than blanking it.
+                previousDoneYesterdayCount: doneYesterdayCount,
+                previousAwaySummary: awaySummary,
+                previousSectionContext: sectionContext,
+                sectionContext: context
+            )
+        )
+    }
+
+    /// Force the roll from the `Date ▸ Roll Day Forward` menu item.
+    ///
+    /// Like ``rollDayForward()`` it ignores ``lastSeenAt``, but unlike it the roll is
+    /// still deferred while a drag or an inline edit is open: a menu item is not a reason
+    /// to yank rows out from under the cursor.
+    public func requestRollDayForward() {
+        guard !isInteracting else {
+            hasPendingRoll = true
+            TickLog.boundary.debug("forced roll deferred until the interaction ends")
+            return
+        }
+        rollDayForward()
+    }
+
+    /// Dismiss the `Away N days · M carried` footer. Called on the first interaction.
+    public func clearAwaySummary() {
+        awaySummary = nil
+    }
+
+    /// Recount the tasks completed on the previous calendar day, for the footer.
+    private func refreshDoneYesterdayCount() {
+        let plan = DayBoundary.plan(tasks: tasks, now: now, calendar: calendar)
+        applyRollSummary(doneYesterdayCount: plan.doneYesterdayCount, awaySummary: awaySummary)
+    }
+
+    /// Mark the start of a drag or an inline edit, so a day roll arriving now is deferred.
+    ///
+    /// Balanced by ``endInteraction()``. Interactions nest: a drag begun while an inline
+    /// edit is open opens a second one, and the edit's close must not release the drag's
+    /// guard.
+    public func beginInteraction() {
+        interactionDepth += 1
+    }
+
+    /// Mark the end of a drag or an inline edit, running any roll that was deferred once
+    /// the last open interaction closes.
+    public func endInteraction() {
+        guard interactionDepth > 0 else { return }
+        interactionDepth -= 1
+        guard interactionDepth == 0, hasPendingRoll else { return }
+        hasPendingRoll = false
+        rollDayForward()
+    }
+
+    // MARK: - Commands and undo
+
+    /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
+    /// This is the single path every intent method funnels through.
+    public func perform(_ command: any Command) {
+        let changes = command.apply(to: self)
+        registerUndo(for: command)
+        enqueue(changes)
+    }
+
+    /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
+    /// re-applies it, naming the action ``Command/undoName``.
+    ///
+    /// No-op when ``undoManager`` is `nil`.
+    public func registerUndo(for command: any Command) {
+        register(command, replaying: .backward)
+    }
+
+    /// Which way the registered handler will replay the command.
+    private enum Replay {
+        /// Cmd-Z: run ``Command/revert(in:)``.
+        case backward
+        /// Cmd-Shift-Z: run ``Command/apply(to:)`` again.
+        case forward
+    }
+
+    /// Put one replay step on whichever of the undo manager's stacks is currently open.
+    ///
+    /// When the manager does not group by event - which is how tests drive it - each
+    /// step gets its own group, so one `undo()` reverses exactly one command.
+    private func register(_ command: any Command, replaying direction: Replay) {
+        // Every registration and every replay passes through here, so this is the one
+        // place the stacks can change: bump the revision the menu observes.
+        undoRevision &+= 1
+        guard let undoManager else { return }
+        let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+        if opensGroup { undoManager.beginUndoGrouping() }
+        undoManager.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated {
+                store.replay(command, direction)
+            }
+        }
+        undoManager.setActionName(command.undoName)
+        if opensGroup { undoManager.endUndoGrouping() }
+    }
+
+    /// Run one replay step and register the opposite one, which the undo manager files
+    /// on the other stack because it is mid-undo or mid-redo.
+    private func replay(_ command: any Command, _ direction: Replay) {
+        switch direction {
+        case .backward:
+            let changes = command.revert(in: self)
+            register(command, replaying: .forward)
+            enqueue(changes)
+        case .forward:
+            let changes = command.apply(to: self)
+            register(command, replaying: .backward)
+            enqueue(changes)
+        }
+    }
+
+    /// Hand row changes to the write queue. No-op when there is no queue.
+    public func enqueue(_ changes: [TaskChange]) {
+        if hydrationChanges != nil {
+            for change in changes { hydrationChanges?[change.id] = change }
+        }
+        guard let writeQueue, !changes.isEmpty else { return }
+        writeChainGeneration += 1
+        let previous = writeChain
+        writeChain = _Concurrency.Task {
+            await previous?.value
+            await writeQueue.enqueue(changes)
+        }
+    }
+
+    /// Bumped whenever the undo stacks could have changed.
+    ///
+    /// `UndoManager` is not `@Observable`, so a menu item that asks ``canUndo`` inside a
+    /// SwiftUI `Commands` body is built once and then keeps whatever enabled state it had
+    /// at launch - disabled, for ever. Reading this inside ``canUndo`` and ``canRedo``
+    /// gives that body something observable to depend on.
+    public private(set) var undoRevision: Int = 0
+
+    /// `true` when the undo manager has something to undo.
+    public var canUndo: Bool {
+        observeUndoStacks()
+        return undoManager?.canUndo ?? false
+    }
+
+    /// `true` when the undo manager has something to redo.
+    public var canRedo: Bool {
+        observeUndoStacks()
+        return undoManager?.canRedo ?? false
+    }
+
+    /// Take the observation dependency on ``undoRevision`` without doing anything else.
+    private func observeUndoStacks() {
+        _ = undoRevision
+    }
+
+    /// Undo the last command. `Cmd-Z`.
+    public func undo() {
+        undoManager?.undo()
+    }
+
+    /// Redo the last undone command. `Cmd-Shift-Z`.
+    public func redo() {
+        undoManager?.redo()
+    }
+
+    // MARK: - Storage primitives
+    //
+    // Commands mutate the array through these. UI code should use the intent methods
+    // above instead: these do not register undo and do not enqueue writes.
+
+    /// Replace the whole array, e.g. after ``load()``.
+    public func replaceAll(_ newTasks: [Task]) {
+        tasks = newTasks
+    }
+
+    /// Insert a task, or replace the existing row with the same id.
+    public func upsert(_ task: Task) {
+        if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+            tasks[index] = task
+        } else {
+            tasks.append(task)
+        }
+    }
+
+    /// Remove the row with this id, if present.
+    /// - Returns: the removed task, or `nil` when there was none.
+    @discardableResult
+    public func remove(id: UUID) -> Task? {
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+        return tasks.remove(at: index)
+    }
+
+    /// Mutate one row in place. `body` is not called when no row has this id.
+    ///
+    /// Does NOT touch `updatedAt`; the calling command owns that so revert restores the
+    /// original stamp.
+    /// - Returns: the task after mutation, or `nil` when there was none.
+    @discardableResult
+    public func mutate(id: UUID, _ body: (inout Task) -> Void) -> Task? {
+        guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+        body(&tasks[index])
+        return tasks[index]
+    }
+
+    // MARK: - Command support
+
+    /// ``mutate(id:_:)`` reported as the row change to persist.
+    ///
+    /// Commands return this straight out of `apply` and `revert`; a missing row yields
+    /// no change rather than a crash, which is what makes replaying a stale command safe.
+    func changes(mutating id: UUID, _ body: (inout Task) -> Void) -> [TaskChange] {
+        guard let updated = mutate(id: id, body) else { return [] }
+        return [.upsert(updated)]
+    }
+
+    func applySectionContext(_ context: Sectioning.DayContext) {
+        sectionContext = context
+        boundaryRevision &+= 1
+    }
+
+    /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
+    func applyRollSummary(doneYesterdayCount: Int, awaySummary: AwaySummary?) {
+        self.doneYesterdayCount = doneYesterdayCount
+        self.awaySummary = awaySummary
+    }
+
+    // MARK: - Placement
+
+    /// Where a row is about to land, and the renumbering that had to happen first.
+    private struct Placement {
+        /// The key to give the row.
+        var sortKey: Double
+
+        /// Fresh keys for the section's other rows. Empty in the common case.
+        var keys: [UUID: Double] = [:]
+
+        /// The keys ``keys`` replaced. Empty in the common case.
+        var previousKeys: [UUID: Double] = [:]
+
+        /// The renumbering as a command, or `nil` when none was needed.
+        var command: RebalanceSection? {
+            keys.isEmpty ? nil : RebalanceSection(keys: keys, previousKeys: previousKeys)
+        }
+    }
+
+    /// The key that puts a row at `index` among `rows`, renumbering the section first if
+    /// the neighbours have run out of room to bisect.
+    private func placement(atIndex index: Int, among rows: [Task]) -> Placement {
+        if let key = SortKey.key(forInserting: index, into: rows) {
+            return Placement(sortKey: key)
+        }
+
+        TickLog.store.notice("rebalancing \(rows.count) row(s): no room left between neighbours")
+        let fresh = SortKey.rebalanced(count: rows.count)
+        var renumbered = rows
+        var keys: [UUID: Double] = [:]
+        var previousKeys: [UUID: Double] = [:]
+        for position in rows.indices {
+            keys[rows[position].id] = fresh[position]
+            previousKeys[rows[position].id] = rows[position].sortKey
+            renumbered[position].sortKey = fresh[position]
+        }
+        // After renumbering every neighbour is a full gap apart, so this cannot fail.
+        let key = SortKey.key(forInserting: index, into: renumbered) ?? Double(index) * SortKey.gap
+        return Placement(sortKey: key, keys: keys, previousKeys: previousKeys)
+    }
+}

@@ -1,0 +1,525 @@
+import SwiftUI
+import TickCore
+import os
+
+// MARK: - The controller
+
+/// The single funnel every command runs through, whether it came from a key press, a
+/// menu item or a click.
+///
+/// It owns the small amount of state that is genuinely about the window rather than
+/// about the data: the capture field's text, whether the filter field is showing, the
+/// inline editor's draft, and which row has the date popover open. Everything else lives
+/// in `TaskStore`.
+///
+/// It is free of SwiftUI views, so every command in the app can be exercised in a test
+/// without a window.
+@MainActor
+@Observable
+final class AppController {
+    /// The data.
+    let store: TaskStore
+
+    /// The capture field's text, re-parsed on every keystroke by the field itself.
+    var captureText: String = ""
+    var persistenceMessage: String?
+    var isPersistenceReady = true
+    var isShuttingDown = false
+    var acceptsInput: Bool { isPersistenceReady && !isShuttingDown }
+
+    /// `true` while the `Cmd-F` filter field is showing.
+    var isFilterActive: Bool = false
+
+    /// The inline editor's draft title.
+    ///
+    /// Seeded by ``AppAction/beginInlineEdit`` and committed by
+    /// ``AppAction/commitInlineEdit``. The list's inline `TextField` binds to this, so
+    /// the text and the focus state can never disagree.
+    var inlineEditText: String = ""
+
+    /// The row whose date popover is open, or `nil`.
+    var datePopoverTaskID: UUID?
+
+    /// Open interval for the popover's 60 ms budget, closed by
+    /// ``didPresentDatePopover()``.
+    @ObservationIgnored
+    private var popoverSignpost: OSSignpostID?
+
+    init(store: TaskStore) {
+        self.store = store
+    }
+
+    // MARK: Key entry
+
+    /// Route one key press.
+    /// - Returns: `true` when the key was consumed, `false` to let it through to
+    ///   whatever text field is focused. This return value is the whole reason typing
+    ///   `T` into a title is safe.
+    @discardableResult
+    func handle(_ chord: KeyChord) -> Bool {
+        guard let action = KeyRouter.action(
+            for: chord,
+            in: store.focus,
+            hasSelection: store.selectedTaskID != nil
+        ) else { return false }
+        // A command that cannot run right now must not swallow the key either: `Cmd-Z`
+        // with a half-typed capture belongs to the field editor, not to the undo stack.
+        guard canPerform(action) else { return false }
+        perform(action)
+        return true
+    }
+
+    // MARK: Validation
+
+    /// `true` when `action` can run right now. The menu bar uses this for its enabled
+    /// state, so a disabled item's key equivalent falls through to the focused field.
+    func canPerform(_ action: AppAction) -> Bool {
+        guard acceptsInput, datePopoverTaskID == nil, FocusMachine.allows(action, in: store.focus) else { return false }
+        if action.requiresSelection && store.selectedTaskID == nil { return false }
+
+        switch action {
+        case .undo: return store.canUndo && undoBelongsToTheList
+        case .redo: return store.canRedo && undoBelongsToTheList
+        case .nudge: return selectedTask?.dueAt != nil
+        case .commitCapture:
+            return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default: return true
+        }
+    }
+
+    /// `false` when `Cmd-Z` belongs to the text the user is typing rather than to the
+    /// app's command history.
+    ///
+    /// An enabled menu item's key equivalent is matched before the focused field editor
+    /// ever sees the key, so leaving Undo enabled mid-typing means `Cmd-Z` deletes the
+    /// last task instead of the last typo. Mid inline edit it is worse: the row undo
+    /// removes can be the row being edited. Disabled, the key falls through to the field.
+    private var undoBelongsToTheList: Bool {
+        switch store.focus {
+        case .browsing: return true
+        case .editing: return false
+        // An empty capture bar has no text to undo, so the history is the only sensible
+        // meaning of the key. A filter field showing at all means the same as typing.
+        case .capturing: return captureText.isEmpty && !isFilterActive
+        }
+    }
+
+    // MARK: Execution
+
+    /// Run one command.
+    ///
+    /// The second of the two focus assertions: even if a key event or a stale menu item
+    /// gets here in the wrong state, the command does not run.
+    func perform(_ action: AppAction) {
+        guard canPerform(action) else {
+            TickLog.app.debug("refused \(String(describing: action)) in focus \(String(describing: self.store.focus))")
+            return
+        }
+
+        switch action {
+        case .focusCapture:
+            isFilterActive = false
+            store.filterText = ""
+            transition(.focusCapture)
+
+        case .typeIntoCapture(let letter):
+            captureText.append(letter)
+            transition(.focusCapture)
+
+        case .commitCapture(let verbatim):
+            commitCapture(verbatim: verbatim)
+
+        case .clearCaptureAndBrowse:
+            captureText = ""
+            transition(.captureDismissed)
+
+        case .beginFilter:
+            isFilterActive = true
+            transition(.focusCapture)
+
+        case .clearFilter:
+            store.filterText = ""
+            isFilterActive = false
+            transition(.focusList)
+
+        case .moveSelection(let delta):
+            moveSelection(by: delta)
+
+        case .toggleComplete:
+            guard let id = store.selectedTaskID else { return }
+            touch()
+            store.toggleComplete(id)
+
+        case .beginInlineEdit:
+            beginInlineEdit()
+
+        case .commitInlineEdit:
+            commitInlineEdit()
+
+        case .cancelInlineEdit:
+            endInlineEdit()
+
+        case .moveWithinSection(let delta):
+            moveWithinSection(by: delta)
+
+        case .deleteSelection:
+            deleteSelection()
+
+        case .undo:
+            touch()
+            store.undo()
+
+        case .redo:
+            touch()
+            store.redo()
+
+        case .schedule(let shortcut):
+            schedule(shortcut)
+
+        case .openDatePopover:
+            guard let id = store.selectedTaskID else { return }
+            openDatePopover(for: id)
+
+        case .nudge(let days):
+            guard let id = store.selectedTaskID else { return }
+            touch()
+            store.nudge(id, byDays: days)
+
+        case .rollDayForward:
+            // Deferred while a drag or an inline edit is open: a menu item is not a
+            // reason to yank rows out from under the cursor.
+            store.requestRollDayForward()
+        }
+    }
+
+    // MARK: Reads for the views
+
+    /// The selected task, or `nil`.
+    var selectedTask: Task? {
+        store.selectedTaskID.flatMap { store.task(id: $0) }
+    }
+
+    /// The live parse of whatever is in the capture field right now.
+    ///
+    /// Recomputed on every keystroke, which is the 4 ms budget in the performance
+    /// contract. It is what the chip under the field renders.
+    var capturePreview: DueDateParse {
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        os_signpost(.begin, log: TickLog.signposts, name: "capture.parse", signpostID: signpost)
+        defer { os_signpost(.end, log: TickLog.signposts, name: "capture.parse", signpostID: signpost) }
+        return store.parser.parse(captureText, now: store.now)
+    }
+
+    /// The date the row opening the popover currently holds.
+    var datePopoverValue: ResolvedDate? {
+        guard let id = datePopoverTaskID, let task = store.task(id: id), let dueAt = task.dueAt else { return nil }
+        return ResolvedDate(date: dueAt, hasTime: task.dueHasTime)
+    }
+
+    /// Resolve one of the four presets against the store's clock, so the popover can
+    /// show what "next week" actually means rather than making the user guess.
+    func resolvedDate(for shortcut: DateShortcut) -> Date? {
+        let today = store.calendar.startOfDay(for: store.now)
+        switch shortcut {
+        case .today: return today
+        case .tomorrow: return store.calendar.date(byAdding: .day, value: 1, to: today)
+        case .thisWeekend: return store.parser.thisWeekend(from: store.now)
+        case .nextWeek: return store.parser.nextWeek(from: store.now)
+        case .clear: return nil
+        }
+    }
+
+    /// Apply a date chosen in the popover to the row the popover belongs to.
+    func applyPopoverDate(_ resolved: ResolvedDate?) {
+        guard acceptsInput, let id = datePopoverTaskID else { return }
+        touch()
+        if let resolved {
+            store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
+        } else {
+            store.clearDate(id)
+        }
+        datePopoverTaskID = nil
+    }
+
+    /// Open the popover for a specific row. This is what `TaskListView`'s
+    /// `onRequestDatePopover` calls when the date cell is clicked.
+    func requestDatePopover(for id: UUID) {
+        guard acceptsInput else { return }
+        store.selectedTaskID = id
+        openDatePopover(for: id)
+    }
+
+    /// Called from the popover's `onAppear`; see `docs/performance-contract.md` for
+    /// the instrumentation limits.
+    func didPresentDatePopover() {
+        guard let signpost = popoverSignpost else { return }
+        popoverSignpost = nil
+        os_signpost(.end, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
+    }
+
+    private func openDatePopover(for id: UUID) {
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        popoverSignpost = signpost
+        os_signpost(.begin, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
+        datePopoverTaskID = id
+    }
+
+    // MARK: - Internals
+
+    /// Move focus through the machine.
+    private func transition(_ event: FocusEvent) {
+        write(FocusMachine.next(store.focus, on: event))
+    }
+
+    /// The only writer of `store.focus`.
+    ///
+    /// An inline edit holds a ``TaskStore/beginInteraction()`` open so a day roll cannot
+    /// yank the row out from under the cursor. Closing it lives here, in the single
+    /// place focus can change, rather than in each command that happens to end an edit:
+    /// `Cmd-N` mid-edit, a click on another row, `Esc`, `Return` and the menu's Edit
+    /// Title item all leave `.editing` by different routes, and an interaction left open
+    /// by any one of them would defer the day roll forever.
+    private func write(_ next: FocusMode) {
+        guard next != store.focus else { return }
+        if store.focus.editingTaskID != nil, next.editingTaskID == nil {
+            inlineEditText = ""
+            store.endInteraction()
+        }
+        store.focus = next
+    }
+
+    /// Focus moved by something other than a command - a click in the list picking a row.
+    /// It goes through ``write(_:)`` so it cannot strand an open edit.
+    func setFocus(_ mode: FocusMode) {
+        write(mode)
+    }
+
+    /// Any real interaction dismisses the `Away N days` footer.
+    private func touch() {
+        store.clearAwaySummary()
+    }
+
+    private func commitCapture(verbatim: Bool) {
+        let trimmed = captureText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let parse = verbatim
+            ? DueDateParse.verbatim(captureText)
+            : store.parser.parse(captureText, now: store.now)
+
+        // `Return` to the new row on screen is a 16 ms budget.
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        os_signpost(.begin, log: TickLog.signposts, name: "capture.commit", signpostID: signpost)
+        defer { os_signpost(.end, log: TickLog.signposts, name: "capture.commit", signpostID: signpost) }
+
+        touch()
+        let task = store.add(parse)
+        captureText = ""
+        store.selectedTaskID = task.id
+        // Return adds and keeps focus, so the next thought can go straight in.
+        transition(.captureCommitted)
+    }
+
+    private func moveSelection(by delta: Int) {
+        let ids = store.orderedTaskIDs()
+        guard !ids.isEmpty else { return }
+        guard let current = store.selectedTaskID, let index = ids.firstIndex(of: current) else {
+            store.selectedTaskID = delta < 0 ? ids[ids.count - 1] : ids[0]
+            return
+        }
+        let target = min(max(index + delta, 0), ids.count - 1)
+        store.selectedTaskID = ids[target]
+    }
+
+    /// Start an inline edit on a specific row, which is what a double-click in the list
+    /// means.
+    ///
+    /// It selects first and then runs the ordinary action, so the mouse and `Return`
+    /// reach the identical state instead of the mouse writing `focus` behind the focus
+    /// machine's back.
+    func beginInlineEdit(for taskID: UUID) {
+        guard acceptsInput else { return }
+        if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
+        store.selectedTaskID = taskID
+        if store.focus == .capturing { transition(.captureDismissed) }
+        perform(.beginInlineEdit)
+    }
+
+    private func beginInlineEdit() {
+        guard let task = selectedTask else { return }
+        inlineEditText = task.title
+        // A day roll arriving mid-edit is deferred rather than yanking the row away.
+        store.beginInteraction()
+        transition(.beginEditing(taskID: task.id))
+    }
+
+    private func commitInlineEdit() {
+        guard let id = store.focus.editingTaskID else { return }
+        let text = inlineEditText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty {
+            touch()
+            // Committing re-runs the parser, which is reschedule path five.
+            store.editTitle(id, to: inlineEditText)
+        }
+        endInlineEdit()
+    }
+
+    /// Ending the edit is exactly the focus transition; `write(_:)` does the rest.
+    private func endInlineEdit() {
+        transition(.editingEnded)
+    }
+
+    /// `Cmd-Up` / `Cmd-Down`. The index arithmetic lives in the store, on the unfiltered
+    /// section: a `Cmd-F` filter changes what is on screen, not where the row sits.
+    private func moveWithinSection(by delta: Int) {
+        guard let id = store.selectedTaskID else { return }
+        touch()
+        store.moveWithinSection(id, by: delta)
+    }
+
+    private func deleteSelection() {
+        guard let id = store.selectedTaskID else { return }
+        let ids = store.orderedTaskIDs()
+        let index = ids.firstIndex(of: id) ?? 0
+
+        touch()
+        store.delete(id)
+
+        // Keep the cursor where the row was, so Cmd-Delete twice deletes two neighbours.
+        let remaining = store.orderedTaskIDs()
+        guard !remaining.isEmpty else { return }
+        store.selectedTaskID = remaining[min(index, remaining.count - 1)]
+    }
+
+    private func schedule(_ shortcut: DateShortcut) {
+        guard let id = store.selectedTaskID else { return }
+        // A date key to the row settled in its new section is a 180 ms budget.
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        os_signpost(.begin, log: TickLog.signposts, name: "date.reschedule", signpostID: signpost)
+        defer { os_signpost(.end, log: TickLog.signposts, name: "date.reschedule", signpostID: signpost) }
+
+        touch()
+        guard let date = resolvedDate(for: shortcut) else {
+            store.clearDate(id)
+            return
+        }
+        // Every single-letter date lands all-day: the user named a day, not an hour.
+        store.reschedule(id, to: date, hasTime: false, undoName: shortcut.undoName)
+    }
+}
+
+// MARK: - SwiftUI bridge
+
+extension KeyChord {
+    /// Reduce a SwiftUI `KeyPress` to the chord the router understands.
+    ///
+    /// This is the only place SwiftUI's key types touch the routing layer, which is what
+    /// lets the whole keyboard table be tested without a window.
+    init(_ press: KeyPress) {
+        let key: Key
+        switch press.key {
+        case .upArrow: key = .upArrow
+        case .downArrow: key = .downArrow
+        case .leftArrow: key = .leftArrow
+        case .rightArrow: key = .rightArrow
+        case .space: key = .space
+        case .return: key = .return
+        case .escape: key = .escape
+        case .delete: key = .delete
+        case .tab: key = .tab
+        default: key = .character(press.key.character)
+        }
+
+        var modifiers: KeyModifiers = []
+        if press.modifiers.contains(.command) { modifiers.insert(.command) }
+        if press.modifiers.contains(.shift) { modifiers.insert(.shift) }
+        if press.modifiers.contains(.option) { modifiers.insert(.option) }
+        if press.modifiers.contains(.control) { modifiers.insert(.control) }
+
+        self.init(key, modifiers)
+    }
+}
+
+// MARK: - The menu bar
+
+/// The menu bar, which is how a user discovers that `M` exists.
+///
+/// Two deliberate rules:
+///
+/// - Commands driven by a bare letter (`T`, `M`, `W`, `N`, `X`, `D`) and by bare
+///   `Space`, `Return` and the arrows carry **no** key equivalent. A no-modifier key
+///   equivalent is matched by AppKit before the responder chain sees it, so it would
+///   steal the letter from every text field in the app. Those items name their key in
+///   the title instead, and the key itself is routed by ``KeyRouter``.
+/// - Commands that do carry a key equivalent are disabled while the user is typing, so
+///   `Cmd-Z` and `Cmd-Left` still mean text editing there. `Cmd-Delete` and the nudge
+///   arrows are browsing-only; Undo and Redo are disabled mid inline edit and while the
+///   capture or filter field holds text, and enabled again once it does not.
+struct TickCommands: Commands {
+    let controller: AppController
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            item("New Task", .focusCapture, key: "n")
+        }
+
+        CommandGroup(replacing: .undoRedo) {
+            item("Undo", .undo, key: "z")
+            item("Redo", .redo, key: "z", modifiers: [.command, .shift])
+        }
+
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            item("Filter Tasks", .beginFilter, key: "f")
+        }
+
+        CommandMenu("Task") {
+            item("Toggle Complete  (Space)", .toggleComplete)
+            item("Edit Title  (Return)", .beginInlineEdit)
+            item("Delete Task", .deleteSelection, key: .delete)
+            Divider()
+            item("Move Up in Section", .moveWithinSection(delta: -1), key: .upArrow)
+            item("Move Down in Section", .moveWithinSection(delta: 1), key: .downArrow)
+            Divider()
+            item("Select Previous  (Up)", .moveSelection(delta: -1))
+            item("Select Next  (Down)", .moveSelection(delta: 1))
+        }
+
+        CommandMenu("Date") {
+            ForEach(DateShortcut.allCases) { shortcut in
+                item("\(shortcut.title)  (\(String(shortcut.key).uppercased()))", .schedule(shortcut))
+            }
+            Divider()
+            item("Choose Date…  (D)", .openDatePopover)
+            Divider()
+            item("Later by a Day", .nudge(days: 1), key: .rightArrow)
+            item("Earlier by a Day", .nudge(days: -1), key: .leftArrow)
+            item("Later by a Week", .nudge(days: 7), key: .rightArrow, modifiers: [.command, .shift])
+            item("Earlier by a Week", .nudge(days: -7), key: .leftArrow, modifiers: [.command, .shift])
+            Divider()
+            item("Roll Day Forward", .rollDayForward)
+        }
+    }
+
+    // MARK: Item builders
+
+    /// A menu item with no key equivalent. Its title carries the key hint.
+    @ViewBuilder
+    private func item(_ title: String, _ action: AppAction) -> some View {
+        Button(title) { controller.perform(action) }
+            .disabled(!controller.canPerform(action))
+    }
+
+    /// A menu item with a Command-based key equivalent.
+    @ViewBuilder
+    private func item(
+        _ title: String,
+        _ action: AppAction,
+        key: KeyEquivalent,
+        modifiers: EventModifiers = .command
+    ) -> some View {
+        Button(title) { controller.perform(action) }
+            .keyboardShortcut(key, modifiers: modifiers)
+            .disabled(!controller.canPerform(action))
+    }
+}

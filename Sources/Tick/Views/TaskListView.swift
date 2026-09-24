@@ -1,0 +1,666 @@
+import AppKit
+import SwiftUI
+import TickCore
+
+/// The list: floating section headers, 34 pt rows, and drag-to-reorder.
+///
+/// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every row is exactly
+/// ``Theme/rowHeight`` and every header exactly ``Theme/sectionHeaderHeight``, so the
+/// whole layout is arithmetic rather than measurement: scrolling never sizes content, and
+/// a drag can snapshot the entire geometry once at gesture start and never recompute it.
+/// See `docs/renderer-notes.md`.
+struct TaskListView: View {
+    let store: TaskStore
+
+    @Binding var selection: UUID?
+    @Binding var focus: FocusMode
+
+    /// The app's single inline-edit session, handed down to whichever row is editing.
+    let editor: InlineEditor
+
+    /// The date popover, handed down to whichever row's date cell it belongs to.
+    let datePopover: DatePopoverPresenter
+
+    /// Sections the user has explicitly opened or closed, overriding the defaults
+    /// (Done starts collapsed; Later collapses past 15 rows).
+    @State private var collapseOverrides: [TickCore.Section: Bool] = [:]
+
+    /// The in-flight reorder, or `nil`. Its layout snapshot is taken once, at drag start.
+    @State private var drag: DragState?
+
+    /// Bridge to the enclosing `NSScrollView`, for edge autoscroll during a drag.
+    @State private var scroll = ListScrollController()
+
+    init(
+        store: TaskStore,
+        selection: Binding<UUID?>,
+        focus: Binding<FocusMode>,
+        editor: InlineEditor,
+        datePopover: DatePopoverPresenter
+    ) {
+        self.store = store
+        self._selection = selection
+        self._focus = focus
+        self.editor = editor
+        self.datePopover = datePopover
+    }
+
+    var body: some View {
+        let blocks = sectionBlocks()
+
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    ForEach(blocks) { block in
+                        SwiftUI.Section {
+                            rows(of: block)
+                        } header: {
+                            header(of: block)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .coordinateSpace(listSpace)
+                .overlay(alignment: .top) { insertionIndicator }
+                .background { ScrollViewBridge(controller: scroll) }
+                .padding(.bottom, Theme.sectionHeaderTopPadding)
+                .animation(Theme.rollAnimation, value: layoutSignature)
+            }
+            .background(Theme.listBackground)
+            .onChange(of: selection) { _, newValue in
+                store.selectedTaskID = newValue
+                guard let newValue, drag == nil else { return }
+                reveal(newValue, using: proxy)
+            }
+            // The popover is presented by its row's date cell, so the row has to exist:
+            // in a `LazyVStack` a row scrolled far out of view does not. `D` on a row the
+            // user has scrolled away from would otherwise open nothing at all.
+            .onChange(of: store.boundaryRevision) { _, _ in
+                guard let selection, drag == nil else { return }
+                reveal(selection, using: proxy)
+            }
+            .onChange(of: datePopover.targetID) { _, target in
+                guard let target else { return }
+                reveal(target, using: proxy)
+            }
+            .onDisappear {
+                scroll.setAutoscrollVelocity(0)
+            }
+        }
+    }
+
+    // MARK: - Content
+
+    @ViewBuilder
+    private func rows(of block: SectionBlock) -> some View {
+        if block.isCollapsed {
+            EmptyView()
+        } else if block.rows.isEmpty {
+            // Today is always visible, so it is the only section that can be empty.
+            emptyPlaceholder
+        } else {
+            ForEach(Array(block.rows.enumerated()), id: \.element.id) { index, task in
+                let isSelected = selection == task.id
+                let nextIsSelected = index + 1 < block.rows.count
+                    && selection == block.rows[index + 1].id
+
+                TaskRowView(
+                    store: store,
+                    task: task,
+                    isSelected: isSelected,
+                    suppressesSeparator: isSelected || nextIsSelected,
+                    isLastInSection: index == block.rows.count - 1,
+                    focus: $focus,
+                    editor: editor,
+                    datePopover: datePopover,
+                    onSelect: { select(task.id) }
+                )
+                // LazyVStack can reuse stale row inputs across sections. Give the
+                // content a section identity while keeping its UUID scroll anchor.
+                .id("\(block.section.id)-\(task.id)")
+                .id(task.id)
+                .opacity(drag?.taskID == task.id ? Theme.dragRowOpacity : 1)
+                .shadow(
+                    color: .black.opacity(drag?.taskID == task.id ? Theme.dragShadowOpacity : 0),
+                    radius: Theme.dragShadowRadius
+                )
+                .offset(y: drag?.taskID == task.id ? drag?.offset ?? 0 : 0)
+                .zIndex(drag?.taskID == task.id ? 1 : 0)
+                .onTapGesture(count: 2) { beginEditing(task.id) }
+                .onTapGesture { select(task.id) }
+                .gesture(dragGesture(taskID: task.id))
+                // A `DragGesture` has no cancellation callback, and edge autoscroll can
+                // carry the dragged row out of the `LazyVStack`'s realized range, which
+                // destroys the view that owns the gesture: `onEnded` then never arrives,
+                // `drag` stays non-nil, the list freezes on its snapshot and the day roll
+                // is deferred forever. This is the escape hatch.
+                .onDisappear {
+                    guard drag?.taskID == task.id else { return }
+                    endDrag()
+                }
+            }
+        }
+    }
+
+    private func header(of block: SectionBlock) -> some View {
+        SectionHeaderView(
+            section: block.section,
+            resolvedDate: DateColumn.headerText(
+                for: block.section,
+                now: store.sectionDate,
+                calendar: store.sectionCalendar
+            ),
+            count: block.rows.count,
+            isCollapsible: block.isCollapsible,
+            isCollapsed: block.isCollapsed,
+            onToggleCollapse: { toggleCollapse(block) }
+        )
+    }
+
+    private var emptyPlaceholder: some View {
+        Text(isFiltering ? "No matching tasks" : "Nothing due today")
+            .font(.system(size: Theme.rowTitleSize))
+            .foregroundStyle(.tertiary)
+            .padding(.leading, Theme.separatorInset)
+            .frame(height: Theme.rowHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The 2 pt bar showing where the dragged row will land. Drawn in content
+    /// coordinates, so it stays put while the list autoscrolls beneath it.
+    @ViewBuilder
+    private var insertionIndicator: some View {
+        if let plan = drag?.plan {
+            RoundedRectangle(cornerRadius: Theme.insertionIndicatorRadius, style: .continuous)
+                .fill(Theme.accent)
+                .frame(height: Theme.insertionIndicatorHeight)
+                .padding(.leading, Theme.separatorInset)
+                .padding(.trailing, Theme.rowTrailingPadding)
+                .offset(y: plan.indicatorY - Theme.insertionIndicatorHeight / 2)
+                .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: - Sections
+
+    /// The rendered sections. Empty sections are dropped, except Today.
+    ///
+    /// One `store.sectionedTasks()` rather than six `store.tasks(in:)` calls, and one
+    /// definition of what `Cmd-F` shows rather than a copy of the store's predicate here.
+    /// Measured at 5,000 tasks, release: 232 ms the naive way, 1.03 ms this way. See
+    /// `docs/renderer-notes.md`.
+    ///
+    /// Frozen for the duration of a drag. The store defers day rolls while an
+    /// interaction is in progress and the user cannot be editing, so the rows genuinely
+    /// cannot change mid-gesture; recomputing them 60 times a second would only burn the
+    /// frame budget to arrive at the same answer.
+    private func sectionBlocks() -> [SectionBlock] {
+        if let drag { return drag.blocks }
+
+        return store.sectionedTasks().map { section, rows in
+            SectionBlock(
+                section: section,
+                rows: rows,
+                isCollapsed: isCollapsed(section, count: rows.count),
+                isCollapsible: isCollapsible(section, count: rows.count)
+            )
+        }
+    }
+
+    /// `true` while `Cmd-F` is narrowing the list.
+    private var isFiltering: Bool {
+        !store.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Done starts collapsed; Later collapses past its 15-row threshold. An active
+    /// filter opens everything, because a hidden match is a broken search.
+    /// `count` is an autoclosure because only Later's threshold ever needs it, and
+    /// asking the store for a section count is a full pass over every task.
+    private func isCollapsed(_ section: TickCore.Section, count: @autoclosure () -> Int) -> Bool {
+        guard !isFiltering else { return false }
+        if let override = collapseOverrides[section] { return override }
+        if section.isCollapsedByDefault { return true }
+        if let threshold = section.collapseThreshold { return count() > threshold }
+        return false
+    }
+
+    private func isCollapsible(_ section: TickCore.Section, count: @autoclosure () -> Int) -> Bool {
+        if section.isCollapsedByDefault { return true }
+        guard let threshold = section.collapseThreshold else { return false }
+        return count() > threshold
+    }
+
+    private func toggleCollapse(_ block: SectionBlock) {
+        withAnimation(Theme.rollAnimation) {
+            collapseOverrides[block.section] = !block.isCollapsed
+        }
+    }
+
+    /// Cheap stand-in for "the list's shape changed", so the roll animation fires
+    /// without hashing every row on every render.
+    private var layoutSignature: Int {
+        var hasher = Hasher()
+        hasher.combine(store.tasks.count)
+        hasher.combine(store.boundaryRevision)
+        hasher.combine(store.filterText)
+        hasher.combine(collapseOverrides)
+        return hasher.finalize()
+    }
+
+    // MARK: - Selection and editing
+
+    /// Scroll a row back into view, opening its section first if it is closed.
+    ///
+    /// `Up`/`Down` walk `store.orderedTaskIDs()`, which does not know about collapsed
+    /// sections, so selection can land on a row inside a closed Done or Later. Silently
+    /// selecting something invisible is worse than opening the section.
+    private func reveal(_ id: UUID, using proxy: ScrollViewProxy) {
+        guard expandSection(containing: id) else {
+            withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
+            return
+        }
+        // The row does not exist yet on this pass; scroll once it has been laid out.
+        _Concurrency.Task {
+            withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
+        }
+    }
+
+    /// - Returns: `true` when a section had to be opened.
+    private func expandSection(containing id: UUID) -> Bool {
+        guard let task = store.task(id: id) else { return false }
+        let section = store.section(of: task)
+        guard isCollapsed(section, count: store.count(in: section)) else { return false }
+        withAnimation(Theme.rollAnimation) { collapseOverrides[section] = false }
+        return true
+    }
+
+    private func select(_ id: UUID) {
+        store.clearAwaySummary()
+
+        // Clicking away from an open editor commits it, the way a Finder rename does.
+        // It must go through the editor rather than just writing `focus`: the edit holds
+        // an interaction open, and an interaction that is never closed defers the day
+        // roll forever.
+        if case .editing(let editingID) = focus {
+            guard editingID != id else { return }
+            editor.commit()
+        }
+
+        selection = id
+        store.selectedTaskID = id
+        focus = .browsing
+    }
+
+    /// Double-click. It goes through the controller rather than writing `focus` here, so
+    /// the mouse and `Return` land in exactly the same state: draft seeded, interaction
+    /// begun, focus machine transitioned.
+    private func beginEditing(_ id: UUID) {
+        store.clearAwaySummary()
+        selection = id
+        editor.begin(id)
+    }
+
+    // MARK: - Drag to reorder
+
+    private var listSpace: NamedCoordinateSpace { .named(Theme.listCoordinateSpace) }
+
+    private func dragGesture(taskID: UUID) -> some Gesture {
+        DragGesture(minimumDistance: Theme.dragMinimumDistance, coordinateSpace: listSpace)
+            .onChanged { value in
+                updateDrag(taskID: taskID, value: value)
+            }
+            .onEnded { _ in
+                endDrag()
+            }
+    }
+
+    private func updateDrag(taskID: UUID, value: DragGesture.Value) {
+        // A filtered list shows a subset of each section, so a drop index computed from
+        // it would not mean what the store's reorder means. Reorder is disabled instead
+        // of being subtly wrong.
+        guard !isFiltering else { return }
+
+        var state: DragState
+        let isStart: Bool
+        if let existing = drag, existing.taskID == taskID {
+            state = existing
+            isStart = false
+        } else {
+            isStart = true
+            store.clearAwaySummary()
+            // An open inline edit is closed *before* the snapshot and before this drag
+            // opens its own interaction. Committing re-runs the parser, so it can move a
+            // row into another section: a snapshot taken first would be one row out for
+            // the whole gesture, and the drop index computed against it would land wrong.
+            commitOpenEdit()
+
+            // Snapshotted once, here, and never recomputed for the rest of the gesture.
+            let blocks = sectionBlocks()
+            guard let origin = origin(of: taskID, in: blocks) else { return }
+
+            store.beginInteraction()
+            scroll.onScrolled = { refreshDropPlan() }
+            state = DragState(
+                taskID: taskID,
+                originSection: origin.section,
+                originIndex: origin.index,
+                blocks: blocks,
+                layout: ListLayout(blocks: blocks),
+                startContentY: value.location.y - value.translation.height,
+                contentY: value.location.y,
+                viewportY: value.location.y - scroll.offsetY,
+                plan: nil
+            )
+        }
+
+        state.contentY = value.location.y
+        state.viewportY = value.location.y - scroll.offsetY
+        state.plan = state.layout.dropPlan(pointerY: state.contentY, dragging: taskID)
+        drag = state
+
+        // Selected only once `drag` is set, so the selection change does not also try to
+        // scroll the row the user is already holding back into view. Any edit was already
+        // committed above, so this only moves the selection.
+        if isStart { select(taskID) }
+
+        scroll.setAutoscrollVelocity(autoscrollVelocity(viewportY: state.viewportY))
+    }
+
+    /// Close an inline edit before a gesture snapshots the list. It goes through the
+    /// editor rather than writing `focus`, so the edit's own interaction is closed too.
+    private func commitOpenEdit() {
+        guard focus.editingTaskID != nil else { return }
+        editor.commit()
+    }
+
+    /// Where a row sits in a snapshot: its section and its index within it.
+    private func origin(of taskID: UUID, in blocks: [SectionBlock]) -> (section: TickCore.Section, index: Int)? {
+        for block in blocks {
+            if let index = block.rows.firstIndex(where: { $0.id == taskID }) {
+                return (block.section, index)
+            }
+        }
+        return nil
+    }
+
+    /// Autoscroll moved the content under a stationary pointer, so the pointer is over a
+    /// different row than it was: recompute the drop, not the geometry.
+    private func refreshDropPlan() {
+        guard var state = drag else { return }
+        state.contentY = state.viewportY + scroll.offsetY
+        state.plan = state.layout.dropPlan(pointerY: state.contentY, dragging: state.taskID)
+        drag = state
+    }
+
+    private func endDrag() {
+        scroll.setAutoscrollVelocity(0)
+        scroll.onScrolled = nil
+
+        let state = drag
+        drag = nil
+
+        // A gesture that never started - the list was filtered - never opened an
+        // interaction, and closing one it did not open would run a deferred day roll
+        // out from under whatever else is holding it open.
+        guard let state else { return }
+        defer { store.endInteraction() }
+
+        guard let plan = state.plan else { return }
+
+        var index = plan.index
+        if plan.section == state.originSection {
+            // `move` wants the destination among the section's rows *after* removal.
+            if index > state.originIndex { index -= 1 }
+            guard index != state.originIndex else { return }
+        }
+
+        withAnimation(Theme.rollAnimation) {
+            store.move(state.taskID, toIndex: index, in: plan.section)
+        }
+    }
+
+    /// Linear ramp from nothing at ``Theme/autoscrollEdgeInset`` to full speed at the edge.
+    private func autoscrollVelocity(viewportY: CGFloat) -> CGFloat {
+        let inset = Theme.autoscrollEdgeInset
+        let height = scroll.viewportHeight
+        guard height > inset * 2 else { return 0 }
+
+        if viewportY < inset {
+            return -Theme.autoscrollMaxSpeed * min(1, (inset - viewportY) / inset)
+        }
+        if viewportY > height - inset {
+            return Theme.autoscrollMaxSpeed * min(1, (viewportY - (height - inset)) / inset)
+        }
+        return 0
+    }
+}
+
+// MARK: - Section block
+
+/// One rendered section: its rows and whether it is showing them.
+struct SectionBlock: Identifiable {
+    let section: TickCore.Section
+    let rows: [TickCore.Task]
+    let isCollapsed: Bool
+    let isCollapsible: Bool
+
+    var id: String { section.id }
+}
+
+// MARK: - Drag state
+
+/// Everything a reorder needs, fixed at gesture start except the pointer.
+struct DragState {
+    let taskID: UUID
+    let originSection: TickCore.Section
+    let originIndex: Int
+
+    /// The rows as they were when the gesture began. They cannot change while it runs.
+    let blocks: [SectionBlock]
+
+    /// Their geometry, computed once from `blocks`.
+    let layout: ListLayout
+    let startContentY: CGFloat
+
+    var contentY: CGFloat
+    var viewportY: CGFloat
+    var plan: DropPlan?
+
+    /// How far to lift the row from where it sits in the stack.
+    var offset: CGFloat { contentY - startContentY }
+}
+
+/// Where a drop would land.
+struct DropPlan: Equatable {
+    let section: TickCore.Section
+    let index: Int
+    let indicatorY: CGFloat
+}
+
+// MARK: - Layout snapshot
+
+/// The list's vertical geometry, computed arithmetically from fixed row and header
+/// heights rather than measured.
+///
+/// Taken once at drag start. Nothing recomputes it mid-gesture, so the drop target
+/// cannot shift because a row somewhere else re-laid itself out.
+///
+/// - Important: this mirrors what `TaskListView` renders. A change to the stack's
+///   structure - the empty-Today placeholder, the header's padding - has to be made in
+///   both places. That is the price of not measuring; see `docs/renderer-notes.md`.
+struct ListLayout {
+    struct Block {
+        let section: TickCore.Section
+        let headerMinY: CGFloat
+        let rowsMinY: CGFloat
+        let rowIDs: [UUID]
+        let maxY: CGFloat
+    }
+
+    let blocks: [Block]
+    let contentHeight: CGFloat
+
+    init(blocks sectionBlocks: [SectionBlock]) {
+        var cursor: CGFloat = 0
+        var built: [Block] = []
+        built.reserveCapacity(sectionBlocks.count)
+
+        for block in sectionBlocks {
+            let headerMinY = cursor
+            cursor += Theme.sectionHeaderHeight
+            let rowsMinY = cursor
+
+            if !block.isCollapsed {
+                if block.rows.isEmpty {
+                    cursor += Theme.rowHeight  // the empty-Today placeholder
+                } else {
+                    cursor += Theme.rowHeight * CGFloat(block.rows.count)
+                }
+            }
+
+            built.append(
+                Block(
+                    section: block.section,
+                    headerMinY: headerMinY,
+                    rowsMinY: rowsMinY,
+                    rowIDs: block.isCollapsed ? [] : block.rows.map(\.id),
+                    maxY: cursor
+                )
+            )
+        }
+
+        self.blocks = built
+        self.contentHeight = cursor
+    }
+
+    /// The drop for a pointer at `pointerY` in content coordinates, or `nil` when it is
+    /// over a section that does not accept drops.
+    func dropPlan(pointerY: CGFloat, dragging taskID: UUID) -> DropPlan? {
+        guard let last = blocks.last else { return nil }
+        let block = blocks.first { pointerY < $0.maxY } ?? last
+        guard block.section.acceptsDrop else { return nil }
+
+        var index = 0
+        for position in block.rowIDs.indices {
+            let midY = block.rowsMinY + (CGFloat(position) + 0.5) * Theme.rowHeight
+            if pointerY >= midY { index = position + 1 }
+        }
+
+        return DropPlan(
+            section: block.section,
+            index: index,
+            indicatorY: block.rowsMinY + CGFloat(index) * Theme.rowHeight
+        )
+    }
+}
+
+// MARK: - Scroll bridge
+
+/// Edge autoscroll, driven straight against the enclosing `NSScrollView`.
+///
+/// `ScrollViewProxy` can only scroll to a row identity, which steps rather than glides;
+/// SwiftUI's programmatic scroll offset is macOS 15. Nudging the clip view is the only
+/// way to get a smooth, speed-ramped autoscroll on the macOS 14 deployment target.
+@MainActor
+final class ListScrollController {
+    private weak var scrollView: NSScrollView?
+    private var driver: _Concurrency.Task<Void, Never>?
+    private var velocity: CGFloat = 0
+
+    /// Called after each autoscroll step, so the drag can re-target without the pointer
+    /// having moved.
+    var onScrolled: (() -> Void)?
+
+    func attach(_ scrollView: NSScrollView?) {
+        self.scrollView = scrollView
+    }
+
+    /// How far the content is scrolled. SwiftUI's document view is flipped, so this
+    /// grows downwards and content y minus this is viewport y.
+    var offsetY: CGFloat { scrollView?.contentView.bounds.origin.y ?? 0 }
+
+    var viewportHeight: CGFloat { scrollView?.contentView.bounds.height ?? 0 }
+
+    private var maximumOffsetY: CGFloat {
+        guard let documentHeight = scrollView?.documentView?.frame.height else { return 0 }
+        return max(0, documentHeight - viewportHeight)
+    }
+
+    /// Points per second, signed. Zero stops the driver.
+    func setAutoscrollVelocity(_ newValue: CGFloat) {
+        velocity = newValue
+
+        guard newValue != 0 else {
+            driver?.cancel()
+            driver = nil
+            return
+        }
+        guard driver == nil else { return }
+
+        driver = _Concurrency.Task { [weak self] in
+            var previous = ContinuousClock.now
+            while !_Concurrency.Task.isCancelled {
+                try? await _Concurrency.Task.sleep(for: Theme.autoscrollTick)
+                guard !_Concurrency.Task.isCancelled, let self else { return }
+
+                let now = ContinuousClock.now
+                let elapsed = ListScrollController.seconds(previous.duration(to: now))
+                previous = now
+
+                guard self.velocity != 0, self.scroll(by: self.velocity * elapsed) else { continue }
+                self.onScrolled?()
+            }
+        }
+    }
+
+    /// - Returns: `true` when the content actually moved.
+    @discardableResult
+    func scroll(by delta: CGFloat) -> Bool {
+        guard let scrollView else { return false }
+        let clipView = scrollView.contentView
+        let current = clipView.bounds.origin.y
+        let target = min(max(0, current + delta), maximumOffsetY)
+        guard abs(target - current) > 0.01 else { return false }
+
+        clipView.scroll(to: CGPoint(x: clipView.bounds.origin.x, y: target))
+        scrollView.reflectScrolledClipView(clipView)
+        return true
+    }
+
+    private static func seconds(_ duration: Duration) -> CGFloat {
+        let components = duration.components
+        return CGFloat(components.seconds) + CGFloat(components.attoseconds) / 1e18
+    }
+}
+
+/// A zero-size view planted in the scroll content, purely to hand the enclosing
+/// `NSScrollView` to ``ListScrollController``.
+struct ScrollViewBridge: NSViewRepresentable {
+    let controller: ListScrollController
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.onAttach = { [controller] scrollView in
+            controller.attach(scrollView)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        controller.attach(nsView.enclosingScrollView)
+    }
+
+    final class BridgeView: NSView {
+        var onAttach: ((NSScrollView?) -> Void)?
+
+        override var intrinsicContentSize: NSSize { .zero }
+
+        /// Invisible and untouchable: it exists only to name its scroll view.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onAttach?(enclosingScrollView)
+        }
+    }
+}

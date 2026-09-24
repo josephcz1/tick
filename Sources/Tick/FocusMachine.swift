@@ -1,0 +1,400 @@
+import Foundation
+import TickCore
+
+// MARK: - Focus
+
+// `FocusMode` is NOT redefined here. It is `TickCore.FocusMode`, which is already the
+// three-state machine this file drives (`capturing`, `browsing`, `editing(taskID:)`) and
+// is already stored on `TaskStore.focus`. Declaring a second `FocusMode` in this target
+// would shadow it ambiguously in every file that imports `TickCore`.
+
+/// The events that can move the window between the three focus states.
+///
+/// Focus changes go through ``FocusMachine/next(_:on:)`` and nowhere else, so the set of
+/// legal transitions is one readable table rather than a scattering of `@FocusState`
+/// booleans that can disagree with each other.
+enum FocusEvent: Hashable, Sendable {
+    /// `Cmd-N`, a click in the capture field, or a bare letter typed while browsing.
+    case focusCapture
+
+    /// `Return` or `Option-Return` in the capture field: the field keeps the keyboard.
+    case captureCommitted
+
+    /// `Esc` in the capture field: the text is cleared and the list takes the keyboard.
+    case captureDismissed
+
+    /// `Return` on a selected row, or a double-click.
+    case beginEditing(taskID: UUID)
+
+    /// `Return` or `Esc` while editing, or the field losing the keyboard.
+    case editingEnded
+
+    /// Anything that hands the keyboard to the list without going through the capture bar.
+    case focusList
+}
+
+/// The explicit three-state focus machine.
+///
+/// This exists because "a single letter did something while I was typing" is the most
+/// infuriating class of bug in a keyboard-first app. Two rules make it impossible:
+///
+/// 1. ``next(_:on:)`` is the only way focus changes, so the state is always exactly one
+///    of the three cases.
+/// 2. ``allows(_:in:)`` is asserted by ``KeyRouter`` *and* again by ``AppController``
+///    before any command runs, so a single-letter command cannot fire outside
+///    ``FocusMode/browsing`` even if a key event reaches the wrong place.
+enum FocusMachine {
+    /// The state `mode` moves to when `event` happens.
+    ///
+    /// Illegal combinations are identities rather than traps: an event arriving in a
+    /// state that cannot accept it leaves focus exactly where it was.
+    static func next(_ mode: FocusMode, on event: FocusEvent) -> FocusMode {
+        switch event {
+        case .focusCapture:
+            return .capturing
+
+        case .captureCommitted:
+            // Return adds and *keeps* focus, so the user can type the next thought.
+            return mode == .capturing ? .capturing : mode
+
+        case .captureDismissed:
+            return mode == .capturing ? .browsing : mode
+
+        case .beginEditing(let taskID):
+            // Only the list can start an inline edit; the capture bar cannot.
+            return mode == .browsing ? .editing(taskID: taskID) : mode
+
+        case .editingEnded:
+            return mode.editingTaskID == nil ? mode : .browsing
+
+        case .focusList:
+            return .browsing
+        }
+    }
+
+    /// `true` when `action` is legal in `mode`.
+    ///
+    /// The one rule that matters: ``AppAction/requiresBrowsing`` actions - every
+    /// single-letter command - are legal only in ``FocusMode/browsing``.
+    static func allows(_ action: AppAction, in mode: FocusMode) -> Bool {
+        if action.requiresBrowsing { return mode.allowsSingleLetterShortcuts }
+
+        switch action {
+        case .commitCapture, .clearCaptureAndBrowse:
+            return mode == .capturing
+        case .typeIntoCapture:
+            // Produced while browsing, and harmless once the field already has the
+            // keyboard. Never legal mid-edit: there the letter belongs to the title.
+            return mode.editingTaskID == nil
+        case .commitInlineEdit, .cancelInlineEdit:
+            return mode.editingTaskID != nil
+        case .undo, .redo:
+            // Mid inline edit `Cmd-Z` belongs to the field editor. Running the app's undo
+            // there would revert the last task command - and the row it deletes can be
+            // the row being edited. `AppController.canPerform` adds the capture bar's
+            // half-typed case, which needs text this machine cannot see.
+            return mode.editingTaskID == nil
+        default:
+            return true
+        }
+    }
+}
+
+// MARK: - Key chords
+
+/// The modifier keys the router distinguishes.
+///
+/// Deliberately not SwiftUI's `EventModifiers`: keeping the router free of SwiftUI is
+/// what lets every row of the keyboard table be unit tested without a window.
+struct KeyModifiers: OptionSet, Hashable, Sendable {
+    let rawValue: Int
+
+    static let command = KeyModifiers(rawValue: 1 << 0)
+    static let shift = KeyModifiers(rawValue: 1 << 1)
+    static let option = KeyModifiers(rawValue: 1 << 2)
+    static let control = KeyModifiers(rawValue: 1 << 3)
+
+    /// `true` when no modifier that could turn a letter into a command is held.
+    /// `shift` is not one of those: `Shift-T` is still the letter T.
+    var isTypingModifiersOnly: Bool {
+        isDisjoint(with: [.command, .option, .control])
+    }
+}
+
+/// One key press, reduced to the only two things the router cares about.
+struct KeyChord: Hashable, Sendable {
+    enum Key: Hashable, Sendable {
+        case character(Character)
+        case upArrow
+        case downArrow
+        case leftArrow
+        case rightArrow
+        case space
+        case `return`
+        case escape
+        case delete
+        case tab
+    }
+
+    var key: Key
+    var modifiers: KeyModifiers
+
+    init(_ key: Key, _ modifiers: KeyModifiers = []) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    /// A plain letter chord, for tests and for the keyboard table below.
+    static func letter(_ character: Character, _ modifiers: KeyModifiers = []) -> KeyChord {
+        KeyChord(.character(character), modifiers)
+    }
+
+    /// The lowercased letter this chord types, or `nil` when it is not a bare letter.
+    ///
+    /// Returns `nil` as soon as Command, Option or Control is held, because then the key
+    /// is a command and not a character the user meant to insert.
+    var typedLetter: Character? {
+        guard modifiers.isTypingModifiersOnly, case .character(let character) = key else { return nil }
+        guard character.isLetter else { return nil }
+        return Character(character.lowercased())
+    }
+}
+
+// MARK: - Actions
+
+/// The five single-letter reschedule keys, which all funnel into `TaskStore.reschedule`.
+enum DateShortcut: String, CaseIterable, Hashable, Sendable, Identifiable {
+    case today
+    case tomorrow
+    case thisWeekend
+    case nextWeek
+    case clear
+
+    var id: String { rawValue }
+
+    /// The key that triggers it while browsing.
+    var key: Character {
+        switch self {
+        case .today: "t"
+        case .tomorrow: "m"
+        case .thisWeekend: "w"
+        case .nextWeek: "n"
+        case .clear: "x"
+        }
+    }
+
+    /// The menu item title.
+    var title: String {
+        switch self {
+        case .today: "Today"
+        case .tomorrow: "Tomorrow"
+        case .thisWeekend: "This Weekend"
+        case .nextWeek: "Next Week"
+        case .clear: "No Date"
+        }
+    }
+
+    /// The Edit-menu name of the undo entry this shortcut produces.
+    var undoName: String {
+        self == .clear ? "Clear Date" : "Reschedule"
+    }
+
+    /// The shortcut this letter stands for, or `nil` when the letter is just a letter.
+    static func forKey(_ character: Character) -> DateShortcut? {
+        allCases.first { $0.key == character }
+    }
+}
+
+/// Every command in the app, as one value type.
+///
+/// The menu bar, the key router and the tests all produce these, and ``AppController``
+/// is the only thing that executes them.
+enum AppAction: Hashable, Sendable {
+    /// `Cmd-N`, or any non-command letter typed while browsing.
+    case focusCapture
+
+    /// A bare letter typed while browsing: focus the field and insert the letter.
+    case typeIntoCapture(Character)
+
+    /// `Return` (parsed) or `Option-Return` (verbatim) in the capture field.
+    case commitCapture(verbatim: Bool)
+
+    /// `Esc` in the capture field: clear the text and hand the keyboard to the list.
+    case clearCaptureAndBrowse
+
+    /// `Cmd-F`.
+    case beginFilter
+
+    /// `Esc` while browsing with a filter applied.
+    case clearFilter
+
+    /// `Up` / `Down`, skipping headers.
+    case moveSelection(delta: Int)
+
+    /// `Space`.
+    case toggleComplete
+
+    /// `Return` on a selected row.
+    case beginInlineEdit
+
+    /// `Return` while editing.
+    case commitInlineEdit
+
+    /// `Esc` while editing.
+    case cancelInlineEdit
+
+    /// `Cmd-Up` / `Cmd-Down`: move within the section, re-dating when crossing an edge.
+    case moveWithinSection(delta: Int)
+
+    /// `Cmd-Delete`.
+    case deleteSelection
+
+    case undo
+    case redo
+
+    /// `T`, `M`, `W`, `N`, `X`.
+    case schedule(DateShortcut)
+
+    /// `D`, or a click on the date cell.
+    case openDatePopover
+
+    /// `Cmd-Left` / `Cmd-Right` (±1) and `Cmd-Shift-Left` / `Cmd-Shift-Right` (±7).
+    case nudge(days: Int)
+
+    /// The menu item that forces a day roll. Not bound to a key.
+    case rollDayForward
+
+    /// `true` for the actions that act on the selected row and must never fire while the
+    /// user is typing. Every single-letter command is in this set.
+    var requiresBrowsing: Bool {
+        switch self {
+        case .schedule, .openDatePopover, .nudge, .toggleComplete,
+             .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection:
+            true
+        case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
+             .beginFilter, .clearFilter, .commitInlineEdit, .cancelInlineEdit,
+             .undo, .redo, .rollDayForward:
+            false
+        }
+    }
+
+    /// `true` when the action is meaningless without a selected row.
+    var requiresSelection: Bool {
+        switch self {
+        case .schedule, .openDatePopover, .nudge, .toggleComplete,
+             .beginInlineEdit, .moveWithinSection, .deleteSelection:
+            true
+        default:
+            false
+        }
+    }
+}
+
+// MARK: - The keyboard table
+
+/// The whole keyboard surface, as one pure function.
+///
+/// `nil` means "not a command in this state", which is precisely what makes typing safe:
+/// while editing a title, `T` resolves to `nil`, so the key press is not consumed and the
+/// text field inserts the letter.
+enum KeyRouter {
+    /// - Parameters:
+    ///   - chord: The key press.
+    ///   - mode: The current focus state.
+    ///   - hasSelection: Whether a row is selected, so row commands can decline cleanly.
+    /// - Returns: The action to run, or `nil` to let the key through untouched.
+    static func action(for chord: KeyChord, in mode: FocusMode, hasSelection: Bool) -> AppAction? {
+        guard let action = unchecked(chord, mode) else { return nil }
+        // The first of the two state assertions. `AppController.perform` repeats it.
+        guard FocusMachine.allows(action, in: mode) else { return nil }
+        guard !action.requiresSelection || hasSelection else { return nil }
+        return action
+    }
+
+    /// The raw table, before the focus assertion.
+    private static func unchecked(_ chord: KeyChord, _ mode: FocusMode) -> AppAction? {
+        if let command = global(chord) { return command }
+
+        switch mode {
+        case .capturing: return capturing(chord)
+        case .browsing: return browsing(chord)
+        case .editing: return editing(chord)
+        }
+    }
+
+    /// Commands that mean the same thing in all three states.
+    private static func global(_ chord: KeyChord) -> AppAction? {
+        guard chord.modifiers.contains(.command) else { return nil }
+        guard !chord.modifiers.contains(.control) else { return nil }
+
+        switch chord.key {
+        case .character("n") where !chord.modifiers.contains(.option):
+            return .focusCapture
+        case .character("f"):
+            return .beginFilter
+        case .character("z"):
+            return chord.modifiers.contains(.shift) ? .redo : .undo
+        default:
+            return nil
+        }
+    }
+
+    /// The capture field's table. Everything not listed falls through to the field.
+    private static func capturing(_ chord: KeyChord) -> AppAction? {
+        switch (chord.key, chord.modifiers) {
+        case (.return, let modifiers) where modifiers.isDisjoint(with: [.command, .control]):
+            // Option-Return commits verbatim, with no parsing at all.
+            return .commitCapture(verbatim: modifiers.contains(.option))
+        case (.escape, []):
+            return .clearCaptureAndBrowse
+        default:
+            return nil
+        }
+    }
+
+    /// The list's table, including every single-letter command.
+    private static func browsing(_ chord: KeyChord) -> AppAction? {
+        if chord.modifiers.contains(.command) {
+            switch chord.key {
+            case .upArrow: return .moveWithinSection(delta: -1)
+            case .downArrow: return .moveWithinSection(delta: 1)
+            case .leftArrow: return .nudge(days: chord.modifiers.contains(.shift) ? -7 : -1)
+            case .rightArrow: return .nudge(days: chord.modifiers.contains(.shift) ? 7 : 1)
+            case .delete: return .deleteSelection
+            default: return nil
+            }
+        }
+        guard chord.modifiers.isTypingModifiersOnly else { return nil }
+
+        switch chord.key {
+        case .upArrow: return .moveSelection(delta: -1)
+        case .downArrow: return .moveSelection(delta: 1)
+        case .space: return .toggleComplete
+        case .return: return .beginInlineEdit
+        case .escape: return .clearFilter
+        case .character:
+            guard let letter = chord.typedLetter else { return nil }
+            if let shortcut = DateShortcut.forKey(letter) { return .schedule(shortcut) }
+            if letter == "d" { return .openDatePopover }
+            // Any other letter starts a capture with that letter already typed.
+            return .typeIntoCapture(letter)
+        default:
+            return nil
+        }
+    }
+
+    /// The inline editor's table.
+    ///
+    /// Exactly two keys. Everything else - `T`, `M`, `W`, `N`, `X`, `D` very much
+    /// included - returns `nil` and is inserted as text.
+    private static func editing(_ chord: KeyChord) -> AppAction? {
+        switch (chord.key, chord.modifiers) {
+        case (.return, let modifiers) where modifiers.isDisjoint(with: [.command, .option, .control]):
+            return .commitInlineEdit
+        case (.escape, []):
+            return .cancelInlineEdit
+        default:
+            return nil
+        }
+    }
+}

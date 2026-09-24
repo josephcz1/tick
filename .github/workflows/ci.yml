@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    # macOS 15 carries Xcode 16 and the Swift 6 toolchain this package requires.
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      # Keyed on Package.resolved so the cache invalidates when GRDB moves.
+      - name: Cache SwiftPM
+        uses: actions/cache@v4
+        with:
+          path: .build
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build
+        run: |
+          set -o pipefail
+          swift build 2>&1 | tee build.log
+
+      # docs/PLAN.md makes "zero warnings under Swift 6 strict concurrency" a
+      # standard, so enforce it. Only our own code counts: a warning inside a
+      # checked-out dependency is not ours to fix and must not fail the build.
+      - name: Fail on warnings in our own sources
+        run: |
+          if grep -E 'warning:' build.log | grep -vE '\.build/(checkouts|artifacts)/' ; then
+            echo "::error::Swift warnings found in Sources/ or Tests/"
+            exit 1
+          fi
+          echo "No warnings in project sources"
+
+      - name: Test
+        run: swift test
+
+      # Scripts/make-app.sh builds in release, so a release-only compile error
+      # would otherwise reach a user before it reached CI.
+      - name: Release build
+        run: swift build -c release
+
+      - name: Assemble the app bundle
+        run: ./Scripts/make-app.sh
+
+      # Catches a bundle that builds but cannot launch: a missing Info.plist key,
+      # a broken ad-hoc signature, or a dylib that did not make it into the bundle.
+      - name: Verify the bundle is well formed
+        run: |
+          APP=~/Applications/Tick.app
+          test -x "$APP/Contents/MacOS/Tick" || { echo "::error::binary missing"; exit 1; }
+          test -f "$APP/Contents/Info.plist" || { echo "::error::Info.plist missing"; exit 1; }
+          codesign --verify --deep --strict "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"

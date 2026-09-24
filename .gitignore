@@ -3,3 +3,4 @@
 *.xcuserstate
 Tick.app/
 .claude/worktrees/
+build.log

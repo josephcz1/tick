@@ -9,10 +9,8 @@ import XCTest
 /// They run in a debug build, which is the pessimistic case: the shipped binary is built
 /// with `-c release`.
 ///
-/// The budgets that need a window, a pointer or Instruments - cold launch, keystroke to
-/// chip on screen, popover open, drag frame time, scroll rate, resident memory and idle
-/// CPU - are `os_signpost` intervals instead. `docs/renderer-notes.md` says which is
-/// which and why.
+/// See `docs/performance-contract.md` for implemented test and signpost coverage
+/// and measurement limits.
 @MainActor
 final class PerformanceBudgetTests: XCTestCase {
     /// Seconds the work took, as a `Duration`.

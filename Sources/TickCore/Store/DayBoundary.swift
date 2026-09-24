@@ -23,8 +23,8 @@ public struct RollPlan: Hashable, Sendable {
     /// Open tasks due before today, to be pulled forward.
     public let carries: [Carry]
 
-    /// Completed tasks older than ``DayBoundary/donePruneDays``, to be removed.
-    /// Full snapshots, so one Cmd-Z restores them.
+    /// Completed tasks older than ``DayBoundary/donePruneDays``, to hide from memory.
+    /// Full snapshots, so one Cmd-Z restores visibility. Disk records are retained.
     public let pruned: [Task]
 
     /// How many tasks were completed on the previous calendar day, for the
@@ -60,8 +60,8 @@ public struct AwaySummary: Hashable, Sendable {
 /// `.NSCalendarDayChanged`, `.NSSystemClockDidChange`, `NSWorkspace.didWakeNotification`.
 /// Those observers live in the app target; this type holds the rule.
 public enum DayBoundary {
-    /// Completed entries older than this many days are pruned at the boundary.
-    /// Completed work is never otherwise deleted by the app.
+    /// Completed entries older than this many days are hidden at the boundary.
+    /// Completed work is never deleted from disk by the boundary.
     public static let donePruneDays = 7
 
     /// What the roll would do, given the current tasks and clock. Mutates nothing.
@@ -81,8 +81,7 @@ public enum DayBoundary {
 
         for task in tasks {
             if let completedAt = task.completedAt {
-                // Completed work is never deleted by the app except by this prune,
-                // which only reaches entries older than `donePruneDays` days.
+                // Trim the visible history without deleting completed work on disk.
                 let age = Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar)
                 if age > donePruneDays {
                     pruned.append(task)

@@ -10,7 +10,8 @@ public struct RollDayForward: Command {
     /// The tasks pulled forward, with the values needed to put them back.
     public let carries: [RollPlan.Carry]
 
-    /// Completed rows older than ``DayBoundary/donePruneDays``, as full snapshots.
+    /// Completed rows hidden from memory after ``DayBoundary/donePruneDays``.
+    /// Full snapshots let undo restore visibility; their durable records are retained.
     public let pruned: [Task]
 
     /// `updatedAt` of each carried task before the roll, keyed by id.
@@ -112,8 +113,10 @@ public struct RollDayForward: Command {
                 task.updatedAt = newUpdatedAt
             }
         }
-        for task in pruned where store.remove(id: task.id) != nil {
-            changes.append(.delete(id: task.id))
+        // Pruning only trims the visible Done history. Completed records remain on
+        // disk, so neither pruning nor undoing it produces persistence changes.
+        for task in pruned {
+            store.remove(id: task.id)
         }
         store.applySectionContext(sectionContext ?? Sectioning.DayContext(now: newUpdatedAt, calendar: store.calendar))
         store.applyRollSummary(
@@ -137,7 +140,6 @@ public struct RollDayForward: Command {
         }
         for task in pruned {
             store.upsert(task)
-            changes.append(.upsert(task))
         }
         if let previousSectionContext { store.applySectionContext(previousSectionContext) }
         store.applyRollSummary(

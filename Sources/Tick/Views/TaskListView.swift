@@ -115,6 +115,10 @@ struct TaskListView: View {
                     datePopover: datePopover,
                     onSelect: { select(task.id) }
                 )
+                // LazyVStack can reuse stale row inputs across sections. Give the
+                // content a section identity while keeping its UUID scroll anchor.
+                .id("\(block.section.id)-\(task.id)")
+                .id(task.id)
                 .opacity(drag?.taskID == task.id ? Theme.dragRowOpacity : 1)
                 .shadow(
                     color: .black.opacity(drag?.taskID == task.id ? Theme.dragShadowOpacity : 0),

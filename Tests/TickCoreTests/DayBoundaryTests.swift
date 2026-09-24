@@ -537,8 +537,8 @@ final class DayBoundaryTests: XCTestCase {
             original,
             "undo restores every field of every row, including the pruned one"
         )
-        XCTAssertEqual(changes.count, 3)
-        XCTAssertEqual(Set(changes.map(\.id)), Set(original.prefix(3).map(\.id)))
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual(Set(changes.map(\.id)), Set(original.prefix(2).map(\.id)))
 
         // Redo puts the day back exactly as the roll left it.
         command.apply(to: store)
@@ -589,7 +589,7 @@ final class DayBoundaryTests: XCTestCase {
     }
 
     @MainActor
-    func testApplyReportsOneChangePerTouchedRowAndNothingElse() {
+    func testPruningChangesVisibilityWithoutDeletingCompletedRecords() {
         let carried = Fixtures.task(dueAt: Fixtures.date(2026, 9, 21), plannedFor: Fixtures.date(2026, 9, 21))
         let pruned = Fixtures.task(completedAt: Fixtures.date(2026, 9, 1, 9, 0))
         let untouched = Fixtures.task(dueAt: Fixtures.date(2026, 10, 30))
@@ -605,12 +605,12 @@ final class DayBoundaryTests: XCTestCase {
         XCTAssertEqual(replayed.map(\.id), [carried.id])
         XCTAssertTrue(replayed.allSatisfy { if case .upsert = $0 { return true } else { return false } })
 
-        // From the reverted state it reports exactly one change per touched row and
-        // never mentions the untouched one.
+        // Undo and redo change the pruned row's visibility without writing or
+        // deleting it. Only the carried row needs a persistence change.
         command.revert(in: store)
         let reapplied = command.apply(to: store)
-        XCTAssertEqual(reapplied.count, 2)
-        XCTAssertEqual(reapplied.filter { if case .delete = $0 { return true } else { return false } }.count, 1)
+        XCTAssertEqual(reapplied.map(\.id), [carried.id])
+        XCTAssertTrue(reapplied.allSatisfy { if case .upsert = $0 { return true } else { return false } })
         XCTAssertFalse(reapplied.map(\.id).contains(untouched.id))
         XCTAssertNil(store.task(id: pruned.id))
         XCTAssertEqual(store.task(id: untouched.id), untouched)

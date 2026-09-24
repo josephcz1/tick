@@ -13,8 +13,13 @@ concurrency:
 jobs:
   build-and-test:
     name: Build and test
-    # macOS 15 carries Xcode 16 and the Swift 6 toolchain this package requires.
-    runs-on: macos-15
+    # A self-hosted runner on the developer's own Mac.
+    #
+    # GitHub-hosted macOS runners bill at a 10x minute multiplier, which a private
+    # repo's allowance does not cover, so the job never started. A self-hosted runner
+    # is free, keeps the code private, and runs on the exact hardware the app targets.
+    # Setup is documented in docs/ci.md.
+    runs-on: [self-hosted, macOS, ARM64]
 
     steps:
       - uses: actions/checkout@v4
@@ -24,13 +29,9 @@ jobs:
           swift --version
           xcodebuild -version
 
-      # Keyed on Package.resolved so the cache invalidates when GRDB moves.
-      - name: Cache SwiftPM
-        uses: actions/cache@v4
-        with:
-          path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
+      # No SwiftPM cache action: a self-hosted runner keeps its working directory
+      # between runs, so the build is already incremental, and a restored .build
+      # could mask a compile error that a clean checkout would surface.
 
       - name: Build
         run: |

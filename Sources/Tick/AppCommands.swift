@@ -22,6 +22,10 @@ final class AppController {
 
     /// The capture field's text, re-parsed on every keystroke by the field itself.
     var captureText: String = ""
+    var persistenceMessage: String?
+    var isPersistenceReady = true
+    var isShuttingDown = false
+    var acceptsInput: Bool { isPersistenceReady && !isShuttingDown }
 
     /// `true` while the `Cmd-F` filter field is showing.
     var isFilterActive: Bool = false
@@ -70,7 +74,7 @@ final class AppController {
     /// `true` when `action` can run right now. The menu bar uses this for its enabled
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
-        guard FocusMachine.allows(action, in: store.focus) else { return false }
+        guard acceptsInput, datePopoverTaskID == nil, FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
@@ -107,13 +111,15 @@ final class AppController {
     /// The second of the two focus assertions: even if a key event or a stale menu item
     /// gets here in the wrong state, the command does not run.
     func perform(_ action: AppAction) {
-        guard FocusMachine.allows(action, in: store.focus) else {
+        guard canPerform(action) else {
             TickLog.app.debug("refused \(String(describing: action)) in focus \(String(describing: self.store.focus))")
             return
         }
 
         switch action {
         case .focusCapture:
+            isFilterActive = false
+            store.filterText = ""
             transition(.focusCapture)
 
         case .typeIntoCapture(let letter):
@@ -225,7 +231,7 @@ final class AppController {
 
     /// Apply a date chosen in the popover to the row the popover belongs to.
     func applyPopoverDate(_ resolved: ResolvedDate?) {
-        guard let id = datePopoverTaskID else { return }
+        guard acceptsInput, let id = datePopoverTaskID else { return }
         touch()
         if let resolved {
             store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
@@ -238,6 +244,7 @@ final class AppController {
     /// Open the popover for a specific row. This is what `TaskListView`'s
     /// `onRequestDatePopover` calls when the date cell is clicked.
     func requestDatePopover(for id: UUID) {
+        guard acceptsInput else { return }
         store.selectedTaskID = id
         openDatePopover(for: id)
     }
@@ -330,6 +337,7 @@ final class AppController {
     /// reach the identical state instead of the mouse writing `focus` behind the focus
     /// machine's back.
     func beginInlineEdit(for taskID: UUID) {
+        guard acceptsInput else { return }
         if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
         store.selectedTaskID = taskID
         if store.focus == .capturing { transition(.captureDismissed) }

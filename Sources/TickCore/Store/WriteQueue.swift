@@ -87,13 +87,9 @@ public actor WriteQueue {
     }
 
     /// Cancel the pending timer, flush, and refuse further work.
-    public func shutdown() async {
+    public func shutdown() async throws {
         disarm()
-        do {
-            try write()
-        } catch {
-            TickLog.database.error("write queue failed to flush at shutdown: \(error, privacy: .public)")
-        }
+        try write()
         isShutDown = true
     }
 

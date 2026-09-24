@@ -32,6 +32,7 @@ public struct RollDayForward: Command {
 
     /// The `Away N days · M carried` summary before the roll, restored by `revert`.
     public let previousAwaySummary: AwaySummary?
+    public let previousSectionDate: Date?
 
     public init(
         carries: [RollPlan.Carry],
@@ -41,7 +42,8 @@ public struct RollDayForward: Command {
         doneYesterdayCount: Int,
         awayDays: Int,
         previousDoneYesterdayCount: Int = 0,
-        previousAwaySummary: AwaySummary? = nil
+        previousAwaySummary: AwaySummary? = nil,
+        previousSectionDate: Date? = nil
     ) {
         self.carries = carries
         self.pruned = pruned
@@ -51,6 +53,7 @@ public struct RollDayForward: Command {
         self.awayDays = awayDays
         self.previousDoneYesterdayCount = previousDoneYesterdayCount
         self.previousAwaySummary = previousAwaySummary
+        self.previousSectionDate = previousSectionDate
     }
 
     /// Build the command from a plan. `now` stamps `updatedAt` on every carried row.
@@ -60,7 +63,8 @@ public struct RollDayForward: Command {
         now: Date,
         awayDays: Int,
         previousDoneYesterdayCount: Int = 0,
-        previousAwaySummary: AwaySummary? = nil
+        previousAwaySummary: AwaySummary? = nil,
+        previousSectionDate: Date? = nil
     ) {
         let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var stamps: [UUID: Date] = [:]
@@ -75,7 +79,8 @@ public struct RollDayForward: Command {
             doneYesterdayCount: plan.doneYesterdayCount,
             awayDays: awayDays,
             previousDoneYesterdayCount: previousDoneYesterdayCount,
-            previousAwaySummary: previousAwaySummary
+            previousAwaySummary: previousAwaySummary,
+            previousSectionDate: previousSectionDate
         )
     }
 
@@ -105,6 +110,7 @@ public struct RollDayForward: Command {
         for task in pruned where store.remove(id: task.id) != nil {
             changes.append(.delete(id: task.id))
         }
+        store.applySectionDate(newUpdatedAt)
         store.applyRollSummary(
             doneYesterdayCount: doneYesterdayCount,
             awaySummary: awayDays > 0 ? AwaySummary(days: awayDays, carried: carries.count) : nil
@@ -128,6 +134,7 @@ public struct RollDayForward: Command {
             store.upsert(task)
             changes.append(.upsert(task))
         }
+        if let previousSectionDate { store.applySectionDate(previousSectionDate) }
         store.applyRollSummary(
             doneYesterdayCount: previousDoneYesterdayCount,
             awaySummary: previousAwaySummary

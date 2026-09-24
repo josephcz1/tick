@@ -26,9 +26,20 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let message = controller.persistenceMessage {
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.2))
+                    .accessibilityIdentifier("persistence-status")
+            }
             CaptureBar(controller: controller)
+                .disabled(!controller.acceptsInput)
             hairline
             list
+                .disabled(!controller.acceptsInput)
             FooterView(store: store)
         }
         .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)

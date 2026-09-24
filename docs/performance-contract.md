@@ -1,27 +1,29 @@
 # Performance contract coverage
 
 The spec asks that each budget in its performance table "becomes an XCTest with a recorded baseline plus an `os_signpost`".
-This file says, honestly, which half of that each row has and why.
+This file records the asserting tests and signposts actually present in Sources and Tests, including their measurement limits.
 
 Two things in the spec's sentence cannot be taken literally here.
 A recorded baseline is an Xcode project feature: it lives in an `.xcbaseline` bundle next to a scheme, and this is a Swift Package with no project and no scheme, so `swift test` has nowhere to record one.
 And a budget whose end is "on screen" cannot be decided by a unit test at all, because there is no window in the test bundle.
-Where a budget is decidable without a pointer it is an asserting `XCTest`; where it is not, it is an `os_signpost` interval that Instruments can measure against the running app, and the numbers that have actually been taken are in `renderer-notes.md`.
+Four budget rows have asserting tests for model or parser work; the midnight row also tests undo. Six rows have real `os_signpost` intervals in Sources. These sets overlap: launch, capture commit, and popover opening have signposts but no asserting test; scrolling has only a partial model-read test. Drag frame time, resident memory, and idle CPU have neither asserting tests nor signposts. The six rows without asserting tests are therefore not all “signpost only.”
+
+No budget has a recorded XCTest baseline. Historical manual observations in `renderer-notes.md` are not automated coverage, and timing model work does not assert a painted-frame budget.
 
 ## The table
 
 | Budget | Spec | Asserting test | Signpost | Notes |
 |---|---|---|---|---|
-| Cold launch to first painted frame | 250 ms | - | `launch.firstFrame` | Opened in `AppEnvironment.init`, closed by `RootView.onAppear`. Observed 207-219 ms. |
-| Keystroke to updated parse chip | 4 ms | `DueDateParserTests.testWorstCaseParseIsUnderFourMilliseconds` | `capture.parse` | The worst case is the 300-character input that matches nothing, because only then does the `NSDataDetector` pass run. |
-| Return to new row on screen | 16 ms | - | `capture.commit` | The commit is timed; the frame it lands in needs a window. |
-| Date key to row settled in its new section | 180 ms | `PerformanceBudgetTests.testADateKeyToTheRowSettledInItsNewSectionIsWithinBudget` | `date.reschedule` | The test times the `Reschedule` plus the list's whole read, at 1,000 tasks. |
-| Popover open | 60 ms | - | `popover.open` | Closed by `AppController.didPresentDatePopover()`. |
-| Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | The undo of the same command is held to the same budget. |
-| Drag frame time, 1,000 tasks | 8 ms | - | - | Needs a pointer. See `renderer-notes.md`. |
-| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame` (partial) | - | The frame needs a window; the read each frame is built from does not, and that is what the test holds. |
-| Resident memory, 5,000 tasks | 60 MB | - | - | Measured in the running app: 35 MB. |
-| Idle CPU, window open and focused | 0.0 % | - | - | Measured in the running app: 0.0 %. Three notifications and no timer is the mechanism. |
+| Cold launch to first painted frame | 250 ms | - | `launch.firstFrame` | Opened in `AppEnvironment.init`, closed by `RootView.onAppear`; view appearance is a proxy, not confirmation of a painted frame. |
+| Keystroke to updated parse chip | 4 ms | `DueDateParserTests.testWorstCaseParseIsUnderFourMilliseconds` | `capture.parse` | Test times parsing only; `capture.parse` times `AppController.capturePreview`, not keystroke delivery or chip painting. |
+| Return to new row on screen | 16 ms | - | `capture.commit` | `capture.commit` ends when the synchronous controller commit returns, before the painted row. |
+| Date key to row settled in its new section | 180 ms | `PerformanceBudgetTests.testADateKeyToTheRowSettledInItsNewSectionIsWithinBudget` | `date.reschedule` | The test times `Reschedule` plus the list read at 1,000 tasks. `date.reschedule` ends on return from the controller action, before animation settles. |
+| Popover open | 60 ms | - | `popover.open` | Closed by `AppController.didPresentDatePopover()` from view appearance; no painted-frame assertion. |
+| Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | Tests assert apply and undo model work; `boundary.roll` instruments command apply only, not undo or animation. |
+| Drag frame time, 1,000 tasks | 8 ms | - | - | Neither an asserting test nor a signpost is implemented. Needs pointer/frame measurement. |
+| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame` (partial) | - | Test asserts a 25 ms model-read bound, not 120 fps (8.3 ms/frame). No scroll signpost is implemented. |
+| Resident memory, 5,000 tasks | 60 MB | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 35 MB. |
+| Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
 
 ## How the timing tests are written
 

@@ -75,6 +75,10 @@ struct TaskListView: View {
             // The popover is presented by its row's date cell, so the row has to exist:
             // in a `LazyVStack` a row scrolled far out of view does not. `D` on a row the
             // user has scrolled away from would otherwise open nothing at all.
+            .onChange(of: store.boundaryRevision) { _, _ in
+                guard let selection, drag == nil else { return }
+                reveal(selection, using: proxy)
+            }
             .onChange(of: datePopover.targetID) { _, target in
                 guard let target else { return }
                 reveal(target, using: proxy)
@@ -139,7 +143,7 @@ struct TaskListView: View {
             section: block.section,
             resolvedDate: DateColumn.headerText(
                 for: block.section,
-                now: store.now,
+                now: store.sectionDate,
                 calendar: store.calendar
             ),
             count: block.rows.count,
@@ -233,7 +237,7 @@ struct TaskListView: View {
     private var layoutSignature: Int {
         var hasher = Hasher()
         hasher.combine(store.tasks.count)
-        hasher.combine(store.lastSeenAt)
+        hasher.combine(store.boundaryRevision)
         hasher.combine(store.filterText)
         hasher.combine(collapseOverrides)
         return hasher.finalize()

@@ -234,7 +234,7 @@ final class PersistenceTests: XCTestCase {
         let task = Fixtures.task(title: "last words")
 
         await queue.enqueue([.upsert(task)])
-        await queue.shutdown()
+        try await queue.shutdown()
         XCTAssertEqual(try database.loadAll(), [task])
 
         await queue.enqueue([.upsert(Fixtures.task(title: "too late"))])
@@ -328,7 +328,7 @@ final class PersistenceTests: XCTestCase {
 
         // The termination path: drain the store's hand-offs, then stop the queue.
         try await store.flush()
-        await queue.shutdown()
+        try await queue.shutdown()
         try database.close()
 
         let reopened = try TaskDatabase.open(at: url)

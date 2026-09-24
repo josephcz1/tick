@@ -386,7 +386,7 @@ final class IntegrationTests: XCTestCase {
         let appointment = store.add(store.parser.parse("standup at 9:30", now: store.now))
         let someday = store.add(store.parser.parse("read chapter 5", now: store.now))
         try await store.flush()
-        await queue.shutdown()
+        try await queue.shutdown()
         try database.close()
 
         let reopened = try TaskDatabase.open(at: url)
@@ -415,7 +415,7 @@ final class IntegrationTests: XCTestCase {
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: queue)
         let task = store.add(store.parser.parse("standup at 9:30", now: store.now))
         try await store.flush()
-        await queue.shutdown()
+        try await queue.shutdown()
         try database.close()
 
         let second = try TaskDatabase.open(at: url)
@@ -427,7 +427,7 @@ final class IntegrationTests: XCTestCase {
         )
         try await rolled.load()
         try await rolled.flush()
-        await secondQueue.shutdown()
+        try await secondQueue.shutdown()
         try second.close()
 
         let third = try TaskDatabase.open(at: url)

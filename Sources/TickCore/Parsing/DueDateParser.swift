@@ -62,9 +62,13 @@ public struct DueDateParser: Sendable {
         let fallbackTitle = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fallbackTitle.isEmpty else { return DueDateParse(title: "") }
 
-        let tokens = Tokenizer.trailingTokens(in: input)
-        if let match = scan(tokens: tokens, now: now), let parse = titled(input, match) {
-            return parse
+        let tokens = Tokenizer.trailingTokens(in: input, limit: Self.maximumPhraseTokens + 1)
+        if let match = scan(tokens: tokens, now: now) {
+            let retained = tokens.suffix(Tokenizer.maximumTrailingTokens)
+            if let first = retained.first, match.range.lowerBound < first.range.lowerBound {
+                return DueDateParse(title: fallbackTitle)
+            }
+            if let parse = titled(input, match) { return parse }
         }
         if let match = detect(in: input, from: trailingHalfIndex(of: input), anchoredToStart: false, now: now),
            let parse = titled(input, match) {

@@ -54,6 +54,7 @@ final class AppEnvironment {
     private var observers: [any NSObjectProtocol] = []
 
     private var hasStarted = false
+    private var loadTask: _Concurrency.Task<Void, Never>?
 
     /// Open interval for the 250 ms cold-launch budget, closed by the first painted
     /// frame in ``RootView``.
@@ -61,19 +62,22 @@ final class AppEnvironment {
 
     private var hasPaintedFirstFrame = false
 
-    private init() {
+    init(
+        openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
+        session: (any SessionState)? = UserDefaultsSessionState()
+    ) {
         os_signpost(.begin, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
 
         var database: TaskDatabase?
         var writeQueue: WriteQueue?
+        var persistenceMessage: String?
         do {
-            let opened = try TaskDatabase.open(at: try TaskDatabase.defaultURL())
+            let opened = try openDatabase()
             database = opened
             writeQueue = WriteQueue(database: opened)
         } catch {
-            // A todo list that cannot reach its file is still a usable todo list for this
-            // session. Losing the window would be the worse failure.
-            TickLog.database.error("could not open the database; running in memory: \(error, privacy: .public)")
+            persistenceMessage = "Task storage is unavailable. Editing is disabled. Restart Tick to retry. \(error.localizedDescription)"
+            TickLog.database.error("could not open the database: \(error, privacy: .public)")
         }
 
         // `lastSeenAt` lives in `UserDefaults`, not in the task table: the schema is one
@@ -83,10 +87,12 @@ final class AppEnvironment {
             clock: SystemClock(),
             database: database,
             writeQueue: writeQueue,
-            session: UserDefaultsSessionState()
+            session: session
         )
         self.store = store
         self.controller = AppController(store: store)
+        controller.isPersistenceReady = false
+        controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"
         store.undoManager = undoManager
     }
 
@@ -105,33 +111,46 @@ final class AppEnvironment {
 
         observeDayBoundary()
 
-        _Concurrency.Task { [store] in
-            do {
-                try await store.load()
-            } catch {
-                TickLog.store.error("load failed: \(error, privacy: .public)")
-            }
+        loadTask = _Concurrency.Task {
+            await load()
         }
     }
 
-    /// Flush every pending write and stop the queue. Called from
-    /// `applicationShouldTerminate`, which waits for it.
-    func shutdown() async {
-        // The next launch measures the absence from here.
-        store.markSeen()
+    func load() async {
+        guard store.database != nil else { return }
+        do {
+            try await store.load()
+            controller.isPersistenceReady = true
+            controller.persistenceMessage = nil
+        } catch {
+            controller.persistenceMessage = "Saved tasks could not be loaded. Editing is disabled. Restart Tick to retry. \(error.localizedDescription)"
+            TickLog.store.error("load failed: \(error, privacy: .public)")
+        }
+    }
+
+    func shutdown() async -> Bool {
+        guard !controller.isShuttingDown else { return false }
+        controller.isShuttingDown = true
+        defer { controller.isShuttingDown = false }
+        await loadTask?.value
         do {
             try await store.flush()
+            try await store.writeQueue?.shutdown()
+            store.markSeen()
+            return true
         } catch {
+            controller.persistenceMessage = "Changes could not be saved. Tick will stay open. Try Quit again to retry. \(error.localizedDescription)"
             TickLog.database.error("final flush failed: \(error, privacy: .public)")
+            return false
         }
-        await store.writeQueue?.shutdown()
     }
 
     /// The day boundary is driven by three notifications and no timer, so idle CPU stays
     /// at 0.0 %.
     private func observeDayBoundary() {
-        let roll: @Sendable (Notification) -> Void = { [store] _ in
+        let roll: @Sendable (Notification) -> Void = { [store, controller] _ in
             MainActor.assumeIsolated {
+                guard controller.acceptsInput else { return }
                 store.rollDayForwardIfNeeded()
             }
         }
@@ -170,8 +189,12 @@ final class TickAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         _Concurrency.Task {
-            await AppEnvironment.shared.shutdown()
-            NSApplication.shared.reply(toApplicationShouldTerminate: true)
+            let saved = await AppEnvironment.shared.shutdown()
+            NSApplication.shared.reply(toApplicationShouldTerminate: saved)
+            if !saved {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                NSApplication.shared.windows.first?.makeKeyAndOrderFront(nil)
+            }
         }
         return .terminateLater
     }

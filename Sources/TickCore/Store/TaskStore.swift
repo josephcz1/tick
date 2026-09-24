@@ -44,6 +44,10 @@ public final class TaskStore {
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
     public private(set) var tasks: [Task]
+    public private(set) var sectionDate: Date
+    public private(set) var boundaryRevision = 0
+    @ObservationIgnored
+    private var hydrationChanges: [UUID: TaskChange]?
 
     /// The injected clock. Assign a new value to move time in a test; nothing here
     /// ever reads the wall clock directly.
@@ -158,6 +162,8 @@ public final class TaskStore {
         self.writeQueue = writeQueue
         self.session = session
         self.tasks = tasks
+        self.sectionDate = clock.calendar.startOfDay(for: clock.now)
+        self.hydrationChanges = database == nil ? nil : [:]
         self.filterText = ""
         self.focus = .capturing
         self.selectedTaskID = nil
@@ -172,11 +178,11 @@ public final class TaskStore {
     /// day roll that is due. No-op when ``database`` is `nil`.
     public func load() async throws {
         if let database {
-            let loaded = try await _Concurrency.Task.detached(priority: .userInitiated) {
-                try database.loadAll()
-            }.value
-            replaceAll(loaded)
-            TickLog.store.info("loaded \(loaded.count) task(s) into memory")
+            try await hydrate {
+                try await _Concurrency.Task.detached(priority: .userInitiated) {
+                    try database.loadAll()
+                }.value
+            }
         }
         // Seeded *before* the roll decision: `lastSeenAt` is how the roll knows how many
         // days were missed, and a launch that forgets it can never show `Away N days`.
@@ -193,17 +199,34 @@ public final class TaskStore {
         lastSeenAt = now
     }
 
+    func hydrate(using read: () async throws -> [Task]) async throws {
+        if hydrationChanges == nil { hydrationChanges = [:] }
+        let loaded = try await read()
+        var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for change in (hydrationChanges ?? [:]).values {
+            switch change {
+            case .upsert(let task): merged[task.id] = task
+            case .delete(let id): merged[id] = nil
+            }
+        }
+        replaceAll(Array(merged.values))
+        hydrationChanges = nil
+    }
+
     /// Write everything pending to disk and wait. Called at termination and by tests
     /// that assert on disk state.
     public func flush() async throws {
-        while let chain = writeChain {
-            let generation = writeChainGeneration
-            await chain.value
-            // Anything enqueued while that hand-off was in flight became the new tail.
-            guard writeChainGeneration == generation else { continue }
-            writeChain = nil
+        while true {
+            let flushedGeneration = writeChainGeneration
+            while let chain = writeChain {
+                let generation = writeChainGeneration
+                await chain.value
+                guard writeChainGeneration == generation else { continue }
+                writeChain = nil
+            }
+            try await writeQueue?.flush()
+            if flushedGeneration == writeChainGeneration { return }
         }
-        try await writeQueue?.flush()
     }
 
     // MARK: - Reads
@@ -255,7 +278,7 @@ public final class TaskStore {
 
     /// The section a given task is currently in.
     public func section(of task: Task) -> Section {
-        Sectioning.section(for: task, now: now, calendar: calendar)
+        Sectioning.section(for: task, now: sectionDate, calendar: calendar)
     }
 
     /// Derived carry count for the `↻ n` marker. See ``Task/carriedDays(calendar:)``.
@@ -279,7 +302,7 @@ public final class TaskStore {
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
-        let window = Sectioning.DayWindow(now: now, calendar: calendar)
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: calendar)
         return tasks
             .filter { window.section(for: $0) == section }
             .sorted { Self.bySortKey($0, $1) }
@@ -289,7 +312,7 @@ public final class TaskStore {
     ///
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
     private func groupedFilteredTasks() -> [Section: [Task]] {
-        let window = Sectioning.DayWindow(now: now, calendar: calendar)
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: calendar)
         let needle = filterNeedle
         var grouped: [Section: [Task]] = [:]
         for task in tasks where matchesFilter(task, needle: needle) {
@@ -358,7 +381,7 @@ public final class TaskStore {
             updatedAt: now
         )
 
-        let peers = rows(in: Sectioning.section(for: task, now: now, calendar: calendar))
+        let peers = rows(in: Sectioning.section(for: task, now: sectionDate, calendar: calendar))
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -596,7 +619,7 @@ public final class TaskStore {
         lastSeenAt = now
         hasPendingRoll = false
 
-        guard !plan.isEmpty else {
+        guard !plan.isEmpty || sectionDate != calendar.startOfDay(for: now) else {
             // Nothing moved, so no command and no undo entry. The footer count is still
             // today's truth, and a long absence with nothing to carry still says so.
             applyRollSummary(
@@ -613,7 +636,8 @@ public final class TaskStore {
                 awayDays: away,
                 // Captured so undo restores the footer it found, rather than blanking it.
                 previousDoneYesterdayCount: doneYesterdayCount,
-                previousAwaySummary: awaySummary
+                previousAwaySummary: awaySummary,
+                previousSectionDate: sectionDate
             )
         )
     }
@@ -725,6 +749,9 @@ public final class TaskStore {
 
     /// Hand row changes to the write queue. No-op when there is no queue.
     public func enqueue(_ changes: [TaskChange]) {
+        if hydrationChanges != nil {
+            for change in changes { hydrationChanges?[change.id] = change }
+        }
         guard let writeQueue, !changes.isEmpty else { return }
         writeChainGeneration += 1
         let previous = writeChain
@@ -820,6 +847,11 @@ public final class TaskStore {
     }
 
     /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
+    func applySectionDate(_ date: Date) {
+        sectionDate = calendar.startOfDay(for: date)
+        boundaryRevision &+= 1
+    }
+
     func applyRollSummary(doneYesterdayCount: Int, awaySummary: AwaySummary?) {
         self.doneYesterdayCount = doneYesterdayCount
         self.awaySummary = awaySummary

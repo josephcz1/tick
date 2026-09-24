@@ -59,7 +59,7 @@ struct RootView: View {
         .task {
             AppEnvironment.shared.start()
         }
-        // Closes the cold-launch signpost interval: the window is on screen.
+        // Instrumentation limits are documented in `docs/performance-contract.md`.
         .onAppear {
             AppEnvironment.shared.didPaintFirstFrame()
         }

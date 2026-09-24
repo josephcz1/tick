@@ -249,7 +249,8 @@ final class AppController {
         openDatePopover(for: id)
     }
 
-    /// Called by the popover once it is on screen, closing the 60 ms interval.
+    /// Called from the popover's `onAppear`; see `docs/performance-contract.md` for
+    /// the instrumentation limits.
     func didPresentDatePopover() {
         guard let signpost = popoverSignpost else { return }
         popoverSignpost = nil

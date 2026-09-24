@@ -47,12 +47,10 @@ public struct Token: Hashable, Sendable {
 
 /// A hand-written scanner over capture-bar input.
 ///
-/// There is no `NSRegularExpression` anywhere in Tick. The tokenizer runs on every
-/// keystroke and must let the parser handle a 300-character worst case in under 4 ms,
-/// which is why the parser only ever looks at the last ``maximumTrailingTokens`` tokens:
-/// cost is O(1) in title length.
+/// Backward scanning avoids tokenizing the whole title. The parser requests extra
+/// lookback beyond its accepted suffix to avoid stripping only part of a date phrase.
 public enum Tokenizer {
-    /// The parser scans backwards over at most this many trailing tokens.
+    /// The accepted capture suffix width and the default trailing scan limit.
     public static let maximumTrailingTokens = 6
 
     /// Every token in `input`, in source order.
@@ -88,7 +86,7 @@ public enum Tokenizer {
     /// The last `limit` tokens of `input`, in source order.
     ///
     /// Fewer than `limit` tokens are returned when the input is short.
-    /// This is the only entry point the parser uses.
+    /// Used for capture input; standalone date phrases use ``tokens(in:)``.
     ///
     /// The scan runs backwards from the end of the string and stops as soon as `limit`
     /// tokens exist, so the cost is bounded by the length of the trailing phrase rather

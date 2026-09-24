@@ -1,14 +1,13 @@
 # Performance contract coverage
 
-The spec asks that each budget in its performance table "becomes an XCTest with a recorded baseline plus an `os_signpost`".
+The target budgets are owned by [PLAN.md](PLAN.md#performance-contract).
 This file records the asserting tests and signposts actually present in Sources and Tests, including their measurement limits.
 
-Two things in the spec's sentence cannot be taken literally here.
-A recorded baseline is an Xcode project feature: it lives in an `.xcbaseline` bundle next to a scheme, and this is a Swift Package with no project and no scheme, so `swift test` has nowhere to record one.
-And a budget whose end is "on screen" cannot be decided by a unit test at all, because there is no window in the test bundle.
+The Swift Package test setup limits what can be measured automatically.
+This repository uses a Swift Package without an Xcode project, scheme, or `.xcbaseline` store. Its timing tests do not drive a painted window, so they cannot assert budgets ending "on screen".
 Four budget rows have asserting tests for model or parser work; the midnight row also tests undo. Six rows have real `os_signpost` intervals in Sources. These sets overlap: launch, capture commit, and popover opening have signposts but no asserting test; scrolling has only a partial model-read test. Drag frame time, resident memory, and idle CPU have neither asserting tests nor signposts. The six rows without asserting tests are therefore not all “signpost only.”
 
-No budget has a recorded XCTest baseline. Historical manual observations in `renderer-notes.md` are not automated coverage, and timing model work does not assert a painted-frame budget.
+No budget has a recorded XCTest baseline. Historical manual observations in [renderer-notes.md](renderer-notes.md) are not automated coverage, and timing model work does not assert a painted-frame budget.
 
 ## The table
 

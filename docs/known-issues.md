@@ -85,6 +85,6 @@ A test of `KeyRouter` alone will pass while the bug is present, which is exactly
 
 Carried over from the build, and still true:
 
-- Six of the ten performance budgets have an `os_signpost` but no asserting test, because they end at a painted frame or need a pointer. `docs/performance-contract.md` names each one.
+- Performance coverage and its measurement limits are tracked in [performance-contract.md](performance-contract.md).
 - Dark mode has not been checked against the visual spec.
 - Drag-to-reorder, edge autoscroll, the date popover's placement, and the filtered state have not been exercised interactively.

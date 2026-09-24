@@ -1,35 +1,14 @@
 import Foundation
 import GRDB
 
-/// The schema. One table, ten columns.
+/// The authoritative schema and migration history.
 ///
-/// ```sql
-/// CREATE TABLE task (
-///     id            TEXT    PRIMARY KEY NOT NULL,   -- UUID string
-///     title         TEXT    NOT NULL,
-///     notes         TEXT,
-///     due_at        REAL,                           -- unix seconds; NULL means Someday
-///     due_has_time  INTEGER NOT NULL DEFAULT 0,     -- 0 all-day, 1 timed
-///     planned_for   REAL,                           -- the day the USER last chose
-///     completed_at  REAL,                           -- NULL means open
-///     sort_key      REAL    NOT NULL,
-///     created_at    REAL    NOT NULL,
-///     updated_at    REAL    NOT NULL
-/// ) STRICT;
-///
-/// CREATE INDEX task_open_by_due ON task(completed_at, due_at);
-/// CREATE INDEX task_by_sort     ON task(sort_key);
-/// ```
-///
-/// - Note: the spec writes the floating point columns as `DOUBLE`. A `STRICT` table
-///   accepts only `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB` and `ANY`, and SQLite rejects
-///   `CREATE TABLE ... STRICT` outright for anything else, so the storage class the spec
-///   asks for is spelled `REAL` here. It is the same 8-byte IEEE double either way.
+/// Floating-point columns use `REAL`: SQLite STRICT tables reject `DOUBLE`.
 public enum Migrations {
     /// The table name.
     public static let taskTableName = "task"
 
-    /// Column names, exactly as they appear in the schema above.
+    /// Column names shared by migrations and row encoding.
     public enum Column {
         public static let id = "id"
         public static let title = "title"
@@ -49,7 +28,7 @@ public enum Migrations {
     /// The index over manual ordering.
     static let bySortIndexName = "task_by_sort"
 
-    /// Every column, in schema order. The one list `SELECT` and `INSERT` are built from.
+    /// Every column, in schema order, used to build inserts.
     static let allColumns: [String] = [
         Column.id,
         Column.title,

@@ -5,7 +5,7 @@ import os
 
 /// The app entry point.
 ///
-/// One window, one list. This target stays thin: every rule lives in `TickCore`.
+/// One window, one list. Core task rules live in `TickCore`; UI routing lives here.
 ///
 /// - Note: `TickCore.Task` shadows `_Concurrency.Task` in every file that imports
 ///   `TickCore`. Spell the concurrency type `_Concurrency.Task` here.
@@ -56,8 +56,7 @@ final class AppEnvironment {
     private var hasStarted = false
     private var loadTask: _Concurrency.Task<Void, Never>?
 
-    /// Open interval for the 250 ms cold-launch budget, closed by the first painted
-    /// frame in ``RootView``.
+    /// Launch instrumentation; measurement limits are in `docs/performance-contract.md`.
     private let launchSignpost = OSSignpostID(log: TickLog.signposts)
 
     private var hasPaintedFirstFrame = false
@@ -145,8 +144,8 @@ final class AppEnvironment {
         }
     }
 
-    /// The day boundary is driven by five notifications and no timer, so idle CPU stays
-    /// at 0.0 %.
+    /// Notification-driven boundary updates avoid idle polling. Calendar context changes
+    /// must trigger a refresh even when the local date has not advanced.
     private func observeDayBoundary() {
         let roll: @Sendable (Notification) -> Void = { [store, controller] _ in
             MainActor.assumeIsolated {

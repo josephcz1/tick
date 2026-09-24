@@ -116,7 +116,7 @@ public final class TaskStore {
     @ObservationIgnored
     public let session: (any SessionState)?
 
-    /// The window's undo manager. Weak: the window owns it, not the store.
+    /// The undo manager retained by the app environment; the store holds it weakly.
     /// `nil` in tests that do not exercise undo.
     @ObservationIgnored
     public weak var undoManager: UndoManager?
@@ -598,8 +598,8 @@ public final class TaskStore {
 
     /// Run the day roll if one is due.
     ///
-    /// Called from the `.NSCalendarDayChanged`, `.NSSystemClockDidChange` and
-    /// `NSWorkspace.didWakeNotification` observers in the app target, and from ``load()``.
+    /// Called from the app target's `AppEnvironment.observeDayBoundary()` observers
+    /// and from ``load()``. See `docs/PLAN.md` for the notification contract.
     /// Defers to ``hasPendingRoll`` when ``isInteracting`` is `true`.
     /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
     /// an entire day.

@@ -3,10 +3,7 @@ import TickCore
 
 /// The status bar under the list: a 1 pt top rule over the bar background, 11 pt.
 ///
-/// It carries the two things the day boundary has to say and nothing else. `N done
-/// yesterday` shows through the following morning; after a long absence
-/// `Away N days · M carried` takes its place until the first interaction clears it.
-/// Never a modal, never a notification.
+/// Status precedence and lifetime follow the footer contract in `docs/PLAN.md`.
 struct FooterView: View {
     let store: TaskStore
 

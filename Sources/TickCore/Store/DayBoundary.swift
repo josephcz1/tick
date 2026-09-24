@@ -56,9 +56,8 @@ public struct AwaySummary: Hashable, Sendable {
 
 /// The midnight roll, as pure arithmetic over an array.
 ///
-/// Driven by three notifications and no timer, so idle CPU stays at 0.0 %:
-/// `.NSCalendarDayChanged`, `.NSSystemClockDidChange`, `NSWorkspace.didWakeNotification`.
-/// Those observers live in the app target; this type holds the rule.
+/// Notification wiring lives in `AppEnvironment.observeDayBoundary()` in the app
+/// target; this type holds the rule. See `docs/PLAN.md` for boundary mechanics.
 public enum DayBoundary {
     /// Completed entries older than this many days are hidden at the boundary.
     /// Completed work is never deleted from disk by the boundary.

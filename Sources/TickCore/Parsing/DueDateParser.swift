@@ -2,24 +2,7 @@ import Foundation
 
 /// Turns `ship the deck by friday 3pm` into a title and a due date.
 ///
-/// Grammar, matched over the trailing tokens only:
-///
-/// ```
-/// PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) PREP? TIME?
-///           | PREP? TIME
-///
-/// PREP     := "by" | "on" | "at" | "due" | "before" | "@"
-/// RELDAY   := "today" | "tod" | "tonight" | "tomorrow" | "tmr" | "tom"
-/// WEEKDAY  := ("next" | "this")? ( "mon".."sun", 3-letter or full )
-/// MONTHDAY := MONTH INT | INT MONTH | INT "/" INT
-/// OFFSET   := "in" INT UNIT
-/// UNIT     := "min"|"h"|"hr"|"hour"|"d"|"day"|"w"|"week"|"mo"|"month"
-/// TIME     := INT (":" INT)? MERIDIEM? | "noon" | "midnight" | "morning" | "afternoon" | "evening"
-/// MERIDIEM := "am" | "pm" | "a" | "p"
-/// ```
-///
-/// The second `PREP?` is not in the spec's printed grammar but is required by its own
-/// table: `call mom tomorrow at 6` is `RELDAY PREP TIME`.
+/// The core trailing-phrase grammar and usage examples are in `docs/PLAN.md`.
 ///
 /// Three rules decide everything ambiguous:
 ///

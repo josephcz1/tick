@@ -84,14 +84,13 @@ These were taken against the installed `Tick.app`, at 5,000 tasks, on the same m
 
 | Budget | Spec | Observed |
 |---|---|---|
-| Cold launch to first painted frame | 250 ms | **207-219 ms** over three runs |
+| Cold launch to window-server visibility (proxy) | 250 ms | **207-219 ms** over three runs |
 | Resident memory, 5,000 tasks | 60 MB | **35 MB** |
 | Idle CPU, window open | 0.0 % | **0.0 %** over four 2-second samples |
 
-Cold launch is measured from calling `open` to the window appearing in the window server's list, so it *includes* LaunchServices dispatch, process spawn and dyld - all of which the budget arguably excludes.
-The app's own share is smaller than the number above, which is the conservative direction to be wrong in.
+This historical launch measurement runs from calling `open` to the window appearing in the window server's list, including LaunchServices dispatch, process spawn and dyld. Window-server visibility does not establish when the first frame was painted; see [performance-contract.md](performance-contract.md) for the current instrumentation limits.
 
-Idle CPU confirms the mechanism the spec asks for: three notifications and no timer means nothing is spinning between interactions.
+The boundary notification contract is owned by [PLAN.md](PLAN.md#boundary-mechanics). The idle CPU samples above are historical observations, not a guarantee for every run.
 
 ### What is still not measured
 
@@ -102,7 +101,7 @@ Idle CPU confirms the mechanism the spec asks for: three notifications and no ti
 - Dark mode. Light was checked against the visual spec in the running app; dark was not, because checking it means changing a system-wide setting.
 
 Every one of those needs a pointer or the keyboard, and the remaining numbers above are the ones that do not.
-The budgets that *are* held by a test now, and the `os_signpost` intervals that stand in for the ones that cannot be, are listed row by row in `performance-contract.md`.
+Current test and instrumentation coverage, including unmeasured budgets, is owned by [performance-contract.md](performance-contract.md).
 
 What *is* covered by tests, since the merge gave the app target one:
 `DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the Someday dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).

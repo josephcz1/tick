@@ -26,8 +26,8 @@ public struct Task: Identifiable, Hashable, Sendable {
 
     /// `task.due_has_time` - `false` for an all-day task, `true` for a timed one.
     ///
-    /// Decides the date column's text, whether the red past-time treatment can apply
-    /// at all, and sorts all-day tasks above timed ones on the same day.
+    /// Date display and initial placement follow the `due_has_time` contract in
+    /// `docs/PLAN.md`; ``SortKey`` preserves manual ordering after insertion.
     /// Carry-forward always clears this to `false`.
     public var dueHasTime: Bool
 

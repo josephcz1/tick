@@ -186,6 +186,28 @@ extension NSTextField {
         guard let editor = currentEditor() else { return false }
         return window.firstResponder === editor
     }
+
+    /// Takes the keyboard and leaves the caret *after* the existing text.
+    ///
+    /// `makeFirstResponder` installs the field editor with the whole string selected,
+    /// which is right when a user tabs into a field and wrong when the field was just
+    /// seeded programmatically: the next keystroke replaces the seed instead of
+    /// extending it.
+    ///
+    /// That is the whole of the lost-first-letter bug. Typing from the list routes the
+    /// triggering letter through ``AppAction/typeIntoCapture``, which appends it to
+    /// `captureText` and moves focus here. The letter arrived and the field did hold the
+    /// keyboard, but it arrived *selected*, so `zebra task` was committed as `ebra task`.
+    ///
+    /// Collapsing the selection is deliberately the entire fix. Nothing about who owns
+    /// first-responder state changes, because that part was never broken.
+    @discardableResult
+    fileprivate func takeKeyboard(in window: NSWindow) -> Bool {
+        guard window.makeFirstResponder(self) else { return false }
+        // NSRange counts UTF-16 units, which is what the field editor indexes by.
+        currentEditor()?.selectedRange = NSRange(location: (stringValue as NSString).length, length: 0)
+        return true
+    }
 }
 
 // MARK: - The field itself
@@ -241,7 +263,7 @@ struct CaptureTextField: NSViewRepresentable {
 
         guard let window = field.window else { return }
         if isFirstResponder, !field.holdsKeyboard(in: window) {
-            window.makeFirstResponder(field)
+            field.takeKeyboard(in: window)
         }
     }
 
@@ -261,7 +283,7 @@ struct CaptureTextField: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard wantsKeyboard, let window, !holdsKeyboard(in: window) else { return }
-            window.makeFirstResponder(self)
+            takeKeyboard(in: window)
         }
     }
 

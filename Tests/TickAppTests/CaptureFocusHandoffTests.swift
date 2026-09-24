@@ -1,0 +1,255 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// The handoff from the list to the capture field, in a real window.
+///
+/// `docs/known-issues.md` recorded this as unfixed: typing a task while the list has
+/// focus swallowed the first letter, so `zebra task tomorrow` became `ebra task`.
+///
+/// It survived two review passes and 334 unit tests because the defect is not in the
+/// key router, which is correct, nor in the controller, which is correct. It is in the
+/// handoff between SwiftUI's `@FocusState` and AppKit's first responder, and nothing
+/// short of a mounted view tree with a live field editor can see it.
+///
+/// `NativeEvidenceTests` cannot catch it either: its surface omits `RootView`'s
+/// `.focused` and `.onKeyPress` wiring and calls `makeFirstResponder` by hand, which
+/// skips the exact transition under test. ``FocusHandoffSurface`` below restores that
+/// wiring so the transition is exercised the way a user triggers it.
+@MainActor
+final class CaptureFocusHandoffTests: XCTestCase {
+    // MARK: - Harness
+
+    private var window: NSWindow!
+    private var host: NSHostingView<FocusHandoffSurface>!
+    private var controller: AppController!
+
+    override func setUp() async throws {
+        try await mount()
+    }
+
+    /// Mounts the real view tree in a real window, optionally seeded with rows.
+    private func mount(tasks: [TickTask] = []) async throws {
+        _ = NSApplication.shared
+        window?.close()
+
+        controller = AppController(store: AppFixtures.store(tasks: tasks).store)
+
+        host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        await settle()
+    }
+
+    override func tearDown() async throws {
+        window?.close()
+        window = nil
+        host = nil
+        controller = nil
+    }
+
+    /// Lets SwiftUI's focus updates and AppKit's responder changes both land.
+    ///
+    /// The bug is a race between the two, so a single run-loop turn is not enough:
+    /// the responder is taken back on a later turn than the one that granted it.
+    private func settle() async {
+        for _ in 0..<8 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+        }
+    }
+
+    private func descendants(_ view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { descendants($0) }
+    }
+
+    private var captureField: NSTextField {
+        get throws {
+            try XCTUnwrap(
+                descendants(host)
+                    .compactMap { $0 as? NSTextField }
+                    .first { $0.placeholderString == "What needs doing?" },
+                "The capture field must be mounted"
+            )
+        }
+    }
+
+    /// Types `text` the way a user does: the first key goes to the list, which is what
+    /// triggers the handoff, and the rest go to whatever now owns the keyboard.
+    private func typeFromList(_ text: String) async throws {
+        controller.perform(.clearCaptureAndBrowse)
+        await settle()
+        XCTAssertEqual(controller.store.focus, .browsing, "Precondition: the list has focus")
+
+        let first = try XCTUnwrap(text.first)
+        XCTAssertTrue(
+            controller.handle(KeyChord(.character(first))),
+            "The list must consume the first letter and hand off to the capture field"
+        )
+        await settle()
+
+        let editor = try XCTUnwrap(
+            captureField.currentEditor() as? NSTextView,
+            "After the handoff the capture field must own the keyboard. Without a field "
+                + "editor there is nothing for the remaining keystrokes to reach."
+        )
+        editor.insertText(String(text.dropFirst()), replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle()
+    }
+
+    // MARK: - The regression
+
+    /// The bug, spelled out end to end.
+    func testTypingFromTheListKeepsTheFirstLetter() async throws {
+        try await typeFromList("zebra task tomorrow")
+
+        XCTAssertEqual(
+            controller.captureText,
+            "zebra task tomorrow",
+            "The letter that triggered the handoff must survive it"
+        )
+    }
+
+    /// The seeded letter has to reach the field itself, not just the controller.
+    ///
+    /// This is the assertion that localises the defect: `captureText` was always
+    /// correct, and the field was always empty, so the next keystroke overwrote it.
+    func testTheSeededLetterReachesTheFieldEditor() async throws {
+        controller.perform(.clearCaptureAndBrowse)
+        await settle()
+
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"))))
+        await settle()
+
+        XCTAssertEqual(controller.captureText, "z", "The controller receives the letter")
+        XCTAssertEqual(try captureField.stringValue, "z", "and so must the field")
+    }
+
+    /// The field must genuinely hold the keyboard, not merely display the text.
+    func testTheCaptureFieldOwnsTheKeyboardAfterHandoff() async throws {
+        controller.perform(.clearCaptureAndBrowse)
+        await settle()
+
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"))))
+        await settle()
+
+        let field = try captureField
+        let editor = try XCTUnwrap(field.currentEditor(), "The field must have a live field editor")
+        XCTAssertTrue(
+            window.firstResponder === editor,
+            "SwiftUI's focus update must not take the responder back off the field"
+        )
+    }
+
+    /// Commits through the real field, so the parser sees what the user actually typed.
+    func testTypingFromTheListCommitsTheWholeSentence() async throws {
+        try await typeFromList("zebra task tomorrow")
+
+        try captureField.currentEditor()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle()
+
+        XCTAssertEqual(controller.store.tasks.count, 1)
+        let task = try XCTUnwrap(controller.store.tasks.first)
+        XCTAssertEqual(task.title, "zebra task")
+        XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 23), "tomorrow, parsed from the full sentence")
+    }
+
+    // MARK: - What the fix must not break
+
+    /// Date shortcuts must still act on the row rather than starting a capture.
+    func testDateShortcutsStillRescheduleInsteadOfCapturing() async throws {
+        let task = TickTask(
+            title: "renew passport",
+            dueAt: AppFixtures.date(2026, 9, 24),
+            plannedFor: AppFixtures.date(2026, 9, 24),
+            createdAt: AppFixtures.now,
+            updatedAt: AppFixtures.now
+        )
+        try await mount(tasks: [task])
+        controller.perform(.clearCaptureAndBrowse)
+        controller.store.selectedTaskID = task.id
+        await settle()
+
+        for letter in ["t", "m", "w", "n", "x", "d"] {
+            XCTAssertTrue(controller.handle(KeyChord(.character(Character(letter)))))
+            await settle()
+            XCTAssertEqual(
+                controller.captureText,
+                "",
+                "\(letter) is a date shortcut and must never start a capture"
+            )
+            controller.datePopoverTaskID = nil
+        }
+    }
+
+    /// Typing with the field already focused was never broken and must stay working.
+    func testTypingWithTheFieldAlreadyFocusedIsUnaffected() async throws {
+        controller.perform(.focusCapture)
+        await settle()
+
+        let editor = try XCTUnwrap(captureField.currentEditor() as? NSTextView)
+        editor.insertText("alpha task tomorrow", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle()
+
+        XCTAssertEqual(controller.captureText, "alpha task tomorrow")
+    }
+}
+
+/// `RootView`'s focus wiring, without its global app lifecycle or frame autosave.
+///
+/// The `.focusable`, `.focused` and `.onKeyPress` modifiers are copied deliberately:
+/// they are the second owner of first-responder state, and removing them from the
+/// harness is what let this bug hide.
+struct FocusHandoffSurface: View {
+    let controller: AppController
+    @FocusState private var listHasKeyboard: Bool
+
+    private var store: TaskStore { controller.store }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            CaptureBar(controller: controller)
+            TaskListView(
+                store: store,
+                selection: Binding(get: { store.selectedTaskID }, set: { store.selectedTaskID = $0 }),
+                focus: Binding(get: { store.focus }, set: { controller.setFocus($0) }),
+                editor: InlineEditor(
+                    text: Binding(get: { controller.inlineEditText }, set: { controller.inlineEditText = $0 }),
+                    begin: { controller.beginInlineEdit(for: $0) },
+                    commit: { controller.perform(.commitInlineEdit) },
+                    cancel: { controller.perform(.cancelInlineEdit) }
+                ),
+                datePopover: DatePopoverPresenter(
+                    targetID: controller.datePopoverTaskID,
+                    open: { controller.requestDatePopover(for: $0) },
+                    close: { controller.datePopoverTaskID = nil },
+                    content: { AnyView(DatePopover(controller: controller)) }
+                )
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: 420, height: 640)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($listHasKeyboard)
+        .onKeyPress(phases: .down) { press in
+            controller.handle(KeyChord(press)) ? .handled : .ignored
+        }
+        .onChange(of: store.focus, initial: true) { _, mode in
+            listHasKeyboard = (mode == .browsing)
+        }
+        .transaction { $0.disablesAnimations = true }
+    }
+}

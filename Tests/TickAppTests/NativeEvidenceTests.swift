@@ -67,8 +67,11 @@ final class NativeEvidenceTests: XCTestCase {
         try await capture("call mom tomorrow at 6")
         try await capture("ship the deck by friday 3pm", verbatim: true)
         XCTAssertEqual(store.tasks.count, 9)
+        // No date phrase, or no parsing at all, lands all-day in Today.
         for title in ["read chapter 5", "buy 2 tickets", "pay invoice 5", "ship the deck by friday 3pm"] {
-            XCTAssertNil(try XCTUnwrap(store.tasks.first { $0.title == title }).dueAt)
+            let task = try XCTUnwrap(store.tasks.first { $0.title == title })
+            XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 22))
+            XCTAssertFalse(task.dueHasTime)
         }
         let deck = try XCTUnwrap(store.tasks.first { $0.title == "ship the deck" })
         XCTAssertEqual(deck.dueAt, AppFixtures.date(2026, 9, 25, 15))
@@ -77,9 +80,10 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
         store.selectedTaskID = plants.id
         XCTAssertTrue(controller.handle(KeyChord(.upArrow, .command)))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [plants.id, review.id])
+        // The four undated captures sit above, all-day before timed.
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [plants.id, review.id])
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertNotNil(store.task(id: plants.id)?.completedAt)
         await settle(host)
         try snapshot(host, to: output.appendingPathComponent("02-grouped-completed-light.png"))
@@ -139,8 +143,8 @@ final class NativeEvidenceTests: XCTestCase {
         try rendered.write(to: output.appendingPathComponent("rendered-text.txt"), atomically: true, encoding: .utf8)
         XCTAssertTrue(rendered.contains("ship the deck"), "OCR must see the row under test")
         XCTAssertTrue(rendered.contains("call mom"), "Both moved rows must remain visible")
-        XCTAssertEqual(rendered.components(separatedBy: "\n").filter { $0 == "Today" }.count, 3,
-                       "All three carried rows must render their updated date")
+        XCTAssertEqual(rendered.components(separatedBy: "\n").filter { $0 == "Today" }.count, 7,
+                       "All seven carried rows (three dated, four undated captures) must render Today")
         XCTAssertFalse(rendered.contains("Sep 25"), "The mounted deck row must show Today after carry-forward")
         XCTAssertFalse(rendered.contains("Sep 23"), "The mounted call row must show Today after carry-forward")
         // A fresh mount provides a visual comparison against the already-mounted list.
@@ -215,7 +219,8 @@ private struct EvidenceSurface: View {
                 datePopover: DatePopoverPresenter(targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.datePopoverTaskID = nil },
-                    content: { AnyView(DatePopover(controller: controller)) }))
+                    content: { AnyView(DatePopover(controller: controller)) }),
+                onDelete: { controller.deleteTask($0) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             FooterView(store: store)
         }

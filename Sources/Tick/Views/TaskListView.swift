@@ -21,6 +21,9 @@ struct TaskListView: View {
     /// The date popover, handed down to whichever row's date cell it belongs to.
     let datePopover: DatePopoverPresenter
 
+    /// The row's right-click Delete. Routed to the controller so it shares `Cmd-Delete`'s path.
+    let onDelete: (UUID) -> Void
+
     /// Sections the user has explicitly opened or closed, overriding the defaults
     /// (Done starts collapsed; Later collapses past 15 rows).
     @State private var collapseOverrides: [TickCore.Section: Bool] = [:]
@@ -36,13 +39,15 @@ struct TaskListView: View {
         selection: Binding<UUID?>,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
-        datePopover: DatePopoverPresenter
+        datePopover: DatePopoverPresenter,
+        onDelete: @escaping (UUID) -> Void
     ) {
         self.store = store
         self._selection = selection
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
+        self.onDelete = onDelete
     }
 
     var body: some View {
@@ -129,6 +134,9 @@ struct TaskListView: View {
                 .onTapGesture(count: 2) { beginEditing(task.id) }
                 .onTapGesture { select(task.id) }
                 .gesture(dragGesture(taskID: task.id))
+                .contextMenu {
+                    Button("Delete", role: .destructive) { onDelete(task.id) }
+                }
                 // A `DragGesture` has no cancellation callback, and edge autoscroll can
                 // carry the dragged row out of the `LazyVStack`'s realized range, which
                 // destroys the view that owns the gesture: `onEnded` then never arrives,

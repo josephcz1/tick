@@ -176,7 +176,8 @@ If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trai
 It is looser and far slower, so it never goes first. Only a trailing match containing an explicit four-digit year is accepted, keeping relative dates independent of the detector's wall clock.
 
 The bias is always toward NOT matching.
-A task landing in Someday is a five-second fix; a silently butchered title is a lost thought.
+A task landing on the wrong day is a five-second fix; a silently butchered title is a lost thought.
+A capture with no date phrase lands in Today, all-day. `Option-Return` does the same: it skips parsing, not scheduling.
 A bare integer becomes a time only when a preposition introduced it.
 This single rule is what keeps `read chapter 5` and `buy 2 tickets` intact.
 A bare hour in 1...7 with no meridiem means the evening, because nobody schedules "at 6" for 6am.
@@ -231,7 +232,7 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
 
-List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` deletes recoverably; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 

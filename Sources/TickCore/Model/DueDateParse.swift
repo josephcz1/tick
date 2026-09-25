@@ -18,14 +18,14 @@ public struct ResolvedDate: Hashable, Sendable {
 
 /// The result of running the parser over a line of capture-bar input.
 ///
-/// The parser's bias is always toward NOT matching: a task landing in Someday is a
+/// The parser's bias is always toward NOT matching: a task landing on the wrong day is a
 /// five-second fix, a silently butchered title is a lost thought.
 public struct DueDateParse: Hashable, Sendable {
     /// The input with the matched trailing date phrase removed and whitespace trimmed.
     /// Equal to the trimmed input when nothing matched.
     public var title: String
 
-    /// The resolved due date, or `nil` when nothing matched (the task goes to Someday).
+    /// The resolved due date, or `nil` when nothing matched (the capture bar then files it under Today).
     public var dueAt: Date?
 
     /// `true` when the matched phrase named a time of day.

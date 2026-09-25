@@ -129,8 +129,25 @@ final class AppControllerTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.return, .option)))
 
         XCTAssertEqual(controller.store.tasks.first?.title, "call mom tomorrow at 6")
-        XCTAssertNil(controller.store.tasks.first?.dueAt)
+        // Verbatim skips parsing, not scheduling: it lands in Today like any undated capture.
+        XCTAssertEqual(controller.store.tasks.first?.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(controller.store.tasks.first?.dueHasTime, false)
         XCTAssertEqual(controller.store.focus, .capturing)
+    }
+
+    func testACaptureWithNoDateLandsInToday() throws {
+        let controller = makeController()
+        controller.store.focus = .capturing
+        controller.captureText = "read chapter 5"
+
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+
+        let task = try XCTUnwrap(controller.store.tasks.first)
+        XCTAssertEqual(task.title, "read chapter 5")
+        XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(task.plannedFor, AppFixtures.date(2026, 9, 22))
+        XCTAssertFalse(task.dueHasTime)
+        XCTAssertEqual(controller.store.section(of: task), .today)
     }
 
     func testTheParsePreviewResolvesBeforeTheUserCommits() {
@@ -335,6 +352,23 @@ final class AppControllerTests: XCTestCase {
         // The cursor stays where the row was.
         XCTAssertEqual(store.selectedTaskID, store.tasks.first?.id)
 
+        store.undo()
+        XCTAssertEqual(store.tasks.count, 2)
+    }
+
+    func testRightClickDeleteRemovesThatRowFromAnyFocus() throws {
+        let controller = makeController(tasks: [AppFixtures.task("a"), AppFixtures.task("b", sortKey: 1)])
+        let store = controller.store
+        let second = try XCTUnwrap(store.tasks.first { $0.title == "b" })
+        // The capture bar owns the keyboard, as it does right after adding a task.
+        store.focus = .capturing
+        controller.captureText = "half typed"
+
+        controller.deleteTask(second.id)
+
+        XCTAssertEqual(store.tasks.map(\.title), ["a"])
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(controller.captureText, "half typed", "deleting a row leaves the draft alone")
         store.undo()
         XCTAssertEqual(store.tasks.count, 2)
     }

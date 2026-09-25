@@ -210,6 +210,15 @@ final class AppController {
         return store.parser.parse(captureText, now: store.now)
     }
 
+    /// Where a capture lands: the parsed date, or today when the text named none.
+    ///
+    /// A thought typed with no date is something to do now, not something to file away.
+    /// Someday is still one `X` away on the new row. `Option-Return` takes this path too,
+    /// since verbatim means "do not parse the title", not "do not schedule it".
+    func captureDestination(for parse: DueDateParse) -> ResolvedDate {
+        parse.resolved ?? ResolvedDate(date: store.calendar.startOfDay(for: store.now), hasTime: false)
+    }
+
     /// The date the row opening the popover currently holds.
     var datePopoverValue: ResolvedDate? {
         guard let id = datePopoverTaskID, let task = store.task(id: id), let dueAt = task.dueAt else { return nil }
@@ -313,7 +322,8 @@ final class AppController {
         defer { os_signpost(.end, log: TickLog.signposts, name: "capture.commit", signpostID: signpost) }
 
         touch()
-        let task = store.add(parse)
+        let destination = captureDestination(for: parse)
+        let task = store.add(title: parse.title, dueAt: destination.date, hasTime: destination.hasTime)
         captureText = ""
         store.selectedTaskID = task.id
         // Return adds and keeps focus, so the next thought can go straight in.
@@ -343,6 +353,18 @@ final class AppController {
         store.selectedTaskID = taskID
         if store.focus == .capturing { transition(.captureDismissed) }
         perform(.beginInlineEdit)
+    }
+
+    /// Delete a specific row, which is what the row's right-click Delete means.
+    ///
+    /// Like ``beginInlineEdit(for:)`` it selects and settles focus first, then runs the
+    /// ordinary `Cmd-Delete` action, so the menu and the key share one path and one undo.
+    func deleteTask(_ taskID: UUID) {
+        guard acceptsInput else { return }
+        if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
+        store.selectedTaskID = taskID
+        if store.focus == .capturing { transition(.captureDismissed) }
+        perform(.deleteSelection)
     }
 
     private func beginInlineEdit() {

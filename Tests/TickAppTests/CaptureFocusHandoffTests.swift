@@ -236,7 +236,8 @@ struct FocusHandoffSurface: View {
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.datePopoverTaskID = nil },
                     content: { AnyView(DatePopover(controller: controller)) }
-                )
+                ),
+                onDelete: { controller.deleteTask($0) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

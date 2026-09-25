@@ -61,7 +61,7 @@ enum InputDateFormatting {
 
 /// The capture bar: the field, the live parse chip and the permanent hint line.
 ///
-/// The parser runs on every keystroke and the chip shows the resolved date *before* the
+/// The parser runs on every keystroke and the chip shows the capture destination *before* the
 /// user commits, so a bad parse is visible rather than surprising.
 struct CaptureBar: View {
     @Bindable var controller: AppController

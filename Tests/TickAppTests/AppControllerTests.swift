@@ -407,6 +407,37 @@ final class AppControllerTests: XCTestCase {
 
     // MARK: - Inline edit
 
+    func testUndatedInlineEditKeepsExistingSchedule() throws {
+        for date in [nil, AppFixtures.date(2026, 9, 25, 15)] {
+            let original = AppFixtures.task("original", dueAt: date, hasTime: date != nil)
+            let controller = makeController(tasks: [original])
+            controller.beginInlineEdit(for: original.id)
+            controller.inlineEditText = "read chapter 5"
+            XCTAssertTrue(controller.handle(KeyChord(.return)))
+            let edited = try XCTUnwrap(controller.store.task(id: original.id))
+            XCTAssertEqual(edited.title, "read chapter 5")
+            XCTAssertEqual(edited.dueAt, original.dueAt)
+            XCTAssertEqual(edited.dueHasTime, original.dueHasTime)
+            XCTAssertEqual(edited.plannedFor, original.plannedFor)
+        }
+    }
+
+    func testRowDeleteCancelsAnotherRowsInlineEditWithOneUndo() throws {
+        let original = AppFixtures.task("original")
+        let target = AppFixtures.task("delete me", sortKey: 1)
+        let controller = makeController(tasks: [original, target])
+        controller.beginInlineEdit(for: original.id)
+        controller.inlineEditText = "uncommitted draft tomorrow"
+        controller.deleteTask(target.id)
+        XCTAssertEqual(controller.store.focus, .browsing)
+        XCTAssertFalse(controller.store.isInteracting)
+        XCTAssertEqual(controller.store.task(id: original.id), original)
+        XCTAssertNil(controller.store.task(id: target.id))
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        XCTAssertEqual(controller.store.task(id: target.id), target)
+        XCTAssertFalse(controller.store.canUndo)
+    }
+
     func testReturnBeginsAnInlineEditSeededWithTheCurrentTitle() {
         let controller = makeController(tasks: [AppFixtures.task("write the memo")])
         let store = controller.store

@@ -18,14 +18,14 @@ public struct ResolvedDate: Hashable, Sendable {
 
 /// The result of running the parser over a line of capture-bar input.
 ///
-/// The parser's bias is always toward NOT matching: a task landing on the wrong day is a
-/// five-second fix, a silently butchered title is a lost thought.
+/// The parser's non-match policy is documented in `docs/PLAN.md`.
 public struct DueDateParse: Hashable, Sendable {
     /// The input with the matched trailing date phrase removed and whitespace trimmed.
     /// Equal to the trimmed input when nothing matched.
     public var title: String
 
-    /// The resolved due date, or `nil` when nothing matched (the capture bar then files it under Today).
+    /// The resolved due date, or `nil` when nothing matched. Caller scheduling policy
+    /// is separate; see `docs/PLAN.md` under Keyboard.
     public var dueAt: Date?
 
     /// `true` when the matched phrase named a time of day.
@@ -33,8 +33,7 @@ public struct DueDateParse: Hashable, Sendable {
 
     /// The range, in the *original* input, of the phrase that was consumed.
     ///
-    /// `nil` when nothing matched. The capture bar uses it to render the parse-preview chip
-    /// over the matched text.
+    /// `nil` when nothing matched; this range does not determine the capture destination.
     public var matchedRange: Range<String.Index>?
 
     public init(

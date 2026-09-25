@@ -202,7 +202,7 @@ final class AppController {
     /// The live parse of whatever is in the capture field right now.
     ///
     /// Recomputed on every keystroke, which is the 4 ms budget in the performance
-    /// contract. It is what the chip under the field renders.
+    /// contract. The chip resolves this through ``captureDestination(for:)``.
     var capturePreview: DueDateParse {
         let signpost = OSSignpostID(log: TickLog.signposts)
         os_signpost(.begin, log: TickLog.signposts, name: "capture.parse", signpostID: signpost)

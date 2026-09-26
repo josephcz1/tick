@@ -301,6 +301,7 @@ The Dock icon badge shows how many open tasks are left in Today: due today plus 
 Rows completed today stay in Today, dimmed, but do not count.
 There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
 The badge is the system's own; it is not a notification and has no setting.
+Its red is system chrome drawn by the Dock, not one of the app's three colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
 It ignores the `Cmd-F` filter, because the badge is about the day, not the search.

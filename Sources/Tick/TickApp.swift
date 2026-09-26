@@ -49,6 +49,10 @@ final class AppEnvironment {
     /// to exactly this object.
     let undoManager = UndoManager()
 
+    /// The Dock icon badge counting open tasks left in Today. Starts following the store
+    /// in ``start()``.
+    let dockBadge: DockBadge
+
     /// Kept only so the observers are not deallocated. They live for the whole process,
     /// so they are never removed.
     private var observers: [any NSObjectProtocol] = []
@@ -90,6 +94,7 @@ final class AppEnvironment {
         )
         self.store = store
         self.controller = AppController(store: store)
+        self.dockBadge = DockBadge(store: store)
         controller.isPersistenceReady = false
         controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"
         store.undoManager = undoManager
@@ -109,6 +114,7 @@ final class AppEnvironment {
         hasStarted = true
 
         observeDayBoundary()
+        dockBadge.start()
 
         loadTask = _Concurrency.Task {
             await load()

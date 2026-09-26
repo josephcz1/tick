@@ -266,6 +266,19 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 Completing a task does not make it disappear.
 It dims and strikes through and stays exactly where it is until the next day boundary.
 
+## Dock badge
+
+The Dock icon badge shows how many open tasks are left in Today: due today plus everything carried forward.
+Rows completed today stay in Today, dimmed, but do not count.
+There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
+The badge is the system's own; it is not a notification and has no setting.
+
+The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
+It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
+It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
+`DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
+Writing an unchanged label is a no-op.
+
 ## Performance contract
 
 These are the target budgets. [performance-contract.md](performance-contract.md) owns the implemented test and signpost coverage, measurement limits, and the Swift Package baseline constraint.

@@ -24,6 +24,9 @@ struct TaskListView: View {
     /// The row's right-click Delete. Routed to the controller so it shares `Cmd-Delete`'s path.
     let onDelete: (UUID) -> Void
 
+    /// The Done header's Clear button, routed to the controller like the menu item.
+    let onClearDone: () -> Void
+
     /// Sections the user has explicitly opened or closed, overriding the defaults
     /// (Done starts collapsed; Later collapses past 15 rows).
     @State private var collapseOverrides: [TickCore.Section: Bool] = [:]
@@ -40,7 +43,8 @@ struct TaskListView: View {
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: DatePopoverPresenter,
-        onDelete: @escaping (UUID) -> Void
+        onDelete: @escaping (UUID) -> Void,
+        onClearDone: @escaping () -> Void
     ) {
         self.store = store
         self._selection = selection
@@ -48,6 +52,7 @@ struct TaskListView: View {
         self.editor = editor
         self.datePopover = datePopover
         self.onDelete = onDelete
+        self.onClearDone = onClearDone
     }
 
     var body: some View {
@@ -161,7 +166,8 @@ struct TaskListView: View {
             count: block.rows.count,
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
-            onToggleCollapse: { toggleCollapse(block) }
+            onToggleCollapse: { toggleCollapse(block) },
+            onClear: block.section == .done ? onClearDone : nil
         )
     }
 

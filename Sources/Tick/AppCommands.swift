@@ -83,6 +83,7 @@ final class AppController {
         case .nudge: return selectedTask?.dueAt != nil
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .clearDone: return store.count(in: .done) > 0
         default: return true
         }
     }
@@ -189,6 +190,12 @@ final class AppController {
             // Deferred while a drag or an inline edit is open: a menu item is not a
             // reason to yank rows out from under the cursor.
             store.requestRollDayForward()
+
+        case .clearDone:
+            // The row being edited may be one of the rows about to go.
+            if store.focus.editingTaskID != nil { endInlineEdit() }
+            touch()
+            store.clearDone()
         }
     }
 
@@ -499,6 +506,7 @@ struct TickCommands: Commands {
             item("Toggle Complete  (Space)", .toggleComplete)
             item("Edit Title  (Return)", .beginInlineEdit)
             item("Delete Task", .deleteSelection, key: .delete)
+            item("Clear Done", .clearDone)
             Divider()
             item("Move Up in Section", .moveWithinSection(delta: -1), key: .upArrow)
             item("Move Down in Section", .moveWithinSection(delta: 1), key: .downArrow)

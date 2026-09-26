@@ -164,13 +164,11 @@ final class ReviewRegressionTests: XCTestCase {
         let movedContext = store.sectionContext
         XCTAssertEqual(store.section(of: future), .today)
         XCTAssertEqual(store.section(of: completed), .done)
-        XCTAssertEqual(store.doneYesterdayCount, 1)
         XCTAssertEqual(store.boundaryRevision, 1)
         store.undo()
         XCTAssertEqual(store.sectionContext, originalContext)
         XCTAssertEqual(store.section(of: future), .tomorrow)
         XCTAssertEqual(store.section(of: completed), .today)
-        XCTAssertEqual(store.doneYesterdayCount, 0)
         XCTAssertFalse(store.canUndo)
         store.rollDayForwardIfNeeded()
         XCTAssertEqual(store.sectionContext, originalContext)

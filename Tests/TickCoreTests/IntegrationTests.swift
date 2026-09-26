@@ -318,7 +318,6 @@ final class IntegrationTests: XCTestCase {
 
         XCTAssertEqual(store.tasks(in: .done).map(\.id), [done.id])
         XCTAssertNil(store.task(id: stale.id), "entries older than seven days are pruned")
-        XCTAssertEqual(store.doneYesterdayCount, 1, "the footer shows N done yesterday")
     }
 
     func testCompletingATaskLeavesItExactlyWhereItIsUntilTheNextBoundary() {

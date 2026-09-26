@@ -80,7 +80,8 @@ struct RootView: View {
             ),
             editor: inlineEditor,
             datePopover: datePopover,
-            onDelete: { controller.deleteTask($0) }
+            onDelete: { controller.deleteTask($0) },
+            onClearDone: { controller.perform(.clearDone) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

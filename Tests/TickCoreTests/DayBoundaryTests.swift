@@ -329,7 +329,6 @@ final class DayBoundaryTests: XCTestCase {
         let plan = DayBoundary.plan(tasks: store.tasks, now: store.now, calendar: store.calendar)
         XCTAssertTrue(plan.carries.isEmpty)
         XCTAssertTrue(plan.pruned.isEmpty)
-        XCTAssertEqual(plan.doneYesterdayCount, 1)
 
         XCTAssertNil(roll(store))
         XCTAssertEqual(store.task(id: someday.id)?.dueAt, nil)
@@ -423,24 +422,6 @@ final class DayBoundaryTests: XCTestCase {
         guard let carried = store.task(id: ancient.id) else { return XCTFail("open work must never be pruned") }
         XCTAssertEqual(carried.dueAt, Fixtures.date(2026, 9, 23))
         XCTAssertEqual(store.section(of: carried), .today)
-    }
-
-    @MainActor
-    func testDoneYesterdayCountsOnlyThePreviousCalendarDay() {
-        let tasks = [
-            Fixtures.task(title: "y1", completedAt: Fixtures.date(2026, 9, 21, 0, 1)),
-            Fixtures.task(title: "y2", completedAt: Fixtures.date(2026, 9, 21, 23, 59)),
-            Fixtures.task(title: "today", completedAt: Fixtures.date(2026, 9, 22, 9, 0)),
-            Fixtures.task(title: "two days ago", completedAt: Fixtures.date(2026, 9, 20, 12, 0)),
-            Fixtures.task(title: "open", dueAt: Fixtures.date(2026, 9, 21)),
-        ]
-        let store = Fixtures.store(tasks: tasks)
-
-        let plan = DayBoundary.plan(tasks: store.tasks, now: store.now, calendar: store.calendar)
-        XCTAssertEqual(plan.doneYesterdayCount, 2)
-
-        guard let command = roll(store) else { return XCTFail("the open row must carry") }
-        XCTAssertEqual(command.doneYesterdayCount, 2)
     }
 
     // MARK: - Away summary

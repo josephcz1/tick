@@ -37,15 +37,10 @@ struct FooterView: View {
         .animation(Theme.rollAnimation, value: status)
     }
 
-    /// The away summary wins while it is showing, because it is the rarer and more
-    /// surprising fact: the user has been gone and work moved without them.
+    /// Empty unless the user has been away: then, the work that moved without them.
     private var status: String {
-        if let away = store.awaySummary, away.days > 0 {
-            return "Away \(plural(away.days, "day")) · \(away.carried) carried"
-        }
-        let done = store.doneYesterdayCount
-        guard done > 0 else { return "" }
-        return "\(done) done yesterday"
+        guard let away = store.awaySummary, away.days > 0 else { return "" }
+        return "Away \(plural(away.days, "day")) · \(away.carried) carried"
     }
 
     private var openCount: String {

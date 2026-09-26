@@ -20,18 +20,13 @@ public struct RollDayForward: Command {
     /// `updatedAt` written to every carried task by the roll.
     public let newUpdatedAt: Date
 
-    /// Number of tasks completed on the previous calendar day, for the footer.
-    public let doneYesterdayCount: Int
-
     /// Whole days the app was away, `0` when it was running. Drives the
     /// `Away N days · M carried` footer.
     public let awayDays: Int
 
-    /// The footer state before the roll, so `revert` restores what it found instead of
-    /// blanking it. Every other command in the package captures both sides; so does this.
-    public let previousDoneYesterdayCount: Int
-
-    /// The `Away N days · M carried` summary before the roll, restored by `revert`.
+    /// The `Away N days · M carried` summary before the roll, so `revert` restores what
+    /// it found instead of blanking it. Every other command in the package captures both
+    /// sides; so does this.
     public let previousAwaySummary: AwaySummary?
     public let previousSectionContext: Sectioning.DayContext?
     public let sectionContext: Sectioning.DayContext?
@@ -41,9 +36,7 @@ public struct RollDayForward: Command {
         pruned: [Task],
         previousUpdatedAt: [UUID: Date],
         newUpdatedAt: Date,
-        doneYesterdayCount: Int,
         awayDays: Int,
-        previousDoneYesterdayCount: Int = 0,
         previousAwaySummary: AwaySummary? = nil,
         previousSectionContext: Sectioning.DayContext? = nil,
         sectionContext: Sectioning.DayContext? = nil
@@ -52,9 +45,7 @@ public struct RollDayForward: Command {
         self.pruned = pruned
         self.previousUpdatedAt = previousUpdatedAt
         self.newUpdatedAt = newUpdatedAt
-        self.doneYesterdayCount = doneYesterdayCount
         self.awayDays = awayDays
-        self.previousDoneYesterdayCount = previousDoneYesterdayCount
         self.previousAwaySummary = previousAwaySummary
         self.previousSectionContext = previousSectionContext
         self.sectionContext = sectionContext
@@ -66,7 +57,6 @@ public struct RollDayForward: Command {
         tasks: [Task],
         now: Date,
         awayDays: Int,
-        previousDoneYesterdayCount: Int = 0,
         previousAwaySummary: AwaySummary? = nil,
         previousSectionContext: Sectioning.DayContext? = nil,
         sectionContext: Sectioning.DayContext? = nil
@@ -81,9 +71,7 @@ public struct RollDayForward: Command {
             pruned: plan.pruned,
             previousUpdatedAt: stamps,
             newUpdatedAt: now,
-            doneYesterdayCount: plan.doneYesterdayCount,
             awayDays: awayDays,
-            previousDoneYesterdayCount: previousDoneYesterdayCount,
             previousAwaySummary: previousAwaySummary,
             previousSectionContext: previousSectionContext,
             sectionContext: sectionContext
@@ -119,10 +107,7 @@ public struct RollDayForward: Command {
             store.remove(id: task.id)
         }
         store.applySectionContext(sectionContext ?? Sectioning.DayContext(now: newUpdatedAt, calendar: store.calendar))
-        store.applyRollSummary(
-            doneYesterdayCount: doneYesterdayCount,
-            awaySummary: awayDays > 0 ? AwaySummary(days: awayDays, carried: carries.count) : nil
-        )
+        store.applyAwaySummary(awayDays > 0 ? AwaySummary(days: awayDays, carried: carries.count) : nil)
         TickLog.boundary.info("rolled forward: carried \(carries.count), pruned \(pruned.count)")
         return changes
     }
@@ -142,10 +127,7 @@ public struct RollDayForward: Command {
             store.upsert(task)
         }
         if let previousSectionContext { store.applySectionContext(previousSectionContext) }
-        store.applyRollSummary(
-            doneYesterdayCount: previousDoneYesterdayCount,
-            awaySummary: previousAwaySummary
-        )
+        store.applyAwaySummary(previousAwaySummary)
         return changes
     }
 }

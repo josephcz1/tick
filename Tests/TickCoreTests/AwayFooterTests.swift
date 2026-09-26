@@ -2,8 +2,7 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// The footer: `N done yesterday`, `Away N days · M carried`, and what has to survive a
-/// quit for either of them to be true.
+/// The footer's `Away N days · M carried`, and what has to survive a quit for it to be true.
 @MainActor
 final class AwayFooterTests: XCTestCase {
     // MARK: - The footer across undo
@@ -13,18 +12,16 @@ final class AwayFooterTests: XCTestCase {
     /// than blanking it. Every other command in the package captures both sides.
     func testUndoOfARollRestoresTheFooterItFound() {
         let store = Fixtures.store(tasks: [
-            Fixtures.task(dueAt: Fixtures.date(2026, 9, 21), plannedFor: Fixtures.date(2026, 9, 21)),
-            Fixtures.task(completedAt: Fixtures.date(2026, 9, 21, 17, 0)),
+            Fixtures.task(dueAt: Fixtures.date(2026, 9, 20), plannedFor: Fixtures.date(2026, 9, 20)),
         ])
         let undo = UndoManager()
         undo.groupsByEvent = false
         store.undoManager = undo
-        store.lastSeenAt = Fixtures.now
+        store.lastSeenAt = Fixtures.date(2026, 9, 20, 17, 0)
 
         // The roll that ran this morning left a footer behind.
         store.rollDayForward()
-        XCTAssertEqual(store.doneYesterdayCount, 1)
-        XCTAssertNil(store.awaySummary)
+        XCTAssertEqual(store.awaySummary, AwaySummary(days: 2, carried: 1))
 
         // Four days later the user forces another roll from the menu, then undoes it.
         store.clock = Fixtures.clock.advanced(byDays: 4)
@@ -33,8 +30,7 @@ final class AwayFooterTests: XCTestCase {
 
         store.undo()
 
-        XCTAssertEqual(store.doneYesterdayCount, 1, "undo blanked a footer it did not write")
-        XCTAssertNil(store.awaySummary, "the summary before the forced roll was nil")
+        XCTAssertEqual(store.awaySummary, AwaySummary(days: 2, carried: 1), "undo blanked a footer it did not write")
     }
 
     // MARK: - lastSeenAt across a quit
@@ -71,9 +67,8 @@ final class AwayFooterTests: XCTestCase {
         XCTAssertEqual(store.task(id: overdue.id)?.dueAt, Fixtures.date(2026, 9, 22), "but it still carries")
     }
 
-    /// A relaunch on the same day runs no roll at all, and `N done yesterday` is still
-    /// today's truth: the count has to survive the quit too.
-    func testASameDayRelaunchStillCountsYesterdaysDoneWork() async throws {
+    /// A relaunch on the same day runs no roll at all and reports no absence.
+    func testASameDayRelaunchRunsNoRollAndShowsNoFooter() async throws {
         let session = RememberedSession(lastSeenAt: Fixtures.date(2026, 9, 22, 8, 0))
         let store = TaskStore(
             clock: Fixtures.clock,
@@ -87,7 +82,6 @@ final class AwayFooterTests: XCTestCase {
 
         try await store.load()
 
-        XCTAssertEqual(store.doneYesterdayCount, 2)
         XCTAssertNil(store.awaySummary)
         XCTAssertFalse(store.canUndo, "nothing was due, so nothing was registered")
     }

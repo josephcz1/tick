@@ -264,6 +264,9 @@ enum AppAction: Hashable, Sendable {
     /// The menu item that forces a day roll. Not bound to a key.
     case rollDayForward
 
+    /// The Done header's Clear button and its menu item: delete every Done row as one undo.
+    case clearDone
+
     /// `true` for the actions that act on the selected row and must never fire while the
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
@@ -273,7 +276,7 @@ enum AppAction: Hashable, Sendable {
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .commitInlineEdit, .cancelInlineEdit,
-             .undo, .redo, .rollDayForward:
+             .undo, .redo, .rollDayForward, .clearDone:
             false
         }
     }

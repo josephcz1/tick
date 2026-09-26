@@ -97,10 +97,6 @@ public final class TaskStore {
         didSet { session?.lastSeenAt = lastSeenAt }
     }
 
-    /// Number of tasks completed on the previous calendar day, for the
-    /// `N done yesterday` footer.
-    public private(set) var doneYesterdayCount: Int
-
     // MARK: - Collaborators
 
     /// The durable store, or `nil` for a pure in-memory store (tests, previews).
@@ -175,8 +171,9 @@ public final class TaskStore {
         self.interactionDepth = 0
         self.hasPendingRoll = false
         self.awaySummary = nil
-        self.lastSeenAt = nil
-        self.doneYesterdayCount = 0
+        // `lastSeenAt` is deliberately not assigned: it defaults to `nil`, and once every
+        // other property is set an assignment here runs its `didSet`, which would wipe the
+        // session's remembered instant before `load()` gets to read it.
     }
 
     /// Read the whole table into memory with one unordered `SELECT *`, then run any
@@ -193,9 +190,6 @@ public final class TaskStore {
         // days were missed, and a launch that forgets it can never show `Away N days`.
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         rollDayForwardIfNeeded()
-        // `N done yesterday` is today's truth whether or not a roll was due, so a second
-        // launch on the same day still shows it. The roll writes the same number.
-        refreshDoneYesterdayCount()
     }
 
     /// Record that the app is running right now, so the next launch can tell how long it
@@ -537,6 +531,19 @@ public final class TaskStore {
         perform(DeleteTask(task: task))
     }
 
+    /// Delete every row the Done section shows, as one undo step.
+    ///
+    /// Only what is on screen goes: a `Cmd-F` filter narrows it, and rows the day boundary
+    /// already hid from memory are left alone.
+    public func clearDone() {
+        let done = tasks(in: .done)
+        guard !done.isEmpty else { return }
+        if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
+            self.selectedTaskID = nil
+        }
+        perform(CompositeCommand(undoName: "Clear Done", done.map { DeleteTask(task: $0) }))
+    }
+
     /// Commit an inline title edit.
     ///
     /// - Parameter reparse: When `true` (the default, matching `Return` on an inline edit)
@@ -630,12 +637,9 @@ public final class TaskStore {
         hasPendingRoll = false
 
         guard !plan.isEmpty || sectionContext != context else {
-            // Nothing moved, so no command and no undo entry. The footer count is still
-            // today's truth, and a long absence with nothing to carry still says so.
-            applyRollSummary(
-                doneYesterdayCount: plan.doneYesterdayCount,
-                awaySummary: away > 0 ? AwaySummary(days: away, carried: 0) : awaySummary
-            )
+            // Nothing moved, so no command and no undo entry. A long absence with nothing
+            // to carry still says so.
+            applyAwaySummary(away > 0 ? AwaySummary(days: away, carried: 0) : awaySummary)
             return
         }
         perform(
@@ -645,7 +649,6 @@ public final class TaskStore {
                 now: rollNow,
                 awayDays: away,
                 // Captured so undo restores the footer it found, rather than blanking it.
-                previousDoneYesterdayCount: doneYesterdayCount,
                 previousAwaySummary: awaySummary,
                 previousSectionContext: sectionContext,
                 sectionContext: context
@@ -670,12 +673,6 @@ public final class TaskStore {
     /// Dismiss the `Away N days · M carried` footer. Called on the first interaction.
     public func clearAwaySummary() {
         awaySummary = nil
-    }
-
-    /// Recount the tasks completed on the previous calendar day, for the footer.
-    private func refreshDoneYesterdayCount() {
-        let plan = DayBoundary.plan(tasks: tasks, now: now, calendar: calendar)
-        applyRollSummary(doneYesterdayCount: plan.doneYesterdayCount, awaySummary: awaySummary)
     }
 
     /// Mark the start of a drag or an inline edit, so a day roll arriving now is deferred.
@@ -862,9 +859,8 @@ public final class TaskStore {
         boundaryRevision &+= 1
     }
 
-    /// Write the footer state a ``RollDayForward`` produced. Only that command calls it.
-    func applyRollSummary(doneYesterdayCount: Int, awaySummary: AwaySummary?) {
-        self.doneYesterdayCount = doneYesterdayCount
+    /// Write the `Away N days` footer state a day roll produced.
+    func applyAwaySummary(_ awaySummary: AwaySummary?) {
         self.awaySummary = awaySummary
     }
 

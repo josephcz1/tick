@@ -356,6 +356,46 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.tasks.count, 2)
     }
 
+    func testClearDoneDeletesOnlyTheDoneSectionAsOneUndo() throws {
+        var doneA = AppFixtures.task("done a", dueAt: AppFixtures.date(2026, 9, 20))
+        doneA.completedAt = AppFixtures.date(2026, 9, 20, 12)
+        var doneB = AppFixtures.task("done b", sortKey: 1)
+        doneB.completedAt = AppFixtures.date(2026, 9, 21, 9)
+        // Completed today: still dimmed in Today, not yet in Done, so it stays.
+        var finishedToday = AppFixtures.task("finished today", dueAt: AppFixtures.date(2026, 9, 22))
+        finishedToday.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        let open = AppFixtures.task("open", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
+        let controller = makeController(tasks: [doneA, doneB, finishedToday, open])
+        let store = controller.store
+        store.selectedTaskID = doneB.id
+        store.focus = .browsing
+        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [doneA.id, doneB.id])
+        XCTAssertTrue(controller.canPerform(.clearDone))
+
+        controller.perform(.clearDone)
+
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
+        XCTAssertNil(store.selectedTaskID, "the selection went with its row")
+        XCTAssertFalse(controller.canPerform(.clearDone), "nothing left to clear")
+
+        store.undo()
+        XCTAssertEqual(store.tasks.count, 4, "one Cmd-Z brings every cleared row back")
+        XCTAssertEqual(store.task(id: doneA.id), doneA)
+    }
+
+    func testClearDoneEndsAnInlineEditOnARowItDeletes() throws {
+        var done = AppFixtures.task("done")
+        done.completedAt = AppFixtures.date(2026, 9, 21, 9)
+        let controller = makeController(tasks: [done])
+        controller.beginInlineEdit(for: done.id)
+        XCTAssertEqual(controller.store.focus, .editing(taskID: done.id))
+
+        controller.perform(.clearDone)
+
+        XCTAssertTrue(controller.store.tasks.isEmpty)
+        XCTAssertEqual(controller.store.focus, .browsing)
+    }
+
     func testRightClickDeleteRemovesThatRowFromAnyFocus() throws {
         let controller = makeController(tasks: [AppFixtures.task("a"), AppFixtures.task("b", sortKey: 1)])
         let store = controller.store

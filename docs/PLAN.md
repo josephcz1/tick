@@ -110,8 +110,8 @@ Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
 Completed work is never automatically deleted.
+The Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row Done shows from the database as one undo step.
 At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries more than 7 calendar days old are hidden from memory while their SQLite records are retained. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
-The footer shows `N done yesterday` for the following day when the count is nonzero, unless the away summary is showing.
 
 ### Boundary mechanics
 

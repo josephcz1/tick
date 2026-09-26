@@ -27,14 +27,9 @@ public struct RollPlan: Hashable, Sendable {
     /// Full snapshots, so one Cmd-Z restores visibility. Disk records are retained.
     public let pruned: [Task]
 
-    /// How many tasks were completed on the previous calendar day, for the
-    /// `N done yesterday` footer.
-    public let doneYesterdayCount: Int
-
-    public init(carries: [Carry], pruned: [Task], doneYesterdayCount: Int) {
+    public init(carries: [Carry], pruned: [Task]) {
         self.carries = carries
         self.pruned = pruned
-        self.doneYesterdayCount = doneYesterdayCount
     }
 
     /// `true` when the roll would change nothing, so no command is registered and no
@@ -76,7 +71,6 @@ public enum DayBoundary {
 
         var carries: [RollPlan.Carry] = []
         var pruned: [Task] = []
-        var doneYesterdayCount = 0
 
         for task in tasks {
             if let completedAt = task.completedAt {
@@ -84,8 +78,6 @@ public enum DayBoundary {
                 let age = Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar)
                 if age > donePruneDays {
                     pruned.append(task)
-                } else if age == 1 {
-                    doneYesterdayCount += 1
                 }
                 continue
             }
@@ -103,7 +95,7 @@ public enum DayBoundary {
             )
         }
 
-        return RollPlan(carries: carries, pruned: pruned, doneYesterdayCount: doneYesterdayCount)
+        return RollPlan(carries: carries, pruned: pruned)
     }
 
     /// Whole calendar days between `lastSeen` and `now`, clamped at 0.

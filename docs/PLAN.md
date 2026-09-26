@@ -232,13 +232,42 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
 
+Quick Capture: `Control-Option-T` works from any app on the Mac.
+It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
+An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; a `Cmd-F` filter is closed.
+An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
+Pressing it again with capture already focused changes nothing.
+The key is a Carbon hot key (`RegisterEventHotKey`), so it needs no Accessibility permission and the frontmost app never sees the press.
+If another app already owns the chord, registration fails quietly with a log line and Tick launches normally.
+File > Quick Capture shows the chord and runs the same summon; `AppController.summonCapture` owns the focus half.
+`Control-Option-Space` was rejected because macOS binds it by default to "Select next source in Input menu", so it would collide with the input-source switch for anyone with more than one input source.
+
 A capture without a parsed date lands in Today, all-day, with `plannedFor` set to today and zero carried days. `Option-Return` uses this destination too: verbatim skips parsing the title, not scheduling. `AppController.captureDestination` owns this default; the parser still returns `nil` for non-matches, and inline edits without a date keep the existing schedule. The chip shows the destination before `Return`, including `Today` for nonempty undated text; it is hidden when the field is empty. To move a task to Someday, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-Right-click Delete selects that row, cancels any inline edit, and dismisses capture focus without clearing the draft. `AppController.deleteTask` then invokes the same `.deleteSelection` action as `Cmd-Delete`, so one undo restores the task.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+Each item names its key in the menu bar's `Title  (Key)` style, so the menu teaches the keyboard.
+Every item goes through `AppController.perform(_:onRow:)`, which selects that row, commits any open inline edit, and dismisses capture focus without clearing the draft.
+Committing is what clicking away from an edit does, so typed work is never thrown away.
+The commit is its own undo entry, even under the app's group-by-event undo manager: the first `Cmd-Z` reverts the menu item and the second the title.
+Edit Title on the row already being edited changes nothing, so the draft and caret stay put.
+It then runs the same `AppAction` as the key, so menu and key share one code path and the menu item's command leaves one undo entry.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
+
+Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates and Editing.
+In the capture field or an inline edit `?` is typed as text.
+`Esc`, `?` again, or a click outside the card closes it.
+The Help menu item hands the keyboard to the list while the sheet is open, so `Esc` and `?` reach it: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
+Closing the sheet hands the keyboard back to where it was: opened from the capture or filter field, the caret returns to that field with its text intact, so the user can keep typing and the next letter is never a list command.
+Opened from the list, or from an inline edit that opening it committed, the list keeps the keyboard.
+Quick Capture closes the sheet and focuses capture instead.
+The card keeps a 16 pt margin from every window edge and hugs its content when the window has room.
+When the window is too short for every shortcut, as at the 420 x 640 minimum, the card fills the space inside its margins, the title and "Esc to close" stay pinned, and the list scrolls beneath a hairline.
+While the sheet is open no other command runs, from a key or a menu, the same way an open date popover blocks them, so a letter cannot act on the row hidden behind it.
+The sheet is drawn from one table, `ShortcutGuide`, whose key caps come from the same `KeyChord` values a test runs through `KeyRouter`; another test checks that every command the keyboard can reach is listed.
+Key caps are small rounded rects in a neutral fill, and the sheet uses no colour.
 
 The known limitation when typing from the list is tracked in [known-issues.md](known-issues.md#1-typing-from-the-list-loses-the-first-letter).
 
@@ -265,6 +294,20 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 
 Completing a task does not make it disappear.
 It dims and strikes through and stays exactly where it is until the next day boundary.
+
+## Dock badge
+
+The Dock icon badge shows how many open tasks are left in Today: due today plus everything carried forward.
+Rows completed today stay in Today, dimmed, but do not count.
+There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
+The badge is the system's own; it is not a notification and has no setting.
+Its red is system chrome drawn by the Dock, not one of the app's three colours above.
+
+The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
+It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
+It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
+`DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
+Writing an unchanged label is a no-op.
 
 ## Performance contract
 

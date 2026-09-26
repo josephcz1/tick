@@ -22,6 +22,10 @@ struct RootView: View {
     /// the focus machine's.
     @FocusState private var listHasKeyboard: Bool
 
+    /// Handed to ``AppEnvironment/openMainWindow`` so Quick Capture can bring the window
+    /// back from outside any scene.
+    @Environment(\.openWindow) private var openWindow
+
     private var store: TaskStore { controller.store }
 
     var body: some View {
@@ -42,6 +46,7 @@ struct RootView: View {
                 .disabled(!controller.acceptsInput)
             FooterView(store: store)
         }
+        .shortcutSheet(controller)
         .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
         .background(WindowConfigurator(
             autosaveName: frameAutosaveName,
@@ -62,6 +67,9 @@ struct RootView: View {
         // Instrumentation limits are documented in `docs/performance-contract.md`.
         .onAppear {
             AppEnvironment.shared.didPaintFirstFrame()
+            AppEnvironment.shared.openMainWindow = { [openWindow] in
+                openWindow(id: AppEnvironment.mainWindowID)
+            }
         }
     }
 
@@ -80,7 +88,7 @@ struct RootView: View {
             ),
             editor: inlineEditor,
             datePopover: datePopover,
-            onDelete: { controller.deleteTask($0) },
+            rowMenu: controller.rowMenuPresenter,
             onClearDone: { controller.perform(.clearDone) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -92,7 +100,7 @@ struct RootView: View {
         DatePopoverPresenter(
             targetID: controller.datePopoverTaskID,
             open: { controller.requestDatePopover(for: $0) },
-            close: { controller.datePopoverTaskID = nil },
+            close: { controller.dismissDatePopover() },
             content: {
                 AnyView(
                     DatePopover(controller: controller)

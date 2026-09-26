@@ -166,6 +166,58 @@ final class CaptureFocusHandoffTests: XCTestCase {
         XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 23), "tomorrow, parsed from the full sentence")
     }
 
+    // MARK: - The shortcut sheet hands the keyboard back
+
+    /// Types `text` one key at a time, delivering each key where AppKit would: to the
+    /// capture field's editor while it is the first responder, otherwise to the window's
+    /// key surface, which is what `RootView.onKeyPress` hands to the controller.
+    private func typeWhereTheKeyboardIs(_ text: String) throws {
+        for character in text {
+            if let editor = try captureField.currentEditor() as? NSTextView, window.firstResponder === editor {
+                editor.insertText(String(character), replacementRange: NSRange(location: NSNotFound, length: 0))
+            } else {
+                controller.handle(KeyChord(character == " " ? .space : .character(character)))
+            }
+        }
+    }
+
+    /// Type in capture, open Help ▸ Keyboard Shortcuts, `Esc`, keep typing. Before the
+    /// fix the list kept the keyboard after `Esc`, so the space completed the selected
+    /// row and the `t` of "tomorrow" rescheduled it.
+    func testClosingTheShortcutSheetLetsTheUserKeepTypingTheCapture() async throws {
+        let task = TickTask(
+            title: "renew passport",
+            dueAt: AppFixtures.date(2026, 9, 24),
+            plannedFor: AppFixtures.date(2026, 9, 24),
+            createdAt: AppFixtures.now,
+            updatedAt: AppFixtures.now
+        )
+        try await mount(tasks: [task])
+        controller.store.selectedTaskID = task.id
+        controller.perform(.focusCapture)
+        await settle()
+        try typeWhereTheKeyboardIs("call mom")
+        await settle()
+        XCTAssertEqual(controller.captureText, "call mom", "precondition: typed into capture")
+
+        controller.perform(.showShortcutSheet)
+        await settle()
+        XCTAssertTrue(controller.isShowingShortcuts)
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        await settle()
+
+        XCTAssertTrue(
+            try window.firstResponder === captureField.currentEditor(),
+            "closing the sheet must put the caret back in the capture field"
+        )
+        try typeWhereTheKeyboardIs(" tomorrow")
+        await settle()
+
+        XCTAssertEqual(controller.captureText, "call mom tomorrow")
+        XCTAssertEqual(try captureField.stringValue, "call mom tomorrow")
+        XCTAssertEqual(controller.store.task(id: task.id), task, "a typed letter acted on the selected row")
+    }
+
     // MARK: - What the fix must not break
 
     /// Date shortcuts must still act on the row rather than starting a capture.
@@ -190,7 +242,7 @@ final class CaptureFocusHandoffTests: XCTestCase {
                 "",
                 "\(letter) is a date shortcut and must never start a capture"
             )
-            controller.datePopoverTaskID = nil
+            controller.dismissDatePopover()
         }
     }
 
@@ -234,14 +286,15 @@ struct FocusHandoffSurface: View {
                 datePopover: DatePopoverPresenter(
                     targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
-                    close: { controller.datePopoverTaskID = nil },
+                    close: { controller.dismissDatePopover() },
                     content: { AnyView(DatePopover(controller: controller)) }
                 ),
-                onDelete: { controller.deleteTask($0) },
+                rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .shortcutSheet(controller)
         .frame(width: 420, height: 640)
         .focusable()
         .focusEffectDisabled()

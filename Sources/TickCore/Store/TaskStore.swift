@@ -275,6 +275,25 @@ public final class TaskStore {
         tasks(in: section).count
     }
 
+    /// Open tasks in ``Section/today``: due today plus everything carried forward.
+    /// This is the number the Dock badge shows.
+    ///
+    /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
+    /// Rows completed today stay in Today, dimmed, but do not count.
+    ///
+    /// Reads only ``tasks`` and ``sectionContext``, so observing this property tracks
+    /// exactly the two things that can change the answer and nothing a keystroke touches.
+    /// It classifies against the section date rather than ``now``, so it agrees with
+    /// what the Today header shows even while a day roll is deferred.
+    public var openTodayCount: Int {
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        var count = 0
+        for task in tasks where !task.isCompleted && window.section(for: task) == .today {
+            count += 1
+        }
+        return count
+    }
+
     /// The section a given task is currently in.
     public func section(of task: Task) -> Section {
         Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
@@ -710,6 +729,28 @@ public final class TaskStore {
     /// No-op when ``undoManager`` is `nil`.
     public func registerUndo(for command: any Command) {
         register(command, replaying: .backward)
+    }
+
+    /// Close the undo entry the current event has been filling, so the next command in
+    /// the same event gets an entry of its own.
+    ///
+    /// A grouping-by-event manager - the app's - files everything one click registers
+    /// under a single `Cmd-Z`. That is usually right, and wrong when one click means two
+    /// things the user thinks of separately: a row menu item that first commits the
+    /// inline edit it interrupts. Undoing the menu item must not silently take the typed
+    /// title with it.
+    ///
+    /// The event's group is closed and a fresh one opened at the same level, so the run
+    /// loop still finds exactly the one open group it expects to close when the event
+    /// ends. An empty group is discarded by the manager, so calling this when nothing
+    /// follows is harmless.
+    ///
+    /// No-op when no event group is open, and when the manager does not group by event,
+    /// since then every command already closes its own group.
+    public func endUndoEntry() {
+        guard let undoManager, undoManager.groupsByEvent, undoManager.groupingLevel == 1 else { return }
+        undoManager.endUndoGrouping()
+        undoManager.beginUndoGrouping()
     }
 
     /// Which way the registered handler will replay the command.

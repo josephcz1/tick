@@ -109,7 +109,7 @@ struct DatePopover: View {
                 isFirstResponder: focus == .field,
                 fontSize: Theme.popoverPresetFontSize,
                 onSubmit: { _ in commitPhrase() },
-                onCancel: { controller.datePopoverTaskID = nil },
+                onCancel: { controller.dismissDatePopover() },
                 onFocus: { focus = .field },
                 onVerticalMove: { delta in
                     focus = delta < 0 ? .preset(Self.presetOrder.count - 1) : .grid(firstSelectableCell)
@@ -305,7 +305,7 @@ struct DatePopover: View {
         case .leftArrow: move(-1, vertical: false)
         case .rightArrow: move(1, vertical: false)
         case .return: activate()
-        case .escape: controller.datePopoverTaskID = nil
+        case .escape: controller.dismissDatePopover()
         default: return .ignored
         }
         return .handled

@@ -155,6 +155,40 @@ enum Theme {
     static let popoverCellFontSize: CGFloat = 11.5
     static let popoverHeaderFontSize: CGFloat = 11
 
+    // MARK: - Shortcut sheet
+
+    /// The sheet is not in the visual spec's measurement list either, so it borrows:
+    /// group labels are section headers, descriptions are row titles a size down, and
+    /// key caps take the carry marker's 4 pt radius. Everything is a system grey.
+    static let shortcutSheetMaxWidth: CGFloat = 360
+    static let shortcutSheetMargin: CGFloat = 16
+    static let shortcutSheetPadding: CGFloat = 16
+    static let shortcutSheetCornerRadius: CGFloat = 10
+    static let shortcutSheetTitleSize: CGFloat = 13
+    static let shortcutSheetHintSize: CGFloat = captureHintFontSize
+    static let shortcutSheetRowHeight: CGFloat = 20
+    static let shortcutSheetDescriptionSize: CGFloat = 12
+    static let shortcutSheetGroupTopPadding: CGFloat = 12
+    static let shortcutSheetGroupBottomPadding: CGFloat = 3
+    /// Title to the hairline that appears when the list is too tall and scrolls.
+    static let shortcutSheetHeaderRulePadding: CGFloat = 10
+
+    /// The dimmed window behind the sheet, and the sheet's own edge.
+    static let shortcutSheetScrimOpacity: Double = 0.18
+    static let shortcutSheetBorderOpacity: Double = 0.10
+    static let shortcutSheetShadowOpacity: Double = 0.22
+    static let shortcutSheetShadowRadius: CGFloat = 18
+
+    /// One key cap: a small rounded rect in a neutral fill with a hairline edge.
+    static let keyCapFontSize: CGFloat = 11
+    static let keyCapHeight: CGFloat = 17
+    static let keyCapMinWidth: CGFloat = 19
+    static let keyCapPaddingX: CGFloat = 5
+    static let keyCapCornerRadius: CGFloat = carryCornerRadius
+    static let keyCapFillOpacity: Double = 0.07
+    static let keyCapBorderOpacity: Double = 0.10
+    static let keyCapSpacing: CGFloat = 4
+
     // MARK: - Footer
 
     /// "Footer is a 1 pt top rule over the bar background, 11 pt."

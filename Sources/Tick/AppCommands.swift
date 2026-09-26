@@ -374,6 +374,26 @@ final class AppController {
         perform(.deleteSelection)
     }
 
+    /// Quick Capture: the global `Control-Option-Space` and its File menu item.
+    ///
+    /// Settles whatever the window was in the middle of and then runs the ordinary
+    /// `Cmd-N` action, so the focus machine stays the only thing that moves focus. The
+    /// window itself is brought forward by ``AppEnvironment/summonQuickCapture()``; this
+    /// is the part that can be tested without one.
+    ///
+    /// - The half-typed capture draft is kept. It is the thought the user was having.
+    /// - An open inline edit is committed, not cancelled. The user may have left Tick
+    ///   mid-edit minutes ago, and a global key must never throw away typed work.
+    ///   Committing is one undoable command, exactly as `Return` would have been.
+    /// - An open date popover is dismissed without applying anything.
+    /// - Pressing it again with capture already focused changes nothing.
+    func summonCapture() {
+        guard acceptsInput else { return }
+        datePopoverTaskID = nil
+        if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
+        perform(.focusCapture)
+    }
+
     private func beginInlineEdit() {
         guard let task = selectedTask else { return }
         inlineEditText = task.title
@@ -484,12 +504,23 @@ extension KeyChord {
 ///   `Cmd-Z` and `Cmd-Left` still mean text editing there. `Cmd-Delete` and the nudge
 ///   arrows are browsing-only; Undo and Redo are disabled mid inline edit and while the
 ///   capture or filter field holds text, and enabled again once it does not.
+///
+/// Quick Capture is the one item whose key is not Command-based. `Control-Option-Space`
+/// is safe as a key equivalent because no text field types anything for it. The global
+/// hot key claims the chord before any menu sees it, so the key equivalent here is for
+/// display, and the item itself is the click path to the same summon.
 struct TickCommands: Commands {
     let controller: AppController
+
+    /// Brings the window forward and focuses capture. See
+    /// ``AppEnvironment/summonQuickCapture()``.
+    let quickCapture: () -> Void
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             item("New Task", .focusCapture, key: "n")
+            Button("Quick Capture", action: quickCapture)
+                .keyboardShortcut(.space, modifiers: [.control, .option])
         }
 
         CommandGroup(replacing: .undoRedo) {

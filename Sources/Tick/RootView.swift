@@ -22,6 +22,10 @@ struct RootView: View {
     /// the focus machine's.
     @FocusState private var listHasKeyboard: Bool
 
+    /// Handed to ``AppEnvironment/openMainWindow`` so Quick Capture can bring the window
+    /// back from outside any scene.
+    @Environment(\.openWindow) private var openWindow
+
     private var store: TaskStore { controller.store }
 
     var body: some View {
@@ -62,6 +66,9 @@ struct RootView: View {
         // Instrumentation limits are documented in `docs/performance-contract.md`.
         .onAppear {
             AppEnvironment.shared.didPaintFirstFrame()
+            AppEnvironment.shared.openMainWindow = { [openWindow] in
+                openWindow(id: AppEnvironment.mainWindowID)
+            }
         }
     }
 

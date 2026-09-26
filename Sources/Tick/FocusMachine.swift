@@ -267,17 +267,41 @@ enum AppAction: Hashable, Sendable {
     /// The Done header's Clear button and its menu item: delete every Done row as one undo.
     case clearDone
 
+    /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
+    ///
+    /// A single printable key, so it is browsing-only like every single-letter command:
+    /// in the capture field or an inline edit `?` is text.
+    case toggleShortcutSheet
+
+    /// Help ▸ Keyboard Shortcuts. Works from any focus, so a mouse user can find it
+    /// mid-capture; showing the sheet hands the keyboard to the list first.
+    case showShortcutSheet
+
+    /// `Esc` or a click outside the sheet.
+    case hideShortcutSheet
+
     /// `true` for the actions that act on the selected row and must never fire while the
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
         case .schedule, .openDatePopover, .nudge, .toggleComplete,
-             .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection:
+             .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
+             .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .commitInlineEdit, .cancelInlineEdit,
-             .undo, .redo, .rollDayForward, .clearDone:
+             .undo, .redo, .rollDayForward, .clearDone,
+             .showShortcutSheet, .hideShortcutSheet:
             false
+        }
+    }
+
+    /// `true` for the three actions that drive the shortcut sheet itself. While the
+    /// sheet is open these are the only actions that can run.
+    var isShortcutSheetAction: Bool {
+        switch self {
+        case .toggleShortcutSheet, .showShortcutSheet, .hideShortcutSheet: true
+        default: false
         }
     }
 
@@ -305,9 +329,17 @@ enum KeyRouter {
     ///   - chord: The key press.
     ///   - mode: The current focus state.
     ///   - hasSelection: Whether a row is selected, so row commands can decline cleanly.
+    ///   - showingShortcuts: Whether the shortcut sheet is covering the window. While it
+    ///     is, only the keys that close it mean anything; nothing reaches the list.
     /// - Returns: The action to run, or `nil` to let the key through untouched.
-    static func action(for chord: KeyChord, in mode: FocusMode, hasSelection: Bool) -> AppAction? {
-        guard let action = unchecked(chord, mode) else { return nil }
+    static func action(
+        for chord: KeyChord,
+        in mode: FocusMode,
+        hasSelection: Bool,
+        showingShortcuts: Bool = false
+    ) -> AppAction? {
+        let resolved = showingShortcuts ? shortcutSheet(chord) : unchecked(chord, mode)
+        guard let action = resolved else { return nil }
         // The first of the two state assertions. `AppController.perform` repeats it.
         guard FocusMachine.allows(action, in: mode) else { return nil }
         guard !action.requiresSelection || hasSelection else { return nil }
@@ -375,6 +407,8 @@ enum KeyRouter {
         case .space: return .toggleComplete
         case .return: return .beginInlineEdit
         case .escape: return .clearFilter
+        case .character(Self.shortcutSheetKey):
+            return .toggleShortcutSheet
         case .character:
             guard let letter = chord.typedLetter else { return nil }
             if let shortcut = DateShortcut.forKey(letter) { return .schedule(shortcut) }
@@ -383,6 +417,24 @@ enum KeyRouter {
             return .typeIntoCapture(letter)
         default:
             return nil
+        }
+    }
+
+    /// The character that shows the shortcut sheet. Matched as the typed character, not a
+    /// key position, so it follows the user's keyboard layout (`Shift-/` on US English).
+    static let shortcutSheetKey: Character = "?"
+
+    /// The table while the shortcut sheet is open, whatever the focus.
+    ///
+    /// Exactly two keys close it. Everything else returns `nil`, and
+    /// ``AppController/canPerform(_:)`` refuses anything a menu item tries, so no command
+    /// can act on the list hidden behind the sheet.
+    private static func shortcutSheet(_ chord: KeyChord) -> AppAction? {
+        guard chord.modifiers.isTypingModifiersOnly else { return nil }
+        switch chord.key {
+        case .escape where chord.modifiers.isEmpty: return .hideShortcutSheet
+        case .character(shortcutSheetKey): return .toggleShortcutSheet
+        default: return nil
         }
     }
 

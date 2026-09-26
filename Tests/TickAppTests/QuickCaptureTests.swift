@@ -36,6 +36,19 @@ final class QuickCaptureTests: XCTestCase {
         XCTAssertFalse(store.canUndo, "summoning registered an undo entry")
     }
 
+    func testItClosesAnOpenShortcutSheetAndFocusesCapture() {
+        let controller = makeController(tasks: [AppFixtures.task("write the memo")])
+        let store = controller.store
+        store.focus = .browsing
+        controller.perform(.showShortcutSheet)
+        XCTAssertTrue(controller.isShowingShortcuts)
+
+        controller.summonCapture()
+
+        XCTAssertFalse(controller.isShowingShortcuts, "the sheet would otherwise refuse the focus change")
+        XCTAssertEqual(store.focus, .capturing)
+    }
+
     func testPressingItAgainWhileCapturingChangesNothing() {
         let controller = makeController()
         let store = controller.store

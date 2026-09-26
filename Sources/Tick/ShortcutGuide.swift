@@ -1,0 +1,178 @@
+import Foundation
+import TickCore
+
+// MARK: - The shortcut table
+
+/// Where a listed shortcut does its work: the three focus states, named without the id
+/// of the row being edited.
+enum ShortcutContext: Hashable, Sendable, CaseIterable {
+    /// The capture or filter field has the keyboard.
+    case capture
+
+    /// The list has the keyboard.
+    case list
+
+    /// A title is being edited inline.
+    case edit
+
+    /// The focus state this context stands for.
+    func focusMode(editing taskID: UUID) -> FocusMode {
+        switch self {
+        case .capture: .capturing
+        case .list: .browsing
+        case .edit: .editing(taskID: taskID)
+        }
+    }
+}
+
+/// One chord on the sheet, and the promise the sheet makes about it: pressed in each of
+/// `contexts`, ``KeyRouter`` resolves it to `action`. A test holds the sheet to that.
+struct ShortcutBinding: Hashable, Sendable {
+    let chord: KeyChord
+    let action: AppAction
+    let contexts: [ShortcutContext]
+}
+
+/// The four headings of the sheet, in display order.
+enum ShortcutGroup: String, CaseIterable, Identifiable, Sendable {
+    case adding = "Adding"
+    case movingAround = "Moving around"
+    case dates = "Dates"
+    case editing = "Editing"
+
+    var id: String { rawValue }
+    var title: String { rawValue }
+}
+
+/// One line of the sheet: what it does, and the chords that do it.
+struct ShortcutEntry: Identifiable, Hashable, Sendable {
+    let group: ShortcutGroup
+    let description: String
+    let bindings: [ShortcutBinding]
+
+    var id: String { "\(group.rawValue)|\(description)" }
+}
+
+/// Every shortcut the sheet shows, as one table.
+///
+/// This is the single source of truth for the sheet. The key caps are drawn from the
+/// very ``KeyChord`` values listed here, and `ShortcutGuideTests` runs each of them
+/// through ``KeyRouter`` in each listed context, so the sheet cannot advertise a key
+/// that does not do what it says.
+enum ShortcutGuide {
+    static let entries: [ShortcutEntry] = adding + movingAround + dates + editing
+
+    static func entries(in group: ShortcutGroup) -> [ShortcutEntry] {
+        entries.filter { $0.group == group }
+    }
+
+    // MARK: Groups
+
+    private static let adding: [ShortcutEntry] = [
+        entry(.adding, "New task", bind(.letter("n", .command), .focusCapture, in: ShortcutContext.allCases)),
+        entry(.adding, "Add task", bind(KeyChord(.return), .commitCapture(verbatim: false), in: [.capture])),
+        entry(.adding, "Add exactly as typed", bind(KeyChord(.return, .option), .commitCapture(verbatim: true), in: [.capture])),
+        entry(.adding, "Clear and go to the list", bind(KeyChord(.escape), .clearCaptureAndBrowse, in: [.capture])),
+    ]
+
+    private static let movingAround: [ShortcutEntry] = [
+        entry(.movingAround, "Select previous or next",
+              bind(KeyChord(.upArrow), .moveSelection(delta: -1)),
+              bind(KeyChord(.downArrow), .moveSelection(delta: 1))),
+        entry(.movingAround, "Move up or down in section",
+              bind(KeyChord(.upArrow, .command), .moveWithinSection(delta: -1)),
+              bind(KeyChord(.downArrow, .command), .moveWithinSection(delta: 1))),
+        entry(.movingAround, "Filter all sections", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
+        entry(.movingAround, "Clear the filter", bind(KeyChord(.escape), .clearFilter)),
+        entry(.movingAround, "Show or hide these shortcuts",
+              bind(KeyChord(.character(KeyRouter.shortcutSheetKey), .shift), .toggleShortcutSheet)),
+    ]
+
+    private static let dates: [ShortcutEntry] = [
+        entry(.dates, "Today", date(.today)),
+        entry(.dates, "Tomorrow", date(.tomorrow)),
+        entry(.dates, "This weekend", date(.thisWeekend)),
+        entry(.dates, "Next week", date(.nextWeek)),
+        entry(.dates, "No date", date(.clear)),
+        entry(.dates, "Choose a date", bind(.letter("d"), .openDatePopover)),
+        entry(.dates, "A day earlier or later",
+              bind(KeyChord(.leftArrow, .command), .nudge(days: -1)),
+              bind(KeyChord(.rightArrow, .command), .nudge(days: 1))),
+        entry(.dates, "A week earlier or later",
+              bind(KeyChord(.leftArrow, [.command, .shift]), .nudge(days: -7)),
+              bind(KeyChord(.rightArrow, [.command, .shift]), .nudge(days: 7))),
+    ]
+
+    private static let editing: [ShortcutEntry] = [
+        entry(.editing, "Complete or reopen", bind(KeyChord(.space), .toggleComplete)),
+        entry(.editing, "Edit title", bind(KeyChord(.return), .beginInlineEdit)),
+        entry(.editing, "Save or cancel the edit",
+              bind(KeyChord(.return), .commitInlineEdit, in: [.edit]),
+              bind(KeyChord(.escape), .cancelInlineEdit, in: [.edit])),
+        entry(.editing, "Delete task", bind(KeyChord(.delete, .command), .deleteSelection)),
+        entry(.editing, "Undo or redo",
+              bind(.letter("z", .command), .undo),
+              bind(.letter("z", [.command, .shift]), .redo)),
+    ]
+
+    // MARK: Builders
+
+    private static func entry(
+        _ group: ShortcutGroup,
+        _ description: String,
+        _ bindings: ShortcutBinding...
+    ) -> ShortcutEntry {
+        ShortcutEntry(group: group, description: description, bindings: bindings)
+    }
+
+    /// Most of the table is the list's, so that is the default context.
+    private static func bind(
+        _ chord: KeyChord,
+        _ action: AppAction,
+        in contexts: [ShortcutContext] = [.list]
+    ) -> ShortcutBinding {
+        ShortcutBinding(chord: chord, action: action, contexts: contexts)
+    }
+
+    /// A date letter, read from ``DateShortcut`` so the key cannot differ from the menu's.
+    private static func date(_ shortcut: DateShortcut) -> ShortcutBinding {
+        bind(.letter(shortcut.key), .schedule(shortcut))
+    }
+}
+
+// MARK: - Key cap text
+
+extension KeyChord {
+    /// The text on this chord's key cap, in Apple's modifier order: `⇧⌘→`, `⌥↩`, `T`.
+    ///
+    /// Shift is left off a character that already implies it, so `?` reads as `?` rather
+    /// than `⇧?`; on a letter or a special key it is shown, because there it is a choice.
+    var capLabel: String {
+        var label = ""
+        if modifiers.contains(.control) { label += "⌃" }
+        if modifiers.contains(.option) { label += "⌥" }
+        if modifiers.contains(.shift), !keyImpliesShift { label += "⇧" }
+        if modifiers.contains(.command) { label += "⌘" }
+        return label + keyLabel
+    }
+
+    private var keyImpliesShift: Bool {
+        guard case .character(let character) = key else { return false }
+        return !character.isLetter
+    }
+
+    private var keyLabel: String {
+        switch key {
+        case .character(let character): String(character).uppercased()
+        case .upArrow: "↑"
+        case .downArrow: "↓"
+        case .leftArrow: "←"
+        case .rightArrow: "→"
+        case .space: "Space"
+        case .return: "↩"
+        case .escape: "Esc"
+        case .delete: "⌫"
+        case .tab: "⇥"
+        }
+    }
+}

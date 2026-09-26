@@ -40,6 +40,13 @@ final class AppController {
     /// The row whose date popover is open, or `nil`.
     var datePopoverTaskID: UUID?
 
+    /// `true` while the keyboard shortcut sheet covers the window.
+    ///
+    /// Written only by the three shortcut-sheet actions. Like an open date popover, it
+    /// blocks every other command in ``canPerform(_:)``, so a letter pressed while the
+    /// user is reading the sheet cannot reschedule the row hidden behind it.
+    private(set) var isShowingShortcuts = false
+
     /// Open interval for the popover's 60 ms budget, closed by
     /// ``didPresentDatePopover()``.
     @ObservationIgnored
@@ -60,7 +67,8 @@ final class AppController {
         guard let action = KeyRouter.action(
             for: chord,
             in: store.focus,
-            hasSelection: store.selectedTaskID != nil
+            hasSelection: store.selectedTaskID != nil,
+            showingShortcuts: isShowingShortcuts
         ) else { return false }
         // A command that cannot run right now must not swallow the key either: `Cmd-Z`
         // with a half-typed capture belongs to the field editor, not to the undo stack.
@@ -74,7 +82,9 @@ final class AppController {
     /// `true` when `action` can run right now. The menu bar uses this for its enabled
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
-        guard acceptsInput, datePopoverTaskID == nil, FocusMachine.allows(action, in: store.focus) else { return false }
+        if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
+        guard acceptsInput, datePopoverTaskID == nil, !isShowingShortcuts,
+              FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
@@ -84,6 +94,18 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .clearDone: return store.count(in: .done) > 0
+        default: return true
+        }
+    }
+
+    /// The sheet is read-only, so it does not wait for storage: a user can read the
+    /// shortcuts while saved tasks are still loading. It never stacks on the date
+    /// popover, which already owns the keyboard.
+    private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
+        guard datePopoverTaskID == nil, FocusMachine.allows(action, in: store.focus) else { return false }
+        switch action {
+        case .showShortcutSheet: return !isShowingShortcuts
+        case .hideShortcutSheet: return isShowingShortcuts
         default: return true
         }
     }
@@ -196,6 +218,15 @@ final class AppController {
             if store.focus.editingTaskID != nil { endInlineEdit() }
             touch()
             store.clearDone()
+
+        case .toggleShortcutSheet:
+            if isShowingShortcuts { isShowingShortcuts = false } else { showShortcutSheet() }
+
+        case .showShortcutSheet:
+            showShortcutSheet()
+
+        case .hideShortcutSheet:
+            isShowingShortcuts = false
         }
     }
 
@@ -260,7 +291,7 @@ final class AppController {
     /// Open the popover for a specific row. This is what `TaskListView`'s
     /// `onRequestDatePopover` calls when the date cell is clicked.
     func requestDatePopover(for id: UUID) {
-        guard acceptsInput else { return }
+        guard acceptsInput, !isShowingShortcuts else { return }
         store.selectedTaskID = id
         openDatePopover(for: id)
     }
@@ -357,7 +388,7 @@ final class AppController {
     /// state through one code path and leave one undo entry, instead of the mouse writing
     /// `focus` behind the focus machine's back.
     func perform(_ action: AppAction, onRow taskID: UUID) {
-        guard acceptsInput, datePopoverTaskID == nil, action.requiresSelection,
+        guard acceptsInput, datePopoverTaskID == nil, !isShowingShortcuts, action.requiresSelection,
               store.task(id: taskID) != nil else { return }
         if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
         store.selectedTaskID = taskID
@@ -387,10 +418,12 @@ final class AppController {
     ///   mid-edit minutes ago, and a global key must never throw away typed work.
     ///   Committing is one undoable command, exactly as `Return` would have been.
     /// - An open date popover is dismissed without applying anything.
+    /// - An open shortcut cheat sheet is closed: the user asked to type, not to read.
     /// - Pressing it again with capture already focused changes nothing.
     func summonCapture() {
         guard acceptsInput else { return }
         datePopoverTaskID = nil
+        isShowingShortcuts = false
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
         perform(.focusCapture)
     }
@@ -439,6 +472,22 @@ final class AppController {
         let remaining = store.orderedTaskIDs()
         guard !remaining.isEmpty else { return }
         store.selectedTaskID = remaining[min(index, remaining.count - 1)]
+    }
+
+    /// The sheet always opens over the list, whatever had the keyboard.
+    ///
+    /// The menu item can arrive mid-capture or mid-edit. A capture draft is kept, as a
+    /// right-click Delete keeps it. An open inline edit is committed, the way clicking
+    /// away from it commits, so the draft is neither lost nor left holding the day roll.
+    /// With the list holding the keyboard, `Esc` and `?` reach ``handle(_:)`` and close
+    /// the sheet, and no text field sits behind it taking keys the user cannot see land.
+    private func showShortcutSheet() {
+        if store.focus.editingTaskID != nil {
+            // Mid-shutdown the title cannot be saved, so the edit only ends.
+            if acceptsInput { commitInlineEdit() } else { endInlineEdit() }
+        }
+        transition(.focusList)
+        isShowingShortcuts = true
     }
 
     private func schedule(_ shortcut: DateShortcut) {
@@ -560,6 +609,12 @@ struct TickCommands: Commands {
             item("Earlier by a Week", .nudge(days: -7), key: .leftArrow, modifiers: [.command, .shift])
             Divider()
             item("Roll Day Forward", .rollDayForward)
+        }
+
+        // Tick ships no help book, so the default "Tick Help" item would only report
+        // that none exists. The shortcut sheet is the help there is.
+        CommandGroup(replacing: .help) {
+            item("Keyboard Shortcuts  (?)", .showShortcutSheet)
         }
     }
 

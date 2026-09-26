@@ -427,6 +427,59 @@ final class NativeEvidenceTests: XCTestCase {
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// Renders the keyboard shortcut sheet over a populated list at the 420 x 640 minimum
+    /// window, in light and dark, opened by the real `?` key path and closed by `Esc`.
+    func testShortcutSheetRender() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("shortcut-sheet")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let made = AppFixtures.store(tasks: [
+            AppFixtures.task("ship the deck", dueAt: AppFixtures.date(2026, 9, 22, 15), hasTime: true),
+            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1),
+            AppFixtures.task("renew passport", dueAt: AppFixtures.date(2026, 10, 1), sortKey: 2),
+            AppFixtures.task("read chapter 5", sortKey: 3),
+        ])
+        let store = made.store
+        let controller = AppController(store: store)
+        store.selectedTaskID = store.tasks.first?.id
+        store.focus = .browsing
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        XCTAssertTrue(controller.handle(KeyChord(.character("?"), .shift)))
+        await settle(host)
+        let light = output.appendingPathComponent("01-sheet-light.png")
+        try snapshot(host, to: light)
+        let text = try recognizedText(light)
+        for entry in ShortcutGuide.entries {
+            XCTAssertTrue(text.contains(entry.description), "\(entry.description) must render untruncated")
+        }
+        for group in ShortcutGroup.allCases {
+            XCTAssertTrue(text.contains(group.title.uppercased()), "\(group.title) heading must render")
+        }
+
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("02-sheet-dark.png"))
+
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("03-closed-dark.png"))
+        XCTAssertFalse(try recognizedText(output.appendingPathComponent("03-closed-dark.png"))
+            .contains("Keyboard Shortcuts"))
+    }
+
     private func settle(_ view: NSView) async {
         for _ in 0..<8 {
             await withCheckedContinuation { continuation in
@@ -494,6 +547,7 @@ private struct EvidenceSurface: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             FooterView(store: store)
         }
+        .shortcutSheet(controller)
         .frame(width: 420, height: 640)
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)

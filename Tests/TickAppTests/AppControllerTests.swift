@@ -462,20 +462,20 @@ final class AppControllerTests: XCTestCase {
         }
     }
 
-    func testRowDeleteCancelsAnotherRowsInlineEditWithOneUndo() throws {
+    func testRowDeleteCommitsAnotherRowsInlineEditFirst() throws {
         let original = AppFixtures.task("original")
         let target = AppFixtures.task("delete me", sortKey: 1)
         let controller = makeController(tasks: [original, target])
         controller.beginInlineEdit(for: original.id)
-        controller.inlineEditText = "uncommitted draft tomorrow"
+        controller.inlineEditText = "typed draft"
         controller.deleteTask(target.id)
         XCTAssertEqual(controller.store.focus, .browsing)
         XCTAssertFalse(controller.store.isInteracting)
-        XCTAssertEqual(controller.store.task(id: original.id), original)
+        XCTAssertEqual(controller.store.task(id: original.id)?.title, "typed draft")
         XCTAssertNil(controller.store.task(id: target.id))
         XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
         XCTAssertEqual(controller.store.task(id: target.id), target)
-        XCTAssertFalse(controller.store.canUndo)
+        XCTAssertEqual(controller.store.task(id: original.id)?.title, "typed draft")
     }
 
     func testReturnBeginsAnInlineEditSeededWithTheCurrentTitle() {
@@ -726,9 +726,10 @@ final class AppControllerTests: XCTestCase {
         }
     }
 
-    /// The same items with another row mid inline edit: the edit is cancelled, not
-    /// committed, and the day-roll interaction it held is released.
-    func testRowMenuCommandsCancelAnotherRowsInlineEditWithOneUndo() throws {
+    /// The same items with another row mid inline edit: the edit is committed, as
+    /// clicking away from it commits, and the day-roll interaction it held is released.
+    /// The commit and the menu item are two undo entries, newest first.
+    func testRowMenuCommandsCommitAnotherRowsInlineEditAsItsOwnUndoEntry() throws {
         let actions: [AppAction] = [.toggleComplete, .schedule(.nextWeek), .schedule(.clear), .deleteSelection]
         for action in actions {
             let editing = AppFixtures.task("original")
@@ -737,20 +738,99 @@ final class AppControllerTests: XCTestCase {
             let store = controller.store
             controller.captureText = "draft"
             controller.beginInlineEdit(for: editing.id)
-            controller.inlineEditText = "uncommitted title tomorrow"
+            controller.inlineEditText = "typed title tomorrow"
 
             controller.perform(action, onRow: target.id)
 
             XCTAssertEqual(store.focus, .browsing, "\(action)")
             XCTAssertFalse(store.isInteracting, "\(action)")
-            XCTAssertEqual(store.task(id: editing.id), editing, "\(action) committed the edit")
+            let edited = try XCTUnwrap(store.task(id: editing.id), "\(action)")
+            XCTAssertEqual(edited.title, "typed title", "\(action) threw the typed title away")
+            XCTAssertEqual(edited.dueAt, AppFixtures.date(2026, 9, 23), "\(action) skipped the title's date")
             XCTAssertNotEqual(store.task(id: target.id), target, "\(action) changed nothing")
             XCTAssertEqual(controller.captureText, "draft", "\(action)")
 
+            // First Cmd-Z: the menu item.
             XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)), "\(action)")
             XCTAssertEqual(store.task(id: target.id), target, "\(action)")
-            XCTAssertFalse(store.canUndo, "\(action) left more than one undo entry")
+            XCTAssertEqual(store.task(id: editing.id)?.title, "typed title", "\(action) undid the title with the menu item")
+            // Second Cmd-Z: the title.
+            XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)), "\(action)")
+            XCTAssertEqual(store.task(id: editing.id), editing, "\(action)")
+            XCTAssertFalse(store.canUndo, "\(action) left more than two undo entries")
         }
+    }
+
+    /// The app's undo manager groups by event, so one click would file the commit and
+    /// the menu item under a single `Cmd-Z` - and undoing a Delete would quietly take the
+    /// typed title with it. The two must stay separate there too.
+    func testRowMenuCommitAndItsCommandStaySeparateUnderAGroupingByEventUndoManager() async throws {
+        let editing = AppFixtures.task("original")
+        let target = AppFixtures.task("b", sortKey: 1)
+        let made = AppFixtures.store(tasks: [editing, target])
+        let manager = UndoManager()
+        manager.groupsByEvent = true
+        made.store.undoManager = manager
+        undo = manager
+        let controller = AppController(store: made.store)
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "typed title"
+
+        // The click, in one run-loop pass. The manager opens its event group on the first
+        // registration and closes it when the pass ends, as it does in the app.
+        controller.deleteTask(target.id)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertEqual(manager.groupingLevel, 0, "the run loop closed the event group")
+
+        XCTAssertEqual(manager.undoActionName, "Delete Task")
+        manager.undo()
+        XCTAssertEqual(store.task(id: target.id), target)
+        XCTAssertEqual(store.task(id: editing.id)?.title, "typed title", "undoing Delete also undid the title")
+        manager.undo()
+        XCTAssertEqual(store.task(id: editing.id), editing)
+        XCTAssertFalse(manager.canUndo)
+    }
+
+    /// A menu item on the row being edited commits that row's title first too.
+    func testRowMenuCommandOnTheRowBeingEditedCommitsItFirst() throws {
+        let editing = AppFixtures.task("original")
+        let controller = makeController(tasks: [editing])
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "typed title"
+
+        controller.perform(.toggleComplete, onRow: editing.id)
+
+        let task = try XCTUnwrap(store.task(id: editing.id))
+        XCTAssertEqual(task.title, "typed title")
+        XCTAssertNotNil(task.completedAt)
+        XCTAssertEqual(store.focus, .browsing)
+        store.undo()
+        XCTAssertNil(store.task(id: editing.id)?.completedAt)
+        XCTAssertEqual(store.task(id: editing.id)?.title, "typed title")
+        store.undo()
+        XCTAssertEqual(store.task(id: editing.id), editing)
+    }
+
+    /// Edit Title on the row already being edited: the user is already there. Nothing
+    /// is committed, and the draft and caret stay as they were.
+    func testRowMenuEditTitleOnTheRowBeingEditedKeepsEditing() {
+        let editing = AppFixtures.task("original")
+        let controller = makeController(tasks: [editing])
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "half typed"
+
+        controller.perform(.beginInlineEdit, onRow: editing.id)
+
+        XCTAssertEqual(store.focus, .editing(taskID: editing.id))
+        XCTAssertEqual(controller.inlineEditText, "half typed")
+        XCTAssertEqual(store.task(id: editing.id), editing)
+        XCTAssertTrue(store.isInteracting)
+        XCTAssertFalse(store.canUndo)
     }
 
     func testRowMenuEditTitleFromCapturingEditsThatRowAndKeepsTheDraft() {
@@ -770,19 +850,25 @@ final class AppControllerTests: XCTestCase {
         XCTAssertFalse(store.canUndo, "starting an edit is not an undoable change")
     }
 
-    func testRowMenuEditTitleMovesAnOpenEditToThatRow() {
+    func testRowMenuEditTitleCommitsAnOpenEditAndMovesToThatRow() {
         let editing = AppFixtures.task("original")
         let target = AppFixtures.task("target", sortKey: 1)
         let controller = makeController(tasks: [editing, target])
         let store = controller.store
         controller.beginInlineEdit(for: editing.id)
-        controller.inlineEditText = "uncommitted"
+        controller.inlineEditText = "typed title"
 
         controller.perform(.beginInlineEdit, onRow: target.id)
 
         XCTAssertEqual(store.focus, .editing(taskID: target.id))
         XCTAssertEqual(controller.inlineEditText, "target")
-        XCTAssertEqual(store.task(id: editing.id), editing)
+        XCTAssertEqual(store.task(id: editing.id)?.title, "typed title")
+        // One interaction for the new edit, not two stacked ones.
+        XCTAssertTrue(store.isInteracting)
+        controller.perform(.cancelInlineEdit)
+        XCTAssertFalse(store.isInteracting)
+        store.undo()
+        XCTAssertEqual(store.task(id: editing.id), editing, "the commit is the only undo entry")
         XCTAssertFalse(store.canUndo)
     }
 

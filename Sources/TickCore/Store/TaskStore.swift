@@ -731,6 +731,28 @@ public final class TaskStore {
         register(command, replaying: .backward)
     }
 
+    /// Close the undo entry the current event has been filling, so the next command in
+    /// the same event gets an entry of its own.
+    ///
+    /// A grouping-by-event manager - the app's - files everything one click registers
+    /// under a single `Cmd-Z`. That is usually right, and wrong when one click means two
+    /// things the user thinks of separately: a row menu item that first commits the
+    /// inline edit it interrupts. Undoing the menu item must not silently take the typed
+    /// title with it.
+    ///
+    /// The event's group is closed and a fresh one opened at the same level, so the run
+    /// loop still finds exactly the one open group it expects to close when the event
+    /// ends. An empty group is discarded by the manager, so calling this when nothing
+    /// follows is harmless.
+    ///
+    /// No-op when no event group is open, and when the manager does not group by event,
+    /// since then every command already closes its own group.
+    public func endUndoEntry() {
+        guard let undoManager, undoManager.groupsByEvent, undoManager.groupingLevel == 1 else { return }
+        undoManager.endUndoGrouping()
+        undoManager.beginUndoGrouping()
+    }
+
     /// Which way the registered handler will replay the command.
     private enum Replay {
         /// Cmd-Z: run ``Command/revert(in:)``.

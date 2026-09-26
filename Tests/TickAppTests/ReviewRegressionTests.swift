@@ -80,7 +80,7 @@ final class ReviewRegressionTests: XCTestCase {
         }
         XCTAssertFalse(controller.handle(KeyChord(.delete, .command)))
         XCTAssertFalse(controller.handle(.letter("z", .command)))
-        controller.datePopoverTaskID = nil
+        controller.dismissDatePopover()
         XCTAssertTrue(controller.canPerform(.undo))
         controller.perform(.undo)
         XCTAssertEqual(store.tasks, [task])

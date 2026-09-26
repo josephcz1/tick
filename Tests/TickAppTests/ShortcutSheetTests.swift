@@ -98,20 +98,91 @@ final class ShortcutSheetTests: XCTestCase {
         XCTAssertEqual(controller.store.focus, .editing(taskID: task.id))
     }
 
-    func testTheHelpMenuOpensTheSheetFromTheCaptureFieldKeepingTheDraft() {
-        let (controller, _) = makeController()
+    /// Help ▸ Keyboard Shortcuts mid-capture, then `Esc`: the caret goes back to the
+    /// capture field, so the next letter the user types is text and not a command.
+    func testTheHelpMenuOpensTheSheetFromTheCaptureFieldAndEscapeHandsTheKeyboardBack() {
+        let (controller, task) = makeController()
+        let store = controller.store
         controller.perform(.focusCapture)
-        controller.captureText = "half typed"
+        controller.captureText = "call mom"
         XCTAssertTrue(controller.canPerform(.showShortcutSheet))
 
         controller.perform(.showShortcutSheet)
 
         XCTAssertTrue(controller.isShowingShortcuts)
-        XCTAssertEqual(controller.store.focus, .browsing, "the list takes the keyboard so Esc reaches the sheet")
-        XCTAssertEqual(controller.captureText, "half typed")
+        XCTAssertEqual(store.focus, .browsing, "the list takes the keyboard so Esc reaches the sheet")
+        XCTAssertEqual(controller.captureText, "call mom")
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
         XCTAssertFalse(controller.isShowingShortcuts)
-        XCTAssertEqual(controller.captureText, "half typed")
+        XCTAssertEqual(store.focus, .capturing, "closing the sheet must hand the keyboard back to capture")
+        XCTAssertEqual(controller.captureText, "call mom")
+
+        // The `t` of " tomorrow" belongs to the field, not to the selected row.
+        XCTAssertFalse(controller.handle(.letter("t")), "t must fall through to the capture field")
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertFalse(store.canUndo)
+    }
+
+    /// `?` again and a click outside hand the keyboard back the same way `Esc` does.
+    func testEveryWayOfClosingTheSheetRestoresCaptureFocus() {
+        let closers: [(String, (AppController) -> Void)] = [
+            ("escape", { XCTAssertTrue($0.handle(KeyChord(.escape))) }),
+            ("question mark", { XCTAssertTrue($0.handle(KeyChord(.character("?"), .shift))) }),
+            ("click outside", { $0.perform(.hideShortcutSheet) }),
+        ]
+        for (name, close) in closers {
+            let (controller, _) = makeController()
+            controller.perform(.focusCapture)
+            controller.captureText = "half typed"
+            controller.perform(.showShortcutSheet)
+
+            close(controller)
+
+            XCTAssertFalse(controller.isShowingShortcuts, name)
+            XCTAssertEqual(controller.store.focus, .capturing, name)
+            XCTAssertEqual(controller.captureText, "half typed", name)
+        }
+    }
+
+    /// Opened from the filter field, it goes back to the filter field with the filter
+    /// still applied, not to the capture bar.
+    func testClosingTheSheetOpenedFromTheFilterReturnsToTheFilter() {
+        let (controller, _) = makeController()
+        let store = controller.store
+        controller.perform(.beginFilter)
+        store.filterText = "memo"
+
+        controller.perform(.showShortcutSheet)
+        controller.perform(.hideShortcutSheet)
+
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.filterText, "memo")
+    }
+
+    /// Opened with `?` from the list, it leaves the list holding the keyboard.
+    func testClosingTheSheetOpenedFromTheListKeepsTheListFocused() {
+        let (controller, task) = makeController()
+        XCTAssertTrue(controller.handle(question))
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        XCTAssertEqual(controller.store.focus, .browsing)
+        XCTAssertTrue(controller.handle(.letter("m")), "the list's keys work straight away")
+        XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 23))
+    }
+
+    /// A capture that opened the sheet once does not pull the keyboard back to capture
+    /// the next time the sheet is opened from the list.
+    func testTheRememberedFocusIsForgottenOnceTheSheetCloses() {
+        let (controller, _) = makeController()
+        controller.perform(.focusCapture)
+        controller.perform(.showShortcutSheet)
+        controller.perform(.hideShortcutSheet)
+        controller.perform(.clearCaptureAndBrowse)
+
+        XCTAssertTrue(controller.handle(question))
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+
+        XCTAssertEqual(controller.store.focus, .browsing)
     }
 
     func testTheHelpMenuDuringAnInlineEditCommitsTheEditFirst() {
@@ -126,6 +197,11 @@ final class ShortcutSheetTests: XCTestCase {
         XCTAssertEqual(store.focus, .browsing)
         XCTAssertEqual(store.task(id: task.id)?.title, "write the memo properly")
         // The edit's interaction is closed, so a day roll is not deferred forever.
+        XCTAssertFalse(store.isInteracting)
+
+        // The edit is over, so there is nothing to go back to: the list keeps the keyboard.
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        XCTAssertEqual(store.focus, .browsing)
         XCTAssertFalse(store.isInteracting)
     }
 

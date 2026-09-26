@@ -540,7 +540,7 @@ private struct EvidenceSurface: View {
                     cancel: { controller.perform(.cancelInlineEdit) }),
                 datePopover: DatePopoverPresenter(targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
-                    close: { controller.datePopoverTaskID = nil },
+                    close: { controller.dismissDatePopover() },
                     content: { AnyView(DatePopover(controller: controller)) }),
                 rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) })

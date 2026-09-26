@@ -38,14 +38,28 @@ final class AppController {
     var inlineEditText: String = ""
 
     /// The row whose date popover is open, or `nil`.
-    var datePopoverTaskID: UUID?
+    ///
+    /// Opened by ``requestDatePopover(for:)`` and the `D` key, closed by
+    /// ``dismissDatePopover()`` or by choosing a date, so the `popover.open` signpost is
+    /// never left open.
+    private(set) var datePopoverTaskID: UUID?
 
     /// `true` while the keyboard shortcut sheet covers the window.
     ///
-    /// Written only by the three shortcut-sheet actions. Like an open date popover, it
-    /// blocks every other command in ``canPerform(_:)``, so a letter pressed while the
-    /// user is reading the sheet cannot reschedule the row hidden behind it.
+    /// Written only by ``showShortcutSheet()`` and ``hideShortcutSheet()``. Like an open
+    /// date popover, it blocks every other command in ``canPerform(_:)``, so a letter
+    /// pressed while the user is reading the sheet cannot reschedule the row hidden
+    /// behind it.
     private(set) var isShowingShortcuts = false
+
+    /// Where the keyboard goes back to when the shortcut sheet closes.
+    ///
+    /// The sheet borrows the keyboard for the list so `Esc` and `?` reach
+    /// ``handle(_:)``. Handing it back matters: a user who opened Help mid-capture and
+    /// pressed `Esc` keeps typing, and without this the next letter would land on the
+    /// list as a single-letter command - the `t` of "tomorrow" rescheduling a row.
+    @ObservationIgnored
+    private var focusBeforeShortcuts: FocusMode = .browsing
 
     /// Open interval for the popover's 60 ms budget, closed by
     /// ``didPresentDatePopover()``.
@@ -220,13 +234,13 @@ final class AppController {
             store.clearDone()
 
         case .toggleShortcutSheet:
-            if isShowingShortcuts { isShowingShortcuts = false } else { showShortcutSheet() }
+            if isShowingShortcuts { hideShortcutSheet() } else { showShortcutSheet() }
 
         case .showShortcutSheet:
             showShortcutSheet()
 
         case .hideShortcutSheet:
-            isShowingShortcuts = false
+            hideShortcutSheet()
         }
     }
 
@@ -285,8 +299,22 @@ final class AppController {
         } else {
             store.clearDate(id)
         }
+        dismissDatePopover()
+    }
+
+    /// Close the date popover without choosing anything: `Esc`, a click outside, or
+    /// something else taking the window.
+    ///
+    /// Ends the `popover.open` interval if the popover never got as far as appearing, so
+    /// an open that was abandoned is not measured as one that is still in flight.
+    func dismissDatePopover() {
+        endPopoverSignpost(abandoned: true)
         datePopoverTaskID = nil
     }
+
+    /// `true` between opening the popover and its first appearance, while the
+    /// `popover.open` interval is running.
+    var isMeasuringDatePopoverOpen: Bool { popoverSignpost != nil }
 
     /// Open the popover for a specific row. This is what `TaskListView`'s
     /// `onRequestDatePopover` calls when the date cell is clicked.
@@ -299,12 +327,21 @@ final class AppController {
     /// Called from the popover's `onAppear`; see `docs/performance-contract.md` for
     /// the instrumentation limits.
     func didPresentDatePopover() {
+        endPopoverSignpost(abandoned: false)
+    }
+
+    private func endPopoverSignpost(abandoned: Bool) {
         guard let signpost = popoverSignpost else { return }
         popoverSignpost = nil
-        os_signpost(.end, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
+        if abandoned {
+            os_signpost(.end, log: TickLog.signposts, name: "popover.open", signpostID: signpost, "dismissed")
+        } else {
+            os_signpost(.end, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
+        }
     }
 
     private func openDatePopover(for id: UUID) {
+        endPopoverSignpost(abandoned: true)
         let signpost = OSSignpostID(log: TickLog.signposts)
         popoverSignpost = signpost
         os_signpost(.begin, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
@@ -382,15 +419,25 @@ final class AppController {
     /// Run a row command on a specific row, which is what the mouse means: a double-click,
     /// or an item in the row's right-click menu.
     ///
-    /// It selects the row and settles focus first - an inline edit on any row is
-    /// cancelled, and capture focus is dismissed *without* clearing the half-typed draft -
-    /// then runs the ordinary action. The mouse and the key therefore reach the identical
-    /// state through one code path and leave one undo entry, instead of the mouse writing
-    /// `focus` behind the focus machine's back.
+    /// It selects the row and settles focus first, then runs the ordinary action, so the
+    /// mouse and the key reach the identical state through one code path instead of the
+    /// mouse writing `focus` behind the focus machine's back.
+    ///
+    /// - An open inline edit, on this row or another, is committed, exactly as clicking
+    ///   away from it does. Typed work is never thrown away. The commit is its own undo
+    ///   entry and the menu item's command the next, so the first `Cmd-Z` reverts what
+    ///   the user picked from the menu and the second the title.
+    /// - Edit Title on the row already being edited changes nothing: the user is already
+    ///   where they asked to be, and restarting would lose the caret.
+    /// - Capture focus is dismissed *without* clearing the half-typed draft.
     func perform(_ action: AppAction, onRow taskID: UUID) {
         guard acceptsInput, datePopoverTaskID == nil, !isShowingShortcuts, action.requiresSelection,
               store.task(id: taskID) != nil else { return }
-        if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
+        if let editingID = store.focus.editingTaskID {
+            if action == .beginInlineEdit, editingID == taskID { return }
+            perform(.commitInlineEdit)
+            store.endUndoEntry()
+        }
         store.selectedTaskID = taskID
         if store.focus == .capturing { transition(.captureDismissed) }
         perform(action)
@@ -419,11 +466,13 @@ final class AppController {
     ///   Committing is one undoable command, exactly as `Return` would have been.
     /// - An open date popover is dismissed without applying anything.
     /// - An open shortcut cheat sheet is closed: the user asked to type, not to read.
+    ///   That holds even while saved tasks are still loading, when nothing else here
+    ///   can run: the window comes forward regardless, and a stale sheet should not.
     /// - Pressing it again with capture already focused changes nothing.
     func summonCapture() {
+        if isShowingShortcuts { hideShortcutSheet() }
         guard acceptsInput else { return }
-        datePopoverTaskID = nil
-        isShowingShortcuts = false
+        dismissDatePopover()
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
         perform(.focusCapture)
     }
@@ -474,20 +523,31 @@ final class AppController {
         store.selectedTaskID = remaining[min(index, remaining.count - 1)]
     }
 
-    /// The sheet always opens over the list, whatever had the keyboard.
+    /// The sheet always opens over the list, whatever had the keyboard, and hands the
+    /// keyboard back when it closes.
     ///
-    /// The menu item can arrive mid-capture or mid-edit. A capture draft is kept, as a
-    /// right-click Delete keeps it. An open inline edit is committed, the way clicking
-    /// away from it commits, so the draft is neither lost nor left holding the day roll.
-    /// With the list holding the keyboard, `Esc` and `?` reach ``handle(_:)`` and close
-    /// the sheet, and no text field sits behind it taking keys the user cannot see land.
+    /// The menu item can arrive mid-capture or mid-edit. A capture draft is kept, and
+    /// closing the sheet puts the caret back in the field it came from, so the user
+    /// carries on typing. An open inline edit is committed, the way clicking away from
+    /// it commits, so the draft is neither lost nor left holding the day roll; there is
+    /// no edit left to return to, so the list keeps the keyboard. While the sheet is
+    /// open the list holds it, so `Esc` and `?` reach ``handle(_:)`` and no text field
+    /// sits behind the sheet taking keys the user cannot see land.
     private func showShortcutSheet() {
+        focusBeforeShortcuts = store.focus == .capturing ? .capturing : .browsing
         if store.focus.editingTaskID != nil {
             // Mid-shutdown the title cannot be saved, so the edit only ends.
             if acceptsInput { commitInlineEdit() } else { endInlineEdit() }
         }
         transition(.focusList)
         isShowingShortcuts = true
+    }
+
+    /// `Esc`, `?`, a click outside the card, or Quick Capture.
+    private func hideShortcutSheet() {
+        isShowingShortcuts = false
+        if focusBeforeShortcuts == .capturing { transition(.focusCapture) }
+        focusBeforeShortcuts = .browsing
     }
 
     private func schedule(_ shortcut: DateShortcut) {

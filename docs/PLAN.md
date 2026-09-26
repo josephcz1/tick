@@ -235,6 +235,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 Quick Capture: `Control-Option-T` works from any app on the Mac.
 It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
 An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; a `Cmd-F` filter is closed.
+An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
 Pressing it again with capture already focused changes nothing.
 The key is a Carbon hot key (`RegisterEventHotKey`), so it needs no Accessibility permission and the frontmost app never sees the press.
 If another app already owns the chord, registration fails quietly with a log line and Tick launches normally.
@@ -247,15 +248,21 @@ List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Re
 
 A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 Each item names its key in the menu bar's `Title  (Key)` style, so the menu teaches the keyboard.
-Every item goes through `AppController.perform(_:onRow:)`, which selects that row, cancels any inline edit, and dismisses capture focus without clearing the draft.
-It then runs the same `AppAction` as the key, so menu and key share one code path and one undo entry.
+Every item goes through `AppController.perform(_:onRow:)`, which selects that row, commits any open inline edit, and dismisses capture focus without clearing the draft.
+Committing is what clicking away from an edit does, so typed work is never thrown away.
+The commit is its own undo entry, even under the app's group-by-event undo manager: the first `Cmd-Z` reverts the menu item and the second the title.
+Edit Title on the row already being edited changes nothing, so the draft and caret stay put.
+It then runs the same `AppAction` as the key, so menu and key share one code path and the menu item's command leaves one undo entry.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 
 Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates and Editing.
 In the capture field or an inline edit `?` is typed as text.
 `Esc`, `?` again, or a click outside the card closes it.
-The Help menu item hands the keyboard to the list first: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
+The Help menu item hands the keyboard to the list while the sheet is open, so `Esc` and `?` reach it: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
+Closing the sheet hands the keyboard back to where it was: opened from the capture or filter field, the caret returns to that field with its text intact, so the user can keep typing and the next letter is never a list command.
+Opened from the list, or from an inline edit that opening it committed, the list keeps the keyboard.
+Quick Capture closes the sheet and focuses capture instead.
 While the sheet is open no other command runs, from a key or a menu, the same way an open date popover blocks them, so a letter cannot act on the row hidden behind it.
 The sheet is drawn from one table, `ShortcutGuide`, whose key caps come from the same `KeyChord` values a test runs through `KeyRouter`; another test checks that every command the keyboard can reach is listed.
 Key caps are small rounded rects in a neutral fill, and the sheet uses no colour.

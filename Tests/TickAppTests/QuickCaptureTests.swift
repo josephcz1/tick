@@ -49,6 +49,38 @@ final class QuickCaptureTests: XCTestCase {
         XCTAssertEqual(store.focus, .capturing)
     }
 
+    /// Capture wins over wherever the sheet would have handed the keyboard back.
+    func testItClosesASheetOpenedFromTheFilterAndLandsInCapture() {
+        let controller = makeController(tasks: [AppFixtures.task("write the memo")])
+        let store = controller.store
+        store.focus = .browsing
+        controller.perform(.beginFilter)
+        store.filterText = "memo"
+        controller.perform(.showShortcutSheet)
+
+        controller.summonCapture()
+
+        XCTAssertFalse(controller.isShowingShortcuts)
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertFalse(controller.isFilterActive)
+    }
+
+    /// The window comes forward even while saved tasks are loading, and a sheet left
+    /// open from before would sit over it for no reason.
+    func testItClosesTheShortcutSheetEvenWhileStorageIsUnavailable() {
+        let controller = makeController(tasks: [AppFixtures.task("write the memo")])
+        let store = controller.store
+        store.focus = .browsing
+        controller.isPersistenceReady = false
+        controller.perform(.showShortcutSheet)
+        XCTAssertTrue(controller.isShowingShortcuts)
+
+        controller.summonCapture()
+
+        XCTAssertFalse(controller.isShowingShortcuts)
+        XCTAssertEqual(store.focus, .browsing, "nothing else moves while storage is unavailable")
+    }
+
     func testPressingItAgainWhileCapturingChangesNothing() {
         let controller = makeController()
         let store = controller.store
@@ -108,10 +140,12 @@ final class QuickCaptureTests: XCTestCase {
         store.focus = .browsing
         controller.perform(.openDatePopover)
         XCTAssertEqual(controller.datePopoverTaskID, task.id)
+        XCTAssertTrue(controller.isMeasuringDatePopoverOpen, "precondition: the popover has not appeared yet")
 
         controller.summonCapture()
 
         XCTAssertNil(controller.datePopoverTaskID)
+        XCTAssertFalse(controller.isMeasuringDatePopoverOpen, "the popover.open signpost was left open")
         XCTAssertEqual(store.focus, .capturing)
         XCTAssertEqual(store.task(id: task.id)?.dueAt, due)
     }

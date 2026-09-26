@@ -100,7 +100,7 @@ struct RootView: View {
         DatePopoverPresenter(
             targetID: controller.datePopoverTaskID,
             open: { controller.requestDatePopover(for: $0) },
-            close: { controller.datePopoverTaskID = nil },
+            close: { controller.dismissDatePopover() },
             content: {
                 AnyView(
                     DatePopover(controller: controller)

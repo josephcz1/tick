@@ -285,6 +285,148 @@ final class NativeEvidenceTests: XCTestCase {
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// Clicks the real Done header `Clear` button against an isolated SQLite database, and
+    /// checks the footer no longer reports tasks done yesterday.
+    func testClearDoneButtonAndFooterWithoutDoneYesterday() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("clear-done")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let databaseURL = output.appendingPathComponent("tasks.sqlite")
+        let database = try TaskDatabase.open(at: databaseURL)
+        XCTAssertTrue(try database.loadAll().isEmpty, "Use a fresh evidence directory")
+        func done(_ title: String, _ day: Int, sortKey: Double = 0) -> TickTask {
+            var task = AppFixtures.task(title, dueAt: AppFixtures.date(2026, 9, day), sortKey: sortKey)
+            task.completedAt = AppFixtures.date(2026, 9, day, 9)
+            return task
+        }
+        let yesterday = done("filed the expense report", 21)
+        let lastWeek = done("renewed the passport", 17, sortKey: 1)
+        // Older than the prune window: out of memory, so Clear Done must leave its row alone.
+        let ancient = done("ancient archived chore", 10, sortKey: 2)
+        let finishedToday = done("walked the dog", 22)
+        let open = AppFixtures.task("book dentist", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
+        try database.apply([yesterday, lastWeek, ancient, finishedToday, open].map { .upsert($0) })
+        let queue = WriteQueue(database: database)
+        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: queue)
+        try await store.load()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        let controller = AppController(store: store)
+        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [yesterday.id, lastWeek.id])
+        XCTAssertNil(store.task(id: ancient.id), "the boundary pruned the old row from memory")
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        // Synthesised clicks only reach SwiftUI gestures in the key window.
+        window.makeKey()
+        defer { window.close() }
+        await settle(host)
+
+        // Located on a host-only snapshot, so OCR coordinates match the host's bounds.
+        func click(_ text: String) async throws {
+            let shot = output.appendingPathComponent("click-target.png")
+            try snapshot(host, to: shot)
+            defer { try? FileManager.default.removeItem(at: shot) }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            try VNImageRequestHandler(url: shot).perform([request])
+            // OCR may merge a header's words into one line, so box just the matched word.
+            let candidates = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+            let match = try XCTUnwrap(candidates.lazy.compactMap { candidate in
+                candidate.string.range(of: text, options: .caseInsensitive).map { (candidate, $0) }
+            }.first, "\(text) must be visible to click; saw \(candidates.map(\.string))")
+            let box = try XCTUnwrap(try match.0.boundingBox(for: match.1)).boundingBox
+            let point = NSPoint(x: box.midX * host.bounds.width,
+                                y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
+            let location = host.convert(point, to: nil)
+            let hit = try XCTUnwrap(host.hitTest(point))
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            hit.mouseDown(with: try event(.leftMouseDown))
+            hit.mouseUp(with: try event(.leftMouseUp))
+            // Let the collapse animation finish before the window is captured.
+            try await _Concurrency.Task.sleep(for: .milliseconds(600))
+            await settle(host)
+        }
+
+        let collapsed = output.appendingPathComponent("01-done-collapsed.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: collapsed)
+        let collapsedText = try recognizedText(collapsed)
+        XCTAssertFalse(collapsedText.localizedCaseInsensitiveContains("yesterday"),
+                       "The footer must not report tasks done yesterday")
+        XCTAssertTrue(collapsedText.contains("Clear"), "The Done header shows Clear even while collapsed")
+        try await click("Done")
+        let before = output.appendingPathComponent("02-done-expanded-before-clear.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: before)
+        let beforeText = try recognizedText(before)
+        XCTAssertTrue(beforeText.contains("filed the expense report"), "Done expanded by clicking its header")
+        XCTAssertFalse(beforeText.localizedCaseInsensitiveContains("done yesterday"))
+        XCTAssertTrue(controller.canPerform(.clearDone))
+
+        try await click("Clear")
+        XCTAssertTrue(store.tasks(in: .done).isEmpty, "The Clear button emptied Done")
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
+        XCTAssertFalse(controller.canPerform(.clearDone), "Clear Done is disabled once Done is empty")
+        try await store.flush()
+        let reopened = try TaskDatabase.open(at: databaseURL)
+        XCTAssertEqual(Set(try reopened.loadAll().map(\.id)), [finishedToday.id, open.id, ancient.id],
+                       "Only the rows Done showed leave SQLite")
+        let after = output.appendingPathComponent("03-after-clear.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: after)
+        XCTAssertFalse(try recognizedText(after).contains("filed the expense report"))
+
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        await settle(host)
+        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [yesterday.id, lastWeek.id], "One Cmd-Z restores both")
+        try await store.flush()
+        XCTAssertEqual(try reopened.loadAll().count, 5)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("04-undo-restored.png"))
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("05-done-header-dark.png"))
+        window.appearance = NSAppearance(named: .aqua)
+        host.rootView = EvidenceSurface(controller: controller)
+
+        // A Cmd-F filter narrows what Clear Done removes to what Done shows.
+        controller.perform(.beginFilter)
+        store.filterText = "passport"
+        await settle(host)
+        XCTAssertEqual(store.tasks(in: .done).map(\.id), [lastWeek.id])
+        let filtered = output.appendingPathComponent("06-filtered-before-clear.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: filtered)
+        controller.perform(.clearDone)
+        controller.perform(.clearFilter)
+        await settle(host)
+        XCTAssertEqual(store.tasks(in: .done).map(\.id), [yesterday.id], "The filtered-out Done row stays")
+        try await store.flush()
+        XCTAssertNil(try reopened.loadAll().first { $0.id == lastWeek.id })
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("07-filtered-clear-result.png"))
+        let rows = try reopened.loadAll().map(\.title).sorted()
+        try await queue.shutdown()
+        let report = """
+        Footer on launch with a task completed yesterday: no "done yesterday" text.
+        Clicked the Done header: it expanded to show both Done rows and the Clear button.
+        Clicked Clear: deleted both Done rows in the UI and SQLite; walked the dog (completed today),
+        book dentist (open), and ancient archived chore (pruned from memory) stayed.
+        One Cmd-Z: restored both rows in the UI and SQLite.
+        Filter "passport" then Clear Done: only renewed the passport was deleted.
+        SQLite rows at the end: \(rows.joined(separator: ", ")).
+        """
+        try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
     private func settle(_ view: NSView) async {
         for _ in 0..<8 {
             await withCheckedContinuation { continuation in

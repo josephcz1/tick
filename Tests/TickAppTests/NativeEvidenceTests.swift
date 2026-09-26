@@ -569,15 +569,23 @@ private final class ContextMenuEvidenceDriver: NSObject {
         self.screenshot = screenshot
     }
 
+    /// Captures exactly this window by its window number.
+    ///
+    /// A screen-rectangle capture is wrong here twice over: on a multi-display desktop the
+    /// rectangle computed from the first screen lands somewhere else, and whatever other
+    /// app happens to sit on top of the test window ends up in the evidence (and in OCR).
     static func snapshot(_ window: NSWindow, to url: URL) throws {
-        let screenTop = try XCTUnwrap(NSScreen.screens.first).frame.maxY
-        let frame = window.frame
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-R\(Int(frame.minX)),\(Int(screenTop - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))", url.path]
+        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", url.path]
         try process.run()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    /// The open context menu lives in its own pop-up-level window; capture that one.
+    private static func openMenuWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.level == .popUpMenu }
     }
 
     @objc func menuOpened(_ notification: Notification) {
@@ -587,10 +595,11 @@ private final class ContextMenuEvidenceDriver: NSObject {
             MainActor.assumeIsolated {
                 guard let menu = trackedMenu else { return }
                 do {
-                    let index = menu.indexOfItem(withTitle: "Delete")
-                    XCTAssertGreaterThanOrEqual(index, 0)
+                    // The title carries its key hint, "Delete  (⌘⌫)".
+                    let index = menu.items.firstIndex { $0.title.hasPrefix("Delete") } ?? -1
+                    XCTAssertGreaterThanOrEqual(index, 0, "items: \(menu.items.map(\.title))")
                     guard index >= 0 else { menu.cancelTracking(); return }
-                    try Self.snapshot(window, to: screenshot)
+                    try Self.snapshot(Self.openMenuWindow() ?? window, to: screenshot)
                     menu.cancelTracking()
                     menu.performActionForItem(at: index)
                     didSelectDelete = true

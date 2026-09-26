@@ -44,14 +44,29 @@ private struct ShortcutSheetOverlay: View {
 /// The shortcut list itself, drawn from ``ShortcutGuide`` and nothing else.
 struct ShortcutSheetCard: View {
     var body: some View {
-        // A window taller than the minimum shows the whole list; a shorter one scrolls
-        // rather than clipping the last group.
-        ViewThatFits(in: .vertical) {
-            content
-            ScrollView { content }
+        VStack(alignment: .leading, spacing: 0) {
+            // The title and its "Esc to close" stay put while the list scrolls.
+            header
+                .padding([.horizontal, .top], Theme.shortcutSheetPadding)
+            // The overlay proposes the window less its margins, so a window tall enough
+            // for the whole list gets a card that hugs it, and a shorter one gets a card
+            // exactly as tall as the space, scrolling inside rather than running into the
+            // window's edges. Nothing here may fix the vertical size: an unlimited
+            // proposal always "fits", and the card would overflow its margins instead.
+            ViewThatFits(in: .vertical) {
+                groups
+                VStack(spacing: 0) {
+                    // Marks where the list slides under the pinned title, so a group
+                    // label half scrolled away reads as scrolled rather than clipped.
+                    Rectangle()
+                        .fill(Theme.separatorColor)
+                        .frame(height: Theme.separatorHeight)
+                        .padding(.top, Theme.shortcutSheetHeaderRulePadding)
+                    ScrollView { groups }
+                }
+            }
         }
         .frame(maxWidth: Theme.shortcutSheetMaxWidth)
-        .fixedSize(horizontal: false, vertical: true)
         .background(
             RoundedRectangle(cornerRadius: Theme.shortcutSheetCornerRadius, style: .continuous)
                 .fill(Color(nsColor: .windowBackgroundColor))
@@ -71,9 +86,8 @@ struct ShortcutSheetCard: View {
         .accessibilityAddTraits(.isModal)
     }
 
-    private var content: some View {
+    private var groups: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
             ForEach(ShortcutGroup.allCases) { group in
                 groupLabel(group)
                 ForEach(ShortcutGuide.entries(in: group)) { entry in
@@ -81,7 +95,7 @@ struct ShortcutSheetCard: View {
                 }
             }
         }
-        .padding(Theme.shortcutSheetPadding)
+        .padding([.horizontal, .bottom], Theme.shortcutSheetPadding)
     }
 
     private var header: some View {

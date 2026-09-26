@@ -263,6 +263,8 @@ The Help menu item hands the keyboard to the list while the sheet is open, so `E
 Closing the sheet hands the keyboard back to where it was: opened from the capture or filter field, the caret returns to that field with its text intact, so the user can keep typing and the next letter is never a list command.
 Opened from the list, or from an inline edit that opening it committed, the list keeps the keyboard.
 Quick Capture closes the sheet and focuses capture instead.
+The card keeps a 16 pt margin from every window edge and hugs its content when the window has room.
+When the window is too short for every shortcut, as at the 420 x 640 minimum, the card fills the space inside its margins, the title and "Esc to close" stay pinned, and the list scrolls beneath a hairline.
 While the sheet is open no other command runs, from a key or a menu, the same way an open date popover blocks them, so a letter cannot act on the row hidden behind it.
 The sheet is drawn from one table, `ShortcutGuide`, whose key caps come from the same `KeyChord` values a test runs through `KeyRouter`; another test checks that every command the keyboard can reach is listed.
 Key caps are small rounded rects in a neutral fill, and the sheet uses no colour.

@@ -170,6 +170,8 @@ enum Theme {
     static let shortcutSheetDescriptionSize: CGFloat = 12
     static let shortcutSheetGroupTopPadding: CGFloat = 12
     static let shortcutSheetGroupBottomPadding: CGFloat = 3
+    /// Title to the hairline that appears when the list is too tall and scrolls.
+    static let shortcutSheetHeaderRulePadding: CGFloat = 10
 
     /// The dimmed window behind the sheet, and the sheet's own edge.
     static let shortcutSheetScrimOpacity: Double = 0.18

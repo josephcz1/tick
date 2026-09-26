@@ -427,8 +427,10 @@ final class NativeEvidenceTests: XCTestCase {
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
-    /// Renders the keyboard shortcut sheet over a populated list at the 420 x 640 minimum
-    /// window, in light and dark, opened by the real `?` key path and closed by `Esc`.
+    /// Renders the keyboard shortcut sheet over a populated list, in light and dark, opened
+    /// by the real `?` key path and closed by `Esc`: at the 420 x 640 minimum window,
+    /// where it scrolls inside its margins (top and scrolled-to-bottom frames), and in an
+    /// 800 pt tall window, where the card hugs the whole list.
     func testShortcutSheetRender() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -458,26 +460,72 @@ final class NativeEvidenceTests: XCTestCase {
 
         XCTAssertTrue(controller.handle(KeyChord(.character("?"), .shift)))
         await settle(host)
-        let light = output.appendingPathComponent("01-sheet-light.png")
-        try snapshot(host, to: light)
-        let text = try recognizedText(light)
-        for entry in ShortcutGuide.entries {
-            XCTAssertTrue(text.contains(entry.description), "\(entry.description) must render untruncated")
-        }
-        for group in ShortcutGroup.allCases {
-            XCTAssertTrue(text.contains(group.title.uppercased()), "\(group.title) heading must render")
+
+        // At the minimum window the list is taller than the space, so the card stops at
+        // its margins and scrolls. The top and the scrolled-to-bottom frames together
+        // must show every entry.
+        for (dark, prefix) in [(false, "01-sheet-light"), (true, "02-sheet-dark")] {
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: dark)
+            await settle(host)
+            let scroller = try XCTUnwrap(sheetScrollView(in: host), "at 420 x 640 the sheet must scroll")
+            scroll(scroller, toBottom: false)
+            await settle(host)
+            let top = output.appendingPathComponent("\(prefix)-top.png")
+            try snapshot(host, to: top)
+            scroll(scroller, toBottom: true)
+            await settle(host)
+            let bottom = output.appendingPathComponent("\(prefix)-scrolled.png")
+            try snapshot(host, to: bottom)
+            try assertEveryShortcutIsShown(in: [top, bottom])
+            XCTAssertTrue(try recognizedText(top).contains("Esc to close"), "the header stays put")
+            XCTAssertTrue(try recognizedText(bottom).contains("Esc to close"), "the header stays put")
         }
 
-        window.appearance = NSAppearance(named: .darkAqua)
-        host.rootView = EvidenceSurface(controller: controller, dark: true)
-        await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("02-sheet-dark.png"))
+        // A taller window shows the whole list in a card that hugs it, with no scroller.
+        let tall: CGFloat = 800
+        window.setContentSize(NSSize(width: Theme.windowMinWidth, height: tall))
+        for (dark, name) in [(false, "03-tall-light.png"), (true, "04-tall-dark.png")] {
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: dark, height: tall)
+            await settle(host)
+            XCTAssertNil(sheetScrollView(in: host), "a card that fits must not scroll")
+            let url = output.appendingPathComponent(name)
+            try snapshot(host, to: url)
+            try assertEveryShortcutIsShown(in: [url])
+        }
 
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("03-closed-dark.png"))
-        XCTAssertFalse(try recognizedText(output.appendingPathComponent("03-closed-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("05-closed-dark.png"))
+        XCTAssertFalse(try recognizedText(output.appendingPathComponent("05-closed-dark.png"))
             .contains("Keyboard Shortcuts"))
+    }
+
+    /// The card's scroll view. The list's own scroll view spans the window, so it is the
+    /// one no wider than the card.
+    private func sheetScrollView(in host: NSView) -> NSScrollView? {
+        descendants(host)
+            .compactMap { $0 as? NSScrollView }
+            .first { $0.frame.width <= Theme.shortcutSheetMaxWidth }
+    }
+
+    private func scroll(_ scrollView: NSScrollView, toBottom: Bool) {
+        let documentHeight = scrollView.documentView?.frame.height ?? 0
+        let visibleHeight = scrollView.contentView.bounds.height
+        let y = toBottom ? max(documentHeight - visibleHeight, 0) : 0
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func assertEveryShortcutIsShown(in images: [URL], file: StaticString = #filePath, line: UInt = #line) throws {
+        let text = try images.map { try recognizedText($0) }.joined(separator: "\n")
+        for entry in ShortcutGuide.entries {
+            XCTAssertTrue(text.contains(entry.description), "\(entry.description) must render untruncated", file: file, line: line)
+        }
+        for group in ShortcutGroup.allCases {
+            XCTAssertTrue(text.contains(group.title.uppercased()), "\(group.title) heading must render", file: file, line: line)
+        }
     }
 
     private func settle(_ view: NSView) async {
@@ -525,6 +573,7 @@ private final class DisplayFrames: NSObject {
 private struct EvidenceSurface: View {
     let controller: AppController
     var dark = false
+    var height: CGFloat = Theme.windowMinHeight
     private var store: TaskStore { controller.store }
     var body: some View {
         VStack(spacing: 0) {
@@ -548,7 +597,7 @@ private struct EvidenceSurface: View {
             FooterView(store: store)
         }
         .shortcutSheet(controller)
-        .frame(width: 420, height: 640)
+        .frame(width: 420, height: height)
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
         .transaction { $0.disablesAnimations = true }

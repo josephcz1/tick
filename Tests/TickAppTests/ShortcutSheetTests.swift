@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Tick
 @testable import TickCore
@@ -210,6 +212,44 @@ final class ShortcutSheetTests: XCTestCase {
         XCTAssertTrue(controller.handle(.letter("d")))
         XCTAssertFalse(controller.canPerform(.showShortcutSheet))
         XCTAssertFalse(controller.canPerform(.toggleShortcutSheet))
+    }
+
+    // MARK: - Layout
+
+    /// The space the overlay offers the card in a window of `size`: the window less the
+    /// sheet's margin on every side.
+    private func space(inWindow size: CGSize) -> CGSize {
+        CGSize(width: size.width - Theme.shortcutSheetMargin * 2, height: size.height - Theme.shortcutSheetMargin * 2)
+    }
+
+    private func cardSize(in space: CGSize) -> CGSize {
+        NSHostingController(rootView: ShortcutSheetCard()).sizeThatFits(in: space)
+    }
+
+    /// At the 420 x 640 minimum the list is taller than the window, so the card must stop
+    /// at the margins and scroll inside, not spill to within a few points of the edges.
+    func testAtTheMinimumWindowTheCardKeepsItsMarginsAndScrolls() {
+        let minimum = CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
+        let available = space(inWindow: minimum)
+        let natural = cardSize(in: CGSize(width: available.width, height: 10_000))
+        XCTAssertGreaterThan(natural.height, available.height, "precondition: the list is taller than the minimum window")
+
+        let card = cardSize(in: available)
+
+        XCTAssertEqual(card.height, available.height, accuracy: 0.5, "the card must fill the space and scroll")
+        XCTAssertLessThanOrEqual(card.width, available.width)
+    }
+
+    /// In a window with room to spare the card is exactly as tall as its content.
+    func testInATallWindowTheCardHugsItsContent() {
+        let available = space(inWindow: CGSize(width: Theme.windowMinWidth, height: 1_000))
+        let natural = cardSize(in: CGSize(width: available.width, height: 10_000))
+
+        let card = cardSize(in: available)
+
+        XCTAssertLessThan(card.height, available.height)
+        XCTAssertEqual(card.height, natural.height, accuracy: 0.5)
+        XCTAssertEqual(card.width, Theme.shortcutSheetMaxWidth, accuracy: 0.5)
     }
 
     func testTheSheetCanBeReadWhileSavedTasksAreStillLoading() {

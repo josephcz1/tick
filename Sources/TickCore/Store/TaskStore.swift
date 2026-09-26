@@ -275,6 +275,25 @@ public final class TaskStore {
         tasks(in: section).count
     }
 
+    /// Open tasks in ``Section/today``: due today plus everything carried forward.
+    /// This is the number the Dock badge shows.
+    ///
+    /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
+    /// Rows completed today stay in Today, dimmed, but do not count.
+    ///
+    /// Reads only ``tasks`` and ``sectionContext``, so observing this property tracks
+    /// exactly the two things that can change the answer and nothing a keystroke touches.
+    /// It classifies against the section date rather than ``now``, so it agrees with
+    /// what the Today header shows even while a day roll is deferred.
+    public var openTodayCount: Int {
+        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        var count = 0
+        for task in tasks where !task.isCompleted && window.section(for: task) == .today {
+            count += 1
+        }
+        return count
+    }
+
     /// The section a given task is currently in.
     public func section(of task: Task) -> Section {
         Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)

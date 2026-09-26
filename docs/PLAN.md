@@ -247,7 +247,10 @@ A capture without a parsed date lands in Today, all-day, with `plannedFor` set t
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
 A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
-Each item names its key in the menu bar's `Title  (Key)` style, so the menu teaches the keyboard.
+It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
+A date preset's resolved day (`Sat`, `Mon`) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.
+Items also carry an SF Symbol; macOS 15 does not draw icons in context menus, and later releases that do will pick them up.
+The shortcuts are live only while the menu is open, so a bare `T` never competes with typing; a test sends real key events through the window's key-equivalent path to hold that.
 Every item goes through `AppController.perform(_:onRow:)`, which selects that row, commits any open inline edit, and dismisses capture focus without clearing the draft.
 Committing is what clicking away from an edit does, so typed work is never thrown away.
 The commit is its own undo entry, even under the app's group-by-event undo manager: the first `Cmd-Z` reverts the menu item and the second the title.

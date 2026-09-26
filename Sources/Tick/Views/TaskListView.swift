@@ -162,9 +162,20 @@ struct TaskListView: View {
         ForEach(groups.indices, id: \.self) { index in
             if index > 0 { Divider() }
             ForEach(groups[index]) { item in
-                Button(item.title, role: item.isDestructive ? .destructive : nil) {
+                Button(role: item.isDestructive ? .destructive : nil) {
                     rowMenu.perform(item.action, task.id)
+                } label: {
+                    Label {
+                        if let detail = item.detail {
+                            Text(item.title) + Text("  \(detail)").foregroundStyle(.secondary)
+                        } else {
+                            Text(item.title)
+                        }
+                    } icon: {
+                        Image(systemName: item.symbol)
+                    }
                 }
+                .keyboardShortcut(item.key?.menuShortcut)
             }
         }
     }

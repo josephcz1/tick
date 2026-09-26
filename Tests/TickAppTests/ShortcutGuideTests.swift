@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import XCTest
 @testable import Tick
@@ -14,7 +15,7 @@ final class ShortcutGuideTests: XCTestCase {
     func testEveryListedChordResolvesToItsActionInEveryListedContext() {
         for entry in ShortcutGuide.entries {
             XCTAssertFalse(entry.bindings.isEmpty, entry.description)
-            for binding in entry.bindings {
+            for binding in entry.bindings where !binding.isSystemWide {
                 XCTAssertFalse(binding.contexts.isEmpty, entry.description)
                 for context in binding.contexts {
                     let mode = context.focusMode(editing: taskID)
@@ -26,6 +27,18 @@ final class ShortcutGuideTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// Quick Capture is not routed by ``KeyRouter``, so it is held to the chord
+    /// ``GlobalHotKey`` actually registers.
+    func testTheSystemWideRowIsTheRegisteredQuickCaptureChord() throws {
+        let systemWide = ShortcutGuide.entries.flatMap(\.bindings).filter(\.isSystemWide)
+        let binding = try XCTUnwrap(systemWide.first)
+        XCTAssertEqual(systemWide.count, 1)
+        XCTAssertEqual(binding.chord.capLabel, "⌃⌥T")
+        XCTAssertTrue(binding.contexts.isEmpty)
+        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_ANSI_T))
+        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.modifiers, UInt32(controlKey | optionKey))
     }
 
     /// Brute force over the keys the router distinguishes: whatever the keyboard can

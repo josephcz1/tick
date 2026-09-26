@@ -27,10 +27,15 @@ enum ShortcutContext: Hashable, Sendable, CaseIterable {
 
 /// One chord on the sheet, and the promise the sheet makes about it: pressed in each of
 /// `contexts`, ``KeyRouter`` resolves it to `action`. A test holds the sheet to that.
+///
+/// The one exception is Quick Capture: macOS delivers it from any app through
+/// ``GlobalHotKey``, never through ``KeyRouter``, so it has no contexts and is held to
+/// ``GlobalHotKey/Combo/quickCapture`` instead.
 struct ShortcutBinding: Hashable, Sendable {
     let chord: KeyChord
     let action: AppAction
     let contexts: [ShortcutContext]
+    var isSystemWide = false
 }
 
 /// The four headings of the sheet, in display order.
@@ -70,6 +75,9 @@ enum ShortcutGuide {
 
     private static let adding: [ShortcutEntry] = [
         entry(.adding, "New task", bind(.letter("n", .command), .focusCapture, in: ShortcutContext.allCases)),
+        entry(.adding, "New task from any app",
+              ShortcutBinding(chord: .letter("t", [.control, .option]), action: .focusCapture,
+                              contexts: [], isSystemWide: true)),
         entry(.adding, "Add task", bind(KeyChord(.return), .commitCapture(verbatim: false), in: [.capture])),
         entry(.adding, "Add exactly as typed", bind(KeyChord(.return, .option), .commitCapture(verbatim: true), in: [.capture])),
         entry(.adding, "Clear and go to the list", bind(KeyChord(.escape), .clearCaptureAndBrowse, in: [.capture])),

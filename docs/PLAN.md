@@ -236,7 +236,10 @@ A capture without a parsed date lands in Today, all-day, with `plannedFor` set t
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-Right-click Delete selects that row, cancels any inline edit, and dismisses capture focus without clearing the draft. `AppController.deleteTask` then invokes the same `.deleteSelection` action as `Cmd-Delete`, so one undo restores the task.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+Each item names its key in the menu bar's `Title  (Key)` style, so the menu teaches the keyboard.
+Every item goes through `AppController.perform(_:onRow:)`, which selects that row, cancels any inline edit, and dismisses capture focus without clearing the draft.
+It then runs the same `AppAction` as the key, so menu and key share one code path and one undo entry.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 

@@ -686,6 +686,192 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.task(id: overdue.id)?.dueAt, AppFixtures.date(2026, 9, 22))
     }
 
+    // MARK: - The row's right-click menu
+
+    /// Every mutating item in the row menu, run while the capture bar holds a half-typed
+    /// draft: the row is selected, the list takes the keyboard, the draft survives, and
+    /// one undo reverses the command.
+    func testRowMenuCommandsFromCapturingKeepTheDraftAndUndoInOneStep() throws {
+        let actions: [AppAction] = [
+            .toggleComplete,
+            .schedule(.today),
+            .schedule(.tomorrow),
+            .schedule(.thisWeekend),
+            .schedule(.nextWeek),
+            .schedule(.clear),
+            .deleteSelection,
+        ]
+        for action in actions {
+            let first = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22))
+            let target = AppFixtures.task("b", dueAt: AppFixtures.date(2026, 10, 15), sortKey: 1)
+            let controller = makeController(tasks: [first, target])
+            let store = controller.store
+            store.selectedTaskID = first.id
+            store.focus = .capturing
+            controller.captureText = "half typed"
+
+            controller.perform(action, onRow: target.id)
+
+            XCTAssertNotEqual(store.task(id: target.id), target, "\(action) changed nothing")
+            XCTAssertEqual(store.task(id: first.id), first, "\(action)")
+            XCTAssertEqual(store.focus, .browsing, "\(action)")
+            XCTAssertEqual(controller.captureText, "half typed", "\(action) cleared the draft")
+            if action != .deleteSelection {
+                XCTAssertEqual(store.selectedTaskID, target.id, "\(action)")
+            }
+
+            XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)), "\(action)")
+            XCTAssertEqual(store.task(id: target.id), target, "\(action)")
+            XCTAssertFalse(store.canUndo, "\(action) left more than one undo entry")
+        }
+    }
+
+    /// The same items with another row mid inline edit: the edit is cancelled, not
+    /// committed, and the day-roll interaction it held is released.
+    func testRowMenuCommandsCancelAnotherRowsInlineEditWithOneUndo() throws {
+        let actions: [AppAction] = [.toggleComplete, .schedule(.nextWeek), .schedule(.clear), .deleteSelection]
+        for action in actions {
+            let editing = AppFixtures.task("original")
+            let target = AppFixtures.task("b", dueAt: AppFixtures.date(2026, 10, 15), sortKey: 1)
+            let controller = makeController(tasks: [editing, target])
+            let store = controller.store
+            controller.captureText = "draft"
+            controller.beginInlineEdit(for: editing.id)
+            controller.inlineEditText = "uncommitted title tomorrow"
+
+            controller.perform(action, onRow: target.id)
+
+            XCTAssertEqual(store.focus, .browsing, "\(action)")
+            XCTAssertFalse(store.isInteracting, "\(action)")
+            XCTAssertEqual(store.task(id: editing.id), editing, "\(action) committed the edit")
+            XCTAssertNotEqual(store.task(id: target.id), target, "\(action) changed nothing")
+            XCTAssertEqual(controller.captureText, "draft", "\(action)")
+
+            XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)), "\(action)")
+            XCTAssertEqual(store.task(id: target.id), target, "\(action)")
+            XCTAssertFalse(store.canUndo, "\(action) left more than one undo entry")
+        }
+    }
+
+    func testRowMenuEditTitleFromCapturingEditsThatRowAndKeepsTheDraft() {
+        let first = AppFixtures.task("a")
+        let target = AppFixtures.task("write the memo", sortKey: 1)
+        let controller = makeController(tasks: [first, target])
+        let store = controller.store
+        store.focus = .capturing
+        controller.captureText = "half typed"
+
+        controller.perform(.beginInlineEdit, onRow: target.id)
+
+        XCTAssertEqual(store.selectedTaskID, target.id)
+        XCTAssertEqual(store.focus, .editing(taskID: target.id))
+        XCTAssertEqual(controller.inlineEditText, "write the memo")
+        XCTAssertEqual(controller.captureText, "half typed")
+        XCTAssertFalse(store.canUndo, "starting an edit is not an undoable change")
+    }
+
+    func testRowMenuEditTitleMovesAnOpenEditToThatRow() {
+        let editing = AppFixtures.task("original")
+        let target = AppFixtures.task("target", sortKey: 1)
+        let controller = makeController(tasks: [editing, target])
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "uncommitted"
+
+        controller.perform(.beginInlineEdit, onRow: target.id)
+
+        XCTAssertEqual(store.focus, .editing(taskID: target.id))
+        XCTAssertEqual(controller.inlineEditText, "target")
+        XCTAssertEqual(store.task(id: editing.id), editing)
+        XCTAssertFalse(store.canUndo)
+    }
+
+    func testRowMenuChooseDateOpensThePopoverOnThatRowFromAnyFocus() {
+        let editing = AppFixtures.task("original")
+        let target = AppFixtures.task("target", sortKey: 1)
+
+        let fromCapture = makeController(tasks: [editing, target])
+        fromCapture.store.focus = .capturing
+        fromCapture.captureText = "half typed"
+        fromCapture.perform(.openDatePopover, onRow: target.id)
+        XCTAssertEqual(fromCapture.datePopoverTaskID, target.id)
+        XCTAssertEqual(fromCapture.store.selectedTaskID, target.id)
+        XCTAssertEqual(fromCapture.store.focus, .browsing)
+        XCTAssertEqual(fromCapture.captureText, "half typed")
+
+        let fromEdit = makeController(tasks: [editing, target])
+        fromEdit.beginInlineEdit(for: editing.id)
+        fromEdit.perform(.openDatePopover, onRow: target.id)
+        XCTAssertEqual(fromEdit.datePopoverTaskID, target.id)
+        XCTAssertEqual(fromEdit.store.focus, .browsing)
+        XCTAssertFalse(fromEdit.store.isInteracting)
+        XCTAssertEqual(fromEdit.store.task(id: editing.id), editing)
+    }
+
+    /// A stale menu item arriving while the popover is open changes nothing at all -
+    /// not even the selection or the focus the preamble would otherwise settle.
+    func testRowMenuIsRefusedWholesaleWhileThePopoverIsOpen() {
+        let first = AppFixtures.task("a")
+        let target = AppFixtures.task("b", sortKey: 1)
+        let controller = makeController(tasks: [first, target])
+        let store = controller.store
+        controller.requestDatePopover(for: first.id)
+        store.focus = .capturing
+
+        controller.perform(.toggleComplete, onRow: target.id)
+
+        XCTAssertEqual(store.selectedTaskID, first.id)
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(store.task(id: target.id), target)
+    }
+
+    func testTheRowMenuOffersEveryRowCommandAndNamesItsKey() {
+        let open = AppFixtures.task("open", dueAt: AppFixtures.date(2026, 9, 22))
+        let controller = makeController(tasks: [open])
+        let calendar = controller.store.calendar
+        let now = controller.store.now
+        func day(_ date: Date) -> String { InputDateFormatting.day(date, now: now, calendar: calendar) }
+
+        let menu = controller.rowMenu(for: open)
+
+        XCTAssertEqual(menu.map { $0.map(\.title) }, [
+            ["Complete  (Space)", "Edit Title  (Return)"],
+            [
+                "Today  (T)",
+                "Tomorrow  (M)",
+                "This Weekend · \(day(AppFixtures.date(2026, 9, 26)))  (W)",
+                "Next Week · \(day(AppFixtures.date(2026, 9, 28)))  (N)",
+                "No Date  (X)",
+                "Choose Date…  (D)",
+            ],
+            ["Delete  (⌘⌫)"],
+        ])
+        XCTAssertEqual(menu.map { $0.map(\.action) }, [
+            [.toggleComplete, .beginInlineEdit],
+            [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
+             .schedule(.clear), .openDatePopover],
+            [.deleteSelection],
+        ])
+        XCTAssertEqual(menu.flatMap { $0 }.filter(\.isDestructive).map(\.action), [.deleteSelection])
+    }
+
+    func testTheRowMenuSaysReopenOnACompletedRowAndHidesNoDateOnASomedayRow() {
+        var done = AppFixtures.task("done")
+        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        let controller = makeController(tasks: [done])
+
+        let menu = controller.rowMenu(for: done)
+        let actions = menu.flatMap { $0 }.map(\.action)
+
+        XCTAssertEqual(menu.first?.first?.title, "Reopen  (Space)")
+        XCTAssertFalse(actions.contains(.schedule(.clear)), "clearing a Someday row's date does nothing")
+        XCTAssertTrue(actions.contains(.schedule(.today)))
+        XCTAssertTrue(actions.contains(.openDatePopover))
+
+        controller.perform(.toggleComplete, onRow: done.id)
+        XCTAssertEqual(controller.store.task(id: done.id)?.isCompleted, false)
+    }
+
     // MARK: - Helpers
 
     /// `XCTUnwrap` throws, which does not suit the non-throwing assertions above.

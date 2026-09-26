@@ -810,12 +810,10 @@
   </div>
 
   <div class="mt-8 tk-panel p-4 sm:p-8">
-    <h3 class="mb-4 text-lg font-semibold">A task's whole life</h3>
+    <h3 class="mb-4 text-lg font-semibold">A task's life after capture</h3>
     <div class="mermaid">
 stateDiagram-v2
   direction TB
-  [*] --> Someday: captured with no date
-  [*] --> Scheduled: captured with a date
   Someday --> Scheduled: T / M / W / N, or a date picked
   Scheduled --> Today: its day arrives
   Today --> Today: midnight carries it forward<br/>becomes all day, counter derived
@@ -828,7 +826,7 @@ stateDiagram-v2
   Today --> Someday: X
     </div>
     <p class="mt-4 text-center text-xs text-base-content/50">
-      There is no Overdue state on this diagram, and that is the design rather than an omission.
+      Capture destinations are defined in <a href="../docs/PLAN.md#keyboard">the implementation spec</a>. There is no Overdue state.
     </p>
   </div>
 </section>
@@ -898,14 +896,14 @@ stateDiagram-v2
         <tr><td class="font-mono text-primary">standup in 2 days</td><td>standup</td><td class="tk-num">Thu 24, all day</td><td class="text-xs text-base-content/60">relative offset</td></tr>
         <tr><td class="font-mono text-primary">water the plants tonight</td><td>water the plants</td><td class="tk-num">Tue 22, 8:00 PM</td><td class="text-xs text-base-content/60">named time of day</td></tr>
         <tr><td class="font-mono text-primary">renew passport next thu</td><td>renew passport</td><td class="tk-num">Thu 1 Oct</td><td class="text-xs text-base-content/60">"next" skips the current week</td></tr>
-        <tr class="bg-warning/5"><td class="font-mono text-primary">read chapter 5</td><td>read chapter 5</td><td class="text-base-content/40">none, goes to Someday</td><td class="text-xs text-base-content/60"><strong>Deliberate miss.</strong> A bare number is only a time after at / by / @</td></tr>
-        <tr class="bg-warning/5"><td class="font-mono text-primary">buy 2 tickets</td><td>buy 2 tickets</td><td class="text-base-content/40">none, goes to Someday</td><td class="text-xs text-base-content/60">Same rule. Under-matching beats mangling your title</td></tr>
+        <tr class="bg-warning/5"><td class="font-mono text-primary">read chapter 5</td><td>read chapter 5</td><td class="text-base-content/40"><a href="../docs/PLAN.md#keyboard">See capture destination policy</a></td><td class="text-xs text-base-content/60"><strong>Deliberate miss.</strong> A bare number is only a time after at / by / @</td></tr>
+        <tr class="bg-warning/5"><td class="font-mono text-primary">buy 2 tickets</td><td>buy 2 tickets</td><td class="text-base-content/40"><a href="../docs/PLAN.md#keyboard">See capture destination policy</a></td><td class="text-xs text-base-content/60">Same rule. Under-matching beats mangling your title</td></tr>
       </tbody>
     </table>
   </div>
 
   <div class="mt-5 grid gap-4 md:grid-cols-3">
-    <div class="tk-panel p-4 text-sm"><strong>Under-match on purpose.</strong> When the scanner is unsure it takes no date at all. A task in Someday is a five-second fix. A silently butchered title is a lost thought.</div>
+    <div class="tk-panel p-4 text-sm"><strong>Under-match on purpose.</strong> See <a href="../docs/PLAN.md#the-parser">the parser policy and title-preservation rationale</a> in the implementation spec.</div>
     <div class="tk-panel p-4 text-sm"><strong>The escape hatch.</strong> <kbd class="tk">&#8997;Return</kbd> commits exactly what you typed with no parsing, and the hint line under the field says so permanently.</div>
     <div class="tk-panel p-4 text-sm"><strong>The safety net.</strong> If the scanner finds nothing, <span class="font-mono text-xs">NSDataDetector</span> gets one pass at the trailing half. It is looser and far slower, so it never goes first.</div>
   </div>
@@ -1081,7 +1079,7 @@ flowchart TD
           <tr><td><kbd class="tk">Space</kbd></td><td>Toggle complete</td></tr>
           <tr><td><kbd class="tk">Return</kbd></td><td>Edit inline, reparsing dates on commit</td></tr>
           <tr><td><kbd class="tk">&#8984;&#8593;</kbd> <kbd class="tk">&#8984;&#8595;</kbd></td><td>Move within the section; crossing re-dates</td></tr>
-          <tr><td><kbd class="tk">&#8984;&#8998;</kbd></td><td>Delete, recoverable</td></tr>
+          <tr><td><kbd class="tk">&#8984;&#8998;</kbd></td><td><a href="../docs/PLAN.md#keyboard">Deletion and undo policy</a></td></tr>
           <tr><td><kbd class="tk">&#8984;Z</kbd> <kbd class="tk">&#8679;&#8984;Z</kbd></td><td>Undo / redo, unlimited within a session</td></tr>
         </tbody>
       </table>
@@ -1487,9 +1485,9 @@ flowchart TD
     "",
     "struct DueDateParse: Equatable {",
     "    var title: String        // input with the matched phrase removed and trimmed",
-    "    var dueAt: Date?         // nil means the task lands in Someday",
+    "    var dueAt: Date?         // capture destination policy: docs/PLAN.md, Keyboard",
     "    var hasTime: Bool        // false means all day: column text and red treatment differ",
-    "    var matchedRange: Range<String.Index>?   // what the live chip highlights",
+    "    var matchedRange: Range<String.Index>?   // consumed phrase in the original input",
     "}",
     "",
     "struct DueDateParser {",

@@ -361,7 +361,7 @@ public final class TaskStore {
     //
     // Each builds a Command, applies it, registers undo and enqueues the writes.
 
-    /// Add a task from a parse. Used by `Return` in the capture bar.
+    /// Add a task from a parse without applying a capture destination default.
     ///
     /// The new task's `plannedFor` is set to its `dueAt`, so it starts at zero carried days.
     /// Its `sortKey` places it chronologically among its section's peers.
@@ -371,8 +371,8 @@ public final class TaskStore {
         add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime)
     }
 
-    /// Add a task from explicit values. Used by `Option-Return` (verbatim, no parsing)
-    /// and by tests.
+    /// Add a task from explicit values. Capture callers resolve their destination
+    /// in `AppController.captureDestination(for:)` before calling this overload.
     @discardableResult
     public func add(title: String, dueAt: Date? = nil, hasTime: Bool = false, notes: String? = nil) -> Task {
         var task = Task(

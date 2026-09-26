@@ -79,7 +79,8 @@ struct RootView: View {
                 set: { controller.setFocus($0) }
             ),
             editor: inlineEditor,
-            datePopover: datePopover
+            datePopover: datePopover,
+            onDelete: { controller.deleteTask($0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -110,7 +110,7 @@ Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
 Completed work is never automatically deleted.
-At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries more than 7 calendar days old are hidden from memory while their SQLite records are retained. Undo restores their visibility. Explicit `Cmd-Delete` remains recoverable through undo.
+At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries more than 7 calendar days old are hidden from memory while their SQLite records are retained. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
 The footer shows `N done yesterday` for the following day when the count is nonzero, unless the away summary is showing.
 
 ### Boundary mechanics
@@ -176,7 +176,8 @@ If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trai
 It is looser and far slower, so it never goes first. Only a trailing match containing an explicit four-digit year is accepted, keeping relative dates independent of the detector's wall clock.
 
 The bias is always toward NOT matching.
-A task landing in Someday is a five-second fix; a silently butchered title is a lost thought.
+A task landing on the wrong day is a five-second fix; a silently butchered title is a lost thought.
+The parser returns `nil` when nothing matches; capture scheduling is defined under [Keyboard](#keyboard).
 A bare integer becomes a time only when a preposition introduced it.
 This single rule is what keeps `read chapter 5` and `buy 2 tickets` intact.
 A bare hour in 1...7 with no meridiem means the evening, because nobody schedules "at 6" for 6am.
@@ -231,7 +232,11 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
 
-List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` deletes recoverably; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+A capture without a parsed date lands in Today, all-day, with `plannedFor` set to today and zero carried days. `Option-Return` uses this destination too: verbatim skips parsing the title, not scheduling. `AppController.captureDestination` owns this default; the parser still returns `nil` for non-matches, and inline edits without a date keep the existing schedule. The chip shows the destination before `Return`, including `Today` for nonempty undated text; it is hidden when the field is empty. To move a task to Someday, select its row and press `X`.
+
+List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+
+Right-click Delete selects that row, cancels any inline edit, and dismisses capture focus without clearing the draft. `AppController.deleteTask` then invokes the same `.deleteSelection` action as `Cmd-Delete`, so one undo restores the task.
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 

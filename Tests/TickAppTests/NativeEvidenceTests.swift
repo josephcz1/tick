@@ -67,8 +67,11 @@ final class NativeEvidenceTests: XCTestCase {
         try await capture("call mom tomorrow at 6")
         try await capture("ship the deck by friday 3pm", verbatim: true)
         XCTAssertEqual(store.tasks.count, 9)
+        // No date phrase, or no parsing at all, lands all-day in Today.
         for title in ["read chapter 5", "buy 2 tickets", "pay invoice 5", "ship the deck by friday 3pm"] {
-            XCTAssertNil(try XCTUnwrap(store.tasks.first { $0.title == title }).dueAt)
+            let task = try XCTUnwrap(store.tasks.first { $0.title == title })
+            XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 22))
+            XCTAssertFalse(task.dueHasTime)
         }
         let deck = try XCTUnwrap(store.tasks.first { $0.title == "ship the deck" })
         XCTAssertEqual(deck.dueAt, AppFixtures.date(2026, 9, 25, 15))
@@ -77,9 +80,10 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
         store.selectedTaskID = plants.id
         XCTAssertTrue(controller.handle(KeyChord(.upArrow, .command)))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [plants.id, review.id])
+        // The four undated captures sit above, all-day before timed.
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [plants.id, review.id])
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertNotNil(store.task(id: plants.id)?.completedAt)
         await settle(host)
         try snapshot(host, to: output.appendingPathComponent("02-grouped-completed-light.png"))
@@ -139,8 +143,8 @@ final class NativeEvidenceTests: XCTestCase {
         try rendered.write(to: output.appendingPathComponent("rendered-text.txt"), atomically: true, encoding: .utf8)
         XCTAssertTrue(rendered.contains("ship the deck"), "OCR must see the row under test")
         XCTAssertTrue(rendered.contains("call mom"), "Both moved rows must remain visible")
-        XCTAssertEqual(rendered.components(separatedBy: "\n").filter { $0 == "Today" }.count, 3,
-                       "All three carried rows must render their updated date")
+        XCTAssertEqual(rendered.components(separatedBy: "\n").filter { $0 == "Today" }.count, 7,
+                       "All seven carried rows (three dated, four undated captures) must render Today")
         XCTAssertFalse(rendered.contains("Sep 25"), "The mounted deck row must show Today after carry-forward")
         XCTAssertFalse(rendered.contains("Sep 23"), "The mounted call row must show Today after carry-forward")
         // A fresh mount provides a visual comparison against the already-mounted list.
@@ -152,6 +156,133 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(remounted.contains("ship the deck"))
         XCTAssertFalse(remounted.contains("Sep 25"))
         XCTAssertFalse(remounted.contains("Sep 23"))
+    }
+
+    /// Exercises the native capture field and the actual SwiftUI row context menu,
+    /// with an isolated database and screenshots before and after the destructive action.
+    func testTodayCaptureAndContextMenuDelete() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("today-and-delete")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let databaseURL = output.appendingPathComponent("tasks.sqlite")
+        let database = try TaskDatabase.open(at: databaseURL)
+        XCTAssertTrue(try database.loadAll().isEmpty, "Use a fresh evidence directory")
+        let queue = WriteQueue(database: database)
+        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: queue)
+        try await store.load()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        controller.perform(.focusCapture)
+        await settle(host)
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "What needs doing?" })
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("read chapter 5", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(host)
+        let preview = output.appendingPathComponent("01-undated-preview.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: preview)
+        XCTAssertTrue(try recognizedText(preview).contains("Today"), "The undated capture chip is visible before Return")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(host)
+        let first = try XCTUnwrap(store.tasks.first)
+        XCTAssertEqual(first.title, "read chapter 5")
+        XCTAssertEqual(first.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(first.plannedFor, first.dueAt)
+        XCTAssertFalse(first.dueHasTime)
+        XCTAssertEqual(store.carriedDays(for: first), 0)
+        let nextEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        nextEditor.insertText("call mom tomorrow at 6", replacementRange: NSRange(location: NSNotFound, length: 0))
+        nextEditor.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        await settle(host)
+        let verbatim = try XCTUnwrap(store.tasks.first { $0.id != first.id })
+        XCTAssertEqual(verbatim.title, "call mom tomorrow at 6")
+        XCTAssertEqual(verbatim.dueAt, first.dueAt)
+        XCTAssertEqual(verbatim.plannedFor, first.dueAt)
+        XCTAssertFalse(verbatim.dueHasTime)
+        XCTAssertEqual(store.carriedDays(for: verbatim), 0)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-captured-today.png"))
+        try await store.flush()
+        XCTAssertEqual(try database.loadAll().count, 2)
+
+        // X remains the explicit route to Someday.
+        controller.perform(.clearCaptureAndBrowse)
+        store.selectedTaskID = verbatim.id
+        XCTAssertTrue(controller.handle(KeyChord(.character("x"))))
+        await settle(host)
+        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: verbatim.id))), .someday)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-explicit-someday.png"))
+
+        controller.perform(.focusCapture)
+        await settle(host)
+        let draftEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        draftEditor.insertText("half typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(host)
+        // Locate the visible row by OCR instead of assuming a fixed section height.
+        let before = output.appendingPathComponent("04-before-delete.png")
+        try snapshot(host, to: before)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(url: before).perform([request])
+        let row = try XCTUnwrap(request.results?.first { $0.topCandidates(1).first?.string == first.title })
+        let point = NSPoint(x: row.boundingBox.midX * host.bounds.width,
+                            y: (host.isFlipped ? 1 - row.boundingBox.midY : row.boundingBox.midY) * host.bounds.height)
+        let location = host.convert(point, to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: location,
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let hit = try XCTUnwrap(host.hitTest(point))
+        let menuDriver = ContextMenuEvidenceDriver(window: window,
+            screenshot: output.appendingPathComponent("05-delete-context-menu.png"))
+        NotificationCenter.default.addObserver(menuDriver,
+            selector: #selector(ContextMenuEvidenceDriver.menuOpened(_:)),
+            name: NSMenu.didBeginTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(menuDriver) }
+        hit.rightMouseDown(with: event)
+        await settle(host)
+        XCTAssertTrue(menuDriver.didSelectDelete, "The real row menu must offer and invoke Delete")
+        if let error = menuDriver.error { throw error }
+        XCTAssertNil(store.task(id: first.id))
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(controller.captureText, "half typed")
+        XCTAssertEqual(field.stringValue, "half typed")
+        try await store.flush()
+        let reopened = try TaskDatabase.open(at: databaseURL)
+        XCTAssertNil(try reopened.loadAll().first { $0.id == first.id }, "Delete must remove the SQLite row")
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("06-deleted-draft-preserved.png"))
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        await settle(host)
+        XCTAssertEqual(store.task(id: first.id), first, "One undo restores the complete row")
+        try await store.flush()
+        XCTAssertEqual(try reopened.loadAll().first { $0.id == first.id }, first)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("07-undo-restored.png"))
+        store.selectedTaskID = first.id
+        XCTAssertTrue(controller.handle(KeyChord(.delete, .command)))
+        try await store.flush()
+        XCTAssertNil(try reopened.loadAll().first { $0.id == first.id })
+        try await queue.shutdown()
+        let report = """
+        Return: read chapter 5 → Today, all-day, plannedFor today, carried days 0.
+        Option-Return: call mom tomorrow at 6 → literal title, Today, all-day, carried days 0.
+        X: moved the verbatim capture to Someday.
+        Native row context menu Delete: removed read chapter 5 from the UI and reopened SQLite database.
+        Capture draft after Delete: half typed; focus returned to browsing.
+        One Cmd-Z: restored the complete task in the UI and SQLite.
+        Cmd-Delete: removed the restored task from SQLite again.
+        """
+        try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
     private func settle(_ view: NSView) async {
@@ -215,7 +346,8 @@ private struct EvidenceSurface: View {
                 datePopover: DatePopoverPresenter(targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.datePopoverTaskID = nil },
-                    content: { AnyView(DatePopover(controller: controller)) }))
+                    content: { AnyView(DatePopover(controller: controller)) }),
+                onDelete: { controller.deleteTask($0) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             FooterView(store: store)
         }
@@ -223,5 +355,55 @@ private struct EvidenceSurface: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
         .transaction { $0.disablesAnimations = true }
+    }
+}
+
+
+@MainActor
+private final class ContextMenuEvidenceDriver: NSObject {
+    let window: NSWindow
+    let screenshot: URL
+    var didSelectDelete = false
+    var error: (any Error)?
+    private var trackedMenu: NSMenu?
+
+    init(window: NSWindow, screenshot: URL) {
+        self.window = window
+        self.screenshot = screenshot
+    }
+
+    static func snapshot(_ window: NSWindow, to url: URL) throws {
+        let screenTop = try XCTUnwrap(NSScreen.screens.first).frame.maxY
+        let frame = window.frame
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-R\(Int(frame.minX)),\(Int(screenTop - frame.maxY)),\(Int(frame.width)),\(Int(frame.height))", url.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    @objc func menuOpened(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu else { return }
+        trackedMenu = menu
+        let timer = Timer(timeInterval: 0.25, repeats: false) { [self] _ in
+            MainActor.assumeIsolated {
+                guard let menu = trackedMenu else { return }
+                do {
+                    let index = menu.indexOfItem(withTitle: "Delete")
+                    XCTAssertGreaterThanOrEqual(index, 0)
+                    guard index >= 0 else { menu.cancelTracking(); return }
+                    try Self.snapshot(window, to: screenshot)
+                    menu.cancelTracking()
+                    menu.performActionForItem(at: index)
+                    didSelectDelete = true
+                } catch {
+                    self.error = error
+                    menu.cancelTracking()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        RunLoop.main.add(timer, forMode: .default)
     }
 }

@@ -61,7 +61,7 @@ enum InputDateFormatting {
 
 /// The capture bar: the field, the live parse chip and the permanent hint line.
 ///
-/// The parser runs on every keystroke and the chip shows the resolved date *before* the
+/// The parser runs on every keystroke and the chip shows the capture destination *before* the
 /// user commits, so a bad parse is visible rather than surprising.
 struct CaptureBar: View {
     @Bindable var controller: AppController
@@ -138,11 +138,13 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: chipText)
     }
 
-    /// The resolved date of the current parse, or `nil` when nothing matched.
+    /// Where the current text will land, or `nil` while the field is empty.
+    ///
+    /// Undated text lands in Today, so the chip says so rather than going blank.
     private var chipText: String? {
-        guard let resolved = controller.capturePreview.resolved else { return nil }
+        guard !controller.captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return InputDateFormatting.resolved(
-            resolved,
+            controller.captureDestination(for: controller.capturePreview),
             now: controller.store.now,
             calendar: controller.store.calendar
         )

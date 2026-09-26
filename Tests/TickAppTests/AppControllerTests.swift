@@ -129,8 +129,25 @@ final class AppControllerTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.return, .option)))
 
         XCTAssertEqual(controller.store.tasks.first?.title, "call mom tomorrow at 6")
-        XCTAssertNil(controller.store.tasks.first?.dueAt)
+        // Verbatim skips parsing, not scheduling: it lands in Today like any undated capture.
+        XCTAssertEqual(controller.store.tasks.first?.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(controller.store.tasks.first?.dueHasTime, false)
         XCTAssertEqual(controller.store.focus, .capturing)
+    }
+
+    func testACaptureWithNoDateLandsInToday() throws {
+        let controller = makeController()
+        controller.store.focus = .capturing
+        controller.captureText = "read chapter 5"
+
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+
+        let task = try XCTUnwrap(controller.store.tasks.first)
+        XCTAssertEqual(task.title, "read chapter 5")
+        XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(task.plannedFor, AppFixtures.date(2026, 9, 22))
+        XCTAssertFalse(task.dueHasTime)
+        XCTAssertEqual(controller.store.section(of: task), .today)
     }
 
     func testTheParsePreviewResolvesBeforeTheUserCommits() {
@@ -339,6 +356,23 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.tasks.count, 2)
     }
 
+    func testRightClickDeleteRemovesThatRowFromAnyFocus() throws {
+        let controller = makeController(tasks: [AppFixtures.task("a"), AppFixtures.task("b", sortKey: 1)])
+        let store = controller.store
+        let second = try XCTUnwrap(store.tasks.first { $0.title == "b" })
+        // The capture bar owns the keyboard, as it does right after adding a task.
+        store.focus = .capturing
+        controller.captureText = "half typed"
+
+        controller.deleteTask(second.id)
+
+        XCTAssertEqual(store.tasks.map(\.title), ["a"])
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(controller.captureText, "half typed", "deleting a row leaves the draft alone")
+        store.undo()
+        XCTAssertEqual(store.tasks.count, 2)
+    }
+
     func testCommandUpAndDownReorderWithinASection() {
         let controller = makeController(tasks: [
             AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 0),
@@ -372,6 +406,37 @@ final class AppControllerTests: XCTestCase {
     }
 
     // MARK: - Inline edit
+
+    func testUndatedInlineEditKeepsExistingSchedule() throws {
+        for date in [nil, AppFixtures.date(2026, 9, 25, 15)] {
+            let original = AppFixtures.task("original", dueAt: date, hasTime: date != nil)
+            let controller = makeController(tasks: [original])
+            controller.beginInlineEdit(for: original.id)
+            controller.inlineEditText = "read chapter 5"
+            XCTAssertTrue(controller.handle(KeyChord(.return)))
+            let edited = try XCTUnwrap(controller.store.task(id: original.id))
+            XCTAssertEqual(edited.title, "read chapter 5")
+            XCTAssertEqual(edited.dueAt, original.dueAt)
+            XCTAssertEqual(edited.dueHasTime, original.dueHasTime)
+            XCTAssertEqual(edited.plannedFor, original.plannedFor)
+        }
+    }
+
+    func testRowDeleteCancelsAnotherRowsInlineEditWithOneUndo() throws {
+        let original = AppFixtures.task("original")
+        let target = AppFixtures.task("delete me", sortKey: 1)
+        let controller = makeController(tasks: [original, target])
+        controller.beginInlineEdit(for: original.id)
+        controller.inlineEditText = "uncommitted draft tomorrow"
+        controller.deleteTask(target.id)
+        XCTAssertEqual(controller.store.focus, .browsing)
+        XCTAssertFalse(controller.store.isInteracting)
+        XCTAssertEqual(controller.store.task(id: original.id), original)
+        XCTAssertNil(controller.store.task(id: target.id))
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        XCTAssertEqual(controller.store.task(id: target.id), target)
+        XCTAssertFalse(controller.store.canUndo)
+    }
 
     func testReturnBeginsAnInlineEditSeededWithTheCurrentTitle() {
         let controller = makeController(tasks: [AppFixtures.task("write the memo")])

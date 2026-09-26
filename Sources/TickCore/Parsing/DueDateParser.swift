@@ -6,8 +6,7 @@ import Foundation
 ///
 /// Three rules decide everything ambiguous:
 ///
-/// - The bias is toward NOT matching. Someday is a five-second fix; a butchered title is
-///   a lost thought.
+/// - The non-match policy and its title-preservation rationale are in `docs/PLAN.md`.
 /// - A bare integer becomes a time **only** when a preposition introduced it. This single
 ///   rule is what keeps `read chapter 5` and `buy 2 tickets` intact.
 /// - A bare hour in `1...7` with no meridiem means the evening, because nobody schedules

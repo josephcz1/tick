@@ -120,6 +120,39 @@ final class KeyRouterTests: XCTestCase {
         }
     }
 
+    // MARK: The shortcut sheet
+
+    func testQuestionMarkTogglesTheShortcutSheetOnlyWhileBrowsing() {
+        let question = KeyChord(.character("?"), .shift)
+        XCTAssertEqual(action(question, .browsing), .toggleShortcutSheet)
+        XCTAssertEqual(action(question, .browsing, selection: false), .toggleShortcutSheet)
+        // Layouts that type `?` without Shift still mean the same character.
+        XCTAssertEqual(action(KeyChord(.character("?")), .browsing), .toggleShortcutSheet)
+        // In a text field `?` is punctuation, not a command.
+        XCTAssertNil(action(question, .capturing))
+        XCTAssertNil(action(question, .editing(taskID: taskID)))
+        XCTAssertNil(action(KeyChord(.character("?"), [.shift, .command]), .browsing))
+        // Plain `/` is not `?`, and not a capture letter either.
+        XCTAssertNil(action(KeyChord(.character("/")), .browsing))
+    }
+
+    func testWhileTheSheetIsOpenOnlyEscAndQuestionMarkMeanAnything() {
+        func sheet(_ chord: KeyChord) -> AppAction? {
+            KeyRouter.action(for: chord, in: .browsing, hasSelection: true, showingShortcuts: true)
+        }
+        XCTAssertEqual(sheet(KeyChord(.escape)), .hideShortcutSheet)
+        XCTAssertEqual(sheet(KeyChord(.character("?"), .shift)), .toggleShortcutSheet)
+        let inert: [KeyChord] = [
+            .letter("t"), .letter("m"), .letter("w"), .letter("n"), .letter("x"), .letter("d"), .letter("a"),
+            KeyChord(.space), KeyChord(.return), KeyChord(.upArrow), KeyChord(.downArrow),
+            KeyChord(.upArrow, .command), KeyChord(.leftArrow, .command), KeyChord(.delete, .command),
+            .letter("z", .command), .letter("n", .command), .letter("f", .command), KeyChord(.escape, .option),
+        ]
+        for chord in inert {
+            XCTAssertNil(sheet(chord), "\(chord) reached the list behind the sheet")
+        }
+    }
+
     func testOnlyTwoKeysDoAnythingDuringAnInlineEdit() {
         XCTAssertEqual(action(KeyChord(.return), .editing(taskID: taskID)), .commitInlineEdit)
         XCTAssertEqual(action(KeyChord(.escape), .editing(taskID: taskID)), .cancelInlineEdit)

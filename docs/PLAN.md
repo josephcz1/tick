@@ -240,6 +240,14 @@ Right-click Delete selects that row, cancels any inline edit, and dismisses capt
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 
+Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates and Editing.
+In the capture field or an inline edit `?` is typed as text.
+`Esc`, `?` again, or a click outside the card closes it.
+The Help menu item hands the keyboard to the list first: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
+While the sheet is open no other command runs, from a key or a menu, the same way an open date popover blocks them, so a letter cannot act on the row hidden behind it.
+The sheet is drawn from one table, `ShortcutGuide`, whose key caps come from the same `KeyChord` values a test runs through `KeyRouter`; another test checks that every command the keyboard can reach is listed.
+Key caps are small rounded rects in a neutral fill, and the sheet uses no colour.
+
 The known limitation when typing from the list is tracked in [known-issues.md](known-issues.md#1-typing-from-the-list-loses-the-first-letter).
 
 Single-letter shortcuts fire ONLY when the list has focus and no row is being edited.

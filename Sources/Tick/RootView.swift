@@ -42,6 +42,7 @@ struct RootView: View {
                 .disabled(!controller.acceptsInput)
             FooterView(store: store)
         }
+        .shortcutSheet(controller)
         .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
         .background(WindowConfigurator(
             autosaveName: frameAutosaveName,

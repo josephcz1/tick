@@ -374,7 +374,7 @@ final class AppController {
         perform(.deleteSelection)
     }
 
-    /// Quick Capture: the global `Control-Option-Space` and its File menu item.
+    /// Quick Capture: the global `Control-Option-T` and its File menu item.
     ///
     /// Settles whatever the window was in the middle of and then runs the ordinary
     /// `Cmd-N` action, so the focus machine stays the only thing that moves focus. The
@@ -505,7 +505,7 @@ extension KeyChord {
 ///   arrows are browsing-only; Undo and Redo are disabled mid inline edit and while the
 ///   capture or filter field holds text, and enabled again once it does not.
 ///
-/// Quick Capture is the one item whose key is not Command-based. `Control-Option-Space`
+/// Quick Capture is the one item whose key is not Command-based. `Control-Option-T`
 /// is safe as a key equivalent because no text field types anything for it. The global
 /// hot key claims the chord before any menu sees it, so the key equivalent here is for
 /// display, and the item itself is the click path to the same summon.
@@ -520,7 +520,7 @@ struct TickCommands: Commands {
         CommandGroup(replacing: .newItem) {
             item("New Task", .focusCapture, key: "n")
             Button("Quick Capture", action: quickCapture)
-                .keyboardShortcut(.space, modifiers: [.control, .option])
+                .keyboardShortcut("t", modifiers: [.control, .option])
         }
 
         CommandGroup(replacing: .undoRedo) {

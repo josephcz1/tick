@@ -66,7 +66,7 @@ final class AppEnvironment {
 
     private var hasPaintedFirstFrame = false
 
-    /// The global `Control-Option-Space`, held for the life of the process once launch
+    /// The global `Control-Option-T`, held for the life of the process once launch
     /// finishes. `nil` before that and after termination releases it.
     private var quickCaptureHotKey: GlobalHotKey?
 
@@ -162,7 +162,7 @@ final class AppEnvironment {
 
     // MARK: Quick Capture
 
-    /// Claim `Control-Option-Space` system-wide. Idempotent.
+    /// Claim `Control-Option-T` system-wide. Idempotent.
     ///
     /// A combo another app already owns is logged by ``GlobalHotKey`` and otherwise
     /// ignored: Tick still launches, and File > Quick Capture still works in-app.

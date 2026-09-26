@@ -4,7 +4,7 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// Quick Capture: `Control-Option-Space` from anywhere on the Mac.
+/// Quick Capture: `Control-Option-T` from anywhere on the Mac.
 ///
 /// A real system-wide key press cannot be synthesised from a unit test, so this covers
 /// the three parts around it: the focus half of the summon on ``AppController``, the
@@ -132,8 +132,8 @@ final class QuickCaptureTests: XCTestCase {
 
     // MARK: - The hot key
 
-    func testTheShortcutIsControlOptionSpace() {
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_Space))
+    func testTheShortcutIsControlOptionT() {
+        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_ANSI_T))
         XCTAssertEqual(GlobalHotKey.Combo.quickCapture.modifiers, UInt32(controlKey | optionKey))
     }
 

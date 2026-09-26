@@ -930,13 +930,13 @@ final class AppControllerTests: XCTestCase {
             nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
         ])
         XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            "Space", "↩", "T", "M", "W", "N", "X", "D", "⌘⌫",
+            nil, nil, "T", "M", "W", "N", "X", "D", "⌘⌫",
         ])
         // Every key the menu shows is the key the list answers to for that same action.
         for item in menu.flatMap({ $0 }) {
-            let key = try? XCTUnwrap(item.key, item.title)
+            guard let key = item.key else { continue }
             XCTAssertEqual(
-                key.flatMap { KeyRouter.action(for: $0, in: .browsing, hasSelection: true) },
+                KeyRouter.action(for: key, in: .browsing, hasSelection: true),
                 item.action,
                 item.title
             )

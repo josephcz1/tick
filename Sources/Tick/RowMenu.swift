@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 import TickCore
 
-/// The `Title  (Key)` shape every menu item that has a bare-key shortcut uses, so the
-/// menu bar and the row menu teach the keys in the same words.
+/// The `Title  (Key)` shape the menu bar uses for items with a bare-key shortcut, which
+/// it names in the title rather than binding so the letters stay free for text fields.
 enum MenuTitle {
     static func with(_ title: String, key: String) -> String {
         "\(title)  (\(key))"
@@ -26,7 +26,8 @@ struct RowMenuItem: Hashable, Identifiable {
     /// An SF Symbol name for the leading icon.
     let symbol: String
 
-    /// The same key the list answers to, so the menu teaches it. `nil` for none.
+    /// The same key the list answers to, so the menu teaches it. `nil` for none, and for
+    /// Space and Return, which an open menu keeps for activating the highlighted item.
     var key: KeyChord?
 
     /// Secondary text: the day a date preset resolves to, such as `Sat`.
@@ -59,7 +60,7 @@ extension AppController {
     /// A row's right-click menu, as groups separated by dividers.
     ///
     /// This is the whole mouse path for a user who never learns a key: every common row
-    /// command, each naming its key so the menu teaches it. The view renders this and
+    /// command, naming its key where it has one so the menu teaches it. The view renders this and
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
         let dates = DateShortcut.allCases
@@ -80,10 +81,9 @@ extension AppController {
                 RowMenuItem(
                     title: task.isCompleted ? "Reopen" : "Complete",
                     action: .toggleComplete,
-                    symbol: task.isCompleted ? "circle" : "checkmark.circle",
-                    key: KeyChord(.space)
+                    symbol: task.isCompleted ? "circle" : "checkmark.circle"
                 ),
-                RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil", key: KeyChord(.return)),
+                RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil"),
             ],
             dates + [
                 RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),

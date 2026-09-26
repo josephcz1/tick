@@ -489,7 +489,7 @@ private struct EvidenceSurface: View {
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.datePopoverTaskID = nil },
                     content: { AnyView(DatePopover(controller: controller)) }),
-                onDelete: { controller.deleteTask($0) },
+                rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             FooterView(store: store)

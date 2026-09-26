@@ -348,30 +348,31 @@ final class AppController {
         store.selectedTaskID = ids[target]
     }
 
-    /// Start an inline edit on a specific row, which is what a double-click in the list
-    /// means.
+    /// Run a row command on a specific row, which is what the mouse means: a double-click,
+    /// or an item in the row's right-click menu.
     ///
-    /// It selects first and then runs the ordinary action, so the mouse and `Return`
-    /// reach the identical state instead of the mouse writing `focus` behind the focus
-    /// machine's back.
-    func beginInlineEdit(for taskID: UUID) {
-        guard acceptsInput else { return }
+    /// It selects the row and settles focus first - an inline edit on any row is
+    /// cancelled, and capture focus is dismissed *without* clearing the half-typed draft -
+    /// then runs the ordinary action. The mouse and the key therefore reach the identical
+    /// state through one code path and leave one undo entry, instead of the mouse writing
+    /// `focus` behind the focus machine's back.
+    func perform(_ action: AppAction, onRow taskID: UUID) {
+        guard acceptsInput, datePopoverTaskID == nil, action.requiresSelection,
+              store.task(id: taskID) != nil else { return }
         if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
         store.selectedTaskID = taskID
         if store.focus == .capturing { transition(.captureDismissed) }
-        perform(.beginInlineEdit)
+        perform(action)
     }
 
-    /// Delete a specific row, which is what the row's right-click Delete means.
-    ///
-    /// Like ``beginInlineEdit(for:)`` it selects and settles focus first, then runs the
-    /// ordinary `Cmd-Delete` action, so the menu and the key share one path and one undo.
+    /// Start an inline edit on a specific row: a double-click, or the row menu's Edit Title.
+    func beginInlineEdit(for taskID: UUID) {
+        perform(.beginInlineEdit, onRow: taskID)
+    }
+
+    /// Delete a specific row: the row menu's Delete, sharing `Cmd-Delete`'s path and undo.
     func deleteTask(_ taskID: UUID) {
-        guard acceptsInput else { return }
-        if store.focus.editingTaskID != nil { perform(.cancelInlineEdit) }
-        store.selectedTaskID = taskID
-        if store.focus == .capturing { transition(.captureDismissed) }
-        perform(.deleteSelection)
+        perform(.deleteSelection, onRow: taskID)
     }
 
     private func beginInlineEdit() {
@@ -517,7 +518,7 @@ struct TickCommands: Commands {
 
         CommandMenu("Date") {
             ForEach(DateShortcut.allCases) { shortcut in
-                item("\(shortcut.title)  (\(String(shortcut.key).uppercased()))", .schedule(shortcut))
+                item(MenuTitle.with(shortcut.title, key: shortcut.keyLabel), .schedule(shortcut))
             }
             Divider()
             item("Choose Date…  (D)", .openDatePopover)

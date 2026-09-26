@@ -21,8 +21,9 @@ struct TaskListView: View {
     /// The date popover, handed down to whichever row's date cell it belongs to.
     let datePopover: DatePopoverPresenter
 
-    /// The row's right-click Delete. Routed to the controller so it shares `Cmd-Delete`'s path.
-    let onDelete: (UUID) -> Void
+    /// The row's right-click menu. Every item is routed to the controller, so it shares
+    /// its key's path and undo.
+    let rowMenu: RowMenuPresenter
 
     /// The Done header's Clear button, routed to the controller like the menu item.
     let onClearDone: () -> Void
@@ -43,7 +44,7 @@ struct TaskListView: View {
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: DatePopoverPresenter,
-        onDelete: @escaping (UUID) -> Void,
+        rowMenu: RowMenuPresenter,
         onClearDone: @escaping () -> Void
     ) {
         self.store = store
@@ -51,7 +52,7 @@ struct TaskListView: View {
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
-        self.onDelete = onDelete
+        self.rowMenu = rowMenu
         self.onClearDone = onClearDone
     }
 
@@ -139,9 +140,7 @@ struct TaskListView: View {
                 .onTapGesture(count: 2) { beginEditing(task.id) }
                 .onTapGesture { select(task.id) }
                 .gesture(dragGesture(taskID: task.id))
-                .contextMenu {
-                    Button("Delete", role: .destructive) { onDelete(task.id) }
-                }
+                .contextMenu { rowMenuContent(for: task) }
                 // A `DragGesture` has no cancellation callback, and edge autoscroll can
                 // carry the dragged row out of the `LazyVStack`'s realized range, which
                 // destroys the view that owns the gesture: `onEnded` then never arrives,
@@ -150,6 +149,21 @@ struct TaskListView: View {
                 .onDisappear {
                     guard drag?.taskID == task.id else { return }
                     endDrag()
+                }
+            }
+        }
+    }
+
+    /// The row's right-click menu: the controller decides the items, this only lays them
+    /// out with a divider between groups.
+    @ViewBuilder
+    private func rowMenuContent(for task: Task) -> some View {
+        let groups = rowMenu.items(task)
+        ForEach(groups.indices, id: \.self) { index in
+            if index > 0 { Divider() }
+            ForEach(groups[index]) { item in
+                Button(item.title, role: item.isDestructive ? .destructive : nil) {
+                    rowMenu.perform(item.action, task.id)
                 }
             }
         }

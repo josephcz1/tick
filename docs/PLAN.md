@@ -232,6 +232,15 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
 
+Quick Capture: `Control-Option-T` works from any app on the Mac.
+It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
+An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; a `Cmd-F` filter is closed.
+Pressing it again with capture already focused changes nothing.
+The key is a Carbon hot key (`RegisterEventHotKey`), so it needs no Accessibility permission and the frontmost app never sees the press.
+If another app already owns the chord, registration fails quietly with a log line and Tick launches normally.
+File > Quick Capture shows the chord and runs the same summon; `AppController.summonCapture` owns the focus half.
+`Control-Option-Space` was rejected because macOS binds it by default to "Select next source in Input menu", so it would collide with the input-source switch for anyone with more than one input source.
+
 A capture without a parsed date lands in Today, all-day, with `plannedFor` set to today and zero carried days. `Option-Return` uses this destination too: verbatim skips parsing the title, not scheduling. `AppController.captureDestination` owns this default; the parser still returns `nil` for non-matches, and inline edits without a date keep the existing schedule. The chip shows the destination before `Return`, including `Today` for nonempty undated text; it is hidden when the field is empty. To move a task to Someday, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.

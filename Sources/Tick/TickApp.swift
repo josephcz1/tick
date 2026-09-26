@@ -18,13 +18,15 @@ struct TickApp: App {
     private let environment = AppEnvironment.shared
 
     var body: some Scene {
-        Window("Tick", id: "tick-main") {
+        Window("Tick", id: AppEnvironment.mainWindowID) {
             RootView(controller: environment.controller)
         }
         .defaultSize(width: 420, height: 640)
         .windowResizability(.contentMinSize)
         .commands {
-            TickCommands(controller: environment.controller)
+            TickCommands(controller: environment.controller) {
+                environment.summonQuickCapture()
+            }
         }
     }
 }
@@ -41,6 +43,9 @@ struct TickApp: App {
 @MainActor
 final class AppEnvironment {
     static let shared = AppEnvironment()
+
+    /// The scene id of the one window.
+    static let mainWindowID = "tick-main"
 
     let store: TaskStore
     let controller: AppController
@@ -64,6 +69,17 @@ final class AppEnvironment {
     private let launchSignpost = OSSignpostID(log: TickLog.signposts)
 
     private var hasPaintedFirstFrame = false
+
+    /// The global `Control-Option-T`, held for the life of the process once launch
+    /// finishes. `nil` before that and after termination releases it.
+    private var quickCaptureHotKey: GlobalHotKey?
+
+    /// Re-creates the main window scene. Handed over by the root view, because
+    /// `openWindow` is only reachable from inside a scene.
+    ///
+    /// Closing the window normally quits Tick, so this is a safety net for the one case
+    /// where the app outlives its window: a quit that was held open by a failed save.
+    var openMainWindow: (() -> Void)?
 
     init(
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
@@ -150,6 +166,61 @@ final class AppEnvironment {
         }
     }
 
+    // MARK: Quick Capture
+
+    /// Claim `Control-Option-T` system-wide. Idempotent.
+    ///
+    /// A combo another app already owns is logged by ``GlobalHotKey`` and otherwise
+    /// ignored: Tick still launches, and File > Quick Capture still works in-app.
+    func registerQuickCaptureHotKey() {
+        guard quickCaptureHotKey == nil else { return }
+        let hotKey = GlobalHotKey(.quickCapture) { [weak self] in
+            self?.summonQuickCapture()
+        }
+        hotKey.register()
+        quickCaptureHotKey = hotKey
+    }
+
+    /// Give the combo back to the system. Idempotent.
+    func unregisterQuickCaptureHotKey() {
+        quickCaptureHotKey?.unregister()
+        quickCaptureHotKey = nil
+    }
+
+    /// Bring Tick forward from wherever the user is and put the caret in the capture
+    /// field, keeping any half-typed draft.
+    ///
+    /// The window half lives here because it needs AppKit; the focus half is
+    /// ``AppController/summonCapture()``, which runs the ordinary `Cmd-N` path.
+    func summonQuickCapture() {
+        let app = NSApplication.shared
+        app.unhide(nil)
+        app.activate(ignoringOtherApps: true)
+
+        if let window = Self.mainWindow(in: app.windows) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else if let openMainWindow {
+            openMainWindow()
+        } else {
+            TickLog.app.error("quick capture: no main window and no way to open one")
+        }
+
+        controller.summonCapture()
+    }
+
+    /// The main window, if it is on screen or in the Dock.
+    ///
+    /// SwiftUI names the window after the scene id. A window that exists but is neither
+    /// visible nor minimized has been closed, and its SwiftUI content torn down, so it
+    /// does not count: the scene has to be opened again instead.
+    static func mainWindow(in windows: [NSWindow]) -> NSWindow? {
+        windows.first { window in
+            guard let identifier = window.identifier?.rawValue, identifier.hasPrefix(mainWindowID) else { return false }
+            return window.isVisible || window.isMiniaturized
+        }
+    }
+
     /// Notification-driven boundary updates avoid idle polling. Calendar context changes
     /// must trigger a refresh even when the local date has not advanced.
     private func observeDayBoundary() {
@@ -183,7 +254,8 @@ final class AppEnvironment {
 
 // MARK: - App delegate
 
-/// Exists for exactly one reason: termination has to wait for the write queue.
+/// Exists for two reasons: termination has to wait for the write queue, and the global
+/// Quick Capture key has to be claimed at launch and released at quit.
 ///
 /// `applicationShouldTerminate` is the only hook that can hold the app open while an
 /// async flush finishes.
@@ -191,6 +263,11 @@ final class AppEnvironment {
 final class TickAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppEnvironment.shared.start()
+        AppEnvironment.shared.registerQuickCaptureHotKey()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppEnvironment.shared.unregisterQuickCaptureHotKey()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

@@ -8,7 +8,11 @@ import TickCore
 /// popover's presets so "next week" reads identically in both.
 @MainActor
 enum InputDateFormatting {
-    /// `Today`, `Tomorrow`, a weekday inside the rolling window, then a date.
+    /// `Today`, `Tomorrow`, a weekday for the next six days, then a date.
+    ///
+    /// A weekday stops one day short of the seven-day window: the day exactly a week out
+    /// shares today's weekday, so on a Saturday "This Weekend · Sat" would mean next
+    /// Saturday while reading like today. The list's date column draws the same line.
     static func day(_ date: Date, now: Date, calendar: Calendar) -> String {
         let start = calendar.startOfDay(for: now)
         let target = calendar.startOfDay(for: date)
@@ -17,7 +21,7 @@ enum InputDateFormatting {
         switch days {
         case 0: return "Today"
         case 1: return "Tomorrow"
-        case 2...Sectioning.rollingWindowDays:
+        case 2..<Sectioning.rollingWindowDays:
             return formatter(template: "EEE", calendar: calendar).string(from: date)
         default:
             let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)

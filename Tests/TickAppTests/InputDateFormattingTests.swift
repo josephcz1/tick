@@ -71,6 +71,23 @@ final class InputDateFormattingTests: XCTestCase {
         XCTAssertEqual(InputDateFormatting.day(soon, now: now, calendar: kolkata), "Tomorrow")
     }
 
+    /// A week out shares today's weekday, so a bare weekday would read as today. On a
+    /// Saturday, "This Weekend" resolves to next Saturday and must say its date.
+    func testExactlyAWeekOutIsADateNotTodaysWeekday() {
+        guard let saturday = kolkata.date(from: DateComponents(year: 2026, month: 9, day: 26, hour: 10)),
+              let friday = kolkata.date(from: DateComponents(year: 2026, month: 10, day: 2)),
+              let nextSaturday = kolkata.date(from: DateComponents(year: 2026, month: 10, day: 3))
+        else {
+            return XCTFail("fixture date is not representable")
+        }
+
+        XCTAssertEqual(InputDateFormatting.day(friday, now: saturday, calendar: kolkata), "Fri", "six days out")
+        let text = InputDateFormatting.day(nextSaturday, now: saturday, calendar: kolkata)
+        XCTAssertFalse(text.contains("Sat"), text)
+        XCTAssertTrue(text.contains("3"), text)
+        XCTAssertTrue(text.contains("Oct"), text)
+    }
+
     func testADateBeyondTheWindowIsWrittenAsADay() {
         guard let now = kolkata.date(from: DateComponents(year: 2026, month: 9, day: 22, hour: 10)),
               let october = kolkata.date(from: DateComponents(year: 2026, month: 10, day: 15))

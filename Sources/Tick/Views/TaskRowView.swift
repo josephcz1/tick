@@ -3,8 +3,8 @@ import TickCore
 
 /// One 34 pt row: checkbox, title, carry marker, date column.
 ///
-/// The row never changes height. Completing a task dims it and strikes it through and it
-/// stays exactly where it is; it does not disappear and it does not re-sort. The date
+/// The row never changes height. Completing a task dims it, strikes it through and slides
+/// it below the open rows of its section; it does not disappear. The date
 /// cell is a real control at a fixed x on every row, including a row with no date, which
 /// shows a dim `—` that is just as clickable.
 struct TaskRowView: View {
@@ -81,16 +81,16 @@ struct TaskRowView: View {
             store.toggleComplete(task.id)
         } label: {
             ZStack {
-                if task.isCompleted {
-                    Circle()
-                        .fill(Theme.accent)
-                    Image(systemName: "checkmark")
-                        .font(.system(size: Theme.checkboxGlyphSize, weight: .bold))
-                        .foregroundStyle(.white)
-                } else {
-                    Circle()
-                        .strokeBorder(Color.secondary.opacity(0.55), lineWidth: Theme.checkboxStroke)
-                }
+                Circle()
+                    .strokeBorder(Color.secondary.opacity(0.55), lineWidth: Theme.checkboxStroke)
+                    .opacity(task.isCompleted ? 0 : 1)
+                Circle()
+                    .fill(Theme.accent)
+                    .opacity(task.isCompleted ? 1 : 0)
+                Image(systemName: "checkmark")
+                    .font(.system(size: Theme.checkboxGlyphSize, weight: .bold))
+                    .foregroundStyle(.white)
+                    .opacity(task.isCompleted ? 1 : 0)
             }
             .frame(width: Theme.checkboxDiameter, height: Theme.checkboxDiameter)
             .contentShape(Circle())
@@ -115,16 +115,31 @@ struct TaskRowView: View {
                 .onExitCommand(perform: editor.cancel)
                 .onAppear { editFieldFocused = true }
         } else {
-            Text(task.title)
-                .font(.system(size: Theme.rowTitleSize))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .strikethrough(task.isCompleted, color: .secondary)
-                .foregroundStyle(task.isCompleted ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                .opacity(task.isCompleted ? Theme.completedOpacity : 1)
-                // Notes have nowhere else to show in a fixed 34 pt row.
-                .help(task.notes ?? "")
+            // Both looks are always rendered and only their opacity changes; the hidden one
+            // is hidden from VoiceOver too. Restyling one `Text` is a content transition,
+            // which SwiftUI moves on its own timeline: the title would run ahead of its
+            // checkbox while the row slides to the bottom.
+            ZStack(alignment: .leading) {
+                titleText
+                    .foregroundStyle(.primary)
+                    .opacity(task.isCompleted ? 0 : 1)
+                    .accessibilityHidden(task.isCompleted)
+                titleText
+                    .strikethrough(color: .secondary)
+                    .foregroundStyle(.secondary)
+                    .opacity(task.isCompleted ? Theme.completedOpacity : 0)
+                    .accessibilityHidden(!task.isCompleted)
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            // Notes have nowhere else to show in a fixed 34 pt row.
+            .help(task.notes ?? "")
         }
+    }
+
+    private var titleText: Text {
+        Text(task.title)
+            .font(.system(size: Theme.rowTitleSize))
     }
 
     private var isEditing: Bool {
@@ -168,14 +183,21 @@ struct TaskRowView: View {
             onSelect()
             datePopover.open(task.id)
         } label: {
-            Text(DateColumn.text(for: task, now: store.now, calendar: store.calendar))
-                .font(.system(size: Theme.dateFontSize))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(Theme.dateMinimumScale)
-                .foregroundStyle(dateStyle)
-                .frame(width: Theme.dateColumnWidth, alignment: .trailing)
-                .contentShape(Rectangle())
+            // Cross-faded rather than restyled, for the same reason as the title.
+            ZStack(alignment: .trailing) {
+                dateText
+                    .foregroundStyle(openDateStyle)
+                    .opacity(task.isCompleted ? 0 : 1)
+                    .accessibilityHidden(task.isCompleted)
+                dateText
+                    .foregroundStyle(.tertiary)
+                    .opacity(task.isCompleted ? 1 : 0)
+                    .accessibilityHidden(!task.isCompleted)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(Theme.dateMinimumScale)
+            .frame(width: Theme.dateColumnWidth, alignment: .trailing)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Change date")
@@ -189,8 +211,14 @@ struct TaskRowView: View {
         }
     }
 
-    private var dateStyle: AnyShapeStyle {
-        if task.isCompleted { return AnyShapeStyle(.tertiary) }
+    private var dateText: Text {
+        Text(DateColumn.text(for: task, now: store.now, calendar: store.calendar))
+            .font(.system(size: Theme.dateFontSize))
+            .monospacedDigit()
+    }
+
+    /// The date's colour while the task is open. A completed row's date is always tertiary.
+    private var openDateStyle: AnyShapeStyle {
         if store.isPastDue(task) { return AnyShapeStyle(Theme.pastDue) }
         if task.isSomeday { return AnyShapeStyle(.tertiary) }
         return AnyShapeStyle(.secondary)

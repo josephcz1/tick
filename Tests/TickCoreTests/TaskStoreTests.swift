@@ -63,14 +63,14 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.tasks, [task], "one Cmd-Z restores every column, sort key included")
     }
 
-    func testToggleCompleteLeavesTheRowWhereItIs() {
+    func testToggleCompleteLeavesTheSortKeyAlone() {
         let task = Fixtures.task(title: "water the plants", sortKey: 512)
         let store = Fixtures.store(tasks: [task])
 
         store.toggleComplete(task.id)
         let completed = store.task(id: task.id)
         XCTAssertEqual(completed?.completedAt, Fixtures.now)
-        XCTAssertEqual(completed?.sortKey, 512, "completing must not move the row")
+        XCTAssertEqual(completed?.sortKey, 512, "completing must not change the sort key, so reopening restores the place")
         XCTAssertEqual(completed?.updatedAt, Fixtures.now)
 
         store.toggleComplete(task.id)

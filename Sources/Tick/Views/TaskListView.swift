@@ -126,6 +126,9 @@ struct TaskListView: View {
                     datePopover: datePopover,
                     onSelect: { select(task.id) }
                 )
+                // Opaque, so a row sliding past another covers it instead of printing
+                // both titles on top of each other.
+                .background(Theme.listBackground)
                 // LazyVStack can reuse stale row inputs across sections. Give the
                 // content a section identity while keeping its UUID scroll anchor.
                 .id("\(block.section.id)-\(task.id)")
@@ -283,6 +286,8 @@ struct TaskListView: View {
         hasher.combine(store.boundaryRevision)
         hasher.combine(store.filterText)
         hasher.combine(collapseOverrides)
+        // Ticking a row off re-sorts it below the open rows, which is a shape change too.
+        hasher.combine(store.tasks.lazy.filter(\.isCompleted).count)
         return hasher.finalize()
     }
 
@@ -358,6 +363,9 @@ struct TaskListView: View {
         // it would not mean what the store's reorder means. Reorder is disabled instead
         // of being subtly wrong.
         guard !isFiltering else { return }
+        // Completed rows are ordered by when they were completed, not by hand, so there
+        // is nowhere to drag one to.
+        guard drag != nil || store.task(id: taskID)?.isCompleted == false else { return }
 
         var state: DragState
         let isStart: Bool
@@ -533,6 +541,8 @@ struct ListLayout {
         let headerMinY: CGFloat
         let rowsMinY: CGFloat
         let rowIDs: [UUID]
+        /// How many of ``rowIDs`` are open. They come first; completed rows follow.
+        let openCount: Int
         let maxY: CGFloat
     }
 
@@ -563,6 +573,7 @@ struct ListLayout {
                     headerMinY: headerMinY,
                     rowsMinY: rowsMinY,
                     rowIDs: block.isCollapsed ? [] : block.rows.map(\.id),
+                    openCount: block.isCollapsed ? 0 : block.rows.prefix { !$0.isCompleted }.count,
                     maxY: cursor
                 )
             )
@@ -584,6 +595,8 @@ struct ListLayout {
             let midY = block.rowsMinY + (CGFloat(position) + 0.5) * Theme.rowHeight
             if pointerY >= midY { index = position + 1 }
         }
+        // A dragged row is always open, and open rows always sit above completed ones.
+        index = min(index, block.openCount)
 
         return DropPlan(
             section: block.section,

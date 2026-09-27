@@ -73,8 +73,8 @@ public struct Task: Identifiable, Hashable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    /// `true` once ``completedAt`` is set. Completing does not move or hide the row
-    /// until the next day boundary.
+    /// `true` once ``completedAt`` is set. Completing sorts the row below the open rows of
+    /// its section and does not hide it until the next day boundary.
     public var isCompleted: Bool { completedAt != nil }
 
     /// `true` when ``dueAt`` is `nil`, i.e. the task belongs to Someday.

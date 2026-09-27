@@ -235,12 +235,11 @@ public final class TaskStore {
         tasks.first { $0.id == id }
     }
 
-    /// The rows of one section, sorted by `sortKey` ascending and filtered by
-    /// ``filterText``.
+    /// The rows of one section, in display order and filtered by ``filterText``.
     ///
-    /// Within a section, tasks sort by `sortKey` only: a new task gets a key placing it
+    /// Within a section, open rows sort by `sortKey`: a new task gets a key placing it
     /// chronologically among its peers, and after that any manual drag is authoritative
-    /// forever.
+    /// forever. Completed rows follow, in the order they were completed.
     public func tasks(in section: Section) -> [Task] {
         rows(in: section).filter { matchesFilter($0, needle: filterNeedle) }
     }
@@ -315,7 +314,7 @@ public final class TaskStore {
         sectionedTasks().flatMap { $0.tasks.map(\.id) }
     }
 
-    /// One section's rows, sorted by `sortKey` and *not* filtered.
+    /// One section's rows, in display order and *not* filtered.
     ///
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
@@ -323,7 +322,16 @@ public final class TaskStore {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         return tasks
             .filter { window.section(for: $0) == section }
-            .sorted { Self.bySortKey($0, $1) }
+            .sorted { Sectioning.isOrderedBefore($0, $1) }
+    }
+
+    /// One section's open rows, in `sortKey` order and *not* filtered.
+    ///
+    /// The only rows a `sortKey` orders, so every placement is computed against these:
+    /// completed rows sit below them by completion time, and bisecting against one would
+    /// produce a key that means nothing.
+    func openRows(in section: Section) -> [Task] {
+        rows(in: section).filter { !$0.isCompleted }
     }
 
     /// Every task that passes the filter, grouped by section and sorted within it.
@@ -336,15 +344,7 @@ public final class TaskStore {
         for task in tasks where matchesFilter(task, needle: needle) {
             grouped[window.section(for: task), default: []].append(task)
         }
-        return grouped.mapValues { $0.sorted { Self.bySortKey($0, $1) } }
-    }
-
-    /// Total order by `sortKey`, with `createdAt` then `id` breaking any tie so the list
-    /// never flickers between two equal keys.
-    private nonisolated static func bySortKey(_ lhs: Task, _ rhs: Task) -> Bool {
-        if lhs.sortKey != rhs.sortKey { return lhs.sortKey < rhs.sortKey }
-        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-        return lhs.id.uuidString < rhs.id.uuidString
+        return grouped.mapValues { $0.sorted { Sectioning.isOrderedBefore($0, $1) } }
     }
 
     /// ``filterText`` with its surrounding whitespace gone. Empty means "no filter".
@@ -399,7 +399,7 @@ public final class TaskStore {
             updatedAt: now
         )
 
-        let peers = rows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
+        let peers = openRows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -414,8 +414,9 @@ public final class TaskStore {
 
     /// Toggle completion. Completing sets `completedAt` to `now`; clearing sets it to `nil`.
     ///
-    /// The row does not move or disappear: it dims and strikes through and stays exactly
-    /// where it is until the next day boundary.
+    /// The row does not disappear: it dims, strikes through and slides below the open rows
+    /// of its section, where it stays until the next day boundary moves it to Done.
+    /// Reopening it puts it back where it was, because its `sortKey` never changed.
     public func toggleComplete(_ id: UUID) {
         guard let task = task(id: id) else { return }
         perform(
@@ -473,13 +474,16 @@ public final class TaskStore {
     /// the date. Dropping into a different section also applies that section's date
     /// (``Sectioning/dropDate(for:now:calendar:)``) as one composite undo entry.
     ///
-    /// `index` is the destination position among that section's rows, after removal.
+    /// `index` is the destination position among that section's open rows, after
+    /// removal; an index past them clamps to the last open slot. Completed rows are
+    /// ordered by when they were completed, so there is nothing to reorder and moving
+    /// one is a no-op.
     public func move(_ id: UUID, toIndex index: Int, in section: Section) {
-        guard let task = task(id: id) else { return }
+        guard let task = task(id: id), !task.isCompleted else { return }
         let origin = self.section(of: task)
         guard section == origin || section.acceptsDrop else { return }
 
-        let destination = rows(in: section).filter { $0.id != id }
+        let destination = openRows(in: section).filter { $0.id != id }
         let placed = placement(atIndex: index, among: destination)
         let move = MoveTask(
             taskID: id,
@@ -518,10 +522,13 @@ public final class TaskStore {
     /// it against the wrong neighbours, and - worse - would read the last *visible* row as
     /// the last row of the section and re-date it into the next one. An edge the filter
     /// invented is not an edge.
+    ///
+    /// Only open rows move, and only among each other: the completed rows below them are
+    /// ordered by completion time, so stepping past the last open row crosses the edge.
     public func moveWithinSection(_ id: UUID, by delta: Int) {
-        guard delta != 0, let task = task(id: id) else { return }
+        guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
         let section = self.section(of: task)
-        let peers = rows(in: section)
+        let peers = openRows(in: section)
         guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
 
         let target = index + delta
@@ -538,8 +545,9 @@ public final class TaskStore {
         let neighbour = Section.displayOrder[neighbourPosition]
         guard neighbour.acceptsDrop else { return }
 
-        // Up lands at the bottom of the section above; down lands at the top of the one below.
-        let destination = delta < 0 ? rows(in: neighbour).count : 0
+        // Up lands below the last open row of the section above; down lands at the top of
+        // the one below.
+        let destination = delta < 0 ? openRows(in: neighbour).count : 0
         move(id, toIndex: destination, in: neighbour)
     }
 

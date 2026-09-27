@@ -85,7 +85,7 @@ Nothing about section membership is ever stored.
 There is no Overdue section.
 This is the design, not an omission.
 
-Within a section, tasks sort by `sort_key` only.
+Within a section, open tasks sort by `sort_key` only, and completed tasks follow them in the order they were completed.
 A new task gets a `sort_key` placing it chronologically among its peers, and after that any manual drag is authoritative forever.
 
 ## Carry-forward
@@ -297,7 +297,10 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Colour is used for exactly three things: the system accent, red for a time that has already passed today, amber for a task carried 3 days or more. Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
-It dims and strikes through and stays exactly where it is until the next day boundary.
+It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.
+Completed rows sit in the order they were completed, so the one just ticked off is always last.
+Reopening a row puts it back where it was among the open rows, because completing never touches its `sort_key`.
+Only open rows can be dragged or moved with `Cmd-Up`/`Cmd-Down`, and a drop never lands below a completed row.
 
 ## Dock badge
 

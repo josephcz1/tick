@@ -324,7 +324,7 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.selectedTaskID, order[1])
     }
 
-    func testSpaceTogglesCompletionAndTheRowStaysPut() {
+    func testSpaceTogglesCompletionAndTheRowStaysInItsSection() {
         let controller = makeController(tasks: [AppFixtures.task("thing", dueAt: AppFixtures.date(2026, 9, 22))])
         let store = controller.store
         guard let task = store.tasks.first else { return XCTFail("missing fixture task") }

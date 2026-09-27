@@ -32,8 +32,8 @@ public enum Sectioning {
     /// | ``Section/someday`` | `dueAt == nil`. |
     /// | ``Section/done`` | Completed on an earlier day. |
     ///
-    /// A task completed *today* stays in its date section, dimmed and struck through,
-    /// until the next day boundary moves it to ``Section/done``.
+    /// A task completed *today* stays in its date section, dimmed, struck through and
+    /// sorted below the open rows, until the next day boundary moves it to ``Section/done``.
     public static func section(for task: Task, now: Date, calendar: Calendar) -> Section {
         DayWindow(now: now, calendar: calendar).section(for: task)
     }
@@ -73,7 +73,7 @@ public enum Sectioning {
         /// Which section a task belongs to, in three comparisons and no `Calendar` work.
         public func section(for task: Task) -> Section {
             // Completed on an *earlier* day. A task completed today stays in its date
-            // section, dimmed and struck through, until the next day boundary.
+            // section, below the open rows, until the next day boundary.
             if let completedAt = task.completedAt, completedAt < today { return .done }
             guard let dueAt = task.dueAt else { return .someday }
 
@@ -87,7 +87,7 @@ public enum Sectioning {
         }
     }
 
-    /// Group tasks into sections, each section's array sorted by `sortKey` ascending.
+    /// Group tasks into sections, each section's array in ``isOrderedBefore(_:_:)`` order.
     ///
     /// Sections with no rows are absent from the result; ``Section/today`` is the
     /// caller's responsibility to show anyway.
@@ -162,9 +162,23 @@ public enum Sectioning {
         return calendar.dateComponents([.day], from: start, to: end).day ?? 0
     }
 
-    /// Within a section, tasks sort by `sortKey` only. `createdAt` and `id` break ties
-    /// so the order is total and reproducible rather than dependent on input order.
-    private static func isOrderedBefore(_ lhs: Task, _ rhs: Task) -> Bool {
+    /// The one within-section order: open rows first by `sortKey`, then completed rows in
+    /// the order they were completed, so a row just ticked off slides to the bottom.
+    ///
+    /// A completed row keeps its `sortKey`, so reopening it puts it back exactly where it
+    /// was among the open rows. `createdAt` and `id` break ties so the order is total and
+    /// reproducible rather than dependent on input order.
+    public static func isOrderedBefore(_ lhs: Task, _ rhs: Task) -> Bool {
+        switch (lhs.completedAt, rhs.completedAt) {
+        case (nil, .some):
+            return true
+        case (.some, nil):
+            return false
+        case (.some(let left), .some(let right)) where left != right:
+            return left < right
+        default:
+            break
+        }
         if lhs.sortKey != rhs.sortKey { return lhs.sortKey < rhs.sortKey }
         if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
         return lhs.id.uuidString < rhs.id.uuidString

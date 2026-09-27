@@ -2,8 +2,9 @@ import Foundation
 
 /// Set or clear one task's `completedAt`.
 ///
-/// The row does not move: it dims and strikes through and stays exactly where it is
-/// until the next day boundary sweeps it into ``Section/done``.
+/// The row dims, strikes through and sorts below the open rows of its section until the
+/// next day boundary sweeps it into ``Section/done``. Its `sortKey` is left alone, so
+/// reopening it restores its old place.
 public struct ToggleComplete: Command {
     public let taskID: UUID
 

@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import ScreenCaptureKit
 import SwiftUI
 import Vision
 import XCTest
@@ -428,6 +429,117 @@ final class NativeEvidenceTests: XCTestCase {
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// Clicks real checkboxes in a Today list and records the window while completed rows
+    /// slide below the open ones, then reopens one to show it return to its old place.
+    func testCompletedRowsSlideBelowTheOpenOnes() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("completed-rows-sink")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let pay = AppFixtures.task("pay invoice", dueAt: today, sortKey: 0)
+        let read = AppFixtures.task("read chapter 5", dueAt: today, sortKey: 1)
+        let buy = AppFixtures.task("buy 2 tickets", dueAt: today, sortKey: 2)
+        let water = AppFixtures.task("water the plants", dueAt: today, sortKey: 3)
+        let call = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 0)
+        let store = AppFixtures.store(tasks: [pay, read, buy, water, call]).store
+        let controller = AppController(store: store)
+        store.focus = .browsing
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, animates: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        // Synthesised clicks only reach SwiftUI gestures in the key window.
+        window.makeKey()
+        defer { window.close() }
+        await settle(host)
+
+        func order() -> [String] { store.tasks(in: .today).map(\.title) }
+        var step = 1
+        // Clicks the checkbox at the leading edge of the row whose title OCR finds.
+        func tick(_ title: String) async throws {
+            let shot = output.appendingPathComponent("click-target.png")
+            try snapshot(host, to: shot)
+            defer { try? FileManager.default.removeItem(at: shot) }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            try VNImageRequestHandler(url: shot).perform([request])
+            let row = try XCTUnwrap(request.results?.first { $0.topCandidates(1).first?.string.contains(title) == true },
+                                    "\(title) must be visible")
+            let point = NSPoint(x: Theme.rowLeadingPadding + Theme.checkboxDiameter / 2,
+                                y: (host.isFlipped ? 1 - row.boundingBox.midY : row.boundingBox.midY) * host.bounds.height)
+            let location = host.convert(point, to: nil)
+            let hit = try XCTUnwrap(host.hitTest(point))
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            let down = try event(.leftMouseDown), up = try event(.leftMouseUp)
+            // Capture the slide as it plays, then let it finish.
+            try await recordFrames(of: window, for: .milliseconds(600),
+                                   to: output.appendingPathComponent("frames-\(step)")) {
+                hit.mouseDown(with: down)
+                hit.mouseUp(with: up)
+            }
+            step += 1
+            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+            await settle(host)
+        }
+
+        XCTAssertEqual(order(), ["pay invoice", "read chapter 5", "buy 2 tickets", "water the plants"])
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("01-before.png"))
+
+        try await tick("read chapter 5")
+        XCTAssertEqual(order(), ["pay invoice", "buy 2 tickets", "water the plants", "read chapter 5"])
+        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: read.id))), .today)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-read-completed.png"))
+
+        store.clock = FixedClock(now: AppFixtures.now.addingTimeInterval(60), calendar: AppFixtures.calendar)
+        try await tick("pay invoice")
+        XCTAssertEqual(order(), ["buy 2 tickets", "water the plants", "read chapter 5", "pay invoice"],
+                       "The row just ticked off is last")
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-pay-completed.png"))
+
+        try await tick("read chapter 5")
+        XCTAssertEqual(order(), ["read chapter 5", "buy 2 tickets", "water the plants", "pay invoice"],
+                       "Reopening restores the old place among the open rows")
+        XCTAssertNil(store.task(id: read.id)?.completedAt)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("04-read-reopened.png"))
+        XCTAssertTrue(store.tasks(in: .done).isEmpty, "Completing today never moves a row to Done")
+    }
+
+    /// Window-only frames from ScreenCaptureKit, so the capture never includes anything else
+    /// on screen and still sees the render server's in-flight animation. The capture is set
+    /// up before `action` runs, so the first frame after it lands on the animation's start.
+    private func recordFrames(of window: NSWindow, for duration: Duration, to directory: URL,
+                              during action: () throws -> Void) async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let target = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(target.frame.width * 2)
+        configuration.height = Int(target.frame.height * 2)
+        configuration.showsCursor = false
+        var images = [try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)]
+        try action()
+        let clock = ContinuousClock()
+        let end = clock.now + duration
+        while clock.now < end {
+            images.append(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration))
+        }
+        for (index, image) in images.enumerated() {
+            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent(String(format: "%03d.png", index)))
+        }
+    }
+
     /// Renders the keyboard shortcut sheet over a populated list, in light and dark, opened
     /// by the real `?` key path and closed by `Esc`: at the 420 x 640 minimum window,
     /// where it scrolls inside its margins (top and scrolled-to-bottom frames), and in an
@@ -701,6 +813,8 @@ private struct EvidenceSurface: View {
     let controller: AppController
     var dark = false
     var height: CGFloat = Theme.windowMinHeight
+    /// Off by default so still snapshots never catch a frame mid-animation.
+    var animates = false
     private var store: TaskStore { controller.store }
     var body: some View {
         VStack(spacing: 0) {
@@ -727,7 +841,7 @@ private struct EvidenceSurface: View {
         .frame(width: 420, height: height)
         .background(Color(nsColor: .windowBackgroundColor))
         .environment(\.colorScheme, dark ? .dark : .light)
-        .transaction { $0.disablesAnimations = true }
+        .transaction { if !animates { $0.disablesAnimations = true } }
     }
 }
 

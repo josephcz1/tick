@@ -44,7 +44,7 @@ public enum SortKey {
 
     /// The key for a newly added task, placing it chronologically among `peers`.
     ///
-    /// `peers` must be the tasks already in the destination section, sorted by `sortKey`.
+    /// `peers` must be the open tasks already in the destination section, sorted by `sortKey`.
     /// After this initial placement any manual drag is authoritative forever: nothing
     /// ever re-sorts a section chronologically again.
     ///
@@ -57,7 +57,7 @@ public enum SortKey {
     }
 
     /// The key that moves `taskID` to `index` within `section`, where `section` is the
-    /// destination's current rows sorted by `sortKey` and *excluding* the moved task.
+    /// destination's current open rows sorted by `sortKey` and *excluding* the moved task.
     ///
     /// - Returns: `nil` when a rebalance is required first.
     public static func key(forInserting index: Int, into section: [Task]) -> Double? {
@@ -70,7 +70,7 @@ public enum SortKey {
     // MARK: - Chronological placement
 
     /// The index at which `task` belongs chronologically among `peers`, where `peers`
-    /// is the destination section sorted by `sortKey`.
+    /// is the destination section's open rows sorted by `sortKey`.
     ///
     /// The first peer that already sorts after `task` wins; a section the user has
     /// dragged into a non-chronological order is never re-sorted, only inserted into.

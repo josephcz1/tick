@@ -83,7 +83,8 @@ final class NativeEvidenceTests: XCTestCase {
         // The four undated captures sit above, all-day before timed.
         XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
+        // Completing slides the row below the open ones.
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [review.id, plants.id])
         XCTAssertNotNil(store.task(id: plants.id)?.completedAt)
         await settle(host)
         try snapshot(host, to: output.appendingPathComponent("02-grouped-completed-light.png"))

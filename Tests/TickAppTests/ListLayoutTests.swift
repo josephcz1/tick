@@ -49,6 +49,23 @@ final class ListLayoutTests: XCTestCase {
 
     // MARK: - Drop index
 
+    /// Completed rows sit below the open ones by completion time, so a drop over them
+    /// lands after the last open row and the indicator is drawn there, not between them.
+    func testDropOverCompletedRowsClampsToTheLastOpenSlot() {
+        var rows = (0..<2).map { AppFixtures.task("open \($0)", sortKey: Double($0)) }
+        for index in 0..<2 {
+            var done = AppFixtures.task("done \(index)", sortKey: Double(index))
+            done.completedAt = Date(timeIntervalSince1970: Double(index))
+            rows.append(done)
+        }
+        let today = SectionBlock(section: .today, rows: rows, isCollapsed: false, isCollapsible: false)
+        let layout = ListLayout(blocks: [today])
+
+        let plan = layout.dropPlan(pointerY: headerHeight + rowHeight * 3.9, dragging: UUID())
+        XCTAssertEqual(plan?.index, 2)
+        XCTAssertEqual(plan?.indicatorY, headerHeight + rowHeight * 2)
+    }
+
     func testDropAboveTheFirstRowIsIndexZero() {
         let layout = ListLayout(blocks: [block(.today, 3)])
         let plan = layout.dropPlan(pointerY: headerHeight + 1, dragging: UUID())

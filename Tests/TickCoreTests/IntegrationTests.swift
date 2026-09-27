@@ -320,15 +320,59 @@ final class IntegrationTests: XCTestCase {
         XCTAssertNil(store.task(id: stale.id), "entries older than seven days are pruned")
     }
 
-    func testCompletingATaskLeavesItExactlyWhereItIsUntilTheNextBoundary() {
+    func testCompletingATaskSlidesItBelowTheOpenRowsUntilTheNextBoundary() {
         let store = Fixtures.store()
         let first = store.add(title: "sweep", dueAt: Fixtures.date(2026, 9, 22))
         let second = store.add(title: "review", dueAt: Fixtures.date(2026, 9, 22, 12, 0), hasTime: true)
 
         store.toggleComplete(first.id)
 
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [first.id, second.id])
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [second.id, first.id])
         XCTAssertTrue(store.tasks(in: .done).isEmpty, "completing does not make the row disappear")
+    }
+
+    func testCompletedRowsSitInCompletionOrderAndReopeningRestoresThePlace() {
+        let store = Fixtures.store()
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        store.undoManager = manager
+        let a = store.add(title: "a", dueAt: Fixtures.date(2026, 9, 22, 13, 0), hasTime: true)
+        let b = store.add(title: "b", dueAt: Fixtures.date(2026, 9, 22, 14, 0), hasTime: true)
+        let c = store.add(title: "c", dueAt: Fixtures.date(2026, 9, 22, 15, 0), hasTime: true)
+
+        store.toggleComplete(b.id)
+        store.clock = Fixtures.clock.advanced(by: 60)
+        store.toggleComplete(a.id)
+
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [c.id, b.id, a.id], "the row just ticked off is last")
+
+        store.toggleComplete(b.id)
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, c.id, a.id], "reopening puts it back by its sort key")
+
+        store.undo()
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [c.id, b.id, a.id])
+    }
+
+    func testReorderingOnlyMovesOpenRowsAndNeverBelowACompletedOne() throws {
+        let store = Fixtures.store()
+        let a = store.add(title: "a", dueAt: Fixtures.date(2026, 9, 22, 13, 0), hasTime: true)
+        let b = store.add(title: "b", dueAt: Fixtures.date(2026, 9, 22, 14, 0), hasTime: true)
+        let done = store.add(title: "done", dueAt: Fixtures.date(2026, 9, 22, 15, 0), hasTime: true)
+        store.toggleComplete(done.id)
+        let doneKey = store.task(id: done.id)?.sortKey
+
+        store.moveWithinSection(done.id, by: -1)
+        store.move(done.id, toIndex: 0, in: .today)
+        XCTAssertEqual(store.task(id: done.id)?.sortKey, doneKey, "a completed row has nothing to reorder")
+
+        store.move(a.id, toIndex: 5, in: .today)
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, done.id], "an index past the open rows clamps above the completed ones")
+
+        store.moveWithinSection(a.id, by: 1)
+        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: a.id))), .tomorrow, "stepping past the last open row crosses the edge")
+
+        let added = store.add(title: "new", dueAt: Fixtures.date(2026, 9, 22, 23, 0), hasTime: true)
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, added.id, done.id], "a new row lands above the completed ones")
     }
 
     func testARollArrivingDuringADragIsDeferredUntilTheInteractionEnds() {

@@ -502,6 +502,132 @@ final class NativeEvidenceTests: XCTestCase {
             .contains("Keyboard Shortcuts"))
     }
 
+    /// On a Saturday, the row menu, capture chip and date popover must name next Saturday
+    /// by its date, not by today's weekday, while scheduling still lands a week out.
+    func testSaturdayWeekOutPresetIsNamedByDate() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("saturday-week-out")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let database = try TaskDatabase.open(at: output.appendingPathComponent("tasks.sqlite"))
+        XCTAssertTrue(try database.loadAll().isEmpty, "Use a fresh evidence directory")
+        let saturday = AppFixtures.date(2026, 9, 26, 10)
+        let nextSaturday = AppFixtures.date(2026, 10, 3)
+        let task = AppFixtures.task("water the plants", dueAt: AppFixtures.date(2026, 9, 26))
+        try database.apply([.upsert(task)])
+        let queue = WriteQueue(database: database)
+        let clock = FixedClock(now: saturday, calendar: AppFixtures.calendar)
+        let store = TaskStore(clock: clock, database: database, writeQueue: queue)
+        try await store.load()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        let controller = AppController(store: store)
+        let weekOut = InputDateFormatting.day(nextSaturday, now: saturday, calendar: AppFixtures.calendar)
+        XCTAssertFalse(weekOut.contains("Sat"), weekOut)
+        XCTAssertEqual(controller.resolvedDate(for: .thisWeekend), nextSaturday)
+
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        // The real row context menu, peeked at and closed without choosing anything.
+        let list = output.appendingPathComponent("01-list.png")
+        try snapshot(host, to: list)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(url: list).perform([request])
+        let row = try XCTUnwrap(request.results?.first { $0.topCandidates(1).first?.string == task.title })
+        let point = NSPoint(x: row.boundingBox.midX * host.bounds.width,
+                            y: (host.isFlipped ? 1 - row.boundingBox.midY : row.boundingBox.midY) * host.bounds.height)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: host.convert(point, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menuShot = output.appendingPathComponent("02-row-menu.png")
+        let peek = MenuPeek(window: window, screenshot: menuShot)
+        NotificationCenter.default.addObserver(peek, selector: #selector(MenuPeek.menuOpened(_:)),
+            name: NSMenu.didBeginTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(peek) }
+        try XCTUnwrap(host.hitTest(point)).rightMouseDown(with: event)
+        await settle(host)
+        if let error = peek.error { throw error }
+        let menuText = try recognizedText(menuShot)
+        let weekendItem = menuText.split(separator: "\n").first { $0.hasPrefix("This Weekend") }
+        XCTAssertEqual(weekendItem.map(String.init), "This Weekend \(weekOut)", "row menu: \(menuText)")
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, task.dueAt, "peeking at the menu changes nothing")
+
+        // The capture chip.
+        controller.perform(.focusCapture)
+        await settle(host)
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "What needs doing?" })
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("stretch this weekend", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(host)
+        XCTAssertEqual(controller.capturePreview.resolved?.date, nextSaturday)
+        let chip = output.appendingPathComponent("03-capture-chip.png")
+        try snapshot(host, to: chip)
+        let chipText = try recognizedText(chip)
+        XCTAssertTrue(chipText.contains(weekOut), "chip: \(chipText)")
+        editor.selectAll(nil)
+        editor.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.perform(.clearCaptureAndBrowse)
+        await settle(host)
+
+        // The date popover's presets, rendered on their own.
+        controller.requestDatePopover(for: task.id)
+        let popoverHost = NSHostingView(rootView: DatePopover(controller: controller)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, .light))
+        let popoverWindow = NSWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        popoverWindow.isReleasedWhenClosed = false
+        popoverWindow.contentView = popoverHost
+        popoverWindow.appearance = NSAppearance(named: .aqua)
+        popoverWindow.orderFrontRegardless()
+        await settle(popoverHost)
+        let popover = output.appendingPathComponent("04-date-popover.png")
+        try snapshot(popoverHost, to: popover)
+        popoverWindow.close()
+        let popoverText = try recognizedText(popover)
+        XCTAssertTrue(popoverText.contains(weekOut), "popover: \(popoverText)")
+        controller.dismissDatePopover()
+        await settle(host)
+
+        // Scheduling is unchanged: This Weekend still lands next Saturday, and the list's
+        // date column names it the same way.
+        controller.perform(.schedule(.thisWeekend), onRow: task.id)
+        await settle(host)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, nextSaturday)
+        try await store.flush()
+        XCTAssertEqual(try database.loadAll().first { $0.id == task.id }?.dueAt, nextSaturday)
+        let scheduled = output.appendingPathComponent("05-scheduled.png")
+        try snapshot(host, to: scheduled)
+        let listText = try recognizedText(scheduled)
+        XCTAssertTrue(listText.contains(weekOut), "list: \(listText)")
+        try await queue.shutdown()
+        try """
+        Now: Saturday 26 Sep 2026, 10:00.
+        This Weekend resolves to \(nextSaturday) and is labelled "\(weekOut)".
+        Row menu OCR:
+        \(menuText)
+        Capture chip OCR:
+        \(chipText)
+        Date popover OCR:
+        \(popoverText)
+        List after This Weekend OCR:
+        \(listText)
+        """.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// The card's scroll view. The list's own scroll view spans the window, so it is the
     /// one no wider than the card.
     private func sheetScrollView(in host: NSView) -> NSScrollView? {
@@ -656,6 +782,38 @@ private final class ContextMenuEvidenceDriver: NSObject {
                     self.error = error
                     menu.cancelTracking()
                 }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        RunLoop.main.add(timer, forMode: .default)
+    }
+}
+
+/// Screenshots an open context menu and closes it without choosing anything.
+@MainActor
+private final class MenuPeek: NSObject {
+    let window: NSWindow
+    let screenshot: URL
+    var error: (any Error)?
+    private var trackedMenu: NSMenu?
+
+    init(window: NSWindow, screenshot: URL) {
+        self.window = window
+        self.screenshot = screenshot
+    }
+
+    @objc func menuOpened(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu else { return }
+        trackedMenu = menu
+        let timer = Timer(timeInterval: 0.25, repeats: false) { [self] _ in
+            MainActor.assumeIsolated {
+                do {
+                    let menuWindow = NSApp.windows.first { $0.isVisible && $0.level == .popUpMenu }
+                    try ContextMenuEvidenceDriver.snapshot(menuWindow ?? window, to: screenshot)
+                } catch {
+                    self.error = error
+                }
+                trackedMenu?.cancelTracking()
             }
         }
         RunLoop.main.add(timer, forMode: .eventTracking)

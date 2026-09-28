@@ -40,7 +40,7 @@ struct RowMenuItem: Hashable, Identifiable {
 }
 
 /// The row menu, as the list sees it: what to offer for a row, and where a choice goes.
-/// Like ``DatePopoverPresenter`` it carries ``AppController`` down to the rows without
+/// Like ``RowPopoverPresenter`` it carries ``AppController`` down to the rows without
 /// the list holding the controller.
 @MainActor
 struct RowMenuPresenter {
@@ -84,6 +84,12 @@ extension AppController {
                     symbol: task.isCompleted ? "circle" : "checkmark.circle"
                 ),
                 RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil"),
+                RowMenuItem(
+                    title: "Notes…",
+                    action: .openNotes,
+                    symbol: Theme.notesSymbol,
+                    key: .letter("i", .command)
+                ),
             ],
             dates + [
                 RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),

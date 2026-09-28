@@ -155,6 +155,19 @@ enum Theme {
     static let popoverCellFontSize: CGFloat = 11.5
     static let popoverHeaderFontSize: CGFloat = 11
 
+    // MARK: - Notes
+
+    /// The notes box borrows from the date popover: the same padding and header size,
+    /// a little wider because links are long, and body text at the row's title size.
+    static let notesWidth: CGFloat = 320
+    static let notesHeight: CGFloat = 150
+    static let notesFontSize: CGFloat = rowTitleSize
+    static let notesPadding: CGFloat = 10
+    /// The icon a row shows when it has notes. Quiet: tertiary grey, like a Someday dash.
+    static let notesIconSize: CGFloat = 10.5
+    static let notesIconLeadingGap: CGFloat = 6
+    static let notesSymbol = "note.text"
+
     // MARK: - Shortcut sheet
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:

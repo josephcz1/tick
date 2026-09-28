@@ -88,6 +88,7 @@ struct RootView: View {
             ),
             editor: inlineEditor,
             datePopover: datePopover,
+            notesPopover: notesPopover,
             rowMenu: controller.rowMenuPresenter,
             onClearDone: { controller.perform(.clearDone) }
         )
@@ -96,8 +97,8 @@ struct RootView: View {
 
     /// The date popover. It is presented by the row's date cell rather than here, so the
     /// arrow points at the control it is about; this is only where it is assembled.
-    private var datePopover: DatePopoverPresenter {
-        DatePopoverPresenter(
+    private var datePopover: RowPopoverPresenter {
+        RowPopoverPresenter(
             targetID: controller.datePopoverTaskID,
             open: { controller.requestDatePopover(for: $0) },
             close: { controller.dismissDatePopover() },
@@ -105,6 +106,21 @@ struct RootView: View {
                 AnyView(
                     DatePopover(controller: controller)
                         .id(controller.datePopoverTaskID)
+                )
+            }
+        )
+    }
+
+    /// The notes box. Presented by the row's title, assembled here like the date popover.
+    private var notesPopover: RowPopoverPresenter {
+        RowPopoverPresenter(
+            targetID: controller.notesTaskID,
+            open: { controller.requestNotes(for: $0) },
+            close: { controller.closeNotes() },
+            content: {
+                AnyView(
+                    NotesPopover(controller: controller)
+                        .id(controller.notesTaskID)
                 )
             }
         )

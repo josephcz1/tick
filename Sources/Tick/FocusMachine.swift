@@ -258,6 +258,10 @@ enum AppAction: Hashable, Sendable {
     /// `D`, or a click on the date cell.
     case openDatePopover
 
+    /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
+    /// notes box, where links, emails and anything else the task needs are kept.
+    case openNotes
+
     /// `Cmd-Left` / `Cmd-Right` (±1) and `Cmd-Shift-Left` / `Cmd-Shift-Right` (±7).
     case nudge(days: Int)
 
@@ -284,7 +288,7 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
@@ -308,7 +312,7 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:
@@ -396,6 +400,7 @@ enum KeyRouter {
             case .leftArrow: return .nudge(days: chord.modifiers.contains(.shift) ? -7 : -1)
             case .rightArrow: return .nudge(days: chord.modifiers.contains(.shift) ? 7 : 1)
             case .delete: return .deleteSelection
+            case .character("i") where chord.modifiers == .command: return .openNotes
             default: return nil
             }
         }

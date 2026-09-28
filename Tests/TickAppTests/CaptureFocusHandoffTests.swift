@@ -323,11 +323,17 @@ struct FocusHandoffSurface: View {
                     commit: { controller.perform(.commitInlineEdit) },
                     cancel: { controller.perform(.cancelInlineEdit) }
                 ),
-                datePopover: DatePopoverPresenter(
+                datePopover: RowPopoverPresenter(
                     targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.dismissDatePopover() },
                     content: { AnyView(DatePopover(controller: controller)) }
+                ),
+                notesPopover: RowPopoverPresenter(
+                    targetID: controller.notesTaskID,
+                    open: { controller.requestNotes(for: $0) },
+                    close: { controller.closeNotes() },
+                    content: { AnyView(NotesPopover(controller: controller)) }
                 ),
                 rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) }

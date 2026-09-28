@@ -921,7 +921,7 @@ final class AppControllerTests: XCTestCase {
         let menu = controller.rowMenu(for: open)
 
         XCTAssertEqual(menu.map { $0.map(\.title) }, [
-            ["Complete", "Edit Title"],
+            ["Complete", "Edit Title", "Notes…"],
             ["Today", "Tomorrow", "This Weekend", "Next Week", "No Date", "Choose Date…"],
             ["Delete"],
         ])
@@ -930,7 +930,7 @@ final class AppControllerTests: XCTestCase {
             nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
         ])
         XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            nil, nil, "T", "M", "W", "N", "X", "D", "⌘⌫",
+            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", "⌘⌫",
         ])
         // Every key the menu shows is the key the list answers to for that same action.
         for item in menu.flatMap({ $0 }) {
@@ -942,7 +942,7 @@ final class AppControllerTests: XCTestCase {
             )
         }
         XCTAssertEqual(menu.map { $0.map(\.action) }, [
-            [.toggleComplete, .beginInlineEdit],
+            [.toggleComplete, .beginInlineEdit, .openNotes],
             [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
              .schedule(.clear), .openDatePopover],
             [.deleteSelection],
@@ -966,6 +966,142 @@ final class AppControllerTests: XCTestCase {
 
         controller.perform(.toggleComplete, onRow: done.id)
         XCTAssertEqual(controller.store.task(id: done.id)?.isCompleted, false)
+    }
+
+    // MARK: - Notes
+
+    func testCommandIOpensTheNotesBoxSeededWithTheTasksNotes() {
+        var task = AppFixtures.task("email Dieter")
+        task.notes = "dieter@example.com"
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+
+        XCTAssertTrue(controller.handle(.letter("i", .command)))
+
+        XCTAssertEqual(controller.notesTaskID, task.id)
+        XCTAssertEqual(controller.notesDraft, "dieter@example.com")
+    }
+
+    func testCommandIIsNotANotesCommandWhileTyping() {
+        let task = AppFixtures.task("email Dieter")
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+
+        for mode: FocusMode in [.capturing, .editing(taskID: task.id)] {
+            store.focus = mode
+            XCTAssertFalse(controller.handle(.letter("i", .command)), "\(mode)")
+            XCTAssertNil(controller.notesTaskID)
+        }
+    }
+
+    func testClosingTheNotesBoxSavesItAsOneUndoStep() {
+        let task = AppFixtures.task("math pset")
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+
+        controller.perform(.openNotes)
+        controller.notesDraft = "https://canvas.example.edu/pset3"
+        XCTAssertNil(store.task(id: task.id)?.notes, "nothing is written while the box is open")
+        controller.closeNotes()
+
+        XCTAssertNil(controller.notesTaskID)
+        XCTAssertEqual(store.task(id: task.id)?.notes, "https://canvas.example.edu/pset3")
+        XCTAssertEqual(undo?.undoActionName, "Edit Notes")
+
+        controller.perform(.undo)
+        XCTAssertNil(store.task(id: task.id)?.notes)
+        XCTAssertEqual(store.task(id: task.id)?.title, "math pset")
+    }
+
+    func testClosingTheNotesBoxUnchangedRecordsNothing() {
+        var task = AppFixtures.task("math pset")
+        task.notes = "chapter 4"
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+
+        controller.perform(.openNotes)
+        controller.closeNotes()
+
+        XCTAssertEqual(store.task(id: task.id), task)
+        XCTAssertFalse(store.canUndo)
+    }
+
+    /// While the box is open it owns the keyboard: a letter typed there must not reach the
+    /// list as a date command, and `Cmd-Z` belongs to the text.
+    func testTheOpenNotesBoxBlocksListCommands() {
+        let task = AppFixtures.task("math pset", dueAt: AppFixtures.date(2026, 9, 22))
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+        controller.perform(.openNotes)
+
+        XCTAssertFalse(controller.handle(.letter("t")))
+        XCTAssertFalse(controller.handle(.letter("z", .command)))
+        XCTAssertFalse(controller.canPerform(.deleteSelection))
+        XCTAssertFalse(controller.canPerform(.showShortcutSheet))
+        XCTAssertEqual(store.task(id: task.id), task)
+    }
+
+    func testQuickCaptureSavesAnOpenNotesBox() {
+        let task = AppFixtures.task("email Dieter")
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+        controller.perform(.openNotes)
+        controller.notesDraft = "re: lab position"
+
+        controller.summonCapture()
+
+        XCTAssertNil(controller.notesTaskID)
+        XCTAssertEqual(store.task(id: task.id)?.notes, "re: lab position")
+        XCTAssertEqual(store.focus, .capturing)
+    }
+
+    /// The note icon's click path: selects the row, and commits an open title edit the
+    /// way every other row click does, as its own undo step.
+    func testClickingTheNoteIconCommitsAnOpenEditAndSelectsTheRow() {
+        let editing = AppFixtures.task("stats pset")
+        let target = AppFixtures.task("math pset", sortKey: 1)
+        let controller = makeController(tasks: [editing, target])
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "stats pset 4"
+
+        controller.requestNotes(for: target.id)
+
+        XCTAssertEqual(store.task(id: editing.id)?.title, "stats pset 4")
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(store.selectedTaskID, target.id)
+        XCTAssertEqual(controller.notesTaskID, target.id)
+    }
+
+    func testTheDatePopoverAndTheNotesBoxCloseEachOther() {
+        let a = AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 22))
+        let b = AppFixtures.task("b", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
+        let controller = makeController(tasks: [a, b])
+        let store = controller.store
+        store.focus = .browsing
+
+        controller.requestNotes(for: a.id)
+        controller.notesDraft = "saved on the way out"
+        controller.requestDatePopover(for: b.id)
+        XCTAssertNil(controller.notesTaskID)
+        XCTAssertEqual(controller.datePopoverTaskID, b.id)
+        XCTAssertEqual(store.task(id: a.id)?.notes, "saved on the way out")
+
+        controller.requestNotes(for: a.id)
+        XCTAssertNil(controller.datePopoverTaskID)
+        XCTAssertEqual(controller.notesTaskID, a.id)
+        XCTAssertEqual(controller.notesDraft, "saved on the way out")
     }
 
     // MARK: - Helpers

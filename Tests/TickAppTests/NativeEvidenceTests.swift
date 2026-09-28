@@ -540,6 +540,118 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
+    /// Opens the real notes box on a row, types a link and an email into it the way the
+    /// keyboard does, and checks both became links without ever opening one. Then closes
+    /// it and records the row's note icon in light and dark.
+    func testNotesBoxDetectsLinksAndTheRowShowsItsIcon() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("notes")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = [
+            AppFixtures.task("email Dieter", dueAt: today, sortKey: 1000),
+            AppFixtures.task("math pset", dueAt: today, sortKey: 2000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        /// The notes box's own window, once its opening animation has finished.
+        func notesBox() async throws -> (window: NSWindow, text: NotesNSTextView) {
+            await settle(host)
+            try await _Concurrency.Task.sleep(for: .milliseconds(400))
+            for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+                let views = descendants(candidate.contentView ?? NSView())
+                if let text = views.compactMap({ $0 as? NotesNSTextView }).first { return (candidate, text) }
+            }
+            XCTFail("the notes box never appeared")
+            throw CancellationError()
+        }
+
+        controller.requestNotes(for: rows[0].id)
+        let (popoverWindow, textView) = try await notesBox()
+        XCTAssertTrue(popoverWindow.firstResponder === textView, "the box takes the keyboard when it opens")
+        try ContextMenuEvidenceDriver.snapshot(popoverWindow, to: output.appendingPathComponent("01-empty.png"))
+
+        for line in ["re: lab position", "dieter@stanford.edu", "https://docs.google.com/document/d/abc"] {
+            textView.insertText(line, replacementRange: NSRange(location: NSNotFound, length: 0))
+            textView.insertNewline(nil)
+        }
+        await settle(host)
+        XCTAssertEqual(controller.notesDraft, "re: lab position\ndieter@stanford.edu\nhttps://docs.google.com/document/d/abc\n")
+
+        func link(in view: NotesNSTextView, at needle: String) -> String? {
+            let range = (view.string as NSString).range(of: needle)
+            guard range.location != NSNotFound else { return nil }
+            let value = view.textStorage?.attribute(.link, at: range.location + 1, effectiveRange: nil)
+            return (value as? URL)?.absoluteString ?? value as? String
+        }
+        XCTAssertNil(link(in: textView, at: "lab position"), "plain words stay plain")
+        XCTAssertEqual(link(in: textView, at: "dieter@"), "mailto:dieter@stanford.edu")
+        XCTAssertEqual(link(in: textView, at: "docs.google"), "https://docs.google.com/document/d/abc")
+        try ContextMenuEvidenceDriver.snapshot(popoverWindow, to: output.appendingPathComponent("02-typed.png"))
+
+        // A real click on the link, with the opener swapped so no browser starts.
+        var opened: [URL] = []
+        let realOpener = NotesNSTextView.openLink
+        NotesNSTextView.openLink = { opened.append($0) }
+        defer { NotesNSTextView.openLink = realOpener }
+        let layout = try XCTUnwrap(textView.layoutManager)
+        let container = try XCTUnwrap(textView.textContainer)
+        let linkRange = (textView.string as NSString).range(of: "docs.google.com")
+        let glyphs = layout.glyphRange(forCharacterRange: linkRange, actualCharacterRange: nil)
+        let box = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let point = textView.convert(NSPoint(x: box.midX + textView.textContainerOrigin.x,
+                                             y: box.midY + textView.textContainerOrigin.y), to: nil)
+        func click(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: popoverWindow.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        // Straight to the text view: a test process is never the active app, and a window
+        // of an inactive app spends its first click on activating. The text view tracks
+        // the press until the release, which it reads from the queue.
+        NSApp.postEvent(try click(.leftMouseUp), atStart: false)
+        textView.mouseDown(with: try click(.leftMouseDown))
+        await settle(host)
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://docs.google.com/document/d/abc"])
+
+        controller.closeNotes()
+        await settle(host)
+        XCTAssertEqual(store.task(id: rows[0].id)?.notes,
+                       "re: lab position\ndieter@stanford.edu\nhttps://docs.google.com/document/d/abc")
+        try snapshot(host, to: output.appendingPathComponent("03-row-icon-light.png"))
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("04-row-icon-dark.png"))
+
+        // Reopening shows what was saved, in the box's font, links already marked up.
+        window.appearance = NSAppearance(named: .aqua)
+        host.rootView = EvidenceSurface(controller: controller)
+        controller.requestNotes(for: rows[0].id)
+        let (reopenedWindow, reopened) = try await notesBox()
+        XCTAssertEqual(reopened.string, "re: lab position\ndieter@stanford.edu\nhttps://docs.google.com/document/d/abc")
+        XCTAssertEqual(link(in: reopened, at: "docs.google"), "https://docs.google.com/document/d/abc")
+        XCTAssertEqual((reopened.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize,
+                       Theme.notesFontSize)
+        try ContextMenuEvidenceDriver.snapshot(reopenedWindow, to: output.appendingPathComponent("05-reopened.png"))
+        controller.closeNotes()
+        await settle(host)
+    }
+
     /// Renders the keyboard shortcut sheet over a populated list, in light and dark, opened
     /// by the real `?` key path and closed by `Esc`: at the 420 x 640 minimum window,
     /// where it scrolls inside its margins (top and scrolled-to-bottom frames), and in an
@@ -828,10 +940,14 @@ private struct EvidenceSurface: View {
                     begin: { controller.beginInlineEdit(for: $0) },
                     commit: { controller.perform(.commitInlineEdit) },
                     cancel: { controller.perform(.cancelInlineEdit) }),
-                datePopover: DatePopoverPresenter(targetID: controller.datePopoverTaskID,
+                datePopover: RowPopoverPresenter(targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
                     close: { controller.dismissDatePopover() },
                     content: { AnyView(DatePopover(controller: controller)) }),
+                notesPopover: RowPopoverPresenter(targetID: controller.notesTaskID,
+                    open: { controller.requestNotes(for: $0) },
+                    close: { controller.closeNotes() },
+                    content: { AnyView(NotesPopover(controller: controller)) }),
                 rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -19,7 +19,10 @@ struct TaskListView: View {
     let editor: InlineEditor
 
     /// The date popover, handed down to whichever row's date cell it belongs to.
-    let datePopover: DatePopoverPresenter
+    let datePopover: RowPopoverPresenter
+
+    /// The notes box, handed down to whichever row's title it belongs to.
+    let notesPopover: RowPopoverPresenter
 
     /// The row's right-click menu. Every item is routed to the controller, so it shares
     /// its key's path and undo.
@@ -43,7 +46,8 @@ struct TaskListView: View {
         selection: Binding<UUID?>,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
-        datePopover: DatePopoverPresenter,
+        datePopover: RowPopoverPresenter,
+        notesPopover: RowPopoverPresenter,
         rowMenu: RowMenuPresenter,
         onClearDone: @escaping () -> Void
     ) {
@@ -52,6 +56,7 @@ struct TaskListView: View {
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
+        self.notesPopover = notesPopover
         self.rowMenu = rowMenu
         self.onClearDone = onClearDone
     }
@@ -83,14 +88,18 @@ struct TaskListView: View {
                 guard let newValue, drag == nil else { return }
                 reveal(newValue, using: proxy)
             }
-            // The popover is presented by its row's date cell, so the row has to exist:
-            // in a `LazyVStack` a row scrolled far out of view does not. `D` on a row the
-            // user has scrolled away from would otherwise open nothing at all.
+            // A row popover is presented by its row, so the row has to exist: in a
+            // `LazyVStack` a row scrolled far out of view does not. `D` or `Cmd-I` on a
+            // row the user has scrolled away from would otherwise open nothing at all.
             .onChange(of: store.boundaryRevision) { _, _ in
                 guard let selection, drag == nil else { return }
                 reveal(selection, using: proxy)
             }
             .onChange(of: datePopover.targetID) { _, target in
+                guard let target else { return }
+                reveal(target, using: proxy)
+            }
+            .onChange(of: notesPopover.targetID) { _, target in
                 guard let target else { return }
                 reveal(target, using: proxy)
             }
@@ -124,6 +133,7 @@ struct TaskListView: View {
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,
+                    notesPopover: notesPopover,
                     onSelect: { select(task.id) }
                 )
                 // Opaque, so a row sliding past another covers it instead of printing

@@ -21,7 +21,10 @@ struct TaskRowView: View {
     let editor: InlineEditor
 
     /// The date popover, anchored to this row's date cell when it is this row's turn.
-    let datePopover: DatePopoverPresenter
+    let datePopover: RowPopoverPresenter
+
+    /// The notes box, anchored to this row's title when it is this row's turn.
+    let notesPopover: RowPopoverPresenter
 
     let onSelect: () -> Void
 
@@ -35,7 +38,8 @@ struct TaskRowView: View {
         isLastInSection: Bool,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
-        datePopover: DatePopoverPresenter,
+        datePopover: RowPopoverPresenter,
+        notesPopover: RowPopoverPresenter,
         onSelect: @escaping () -> Void
     ) {
         self.store = store
@@ -46,6 +50,7 @@ struct TaskRowView: View {
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
+        self.notesPopover = notesPopover
         self.onSelect = onSelect
     }
 
@@ -55,6 +60,16 @@ struct TaskRowView: View {
                 .padding(.trailing, Theme.checkboxTrailingGap)
 
             title
+                // Attached here, not to the list, so the arrow points at the task the
+                // notes are about. Only one row can match `targetID`.
+                .popover(
+                    isPresented: notesPopover.isPresented(for: task.id),
+                    arrowEdge: .bottom
+                ) {
+                    notesPopover.content()
+                }
+
+            notesIcon
 
             Spacer(minLength: Theme.carryTrailingGap)
 
@@ -145,6 +160,30 @@ struct TaskRowView: View {
     private var isEditing: Bool {
         if case .editing(let id) = focus { return id == task.id }
         return false
+    }
+
+    // MARK: - Notes icon
+
+    /// A quiet icon after the title when the task has notes, so a row that keeps a link
+    /// or an email says so. Clicking it opens the notes box.
+    @ViewBuilder
+    private var notesIcon: some View {
+        if task.notes != nil && !isEditing {
+            Button {
+                notesPopover.open(task.id)
+            } label: {
+                Image(systemName: Theme.notesSymbol)
+                    .font(.system(size: Theme.notesIconSize))
+                    .foregroundStyle(.tertiary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .padding(.leading, Theme.notesIconLeadingGap)
+            .opacity(task.isCompleted ? Theme.completedOpacity : 1)
+            .help(task.notes ?? "")
+            .accessibilityLabel("Notes")
+        }
     }
 
     // MARK: - Carry marker

@@ -234,7 +234,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 
 Quick Capture: `Control-Option-T` works from any app on the Mac.
 It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
-An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; a `Cmd-F` filter is closed.
+An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; an open notes box is closed and saved; a `Cmd-F` filter is closed.
 An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
 Pressing it again with capture already focused changes nothing.
 The key is a Carbon hot key (`RegisterEventHotKey`), so it needs no Accessibility permission and the frontmost app never sees the press.
@@ -244,9 +244,9 @@ File > Quick Capture shows the chord and runs the same summon; `AppController.su
 
 A capture without a parsed date lands in Today, all-day, with `plannedFor` set to today and zero carried days. `Option-Return` uses this destination too: verbatim skips parsing the title, not scheduling. `AppController.captureDestination` owns this default; the parser still returns `nil` for non-matches, and inline edits without a date keep the existing schedule. The chip shows the destination before `Return`, including `Today` for nonempty undated text; it is hidden when the field is empty. To move a task to Someday, select its row and press `X`.
 
-List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.
@@ -279,6 +279,25 @@ Single-letter shortcuts fire ONLY when the list has focus and no row is being ed
 This needs an explicit three-state focus machine (`capturing`, `browsing`, `editing`), not scattered `@FocusState` booleans.
 Every single-letter command asserts the state before running.
 Typing each single letter during an inline edit must change nothing, and that is a required test.
+
+## Notes
+
+Every task can keep notes: a link, an email address, a reference number, whatever the task needs to get done.
+They live in the existing `notes` column, and `Cmd-F` already searches them.
+
+The notes box is a popover anchored to the row's title, opened with `Cmd-I`, the row menu's Notes…, or Task ▸ Notes….
+It takes the keyboard when it opens, with the caret after the last character.
+It holds plain text: pasting always pastes plain text.
+Web links, including bare ones such as `docs.google.com/...`, and email addresses become clickable links, found with `NSDataDetector` after every change so a pasted or reopened link is marked up as reliably as a typed one.
+A click on a link opens it in the default browser or mail app, which is AppKit's `NSWorkspace`, not network code in Tick.
+
+Closing the box saves it: `Esc`, a click outside, opening the date popover, Quick Capture and quitting all save what was typed.
+Nothing is written while the box is open; closing writes the whole text as one `Edit Notes` undo step, and closing it unchanged records nothing.
+Surrounding whitespace is trimmed, and a box left empty clears the notes.
+While it is open it owns the keyboard like the date popover: no list command runs, so a letter typed into the notes never reschedules a row and `Cmd-Z` edits the text.
+
+A row with notes shows a small tertiary `note.text` icon right after its title, dimmed with the row when completed.
+Hovering it shows the notes; clicking it opens the box, committing any open inline edit first as every row click does.
 
 ## Visual spec
 

@@ -9,7 +9,8 @@ import os
 ///
 /// It owns the small amount of state that is genuinely about the window rather than
 /// about the data: the capture field's text, whether the filter field is showing, the
-/// inline editor's draft, and which row has the date popover open. Everything else lives
+/// inline editor's draft, which row has the date popover open, and which row has the
+/// notes box open along with its unsaved draft. Everything else lives
 /// in `TaskStore`.
 ///
 /// It is free of SwiftUI views, so every command in the app can be exercised in a test
@@ -43,6 +44,23 @@ final class AppController {
     /// ``dismissDatePopover()`` or by choosing a date, so the `popover.open` signpost is
     /// never left open.
     private(set) var datePopoverTaskID: UUID?
+
+    /// The row whose notes box is open, or `nil`.
+    ///
+    /// Opened by ``requestNotes(for:)`` and `Cmd-I`, closed by ``closeNotes()``, which
+    /// is also what `Esc` and a click outside the box do: closing always saves.
+    private(set) var notesTaskID: UUID?
+
+    /// What the notes box holds while it is open.
+    ///
+    /// Seeded from the task when the box opens and written to it once, as a single
+    /// `Edit Notes` undo step, when the box closes. Saving per keystroke would bury
+    /// every other command under one undo entry per letter.
+    var notesDraft: String = ""
+
+    /// `true` while either row popover is open. Each one owns the keyboard, so every
+    /// list command waits for it to close.
+    var isRowPopoverOpen: Bool { datePopoverTaskID != nil || notesTaskID != nil }
 
     /// `true` while the keyboard shortcut sheet covers the window.
     ///
@@ -97,7 +115,7 @@ final class AppController {
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
-        guard acceptsInput, datePopoverTaskID == nil, !isShowingShortcuts,
+        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts,
               FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
@@ -113,10 +131,10 @@ final class AppController {
     }
 
     /// The sheet is read-only, so it does not wait for storage: a user can read the
-    /// shortcuts while saved tasks are still loading. It never stacks on the date
-    /// popover, which already owns the keyboard.
+    /// shortcuts while saved tasks are still loading. It never stacks on a row popover,
+    /// which already owns the keyboard.
     private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
-        guard datePopoverTaskID == nil, FocusMachine.allows(action, in: store.focus) else { return false }
+        guard !isRowPopoverOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         switch action {
         case .showShortcutSheet: return !isShowingShortcuts
         case .hideShortcutSheet: return isShowingShortcuts
@@ -216,6 +234,10 @@ final class AppController {
         case .openDatePopover:
             guard let id = store.selectedTaskID else { return }
             openDatePopover(for: id)
+
+        case .openNotes:
+            guard let id = store.selectedTaskID else { return }
+            openNotes(for: id)
 
         case .nudge(let days):
             guard let id = store.selectedTaskID else { return }
@@ -320,8 +342,46 @@ final class AppController {
     /// `onRequestDatePopover` calls when the date cell is clicked.
     func requestDatePopover(for id: UUID) {
         guard acceptsInput, !isShowingShortcuts else { return }
+        // A click on a date cell while the notes box is open moves on from the notes.
+        closeNotes()
         store.selectedTaskID = id
         openDatePopover(for: id)
+    }
+
+    // MARK: Notes
+
+    /// Open the notes box for a specific row: a click on the row's note icon.
+    ///
+    /// Any popover already open closes first, the notes box saving what it holds, and
+    /// then the ordinary `Cmd-I` action runs on the row, so an open inline edit is
+    /// committed and a capture is set aside exactly as the row menu would.
+    func requestNotes(for id: UUID) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        closeNotes()
+        dismissDatePopover()
+        perform(.openNotes, onRow: id)
+    }
+
+    /// Close the notes box and save what it holds as one `Edit Notes` undo step.
+    ///
+    /// `Esc`, a click outside, `Cmd-I` on another row, Quick Capture and quitting all
+    /// come here, so typed notes are never thrown away. Nothing is recorded when the
+    /// text did not change. No-op when the box is closed.
+    func closeNotes() {
+        guard let id = notesTaskID else { return }
+        let draft = notesDraft
+        notesTaskID = nil
+        notesDraft = ""
+        // Saved tasks never loaded, so nothing can be written back.
+        guard isPersistenceReady else { return }
+        touch()
+        store.editNotes(id, to: draft)
+    }
+
+    private func openNotes(for id: UUID) {
+        guard let task = store.task(id: id) else { return }
+        notesDraft = task.notes ?? ""
+        notesTaskID = id
     }
 
     /// Called from the popover's `onAppear`; see `docs/performance-contract.md` for
@@ -431,7 +491,7 @@ final class AppController {
     ///   where they asked to be, and restarting would lose the caret.
     /// - Capture focus is dismissed *without* clearing the half-typed draft.
     func perform(_ action: AppAction, onRow taskID: UUID) {
-        guard acceptsInput, datePopoverTaskID == nil, !isShowingShortcuts, action.requiresSelection,
+        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, action.requiresSelection,
               store.task(id: taskID) != nil else { return }
         if let editingID = store.focus.editingTaskID {
             if action == .beginInlineEdit, editingID == taskID { return }
@@ -465,6 +525,7 @@ final class AppController {
     ///   mid-edit minutes ago, and a global key must never throw away typed work.
     ///   Committing is one undoable command, exactly as `Return` would have been.
     /// - An open date popover is dismissed without applying anything.
+    /// - An open notes box is closed, saving what it holds.
     /// - An open shortcut cheat sheet is closed: the user asked to type, not to read.
     ///   That holds even while saved tasks are still loading, when nothing else here
     ///   can run: the window comes forward regardless, and a stale sheet should not.
@@ -473,6 +534,7 @@ final class AppController {
         if isShowingShortcuts { hideShortcutSheet() }
         guard acceptsInput else { return }
         dismissDatePopover()
+        closeNotes()
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
         perform(.focusCapture)
     }
@@ -646,6 +708,7 @@ struct TickCommands: Commands {
         CommandMenu("Task") {
             item("Toggle Complete  (Space)", .toggleComplete)
             item("Edit Title  (Return)", .beginInlineEdit)
+            item("Notes…", .openNotes, key: "i")
             item("Delete Task", .deleteSelection, key: .delete)
             item("Clear Done", .clearDone)
             Divider()

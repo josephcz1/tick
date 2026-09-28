@@ -151,6 +151,8 @@ final class AppEnvironment {
 
     func shutdown() async -> Bool {
         guard !controller.isShuttingDown else { return false }
+        // Notes typed into a still-open box are saved before the final flush writes them.
+        controller.closeNotes()
         controller.isShuttingDown = true
         defer { controller.isShuttingDown = false }
         await loadTask?.value

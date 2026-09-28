@@ -540,6 +540,91 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
+    /// Renders rows carrying `#tags`, clicks a real `#pset` chip found by OCR, and checks
+    /// the list narrows to that group with the filter field showing it and its clear
+    /// button. Records light, dark and filtered frames, with a completed and a long row.
+    func testTagChipsRenderAndClickingOneShowsItsGroup() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("tags")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let tomorrow = AppFixtures.date(2026, 9, 23)
+        var done = AppFixtures.task("read chapter 3 #reading", dueAt: today, sortKey: 4000)
+        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        let rows = [
+            AppFixtures.task("math pset #pset", dueAt: today, sortKey: 1000),
+            AppFixtures.task("email Dieter about the lab position #email", dueAt: today, sortKey: 2000),
+            AppFixtures.task("a very long title that has to truncate before its chips do #email #urgent", dueAt: today, sortKey: 3000),
+            done,
+            AppFixtures.task("stats pset #pset", dueAt: tomorrow, sortKey: 1000),
+            AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 2000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        let light = output.appendingPathComponent("01-tags-light.png")
+        try snapshot(host, to: light)
+        let lightText = try recognizedText(light)
+        XCTAssertTrue(lightText.contains("math pset"), lightText)
+        XCTAssertFalse(lightText.contains("math pset #pset"), "the title is shown without its tag: \(lightText)")
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("02-tags-dark.png"))
+        window.appearance = NSAppearance(named: .aqua)
+        host.rootView = EvidenceSurface(controller: controller)
+        await settle(host)
+
+        // Find the first `#pset` chip on screen and click it like a mouse would.
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(url: light).perform([request])
+        let chip = try XCTUnwrap(request.results?
+            .filter { $0.topCandidates(1).first?.string == "#pset" }
+            .max { $0.boundingBox.midY < $1.boundingBox.midY }, "a #pset chip is on screen: \(lightText)")
+        let point = NSPoint(x: chip.boundingBox.midX * host.bounds.width,
+                            y: (host.isFlipped ? 1 - chip.boundingBox.midY : chip.boundingBox.midY) * host.bounds.height)
+        func click(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        // Synthesised clicks only reach SwiftUI gestures in the key window.
+        window.makeKey()
+        let target = try XCTUnwrap(host.hitTest(point))
+        target.mouseDown(with: try click(.leftMouseDown))
+        target.mouseUp(with: try click(.leftMouseUp))
+        try await _Concurrency.Task.sleep(for: .milliseconds(400))
+        await settle(host)
+
+        XCTAssertEqual(store.filterText, "#pset")
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id])
+        let filtered = output.appendingPathComponent("03-filtered.png")
+        try snapshot(host, to: filtered)
+        let filteredText = try recognizedText(filtered)
+        XCTAssertTrue(filteredText.contains("stats pset"), filteredText)
+        XCTAssertFalse(filteredText.contains("email Dieter"), filteredText)
+
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        await settle(host)
+        XCTAssertEqual(store.orderedTaskIDs().count, rows.count)
+        try snapshot(host, to: output.appendingPathComponent("04-cleared.png"))
+    }
+
     /// Opens the real notes box on a row, types a link and an email into it the way the
     /// keyboard does, and checks both became links without ever opening one. Then closes
     /// it and records the row's note icon in light and dark.
@@ -948,6 +1033,7 @@ private struct EvidenceSurface: View {
                     open: { controller.requestNotes(for: $0) },
                     close: { controller.closeNotes() },
                     content: { AnyView(NotesPopover(controller: controller)) }),
+                onSelectTag: { controller.showTag($0) },
                 rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

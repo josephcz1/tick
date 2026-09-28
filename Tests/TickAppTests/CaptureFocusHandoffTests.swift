@@ -335,6 +335,7 @@ struct FocusHandoffSurface: View {
                     close: { controller.closeNotes() },
                     content: { AnyView(NotesPopover(controller: controller)) }
                 ),
+                onSelectTag: { controller.showTag($0) },
                 rowMenu: controller.rowMenuPresenter,
                 onClearDone: { controller.perform(.clearDone) }
             )

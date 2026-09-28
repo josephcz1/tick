@@ -26,6 +26,9 @@ struct TaskRowView: View {
     /// The notes box, anchored to this row's title when it is this row's turn.
     let notesPopover: RowPopoverPresenter
 
+    /// A click on one of the row's `#tag` chips: show only that tag's tasks.
+    let onSelectTag: (String) -> Void
+
     let onSelect: () -> Void
 
     @FocusState private var editFieldFocused: Bool
@@ -40,6 +43,7 @@ struct TaskRowView: View {
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
         notesPopover: RowPopoverPresenter,
+        onSelectTag: @escaping (String) -> Void,
         onSelect: @escaping () -> Void
     ) {
         self.store = store
@@ -51,6 +55,7 @@ struct TaskRowView: View {
         self.editor = editor
         self.datePopover = datePopover
         self.notesPopover = notesPopover
+        self.onSelectTag = onSelectTag
         self.onSelect = onSelect
     }
 
@@ -68,6 +73,8 @@ struct TaskRowView: View {
                 ) {
                     notesPopover.content()
                 }
+
+            tagChips
 
             notesIcon
 
@@ -152,14 +159,53 @@ struct TaskRowView: View {
         }
     }
 
+    /// The title as the row shows it: its tags are drawn as chips beside it instead.
     private var titleText: Text {
-        Text(task.title)
+        Text(Tags.strippingTags(from: task.title))
             .font(.system(size: Theme.rowTitleSize))
     }
 
     private var isEditing: Bool {
         if case .editing(let id) = focus { return id == task.id }
         return false
+    }
+
+    // MARK: - Tag chips
+
+    /// One quiet chip per `#tag`, after the title. Clicking one shows only that tag's
+    /// tasks. The chips keep their size and the title truncates first. While the title
+    /// is being edited its tags are in the text field, so the chips step aside. A title
+    /// made only of tags already shows them as its text, so it gets no chips either.
+    @ViewBuilder
+    private var tagChips: some View {
+        let tags = task.tags
+        if !tags.isEmpty && !isEditing && Tags.strippingTags(from: task.title) != task.title {
+            HStack(spacing: Theme.tagSpacing) {
+                ForEach(tags, id: \.self) { tag in
+                    Button {
+                        onSelectTag(tag)
+                    } label: {
+                        Text("#\(tag)")
+                            .font(.system(size: Theme.tagFontSize))
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, Theme.tagPaddingX)
+                            .padding(.vertical, Theme.tagPaddingY)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
+                                    .fill(Color.primary.opacity(Theme.tagFillOpacity))
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show only #\(tag)")
+                    .accessibilityLabel("Tag \(tag). Show only this group")
+                }
+            }
+            .fixedSize()
+            .padding(.leading, Theme.tagLeadingGap)
+            .opacity(task.isCompleted ? Theme.completedOpacity : 1)
+        }
     }
 
     // MARK: - Notes icon

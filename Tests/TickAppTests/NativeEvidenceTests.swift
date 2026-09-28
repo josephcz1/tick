@@ -540,10 +540,6 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
-    /// Renders the keyboard shortcut sheet over a populated list, in light and dark, opened
-    /// by the real `?` key path and closed by `Esc`: at the 420 x 640 minimum window,
-    /// where it scrolls inside its margins (top and scrolled-to-bottom frames), and in an
-    /// 800 pt tall window, where the card hugs the whole list.
     /// Opens the real notes box on a row, types a link and an email into it the way the
     /// keyboard does, and checks both became links without ever opening one. Then closes
     /// it and records the row's note icon in light and dark.
@@ -656,6 +652,10 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
     }
 
+    /// Renders the keyboard shortcut sheet over a populated list, in light and dark, opened
+    /// by the real `?` key path and closed by `Esc`: at the 420 x 640 minimum window,
+    /// where it scrolls inside its margins (top and scrolled-to-bottom frames), and in an
+    /// 800 pt tall window, where the card hugs the whole list.
     func testShortcutSheetRender() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")

@@ -8,9 +8,8 @@ import TickCore
 /// reference number - opened with `Cmd-I`, the row menu, or the row's note icon.
 ///
 /// It edits ``AppController/notesDraft``, and closing it is saving it: `Esc`, a click
-/// outside and every other way out go through ``AppController/closeNotes()``. Links,
-/// email addresses and phone numbers are detected as they are typed or pasted and open
-/// with a click.
+/// outside and every other way out go through ``AppController/closeNotes()``. Links and
+/// email addresses are detected as they are typed or pasted and open with a click.
 struct NotesPopover: View {
     @Bindable var controller: AppController
 
@@ -109,7 +108,10 @@ struct NotesTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NotesNSTextView else { return }
+            let selection = textView.selectedRanges
+            textView.setFontAndColor()
             textView.detectLinks()
+            textView.selectedRanges = selection
             text.wrappedValue = textView.string
         }
 

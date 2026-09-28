@@ -108,10 +108,12 @@ struct NotesTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NotesNSTextView else { return }
-            let selection = textView.selectedRanges
-            textView.setFontAndColor()
-            textView.detectLinks()
-            textView.selectedRanges = selection
+            if !textView.hasMarkedText() {
+                let selection = textView.selectedRanges
+                textView.setFontAndColor()
+                textView.detectLinks()
+                textView.selectedRanges = selection
+            }
             text.wrappedValue = textView.string
         }
 

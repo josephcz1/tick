@@ -241,7 +241,8 @@ public final class TaskStore {
     /// chronologically among its peers, and after that any manual drag is authoritative
     /// forever. Completed rows follow, in the order they were completed.
     public func tasks(in section: Section) -> [Task] {
-        rows(in: section).filter { matchesFilter($0, needle: filterNeedle) }
+        let query = filterQuery
+        return rows(in: section).filter { matchesFilter($0, query: query) }
     }
 
     /// Every visible section with its rows, in display order, in one pass.
@@ -339,35 +340,54 @@ public final class TaskStore {
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
     private func groupedFilteredTasks() -> [Section: [Task]] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        let needle = filterNeedle
+        let query = filterQuery
         var grouped: [Section: [Task]] = [:]
-        for task in tasks where matchesFilter(task, needle: needle) {
+        for task in tasks where matchesFilter(task, query: query) {
             grouped[window.section(for: task), default: []].append(task)
         }
         return grouped.mapValues { $0.sorted { Sectioning.isOrderedBefore($0, $1) } }
     }
 
-    /// ``filterText`` with its surrounding whitespace gone. Empty means "no filter".
-    ///
-    /// Resolved once per read rather than once per task: trimming inside the predicate
-    /// allocates a string for every row in the list on every pass.
-    private var filterNeedle: String {
-        filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// What ``filterText`` asks for, resolved once per read rather than once per task:
+    /// trimming and recognising a tag inside the predicate would allocate for every row
+    /// in the list on every pass.
+    private enum FilterQuery {
+        /// No filter: everything shows.
+        case everything
+        /// The filter is exactly one tag, such as `#pset`: tasks with that tag, and only
+        /// that tag, so `#pset` does not also show `#psets`.
+        case tag(String)
+        /// Anything else: the text anywhere in the title or notes.
+        case text(String)
     }
 
-    /// `true` when ``filterText`` is empty or the task's title or notes contain it.
+    private var filterQuery: FilterQuery {
+        let needle = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needle.isEmpty { return .everything }
+        if let tag = Tags.query(needle) { return .tag(tag) }
+        return .text(needle)
+    }
+
+    /// `true` when ``filterText`` is empty, when it is a single tag the task carries, or
+    /// otherwise when the task's title or notes contain it.
     ///
     /// The single definition of what `Cmd-F` shows. Views must not reimplement it:
     /// a second copy is a second answer the moment either one changes.
     public func matchesFilter(_ task: Task) -> Bool {
-        matchesFilter(task, needle: filterNeedle)
+        matchesFilter(task, query: filterQuery)
     }
 
-    private func matchesFilter(_ task: Task, needle: String) -> Bool {
-        guard !needle.isEmpty else { return true }
-        if task.title.localizedCaseInsensitiveContains(needle) { return true }
-        if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }
-        return false
+    private func matchesFilter(_ task: Task, query: FilterQuery) -> Bool {
+        switch query {
+        case .everything:
+            return true
+        case .tag(let tag):
+            return task.tags.contains(tag)
+        case .text(let needle):
+            if task.title.localizedCaseInsensitiveContains(needle) { return true }
+            if let notes = task.notes, notes.localizedCaseInsensitiveContains(needle) { return true }
+            return false
+        }
     }
 
     // MARK: - Intents

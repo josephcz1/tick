@@ -378,6 +378,25 @@ final class AppController {
         store.editNotes(id, to: draft)
     }
 
+    // MARK: Tags
+
+    /// Show only the tasks carrying one tag: a click on a row's `#tag` chip.
+    ///
+    /// It is the ordinary `Cmd-F` filter with the tag typed in, so the field shows what
+    /// is being filtered and `Esc`, `Return` or the field's clear button end it. The list
+    /// keeps the keyboard, so the arrows walk the group straight away. An open inline
+    /// edit is committed and an open popover closed first, as any row click does.
+    func showTag(_ name: String) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        closeNotes()
+        dismissDatePopover()
+        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        touch()
+        store.filterText = "#\(name)"
+        isFilterActive = true
+        transition(.focusList)
+    }
+
     private func openNotes(for id: UUID) {
         guard let task = store.task(id: id) else { return }
         notesDraft = task.notes ?? ""

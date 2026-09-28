@@ -1104,6 +1104,60 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(controller.notesDraft, "saved on the way out")
     }
 
+    // MARK: - Tags
+
+    func testClickingATagShowsOnlyThatGroupAndEscEndsIt() {
+        let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22))
+        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1)
+        let email = AppFixtures.task("email Dieter #email", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 2)
+        let controller = makeController(tasks: [math, stats, email])
+        let store = controller.store
+        store.focus = .capturing
+        controller.captureText = "half a thought"
+
+        controller.showTag("pset")
+
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.filterText, "#pset")
+        XCTAssertEqual(Set(store.orderedTaskIDs()), [math.id, stats.id])
+        XCTAssertEqual(store.focus, .browsing, "the list keeps the keyboard so the arrows walk the group")
+        XCTAssertEqual(controller.captureText, "half a thought", "a half-typed capture is kept")
+
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        XCTAssertFalse(controller.isFilterActive)
+        XCTAssertEqual(store.filterText, "")
+        XCTAssertEqual(store.orderedTaskIDs().count, 3)
+    }
+
+    func testClickingATagCommitsAnOpenEditFirst() {
+        let editing = AppFixtures.task("stats pset #pset")
+        let controller = makeController(tasks: [editing])
+        let store = controller.store
+        controller.beginInlineEdit(for: editing.id)
+        controller.inlineEditText = "stats pset 4 #pset"
+
+        controller.showTag("pset")
+
+        XCTAssertEqual(store.task(id: editing.id)?.title, "stats pset 4 #pset")
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(store.filterText, "#pset")
+    }
+
+    func testClickingATagSavesAnOpenNotesBox() {
+        let task = AppFixtures.task("math pset #pset")
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        store.focus = .browsing
+        controller.requestNotes(for: task.id)
+        controller.notesDraft = "canvas link"
+
+        controller.showTag("pset")
+
+        XCTAssertNil(controller.notesTaskID)
+        XCTAssertEqual(store.task(id: task.id)?.notes, "canvas link")
+        XCTAssertEqual(store.filterText, "#pset")
+    }
+
     // MARK: - Helpers
 
     /// `XCTUnwrap` throws, which does not suit the non-throwing assertions above.

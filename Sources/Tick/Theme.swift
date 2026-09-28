@@ -155,6 +155,17 @@ enum Theme {
     static let popoverCellFontSize: CGFloat = 11.5
     static let popoverHeaderFontSize: CGFloat = 11
 
+    // MARK: - Tags
+
+    /// A `#tag` chip after a row's title. Grey like the carry marker it borrows its radius
+    /// and padding from: colour stays reserved for the spec's three uses.
+    static let tagFontSize: CGFloat = 11
+    static let tagPaddingX: CGFloat = 5
+    static let tagPaddingY: CGFloat = 1
+    static let tagFillOpacity: Double = 0.07
+    static let tagSpacing: CGFloat = 4
+    static let tagLeadingGap: CGFloat = 6
+
     // MARK: - Notes
 
     /// The notes box borrows from the date popover: the same padding and header size,

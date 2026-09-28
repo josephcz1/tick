@@ -89,6 +89,7 @@ struct RootView: View {
             editor: inlineEditor,
             datePopover: datePopover,
             notesPopover: notesPopover,
+            onSelectTag: { controller.showTag($0) },
             rowMenu: controller.rowMenuPresenter,
             onClearDone: { controller.perform(.clearDone) }
         )

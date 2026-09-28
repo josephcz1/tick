@@ -24,6 +24,9 @@ struct TaskListView: View {
     /// The notes box, handed down to whichever row's title it belongs to.
     let notesPopover: RowPopoverPresenter
 
+    /// A click on a row's tag chip: show only that tag's tasks.
+    let onSelectTag: (String) -> Void
+
     /// The row's right-click menu. Every item is routed to the controller, so it shares
     /// its key's path and undo.
     let rowMenu: RowMenuPresenter
@@ -48,6 +51,7 @@ struct TaskListView: View {
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
         notesPopover: RowPopoverPresenter,
+        onSelectTag: @escaping (String) -> Void,
         rowMenu: RowMenuPresenter,
         onClearDone: @escaping () -> Void
     ) {
@@ -57,6 +61,7 @@ struct TaskListView: View {
         self.editor = editor
         self.datePopover = datePopover
         self.notesPopover = notesPopover
+        self.onSelectTag = onSelectTag
         self.rowMenu = rowMenu
         self.onClearDone = onClearDone
     }
@@ -134,6 +139,7 @@ struct TaskListView: View {
                     editor: editor,
                     datePopover: datePopover,
                     notesPopover: notesPopover,
+                    onSelectTag: onSelectTag,
                     onSelect: { select(task.id) }
                 )
                 // Opaque, so a row sliding past another covers it instead of printing

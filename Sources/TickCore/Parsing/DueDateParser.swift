@@ -40,7 +40,35 @@ public struct DueDateParser: Sendable {
     ///   Never throws and never returns an empty title for non-empty input: if removing
     ///   the matched phrase would empty the title, the phrase is treated as the title
     ///   and no date is produced.
+    ///
+    /// `#tags` at the end of the input are stepped over: `math pset tomorrow #school`
+    /// reads `tomorrow` and keeps `math pset #school` as the title. A tag is never read
+    /// as a date, so `call mom #tomorrow` stays exactly that. See ``Tags``.
     public func parse(_ input: String, now: Date) -> DueDateParse {
+        let fallbackTitle = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fallbackTitle.isEmpty else { return DueDateParse(title: "") }
+        guard let tagsStart = Tags.trailingRunStart(in: input) else {
+            return parseUntagged(input, now: now)
+        }
+
+        let body = String(input[..<tagsStart])
+        let parsed = parseUntagged(body, now: now)
+        guard parsed.hasDate, let matched = parsed.matchedRange else { return DueDateParse(title: fallbackTitle) }
+        let tags = input[tagsStart...].trimmingCharacters(in: .whitespacesAndNewlines)
+        // `body` is a prefix of `input`, so the same UTF-8 offsets locate the phrase in both.
+        func original(_ index: String.Index) -> String.Index {
+            input.utf8.index(input.startIndex, offsetBy: body.utf8.distance(from: body.startIndex, to: index))
+        }
+        return DueDateParse(
+            title: parsed.title + " " + tags,
+            dueAt: parsed.dueAt,
+            hasTime: parsed.hasTime,
+            matchedRange: original(matched.lowerBound)..<original(matched.upperBound)
+        )
+    }
+
+    /// ``parse(_:now:)`` for input that does not end with a tag.
+    private func parseUntagged(_ input: String, now: Date) -> DueDateParse {
         let fallbackTitle = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fallbackTitle.isEmpty else { return DueDateParse(title: "") }
 

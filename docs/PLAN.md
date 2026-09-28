@@ -10,7 +10,7 @@ You type a sentence like `ship the deck by friday 3pm` and it becomes a task wit
 
 ## Non-goals
 
-No calendar view, no projects, no tags, no subtasks, no recurrence, no notifications, no sync, no iPhone app, no settings window.
+No calendar view, no projects, no subtasks, no recurrence, no notifications, no sync, no iPhone app, no settings window.
 No network code is linked into the binary at all.
 
 ## Platform and layout
@@ -298,6 +298,25 @@ While it is open it owns the keyboard like the date popover: no list command run
 
 A row with notes shows a small tertiary `note.text` icon right after its title, dimmed with the row when completed.
 Hovering it shows the notes; clicking it opens the box, committing any open inline edit first as every row click does.
+
+## Tags
+
+A `#tag` typed anywhere in a title groups tasks that belong together: `math pset #pset`, `stats pset #pset`, `email Dieter #email`.
+A tag is a `#` at the start of the title or right after whitespace, then a letter, then any letters, digits, `-` and `_`; `#1`, `C#` and a lone `#` are not tags.
+Tags compare without regard to case.
+They are part of the title, not a column of their own, so editing the title edits its tags, and storage, undo and search need nothing new. `Tags` in `TickCore` is the one definition.
+
+A row shows its title without its tags and draws each tag as a small grey chip after it, dimmed with the row when completed.
+The title truncates before the chips do; while the title is being edited the chips step aside, because the tags are in the text field.
+Chips are grey, like the carry marker, because colour stays reserved for the three uses below.
+
+Clicking a chip shows only that tag's tasks, across every section: it is the `Cmd-F` filter with `#tag` filled in, and the list keeps the keyboard.
+A filter that is exactly one tag matches that tag and only that tag, so `#pset` does not also show `#psets`; any other filter text is the ordinary search of titles and notes.
+The filter field has a clear button while it holds text; `Esc` and `Return` end the filter as before.
+A click on a chip commits an open inline edit and saves an open notes box first, as every row click does.
+
+The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
+A tag is never read as a date: `call mom #tomorrow` stays exactly that.
 
 ## Visual spec
 

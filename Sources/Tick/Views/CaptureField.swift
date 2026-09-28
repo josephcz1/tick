@@ -165,21 +165,43 @@ struct CaptureBar: View {
     }
 
     private var filterField: some View {
-        CaptureTextField(
-            text: filterText,
-            placeholder: "Filter all sections",
-            isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
-            fontSize: Theme.captureFontSize - 1,
-            onSubmit: { _ in controller.perform(.clearFilter) },
-            onCancel: { controller.perform(.clearFilter) },
-            onFocus: { controller.perform(.beginFilter) }
-        )
+        HStack(spacing: 4) {
+            CaptureTextField(
+                text: filterText,
+                placeholder: "Filter all sections",
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
+                fontSize: Theme.captureFontSize - 1,
+                onSubmit: { _ in controller.perform(.clearFilter) },
+                onCancel: { controller.perform(.clearFilter) },
+                onFocus: { controller.perform(.beginFilter) }
+            )
+            clearFilterButton
+        }
         .frame(height: Theme.captureFieldHeight - 4)
         .padding(.horizontal, 8)
         .background(
             RoundedRectangle(cornerRadius: Theme.captureCornerRadius, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
         )
+    }
+
+    /// Ends the filter, as `Esc` does. Shown only while there is something to clear, which
+    /// is how a click on a `#tag` chip is undone with the mouse.
+    @ViewBuilder
+    private var clearFilterButton: some View {
+        if !controller.store.filterText.isEmpty {
+            Button {
+                controller.perform(.clearFilter)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: Theme.captureFontSize - 1))
+                    .foregroundStyle(.tertiary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Clear the filter")
+            .accessibilityLabel("Clear the filter")
+        }
     }
 }
 

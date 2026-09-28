@@ -49,20 +49,23 @@ public enum Tags {
 
     /// `title` with its tags taken out, for the row to show beside its tag chips.
     ///
-    /// Runs of whitespace a tag leaves behind collapse to one space. A title made of
-    /// nothing but tags is returned unchanged, so a row never shows an empty title.
+    /// The whitespace around each tag collapses to one space; the rest of the title keeps
+    /// its own spacing. A title made of nothing but tags is returned unchanged, so a row
+    /// never shows an empty title.
     public static func strippingTags(from title: String) -> String {
         let found = occurrences(in: title)
         guard !found.isEmpty else { return title }
-        var remainder = ""
+        var pieces: [Substring] = []
         var cursor = title.startIndex
         for occurrence in found {
-            remainder += title[cursor..<occurrence.range.lowerBound]
+            pieces.append(title[cursor..<occurrence.range.lowerBound])
             cursor = occurrence.range.upperBound
         }
-        remainder += title[cursor...]
-        let words = remainder.split(whereSeparator: \.isWhitespace)
-        return words.isEmpty ? title : words.joined(separator: " ")
+        pieces.append(title[cursor...])
+        let kept = pieces
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return kept.isEmpty ? title : kept.joined(separator: " ")
     }
 
     /// Where the run of tags that ends `input` begins, or `nil` when `input` does not end

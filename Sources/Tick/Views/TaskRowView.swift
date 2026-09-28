@@ -174,11 +174,12 @@ struct TaskRowView: View {
 
     /// One quiet chip per `#tag`, after the title. Clicking one shows only that tag's
     /// tasks. The chips keep their size and the title truncates first. While the title
-    /// is being edited its tags are in the text field, so the chips step aside.
+    /// is being edited its tags are in the text field, so the chips step aside. A title
+    /// made only of tags already shows them as its text, so it gets no chips either.
     @ViewBuilder
     private var tagChips: some View {
         let tags = task.tags
-        if !tags.isEmpty && !isEditing {
+        if !tags.isEmpty && !isEditing && Tags.strippingTags(from: task.title) != task.title {
             HStack(spacing: Theme.tagSpacing) {
                 ForEach(tags, id: \.self) { tag in
                     Button {

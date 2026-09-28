@@ -45,6 +45,11 @@ final class TagsTests: XCTestCase {
         XCTAssertEqual(Tags.strippingTags(from: "fix issue #42"), "fix issue #42")
     }
 
+    func testStrippingTagsKeepsTheTitlesOwnSpacing() {
+        XCTAssertEqual(Tags.strippingTags(from: "a  b #x"), "a  b")
+        XCTAssertEqual(Tags.strippingTags(from: "a  #x  b"), "a b")
+    }
+
     func testATitleThatIsOnlyTagsIsShownAsWritten() {
         XCTAssertEqual(Tags.strippingTags(from: "#pset"), "#pset")
         XCTAssertEqual(Tags.strippingTags(from: "#pset #math"), "#pset #math")
@@ -84,6 +89,14 @@ final class TagsTests: XCTestCase {
         let noDate = parser.parse("math pset #school", now: Fixtures.now)
         XCTAssertEqual(noDate.title, "math pset #school")
         XCTAssertNil(noDate.dueAt)
+    }
+
+    func testATagFollowedByMoreDateWordsIsNotReadAsADate() {
+        for input in ["call mom #tomorrow 3pm", "prep #due-friday 3pm", "call mom #friday at 3pm"] {
+            let parse = parser.parse(input, now: Fixtures.now)
+            XCTAssertEqual(parse.title, input)
+            XCTAssertNil(parse.dueAt, input)
+        }
     }
 
     func testADateAloneBeforeTagsStillNeedsATitle() {

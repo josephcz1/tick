@@ -627,6 +627,7 @@ public struct DueDateParser: Sendable {
         let title = trimTitle(String(input[input.startIndex..<match.range.lowerBound]))
         // Removing the phrase would leave nothing, so the phrase *is* the title.
         guard !title.isEmpty else { return nil }
+        guard !Tags.occurrences(in: input).contains(where: { $0.range.overlaps(match.range) }) else { return nil }
         return DueDateParse(title: title, dueAt: match.date, hasTime: match.hasTime, matchedRange: match.range)
     }
 

@@ -9,7 +9,8 @@ import os
 ///
 /// It owns the small amount of state that is genuinely about the window rather than
 /// about the data: the capture field's text, whether the filter field is showing, the
-/// inline editor's draft, and which row has the date popover open. Everything else lives
+/// inline editor's draft, which row has the date popover open, and which row has the
+/// notes box open along with its unsaved draft. Everything else lives
 /// in `TaskStore`.
 ///
 /// It is free of SwiftUI views, so every command in the app can be exercised in a test

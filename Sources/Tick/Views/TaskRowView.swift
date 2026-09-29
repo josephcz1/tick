@@ -172,8 +172,8 @@ struct TaskRowView: View {
 
     // MARK: - Tag chips
 
-    /// One quiet chip per `#tag`, after the title. Clicking one shows only that tag's
-    /// tasks. The chips keep their size and the title truncates first. While the title
+    /// One chip per `#tag`, after the title, in the tag's own colour so groups can be told
+    /// apart at a glance (see ``TagColors``). Clicking one shows only that tag's tasks. The chips keep their size and the title truncates first. While the title
     /// is being edited its tags are in the text field, so the chips step aside. A title
     /// made only of tags already shows them as its text, so it gets no chips either.
     @ViewBuilder
@@ -182,18 +182,19 @@ struct TaskRowView: View {
         if !tags.isEmpty && !isEditing && Tags.strippingTags(from: task.title) != task.title {
             HStack(spacing: Theme.tagSpacing) {
                 ForEach(tags, id: \.self) { tag in
+                    let color = Theme.tagColor(slot: store.tagColors.slot(for: tag))
                     Button {
                         onSelectTag(tag)
                     } label: {
                         Text("#\(tag)")
-                            .font(.system(size: Theme.tagFontSize))
+                            .font(.system(size: Theme.tagFontSize, weight: .medium))
                             .lineLimit(1)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(color)
                             .padding(.horizontal, Theme.tagPaddingX)
                             .padding(.vertical, Theme.tagPaddingY)
                             .background(
                                 RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
-                                    .fill(Color.primary.opacity(Theme.tagFillOpacity))
+                                    .fill(color.opacity(Theme.tagFillOpacity))
                             )
                             .contentShape(Rectangle())
                     }

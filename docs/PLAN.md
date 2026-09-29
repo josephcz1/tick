@@ -306,9 +306,13 @@ A tag is a `#` at the start of the title or right after whitespace, then a lette
 Tags compare without regard to case.
 They are part of the title, not a column of their own, so editing the title edits its tags, and storage, undo and search need nothing new. `Tags` in `TickCore` is the one definition.
 
-A row shows its title without its tags and draws each tag as a small grey chip after it, dimmed with the row when completed.
+A row shows its title without its tags and draws each tag as a small chip after it in the tag's own colour, dimmed with the row when completed.
 The title truncates before the chips do; while the title is being edited the chips step aside, because the tags are in the text field.
-Chips are grey, like the carry marker, because colour stays reserved for the three uses below.
+A tag gets its colour automatically the first time it appears and keeps it for good, across launches.
+A new tag takes the colour fewest current tags wear, so no two tags on the list share a colour until there are more tags than the palette's seven colours.
+A tag that disappears keeps its colour in case it comes back, but frees it for the next new tag.
+The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.
+The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task table; `TagColors` in `TickCore` is the rule.
 
 Clicking a chip shows only that tag's tasks, across every section: it is the `Cmd-F` filter with `#tag` filled in, and the list keeps the keyboard.
 A filter that is exactly one tag matches that tag and only that tag, so `#pset` does not also show `#psets`; any other filter text is the ordinary search of titles and notes.
@@ -330,9 +334,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
 - Carry marker sits immediately left of the date column, 10.5 pt semibold, 4 pt corner radius. Amber with a 10 % amber fill at 3 or more.
 - Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count.
-- Capture field has a 7 pt radius, 1 pt border, and a 3 pt accent glow when focused. The parse preview is a 5 pt rounded chip in accent at 9 %.
+- Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt.
-- Colour is used for exactly three things: the system accent, red for a time that has already passed today, amber for a task carried 3 days or more. Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent, red for a time that has already passed today, amber for a task carried 3 days or more, and `#tag` chips. Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.
@@ -346,7 +350,7 @@ The Dock icon badge shows how many open tasks are left in Today: due today plus 
 Rows completed today stay in Today, dimmed, but do not count.
 There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
 The badge is the system's own; it is not a notification and has no setting.
-Its red is system chrome drawn by the Dock, not one of the app's three colours above.
+Its red is system chrome drawn by the Dock, not one of the app's colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
 It ignores the `Cmd-F` filter, because the badge is about the day, not the search.

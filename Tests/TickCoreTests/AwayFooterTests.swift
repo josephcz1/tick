@@ -118,8 +118,10 @@ final class AwayFooterTests: XCTestCase {
 @MainActor
 final class RememberedSession: SessionState {
     var lastSeenAt: Date?
+    var tagColorSlots: [String: Int]
 
-    init(lastSeenAt: Date?) {
+    init(lastSeenAt: Date? = nil, tagColorSlots: [String: Int] = [:]) {
         self.lastSeenAt = lastSeenAt
+        self.tagColorSlots = tagColorSlots
     }
 }

@@ -123,11 +123,12 @@ enum Theme {
 
     // MARK: - Capture bar (consumed by the capture-bar agent)
 
-    /// "Capture field has a 7 pt radius, 1 pt border, and a 3 pt accent glow when focused.
+    /// "Capture field has a 7 pt radius and a 1 pt border that turns accent when focused.
     /// The parse preview is a 5 pt rounded chip in accent at 9 %."
+    ///
+    /// There is no focus glow: a blurred accent shadow hazed the typed text too.
     static let captureCornerRadius: CGFloat = 7
     static let captureBorderWidth: CGFloat = 1
-    static let captureFocusGlowRadius: CGFloat = 3
     static let captureChipCornerRadius: CGFloat = 5
     static let captureChipOpacity: Double = 0.09
     static let captureFontSize: CGFloat = 13
@@ -157,12 +158,12 @@ enum Theme {
 
     // MARK: - Tags
 
-    /// A `#tag` chip after a row's title. Grey like the carry marker it borrows its radius
-    /// and padding from: colour stays reserved for the spec's three uses.
+    /// A `#tag` chip after a row's title, borrowing the carry marker's radius and padding.
+    /// Its text is the tag's colour and its fill that colour at ``tagFillOpacity``.
     static let tagFontSize: CGFloat = 11
     static let tagPaddingX: CGFloat = 5
     static let tagPaddingY: CGFloat = 1
-    static let tagFillOpacity: Double = 0.07
+    static let tagFillOpacity: Double = 0.13
     static let tagSpacing: CGFloat = 4
     static let tagLeadingGap: CGFloat = 6
 
@@ -243,9 +244,9 @@ enum Theme {
 
     // MARK: - Colour
     //
-    // Colour is used for exactly three things: the system accent, red for a time that has
-    // already passed today, amber for a task carried 3 days or more. Nothing else is ever
-    // coloured, so there are exactly three entries here.
+    // Colour is used for exactly four things: the system accent, red for a time that has
+    // already passed today, amber for a task carried 3 days or more, and the tag palette,
+    // which keeps clear of all three so a tag never reads as a warning or a selection.
 
     /// The system accent, whatever the user picked in System Settings.
     static let accent = Color.accentColor
@@ -263,6 +264,38 @@ enum Theme {
             ? NSColor(srgbRed: 1.00, green: 0.74, blue: 0.33, alpha: 1.0)
             : NSColor(srgbRed: 0.68, green: 0.44, blue: 0.02, alpha: 1.0)
     })
+
+    /// The colours a `#tag` chip can wear, indexed by ``TagColors`` slot.
+    ///
+    /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
+    /// blue, which already mean past due, carried and the default accent. Hand-tuned per
+    /// appearance like ``carryAmber``, so 11 pt text stays legible on white and on black.
+    static let tagPalette: [Color] = [
+        tagColor(light: (0.10, 0.52, 0.24), dark: (0.42, 0.83, 0.52)),
+        tagColor(light: (0.00, 0.48, 0.52), dark: (0.33, 0.80, 0.82)),
+        tagColor(light: (0.30, 0.32, 0.82), dark: (0.60, 0.63, 1.00)),
+        tagColor(light: (0.52, 0.24, 0.74), dark: (0.78, 0.58, 0.98)),
+        tagColor(light: (0.72, 0.16, 0.52), dark: (0.98, 0.52, 0.80)),
+        tagColor(light: (0.50, 0.36, 0.22), dark: (0.80, 0.65, 0.48)),
+        tagColor(light: (0.40, 0.46, 0.06), dark: (0.73, 0.80, 0.36)),
+    ]
+
+    /// The colour for a tag's slot, or grey for a tag that has none.
+    static func tagColor(slot: Int?) -> Color {
+        guard let slot, tagPalette.indices.contains(slot) else { return .secondary }
+        return tagPalette[slot]
+    }
+
+    private static func tagColor(
+        light: (CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let rgb = isDark ? dark : light
+            return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1.0)
+        })
+    }
 
     // MARK: - Neutrals
     //

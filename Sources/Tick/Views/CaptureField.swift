@@ -109,10 +109,6 @@ struct CaptureBar: View {
                     lineWidth: Theme.captureBorderWidth
                 )
         )
-        .shadow(
-            color: isFocused ? Color.accentColor.opacity(0.45) : .clear,
-            radius: isFocused ? Theme.captureFocusGlowRadius : 0
-        )
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 

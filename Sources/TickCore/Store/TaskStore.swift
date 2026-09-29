@@ -44,6 +44,11 @@ public final class TaskStore {
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
     public private(set) var tasks: [Task]
+
+    /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
+    /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
+    public private(set) var tagColors: TagColors
+
     public private(set) var sectionContext: Sectioning.DayContext
     public var sectionDate: Date { sectionContext.date }
     public var sectionCalendar: Calendar { sectionContext.calendar }
@@ -107,7 +112,7 @@ public final class TaskStore {
     @ObservationIgnored
     public let writeQueue: WriteQueue?
 
-    /// Where ``lastSeenAt`` is remembered between launches, or `nil` for a store that
+    /// Where ``lastSeenAt`` and ``tagColors`` are remembered between launches, or `nil` for a store that
     /// forgets (tests, previews).
     @ObservationIgnored
     public let session: (any SessionState)?
@@ -147,7 +152,7 @@ public final class TaskStore {
     ///   - clock: The clock every date rule reads. Tests pass a ``FixedClock``.
     ///   - database: `nil` for an in-memory-only store.
     ///   - writeQueue: `nil` for an in-memory-only store.
-    ///   - session: Where ``lastSeenAt`` survives a quit. `nil` for a store that forgets.
+    ///   - session: Where ``lastSeenAt`` and ``tagColors`` survive a quit. `nil` for a store that forgets.
     ///   - tasks: Seed rows, for tests and previews. Production starts empty and calls ``load()``.
     public init(
         clock: any TickClock,
@@ -161,6 +166,7 @@ public final class TaskStore {
         self.writeQueue = writeQueue
         self.session = session
         self.tasks = tasks
+        self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
         self.lastBoundaryContext = context
@@ -174,6 +180,7 @@ public final class TaskStore {
         // `lastSeenAt` is deliberately not assigned: it defaults to `nil`, and once every
         // other property is set an assignment here runs its `didSet`, which would wipe the
         // session's remembered instant before `load()` gets to read it.
+        colorTags(of: tasks)
     }
 
     /// Read the whole table into memory with one unordered `SELECT *`, then run any
@@ -881,6 +888,7 @@ public final class TaskStore {
     /// Replace the whole array, e.g. after ``load()``.
     public func replaceAll(_ newTasks: [Task]) {
         tasks = newTasks
+        colorTags(of: newTasks)
     }
 
     /// Insert a task, or replace the existing row with the same id.
@@ -890,6 +898,7 @@ public final class TaskStore {
         } else {
             tasks.append(task)
         }
+        colorTags(of: [task])
     }
 
     /// Remove the row with this id, if present.
@@ -909,7 +918,24 @@ public final class TaskStore {
     public func mutate(id: UUID, _ body: (inout Task) -> Void) -> Task? {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
         body(&tasks[index])
+        colorTags(of: [tasks[index]])
         return tasks[index]
+    }
+
+    /// Gives any tag on `changed` that has no colour yet its colour, oldest task first.
+    ///
+    /// The common case, every tag already coloured, reads only `changed`'s titles, so a
+    /// 500-row day roll stays one title scan per row. Only a brand new tag pays for the
+    /// scan of every task that finds which colours are in use.
+    private func colorTags(of changed: [Task]) {
+        let found = changed.flatMap(\.tags)
+        guard !tagColors.hasSlots(for: found) else { return }
+        let ordered = changed
+            .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            .flatMap(\.tags)
+        let live = Set(tasks.flatMap(\.tags))
+        guard tagColors.assign(ordered, live: live) else { return }
+        session?.tagColorSlots = tagColors.slots
     }
 
     // MARK: - Command support

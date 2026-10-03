@@ -36,7 +36,7 @@ What it does assert is the shape - one pass over the array, not one pass per sec
 ## Reading the signposts
 
 ```
-xcrun xctrace record --template 'os_signpost' --launch -- ~/Applications/Tick.app
+xcrun xctrace record --template 'os_signpost' --launch -- /Applications/Tick.app
 ```
 
 All intervals are on the subsystem `com.josephchen.tick`, category `signposts`.

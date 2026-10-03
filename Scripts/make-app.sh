@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# Assemble a real Tick.app around the SPM binary and install it.
+# Assemble a real Tick.app around the SPM binary and install it in /Applications, where
+# Launchpad, Spotlight and Finder's Applications list all find it.
 #
 # A SwiftUI `@main App` misbehaves when run as a bare SPM executable: the process has no
 # bundle, so NSApplication gets the wrong activation policy and never installs a menu bar.
@@ -15,8 +16,11 @@ APP_NAME="Tick"
 BUILD_CONFIG="release"
 STAGE_DIR="$REPO_ROOT/.build/bundle"
 APP_BUNDLE="$STAGE_DIR/$APP_NAME.app"
-INSTALL_DIR="$HOME/Applications"
+INSTALL_DIR="/Applications"
 INSTALL_PATH="$INSTALL_DIR/$APP_NAME.app"
+# Where earlier versions of this script installed Tick. A copy left there would show up
+# as a second Tick in Spotlight, so installing removes it.
+LEGACY_INSTALL_PATH="$HOME/Applications/$APP_NAME.app"
 
 DO_INSTALL=1
 DO_OPEN=0
@@ -44,6 +48,8 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp "$REPO_ROOT/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+# Drawn by Scripts/make-icon.swift; rerun that after changing the icon.
+cp "$REPO_ROOT/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 
 # Carry any SPM resource bundles (GRDB ships none today, but this keeps the
@@ -62,6 +68,13 @@ if [[ "$DO_INSTALL" -eq 1 ]]; then
 	mkdir -p "$INSTALL_DIR"
 	rm -rf "$INSTALL_PATH"
 	cp -R "$APP_BUNDLE" "$INSTALL_PATH"
+	if [[ -d "$LEGACY_INSTALL_PATH" ]]; then
+		echo "==> removing the old copy at $LEGACY_INSTALL_PATH"
+		rm -rf "$LEGACY_INSTALL_PATH"
+	fi
+	# Tell Launch Services about the new copy now, so Spotlight and the Dock pick up
+	# the icon without waiting for a rescan.
+	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_PATH"
 	echo "installed: $INSTALL_PATH"
 else
 	echo "built: $APP_BUNDLE"

@@ -26,7 +26,9 @@ Sources/Tick/              the SwiftUI app, thin
 Tests/TickCoreTests/
 Tests/TickAppTests/
 Scripts/make-app.sh        assembles Tick.app around the SPM binary
+Scripts/make-icon.swift    draws the app icon into Resources/AppIcon.icns
 Resources/Info.plist
+Resources/AppIcon.icns
 docs/
 ```
 
@@ -34,7 +36,8 @@ docs/
 Core rules are tested in `TickCoreTests`; keyboard routing, focus, and view helpers are tested in `TickAppTests`.
 
 SwiftUI `@main App` types misbehave when run as a bare SPM executable (activation policy, menu bar).
-`Scripts/make-app.sh` therefore builds the binary with `swift build -c release` and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `~/Applications/Tick.app`.
+`Scripts/make-app.sh` therefore builds the binary with `swift build -c release` and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `/Applications/Tick.app`, removing any copy an older version of the script left in `~/Applications`.
+The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resources/AppIcon.icns`.
 
 ## Data model
 

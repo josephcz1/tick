@@ -80,22 +80,20 @@ enum Theme {
     /// The date column never wraps; a long localized date shrinks a little instead.
     static let dateMinimumScale: CGFloat = 0.8
 
-    // MARK: - Carry marker
+    // MARK: - Carry badge
 
-    /// "Carry marker sits immediately left of the date column, 10.5 pt semibold,
-    /// 4 pt corner radius. Amber with a 10 % amber fill at 3 or more."
+    /// "The carry badge sits immediately left of the date column: the number of days the
+    /// task has been put off, 10.5 pt semibold, in a 4 pt rounded box that starts pale
+    /// yellow and turns red the longer the task waits."
     static let carryFontSize: CGFloat = 10.5
     static let carryCornerRadius: CGFloat = 4
-    static let carryFillOpacity: Double = 0.10
 
-    /// Nothing at 0, a quiet marker at 1 and 2, the same marker in amber at 3 or more.
-    static let carryAmberThreshold = 3
-
-    /// Padding inside the marker's rounded rect, and the gap to the date column.
+    /// Padding inside the badge's box, the narrowest the box gets (so a one-digit count is
+    /// not a sliver), and the gap to the date column.
     static let carryPaddingX: CGFloat = 4
     static let carryPaddingY: CGFloat = 1
+    static let carryMinWidth: CGFloat = 17
     static let carryTrailingGap: CGFloat = 6
-    static let carryGlyph = "\u{21BB}"
 
     // MARK: - Section headers
 
@@ -158,7 +156,7 @@ enum Theme {
 
     // MARK: - Tags
 
-    /// A `#tag` chip after a row's title, borrowing the carry marker's radius and padding.
+    /// A `#tag` chip after a row's title, borrowing the carry badge's radius and padding.
     /// Its text is the tag's colour and its fill that colour at ``tagFillOpacity``.
     static let tagFontSize: CGFloat = 11
     static let tagPaddingX: CGFloat = 5
@@ -184,7 +182,7 @@ enum Theme {
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:
     /// group labels are section headers, descriptions are row titles a size down, and
-    /// key caps take the carry marker's 4 pt radius. Everything is a system grey.
+    /// key caps take the carry badge's 4 pt radius. Everything is a system grey.
     static let shortcutSheetMaxWidth: CGFloat = 360
     static let shortcutSheetMargin: CGFloat = 16
     static let shortcutSheetPadding: CGFloat = 16
@@ -245,8 +243,8 @@ enum Theme {
     // MARK: - Colour
     //
     // Colour is used for exactly four things: the system accent, red for a time that has
-    // already passed today, amber for a task carried 3 days or more, and the tag palette,
-    // which keeps clear of all three so a tag never reads as a warning or a selection.
+    // already passed today, the yellow-to-red carry badge, and the tag palette, which
+    // keeps clear of all three so a tag never reads as a warning or a selection.
 
     /// The system accent, whatever the user picked in System Settings.
     static let accent = Color.accentColor
@@ -254,22 +252,62 @@ enum Theme {
     /// A time that has already passed today, and only that.
     static let pastDue = Color(nsColor: .systemRed)
 
-    /// A task carried 3 days or more, and only that.
+    /// The carry badge warms from pale yellow at one day to red at this many days or more.
+    static let carryRedDays = 7
+
+    /// How far along the yellow-to-red ramp a badge for `days` sits: 0 at one day, 1 at
+    /// ``carryRedDays`` or more.
+    static func carryHeat(days: Int) -> Double {
+        let span = Double(carryRedDays - 1)
+        return min(1, max(0, Double(days - 1) / span))
+    }
+
+    /// The carry badge's number and box colours for a task put off `days` days.
     ///
-    /// Hand-tuned per appearance rather than `.systemOrange`: the light variant has to
-    /// stay legible as 10.5 pt semibold text on white, which a saturated orange does not.
-    static let carryAmber = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return isDark
-            ? NSColor(srgbRed: 1.00, green: 0.74, blue: 0.33, alpha: 1.0)
-            : NSColor(srgbRed: 0.68, green: 0.44, blue: 0.02, alpha: 1.0)
-    })
+    /// Three hand-tuned stops per appearance - yellow, orange, red - blended in between, so
+    /// every extra day is a visible step warmer. The text is a deeper shade of the box in
+    /// light mode and a lighter one in dark mode, so 10.5 pt semibold stays legible on both.
+    static func carryColors(days: Int) -> (text: Color, fill: Color) {
+        let heat = carryHeat(days: days)
+        return (
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                return blend(isDark ? carryTextDark : carryTextLight, at: heat, alpha: 1)
+            }),
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                // Yellow reads paler than red at the same opacity, so it gets a little more.
+                let alpha = isDark ? 0.20 : 0.22 - 0.07 * heat
+                return blend(carryFill, at: heat, alpha: alpha)
+            })
+        )
+    }
+
+    private typealias RGB = (CGFloat, CGFloat, CGFloat)
+
+    private static let carryTextLight: [RGB] = [(0.64, 0.46, 0.00), (0.76, 0.37, 0.02), (0.80, 0.15, 0.12)]
+    private static let carryTextDark: [RGB] = [(1.00, 0.84, 0.32), (1.00, 0.66, 0.30), (1.00, 0.47, 0.43)]
+    private static let carryFill: [RGB] = [(1.00, 0.80, 0.00), (1.00, 0.55, 0.00), (1.00, 0.23, 0.19)]
+
+    /// The colour `heat` of the way along evenly spaced stops.
+    private static func blend(_ stops: [RGB], at heat: Double, alpha: Double) -> NSColor {
+        let position = CGFloat(heat) * CGFloat(stops.count - 1)
+        let lower = min(Int(position), stops.count - 2)
+        let fraction = position - CGFloat(lower)
+        let from = stops[lower], to = stops[lower + 1]
+        return NSColor(
+            srgbRed: from.0 + (to.0 - from.0) * fraction,
+            green: from.1 + (to.1 - from.1) * fraction,
+            blue: from.2 + (to.2 - from.2) * fraction,
+            alpha: CGFloat(alpha)
+        )
+    }
 
     /// The colours a `#tag` chip can wear, indexed by ``TagColors`` slot.
     ///
     /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
     /// blue, which already mean past due, carried and the default accent. Hand-tuned per
-    /// appearance like ``carryAmber``, so 11 pt text stays legible on white and on black.
+    /// appearance like ``carryColors(days:)``, so 11 pt text stays legible on white and on black.
     static let tagPalette: [Color] = [
         tagColor(light: (0.10, 0.52, 0.24), dark: (0.42, 0.83, 0.52)),
         tagColor(light: (0.00, 0.48, 0.52), dark: (0.33, 0.80, 0.82)),
@@ -365,9 +403,10 @@ enum DateColumn {
         return formatter(template: "EEEdMMM", calendar: calendar).string(from: date)
     }
 
-    /// The `↻ n` marker's text. The caller decides whether to draw it at all.
+    /// The carry badge's text: just the number of days. The caller decides whether to
+    /// draw it at all.
     static func carryText(days: Int) -> String {
-        "\(Theme.carryGlyph) \(days)"
+        "\(days)"
     }
 
     // MARK: - Internals

@@ -90,7 +90,8 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// for a week. `max(0, ...)` clamps a westward timezone hop rather than going negative.
     /// Returns `0` when either date is missing.
     ///
-    /// Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3 or more.
+    /// Display: nothing at 0, otherwise the number in a box that is pale yellow at 1 day and
+    /// turns a step warmer each day until it is red at 7.
     public func carriedDays(calendar: Calendar) -> Int {
         DayBoundary.carriedDays(plannedFor: plannedFor, dueAt: dueAt, calendar: calendar)
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 import TickCore
 
-/// One 34 pt row: checkbox, title, carry marker, date column.
+/// One 34 pt row: checkbox, title, carry badge, date column.
 ///
 /// The row never changes height. Completing a task dims it, strikes it through and slides
 /// it below the open rows of its section; it does not disappear. The date
@@ -80,7 +80,7 @@ struct TaskRowView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
-            carryMarker
+            carryBadge
 
             dateCell
         }
@@ -233,28 +233,35 @@ struct TaskRowView: View {
         }
     }
 
-    // MARK: - Carry marker
+    // MARK: - Carry badge
 
-    /// Nothing at 0, a quiet marker at 1 and 2, the same marker in amber with a 10 %
-    /// amber fill at 3 or more. Sits immediately left of the date column.
+    /// Nothing at 0. Otherwise the number of days the task has been put off, in a box
+    /// that is pale yellow at 1 and warms a step every day until it is red at
+    /// ``Theme/carryRedDays``. Sits immediately left of the date column.
     @ViewBuilder
-    private var carryMarker: some View {
+    private var carryBadge: some View {
         let days = store.carriedDays(for: task)
         if days > 0 {
-            let isAmber = days >= Theme.carryAmberThreshold
+            let colors = Theme.carryColors(days: days)
+            let description = days == 1 ? "Put off 1 day" : "Put off \(days) days"
             Text(DateColumn.carryText(days: days))
                 .font(.system(size: Theme.carryFontSize, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(isAmber ? AnyShapeStyle(Theme.carryAmber) : AnyShapeStyle(.secondary))
+                .foregroundStyle(colors.text)
                 .padding(.horizontal, Theme.carryPaddingX)
                 .padding(.vertical, Theme.carryPaddingY)
+                .frame(minWidth: Theme.carryMinWidth)
                 .background {
-                    RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
-                        .fill(isAmber ? Theme.carryAmber.opacity(Theme.carryFillOpacity) : .clear)
+                    // The tint sits on the list colour, not straight on the row: over the
+                    // blue selection a pale yellow would mix into khaki.
+                    let box = RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
+                    box.fill(Theme.listBackground)
+                    box.fill(colors.fill)
                 }
                 .opacity(task.isCompleted ? Theme.completedOpacity : 1)
                 .padding(.trailing, Theme.carryTrailingGap)
-                .accessibilityLabel("Carried \(days) days")
+                .help(description)
+                .accessibilityLabel(description)
         }
     }
 

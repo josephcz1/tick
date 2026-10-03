@@ -627,6 +627,46 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("04-cleared.png"))
     }
 
+    /// One row per age from 1 to 8 days put off, so the badge's yellow-to-red ramp can be
+    /// judged in one frame, in light and dark, with one row selected.
+    func testCarryBadgesWarmFromYellowToRed() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("carry-badges")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = (1...8).map { days in
+            var task = AppFixtures.task(days == 1 ? "put off 1 day" : "put off \(days) days", dueAt: today, sortKey: Double(days) * 1000)
+            task.plannedFor = AppFixtures.calendar.date(byAdding: .day, value: -days, to: today)
+            return task
+        }
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.selectedTaskID = rows[0].id
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        XCTAssertEqual(rows.map { store.carriedDays(for: $0) }, Array(1...8))
+        let light = output.appendingPathComponent("01-light.png")
+        try snapshot(host, to: light)
+        let lightText = try recognizedText(light)
+        XCTAssertFalse(lightText.contains("↻"), "the badge is just the number: \(lightText)")
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("02-dark.png"))
+    }
+
     /// Opens the real notes box on a row, types a link and an email into it the way the
     /// keyboard does, and checks both became links without ever opening one. Then closes
     /// it and records the row's note icon in light and dark.

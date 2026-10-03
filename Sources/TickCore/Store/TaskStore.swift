@@ -306,7 +306,7 @@ public final class TaskStore {
         Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
     }
 
-    /// Derived carry count for the `↻ n` marker. See ``Task/carriedDays(calendar:)``.
+    /// Derived carry count for the row's carry badge. See ``Task/carriedDays(calendar:)``.
     public func carriedDays(for task: Task) -> Int {
         task.carriedDays(calendar: calendar)
     }

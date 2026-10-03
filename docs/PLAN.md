@@ -105,7 +105,8 @@ carriedDays = max(0, calendarDays(from: startOfDay(planned_for), to: startOfDay(
 It cannot drift if the app misses a midnight or sleeps for a week, because there is nothing to catch up.
 `max(0, ...)` clamps a westward timezone hop rather than going negative.
 
-Display: nothing at 0, a quiet `↻ n` at 1 and 2, the same marker in amber at 3 or more.
+Display: nothing at 0, otherwise just the number, in a box that is pale yellow at 1 day and turns a step warmer each day, through orange, until it is red at 7 days or more.
+There is no glyph: an arrow such as `↻` reads as "repeats", which a carried task does not.
 
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
@@ -332,11 +333,12 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
-- Carry marker sits immediately left of the date column, 10.5 pt semibold, 4 pt corner radius. Amber with a 10 % amber fill at 3 or more.
+- Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
+  Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour.
 - Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count.
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt.
-- Colour is used for exactly four things: the system accent, red for a time that has already passed today, amber for a task carried 3 days or more, and `#tag` chips. Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag` chips. Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.

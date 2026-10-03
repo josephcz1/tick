@@ -114,7 +114,20 @@ final class DateColumnTests: XCTestCase {
     }
 
     func testCarryText() {
-        XCTAssertEqual(DateColumn.carryText(days: 3), "\(Theme.carryGlyph) 3")
+        // Just the number: an arrow glyph read as "repeats".
+        XCTAssertEqual(DateColumn.carryText(days: 3), "3")
+        XCTAssertEqual(DateColumn.carryText(days: 12), "12")
+    }
+
+    /// Pale yellow at one day, a step warmer every day, red from a week on.
+    func testCarryHeatRampsFromYellowToRedOverAWeek() {
+        XCTAssertEqual(Theme.carryHeat(days: 1), 0)
+        XCTAssertEqual(Theme.carryHeat(days: 4), 0.5)
+        XCTAssertEqual(Theme.carryHeat(days: Theme.carryRedDays), 1)
+        XCTAssertEqual(Theme.carryHeat(days: 30), 1)
+        let ramp = (1...Theme.carryRedDays).map { Theme.carryHeat(days: $0) }
+        XCTAssertEqual(ramp, ramp.sorted())
+        XCTAssertEqual(Set(ramp).count, ramp.count, "every day up to red is its own step")
     }
 
     // MARK: - Time zones

@@ -45,6 +45,14 @@ The registration token is generated inline and expires in an hour, so nothing se
 
 The labels must stay in step with `runs-on: [self-hosted, macOS, ARM64]` in the workflow.
 
+## Keeping the runner awake
+
+The runner is a laptop that is often left unattended, and macOS will put it to sleep in the middle of a job.
+GitHub then fails the run with "The self-hosted runner lost communication with the server", even when every step passed.
+So the job's first step starts `caffeinate -ims` in the background, which holds idle, system, and disk sleep assertions for the whole job.
+The runner's orphan-process cleanup stops it when the job ends, and `-t 3600` caps it in case that cleanup ever misses.
+It cannot wake a Mac that is already asleep when a job is queued; the job simply waits for the runner to come back online.
+
 ## Checking it
 
 ```sh

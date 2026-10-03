@@ -5,7 +5,7 @@ Where this file and any other document disagree, this file wins.
 The reviewable design rationale lives in `.lavish/todo-mac-app-plan-20260922.html`, but no agent needs to read it.
 
 Tick is a native macOS todo list.
-One window, one list, grouped by when things are due.
+One window, one list, grouped by when things are due, or by `#tag` at the flip of a switch.
 You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a due date on it.
 
 ## Non-goals
@@ -235,6 +235,7 @@ It must open within 60 ms.
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
+Grouping: `Cmd-1` groups the list by day and `Cmd-2` by tag, from any focus, as Finder's View menu does for its layouts.
 
 Quick Capture: `Control-Option-T` works from any app on the Mac.
 It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
@@ -310,18 +311,44 @@ A tag is a `#` at the start of the title or right after whitespace, then a lette
 Tags compare without regard to case.
 They are part of the title, not a column of their own, so editing the title edits its tags, and storage, undo and search need nothing new. `Tags` in `TickCore` is the one definition.
 
-A row shows its title without its tags and draws each tag as a small chip after it in the tag's own colour, dimmed with the row when completed.
-The title truncates before the chips do; while the title is being edited the chips step aside, because the tags are in the text field.
+A row shows its title without its tags and draws each tag as a label after it: `#tag` in the tag's own colour with no box, dimmed with the row when completed.
+Hovering a label tints a box in behind it, which says it can be clicked.
+The title truncates before the labels do; while the title is being edited the labels step aside, because the tags are in the text field.
 A tag gets its colour automatically the first time it appears and keeps it for good, across launches.
 A new tag takes the colour fewest current tags wear, so no two tags on the list share a colour until there are more tags than the palette's seven colours.
 A tag that disappears keeps its colour in case it comes back, but frees it for the next new tag.
 The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.
 The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task table; `TagColors` in `TickCore` is the rule.
 
-Clicking a chip shows only that tag's tasks, across every section: it is the `Cmd-F` filter with `#tag` filled in, and the list keeps the keyboard.
-A filter that is exactly one tag matches that tag and only that tag, so `#pset` does not also show `#psets`; any other filter text is the ordinary search of titles and notes.
+### The tag bar
+
+Once any task has a tag, a row of pills sits under the capture field's hint line: `All` first, then every tag on a task outside Done, alphabetically.
+Each pill is the tag's colour dot, its name and how many open tasks carry it; a tag whose tasks were all ticked off today still has a pill, with no number.
+The pills wrap onto another line rather than scrolling, so no tag is ever hidden off the edge.
+
+Clicking a pill shows only that tag's tasks, across every section, and the pill takes the tag's colour; clicking it again, `All` or `Esc` shows everything.
+Clicking a row's tag label does the same as clicking its pill.
+A shown tag matches that tag and only that tag, so `#pset` does not also show `#psets`.
+It combines with a `Cmd-F` search, and `Esc` clears the search first and the shown tag after.
+The list keeps the keyboard, and when the selected row is not part of the tag the selection moves to the first row that is.
+A click on a pill or a label commits an open inline edit and saves an open notes box first, as every row click does.
+While a tag is shown, the capture placeholder reads `What needs doing in #pset?` and a new task that does not name the tag gets it added, so it lands in the group on screen instead of vanishing.
+The shown tag is not remembered between launches; like a search, it is about this sitting.
+
+`Cmd-F` still filters by any text, and a filter that is exactly one tag matches only that tag, as a pill does.
 The filter field has a clear button while it holds text; `Esc` and `Return` end the filter as before.
-A click on a chip commits an open inline edit and saves an open notes box first, as every row click does.
+
+### Grouping by tag
+
+A `Day | Tag` switch at the right end of the hint line, `Cmd-1` / `Cmd-2`, and View ▸ Group by Day / Group by Tag lay the list out by day, as everywhere else in this spec, or by tag.
+The choice is remembered between launches in `UserDefaults`, beside the tag colours.
+
+By tag, each tag is a group headed by the tag in its own colour, alphabetically, then `No Tag`, then Done, collapsed at the bottom as always.
+A task sits under its first tag only, so a row is never on screen twice, and its other tags still show as labels; the group's own tag is not repeated on its rows.
+While a tag is shown, every row is under that tag, even where it is not the row's first.
+Inside a group the rows keep the order the day layout shows them in, read top to bottom, each with its date in the date column, and a row ticked off today sinks below the open ones.
+There is no empty Today by tag: a list with nothing to show says `Nothing to do`, or `No matching tasks` while narrowed.
+Rows cannot be dragged or moved with `Cmd-Up` / `Cmd-Down` while grouped by tag, since there is no hand-made order on screen to change; the menu items are disabled.
 
 The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
 A tag is never read as a date: `call mom #tomorrow` stays exactly that.
@@ -341,7 +368,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count.
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt.
-- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag` chips. Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, tag-bar pills and tag group headers). Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.
@@ -358,7 +385,7 @@ The badge is the system's own; it is not a notification and has no setting.
 Its red is system chrome drawn by the Dock, not one of the app's colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
-It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
+It ignores the `Cmd-F` filter and a shown tag, because the badge is about the day, not the search.
 It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
 `DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
 Writing an unchanged label is a no-op.

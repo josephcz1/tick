@@ -16,7 +16,7 @@ final class ListLayoutTests: XCTestCase {
         collapsed: Bool = false
     ) -> SectionBlock {
         SectionBlock(
-            section: section,
+            group: .section(section),
             rows: (0..<count).map { AppFixtures.task("t\($0)", sortKey: Double($0)) },
             isCollapsed: collapsed,
             isCollapsible: section == .done || section == .later
@@ -58,7 +58,7 @@ final class ListLayoutTests: XCTestCase {
             done.completedAt = Date(timeIntervalSince1970: Double(index))
             rows.append(done)
         }
-        let today = SectionBlock(section: .today, rows: rows, isCollapsed: false, isCollapsible: false)
+        let today = SectionBlock(group: .section(.today), rows: rows, isCollapsed: false, isCollapsible: false)
         let layout = ListLayout(blocks: [today])
 
         let plan = layout.dropPlan(pointerY: headerHeight + rowHeight * 3.9, dragging: UUID())

@@ -520,19 +520,26 @@ final class NativeEvidenceTests: XCTestCase {
     private func recordFrames(of window: NSWindow, for duration: Duration, to directory: URL,
                               during action: () throws -> Void) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let content = try await withScreenDeadline {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
         let target = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
         let filter = SCContentFilter(desktopIndependentWindow: target)
         let configuration = SCStreamConfiguration()
         configuration.width = Int(target.frame.width * 2)
         configuration.height = Int(target.frame.height * 2)
         configuration.showsCursor = false
-        var images = [try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)]
+        let capture = {
+            try await withScreenDeadline {
+                try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            }
+        }
+        var images = [try await capture()]
         try action()
         let clock = ContinuousClock()
         let end = clock.now + duration
         while clock.now < end {
-            images.append(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration))
+            images.append(try await capture())
         }
         for (index, image) in images.enumerated() {
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
@@ -581,7 +588,9 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: light)
         let lightText = try recognizedText(light)
         XCTAssertTrue(lightText.contains("math pset"), lightText)
-        XCTAssertFalse(lightText.contains("math pset #pset"), "the title is shown without its tag: \(lightText)")
+        // Vision reads the title and its tag label as one line, so a title that still
+        // carried its tag would read "math pset #pset #pset".
+        XCTAssertFalse(lightText.contains("#pset #pset"), "the title is shown without its tag: \(lightText)")
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true)
         await settle(host)
@@ -590,15 +599,10 @@ final class NativeEvidenceTests: XCTestCase {
         host.rootView = EvidenceSurface(controller: controller)
         await settle(host)
 
-        // Find the first `#pset` chip on screen and click it like a mouse would.
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        try VNImageRequestHandler(url: light).perform([request])
-        let chip = try XCTUnwrap(request.results?
-            .filter { $0.topCandidates(1).first?.string == "#pset" }
-            .max { $0.boundingBox.midY < $1.boundingBox.midY }, "a #pset chip is on screen: \(lightText)")
-        let point = NSPoint(x: chip.boundingBox.midX * host.bounds.width,
-                            y: (host.isFlipped ? 1 - chip.boundingBox.midY : chip.boundingBox.midY) * host.bounds.height)
+        // Find the first `#pset` label on screen and click it like a mouse would.
+        let chip = try XCTUnwrap(try textBox("#pset", in: light), "a #pset label is on screen: \(lightText)")
+        let point = NSPoint(x: chip.midX * host.bounds.width,
+                            y: (host.isFlipped ? 1 - chip.midY : chip.midY) * host.bounds.height)
         func click(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -612,8 +616,8 @@ final class NativeEvidenceTests: XCTestCase {
         try await _Concurrency.Task.sleep(for: .milliseconds(400))
         await settle(host)
 
-        XCTAssertEqual(store.filterText, "#pset")
-        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.shownTag, "pset")
+        XCTAssertFalse(controller.isFilterActive, "the tag bar marks the tag; no search box opens")
         XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id])
         let filtered = output.appendingPathComponent("03-filtered.png")
         try snapshot(host, to: filtered)
@@ -625,6 +629,121 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         XCTAssertEqual(store.orderedTaskIDs().count, rows.count)
         try snapshot(host, to: output.appendingPathComponent("04-cleared.png"))
+    }
+
+    /// The tag bar and the By tag layout, driven by real clicks: a pill, then the Day /
+    /// Tag switch, then `All`. Light and dark frames of each.
+    func testTagBarPillsAndGroupingByTag() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("tag-bar")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let tomorrow = AppFixtures.date(2026, 9, 23)
+        var carried = AppFixtures.task("math pset 4 #pset", dueAt: today, sortKey: 1000)
+        carried.plannedFor = AppFixtures.date(2026, 9, 18)
+        var done = AppFixtures.task("read chapter 3 #reading", dueAt: today, sortKey: 6000)
+        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        let rows = [
+            carried,
+            AppFixtures.task("email Dieter about the lab position #email #lab", dueAt: today, sortKey: 2000),
+            AppFixtures.task("stats pset #pset", dueAt: today, sortKey: 3000),
+            AppFixtures.task("call mom", dueAt: today, sortKey: 4000),
+            AppFixtures.task("read chapter 5 #reading", dueAt: today, sortKey: 5000),
+            done,
+            AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 1000),
+            AppFixtures.task("gym #gym", dueAt: tomorrow, sortKey: 2000),
+            AppFixtures.task("chem pset #pset", dueAt: AppFixtures.date(2026, 9, 26), sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        /// Click the topmost on-screen `text` inside the top `band` of the window, the
+        /// way a mouse would. An AppKit control such as the segmented switch tracks the
+        /// mouse in its own loop until the button comes up, so for one of those the
+        /// mouse-up is queued first, where that loop will find it.
+        func click(_ text: String, inTopFraction band: CGFloat = 1, tracksMouse: Bool = false) async throws {
+            let probe = output.appendingPathComponent("probe.png")
+            try snapshot(host, to: probe)
+            defer { try? FileManager.default.removeItem(at: probe) }
+            let found = try XCTUnwrap(try textBox(text, in: probe, inTopFraction: band), "\(text) is on screen")
+            let point = NSPoint(x: found.midX * host.bounds.width,
+                                y: (host.isFlipped ? 1 - found.midY : found.midY) * host.bounds.height)
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            window.makeKey()
+            // `hitTest` takes a point in the superview's coordinates, not the view's own.
+            let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+            if tracksMouse {
+                NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+                target.mouseDown(with: try event(.leftMouseDown))
+            } else {
+                target.mouseDown(with: try event(.leftMouseDown))
+                target.mouseUp(with: try event(.leftMouseUp))
+            }
+            try await _Concurrency.Task.sleep(for: .milliseconds(400))
+            await settle(host)
+        }
+
+        let byDay = try await frames("01-by-day")
+        XCTAssertTrue(byDay.contains("All"), byDay)
+        XCTAssertTrue(byDay.contains("pset"), byDay)
+        XCTAssertTrue(byDay.contains("Tag"), "the Day / Tag switch is on screen: \(byDay)")
+
+        // The pills sit in the top fifth of the window, above every row's tag.
+        try await click("pset", inTopFraction: 0.2)
+        XCTAssertEqual(store.shownTag, "pset")
+        XCTAssertEqual(Set(store.orderedTaskIDs()), [rows[0].id, rows[2].id, rows[8].id])
+        let shown = try await frames("02-pset-shown")
+        XCTAssertTrue(shown.contains("What needs doing in #pset?"), shown)
+        XCTAssertFalse(shown.contains("call mom"), shown)
+
+        try await click("All", inTopFraction: 0.2)
+        XCTAssertNil(store.shownTag)
+
+        try await click("Tag", inTopFraction: 0.2, tracksMouse: true)
+        XCTAssertEqual(store.grouping, .tag)
+        let byTag = try await frames("03-by-tag")
+        for header in ["#EMAIL", "#GYM", "#PSET", "#READING", "NO TAG"] {
+            XCTAssertTrue(byTag.contains(header), "\(header) heads a group: \(byTag)")
+        }
+        XCTAssertEqual(store.orderedTaskIDs().first, rows[1].id, "email Dieter sits under #email, its first tag")
+
+        try await click("lab", inTopFraction: 0.2)
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.tag("lab")])
+        _ = try await frames("04-by-tag-lab-shown")
+
+        try await click("Day", inTopFraction: 0.2, tracksMouse: true)
+        XCTAssertEqual(store.grouping, .day)
     }
 
     /// One row per age from 1 to 8 days put off, so the badge's yellow-to-red ramp can be
@@ -1020,6 +1139,24 @@ final class NativeEvidenceTests: XCTestCase {
         [view] + view.subviews.flatMap { descendants($0) }
     }
 
+    /// Where `text` sits in a screenshot, in Vision's normalised bottom-up coordinates:
+    /// the box of those characters alone, even when Vision reads them as part of a longer
+    /// line such as a title and its tag. The topmost match inside the top `band` wins.
+    private func textBox(_ text: String, in url: URL, inTopFraction band: CGFloat = 1) throws -> CGRect? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(url: url).perform([request])
+        let boxes = (request.results ?? []).compactMap { observation -> CGRect? in
+            guard let candidate = observation.topCandidates(1).first,
+                  let range = candidate.string.range(of: text),
+                  let box = try? candidate.boundingBox(for: range)?.boundingBox,
+                  box.midY > 1 - band else { return nil }
+            return box
+        }
+        return boxes.max { $0.midY < $1.midY }
+    }
+
     private func recognizedText(_ url: URL) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -1033,6 +1170,52 @@ final class NativeEvidenceTests: XCTestCase {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         try png.write(to: url)
+    }
+}
+
+/// Runs a ScreenCaptureKit call, giving up after a few seconds.
+///
+/// ScreenCaptureKit never answers while the display is asleep or the screen is locked,
+/// and it does not honour cancellation, so the call is raced against a timer rather than
+/// awaited: an unattended run would otherwise hang forever. Running out of time skips the
+/// test with the reason, the same way a missing `TICK_UI_EVIDENCE_DIR` does, because
+/// window frames cannot be recorded without a live display.
+@MainActor
+private func withScreenDeadline<Value: Sendable>(
+    seconds: Int = 10,
+    _ operation: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+    let outcome: Result<Value, any Error>? = await withCheckedContinuation { continuation in
+        let gate = ResumeOnce(continuation)
+        _Concurrency.Task.detached {
+            do { gate.resume(.success(try await operation())) } catch { gate.resume(.failure(error)) }
+        }
+        _Concurrency.Task.detached {
+            try? await _Concurrency.Task.sleep(for: .seconds(seconds))
+            gate.resume(nil)
+        }
+    }
+    guard let outcome else {
+        throw XCTSkip("ScreenCaptureKit did not answer in \(seconds) s: the display is asleep or the screen is locked")
+    }
+    return try outcome.get()
+}
+
+/// Resumes a continuation exactly once, whichever of its racers gets there first.
+private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }
 

@@ -4,11 +4,18 @@ import TickCore
 /// A floating section header: 16 pt of air above, 6 pt below, 11 pt bold uppercase at
 /// 0.1 em tracking in the secondary colour, with the resolved date and a count.
 ///
+/// Grouped by tag, a tag's header is the tag in its own colour instead, so the group
+/// reads as the same thing as the tag's pill and its row labels.
+///
 /// Its height is fixed at ``Theme/sectionHeaderHeight`` so the list's geometry stays
 /// computable without measuring anything - which is what lets a drag snapshot the whole
 /// layout at gesture start.
 struct SectionHeaderView: View {
-    let section: TickCore.Section
+    let title: String
+
+    /// The title's colour, or `nil` for the usual secondary grey.
+    let tint: Color?
+
     let resolvedDate: String?
     let count: Int
     let isCollapsible: Bool
@@ -21,7 +28,8 @@ struct SectionHeaderView: View {
     @State private var isHoveringClear = false
 
     init(
-        section: TickCore.Section,
+        title: String,
+        tint: Color? = nil,
         resolvedDate: String?,
         count: Int,
         isCollapsible: Bool,
@@ -29,7 +37,8 @@ struct SectionHeaderView: View {
         onToggleCollapse: @escaping () -> Void,
         onClear: (() -> Void)? = nil
     ) {
-        self.section = section
+        self.title = title
+        self.tint = tint
         self.resolvedDate = resolvedDate
         self.count = count
         self.isCollapsible = isCollapsible
@@ -45,11 +54,14 @@ struct SectionHeaderView: View {
             chevron
                 .frame(width: Theme.sectionHeaderGutter, alignment: .leading)
 
-            Text(section.title.uppercased())
+            Text(title.uppercased())
                 .font(.system(size: Theme.sectionHeaderFontSize, weight: .bold))
                 .tracking(Theme.sectionHeaderTracking)
-                .foregroundStyle(.secondary)
-                .fixedSize()
+                .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+                // A long tag name truncates rather than wrapping the fixed-height header;
+                // a day's title never needs to, and wins over its date for the room.
+                .lineLimit(1)
+                .layoutPriority(1)
 
             if let resolvedDate {
                 Text(resolvedDate)

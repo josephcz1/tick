@@ -20,6 +20,23 @@ final class PerformanceBudgetTests: XCTestCase {
         return ContinuousClock.now - start
     }
 
+    /// How many full sorts of `store`'s rows `work` costs, and how long it took.
+    ///
+    /// For the 5,000-task reads, whose wall-clock time says more about the machine than
+    /// the code: the CI runner is a shared Mac, and when its performance cores are busy
+    /// the whole test process can run several times slower for its entire life. Timing
+    /// `work` against a sort of the same rows, alternately in the same process, cancels
+    /// that out. The fastest of several rounds of each drops any round that was preempted.
+    private func costInSorts(of store: TaskStore, _ work: () -> Void) -> (sorts: Double, elapsed: Duration) {
+        var elapsed = Duration.seconds(1_000)
+        var sort = Duration.seconds(1_000)
+        for _ in 0..<9 {
+            elapsed = min(elapsed, time(work))
+            sort = min(sort, time { _ = store.tasks.sorted(by: Sectioning.isOrderedBefore) })
+        }
+        return (elapsed / sort, elapsed)
+    }
+
     private func tasks(_ count: Int, dueAt: Date, hasTime: Bool = false) -> [TickTask] {
         (0..<count).map { index in
             Fixtures.task(
@@ -88,10 +105,11 @@ final class PerformanceBudgetTests: XCTestCase {
     /// is the part of that budget a unit test can hold, and it is the part that used to
     /// cost 232 ms when the list asked for one section at a time.
     ///
-    /// The bound is deliberately looser than 8.3 ms. This runs unoptimised - about 4.6 ms
-    /// here against roughly 1 ms in the release build the user gets - so asserting the
-    /// frame budget itself would be asserting the debug machine's mood. What it does
-    /// assert is the shape: one pass over the array, not one pass per section.
+    /// The bound is not 8.3 ms. This runs unoptimised - about 5 ms here against roughly
+    /// 1 ms in the release build the user gets - and on a shared machine, so a wall-clock
+    /// bound would be asserting the machine's mood. What it does assert is the shape: the
+    /// read costs about one sort of the rows, one pass over the array, not one pass per
+    /// section.
     func testTheWholeListReadAtFiveThousandTasksFitsInAFrame() {
         var seeds: [TickTask] = []
         for day in 0..<10 {
@@ -101,13 +119,47 @@ final class PerformanceBudgetTests: XCTestCase {
         let store = Fixtures.store(tasks: seeds)
         XCTAssertEqual(store.tasks.count, 5_000)
 
-        // One warm pass, then the measured one: the first call pays for the first-touch
+        // One warm pass before the measured ones: the first call pays for the first-touch
         // page faults of an array this size, which is not what the budget is about.
         _ = store.sectionedTasks()
         var rows = 0
-        let elapsed = time { rows = store.sectionedTasks().reduce(0) { $0 + $1.tasks.count } }
+        let cost = costInSorts(of: store) { rows = store.sectionedTasks().reduce(0) { $0 + $1.tasks.count } }
 
         XCTAssertEqual(rows, 5_000)
-        XCTAssertLessThan(elapsed, .milliseconds(25), "the list's whole read took \(elapsed)")
+        XCTAssertLessThan(cost.sorts, 3, "the list's whole read took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
+    /// The same frame grouped by tag, with the tag bar's counts: every title is read for
+    /// its tags, so this is the heavier of the two layouts, about two and a half sorts.
+    /// Bounded the same way, for the same reason: reading every title on every pass
+    /// instead of the store's tag index costs about eight.
+    func testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame() {
+        var seeds: [TickTask] = []
+        for day in 0..<10 {
+            let due = Fixtures.date(2026, 9, 15 + day)
+            seeds += (0..<500).map { index in
+                Fixtures.task(
+                    title: "task \(index) for the week #course\(index % 20) #term",
+                    dueAt: due,
+                    plannedFor: due,
+                    sortKey: Double(index) * SortKey.gap
+                )
+            }
+        }
+        let store = Fixtures.store(tasks: seeds)
+        store.grouping = .tag
+
+        _ = store.groupedTasks()
+        var rows = 0
+        var tags = 0
+        let cost = costInSorts(of: store) {
+            rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
+            tags = store.tagCounts().count
+            _ = store.openCount
+        }
+
+        XCTAssertEqual(rows, 5_000)
+        XCTAssertEqual(tags, 21)
+        XCTAssertLessThan(cost.sorts, 4, "the tag layout's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 }

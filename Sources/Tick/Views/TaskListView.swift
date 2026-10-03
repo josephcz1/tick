@@ -4,6 +4,10 @@ import TickCore
 
 /// The list: floating section headers, 34 pt rows, and drag-to-reorder.
 ///
+/// The headers are whatever ``TaskStore/groupedTasks()`` says: the date sections when the
+/// list is grouped by day, the tags when it is grouped by tag. Rows are only dragged by
+/// day, where the order on screen is the order the user made.
+///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every row is exactly
 /// ``Theme/rowHeight`` and every header exactly ``Theme/sectionHeaderHeight``, so the
 /// whole layout is arithmetic rather than measurement: scrolling never sizes content, and
@@ -24,7 +28,7 @@ struct TaskListView: View {
     /// The notes box, handed down to whichever row's title it belongs to.
     let notesPopover: RowPopoverPresenter
 
-    /// A click on a row's tag chip: show only that tag's tasks.
+    /// A click on a row's tag label: show only that tag's tasks.
     let onSelectTag: (String) -> Void
 
     /// The row's right-click menu. Every item is routed to the controller, so it shares
@@ -34,9 +38,9 @@ struct TaskListView: View {
     /// The Done header's Clear button, routed to the controller like the menu item.
     let onClearDone: () -> Void
 
-    /// Sections the user has explicitly opened or closed, overriding the defaults
+    /// Groups the user has explicitly opened or closed, overriding the defaults
     /// (Done starts collapsed; Later collapses past 15 rows).
-    @State private var collapseOverrides: [TickCore.Section: Bool] = [:]
+    @State private var collapseOverrides: [ListGroup: Bool] = [:]
 
     /// The in-flight reorder, or `nil`. Its layout snapshot is taken once, at drag start.
     @State private var drag: DragState?
@@ -79,6 +83,12 @@ struct TaskListView: View {
                             header(of: block)
                         }
                     }
+                    // Grouped by day, Today is always there to say it is empty. Grouped by
+                    // tag nothing is, so a list with nothing to show says so here.
+                    if blocks.isEmpty {
+                        emptyPlaceholder
+                            .padding(.top, Theme.sectionHeaderTopPadding)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .coordinateSpace(listSpace)
@@ -99,6 +109,10 @@ struct TaskListView: View {
             .onChange(of: store.boundaryRevision) { _, _ in
                 guard let selection, drag == nil else { return }
                 reveal(selection, using: proxy)
+            }
+            .onChange(of: store.grouping) { _, _ in
+                guard let selection, drag == nil else { return }
+                _Concurrency.Task { reveal(selection, using: proxy) }
             }
             .onChange(of: datePopover.targetID) { _, target in
                 guard let target else { return }
@@ -135,6 +149,7 @@ struct TaskListView: View {
                     isSelected: isSelected,
                     suppressesSeparator: isSelected || nextIsSelected,
                     isLastInSection: index == block.rows.count - 1,
+                    hiddenTag: block.group.tag,
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,
@@ -147,7 +162,7 @@ struct TaskListView: View {
                 .background(Theme.listBackground)
                 // LazyVStack can reuse stale row inputs across sections. Give the
                 // content a section identity while keeping its UUID scroll anchor.
-                .id("\(block.section.id)-\(task.id)")
+                .id("\(block.id)-\(task.id)")
                 .id(task.id)
                 .opacity(drag?.taskID == task.id ? Theme.dragRowOpacity : 1)
                 .shadow(
@@ -201,12 +216,11 @@ struct TaskListView: View {
 
     private func header(of block: SectionBlock) -> some View {
         SectionHeaderView(
-            section: block.section,
-            resolvedDate: DateColumn.headerText(
-                for: block.section,
-                now: store.sectionDate,
-                calendar: store.sectionCalendar
-            ),
+            title: block.group.title,
+            tint: block.group.tag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) },
+            resolvedDate: block.section.flatMap {
+                DateColumn.headerText(for: $0, now: store.sectionDate, calendar: store.sectionCalendar)
+            },
             count: block.rows.count,
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
@@ -216,12 +230,17 @@ struct TaskListView: View {
     }
 
     private var emptyPlaceholder: some View {
-        Text(isFiltering ? "No matching tasks" : "Nothing due today")
+        Text(emptyText)
             .font(.system(size: Theme.rowTitleSize))
             .foregroundStyle(.tertiary)
             .padding(.leading, Theme.separatorInset)
             .frame(height: Theme.rowHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var emptyText: String {
+        if isFiltering { return "No matching tasks" }
+        return store.grouping == .day ? "Nothing due today" : "Nothing to do"
     }
 
     /// The 2 pt bar showing where the dragged row will land. Drawn in content
@@ -255,34 +274,34 @@ struct TaskListView: View {
     private func sectionBlocks() -> [SectionBlock] {
         if let drag { return drag.blocks }
 
-        return store.sectionedTasks().map { section, rows in
+        return store.groupedTasks().map { group, rows in
             SectionBlock(
-                section: section,
+                group: group,
                 rows: rows,
-                isCollapsed: isCollapsed(section, count: rows.count),
-                isCollapsible: isCollapsible(section, count: rows.count)
+                isCollapsed: isCollapsed(group, count: rows.count),
+                isCollapsible: isCollapsible(group, count: rows.count)
             )
         }
     }
 
-    /// `true` while `Cmd-F` is narrowing the list.
-    private var isFiltering: Bool {
-        !store.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    /// `true` while `Cmd-F` or the tag bar is narrowing the list.
+    private var isFiltering: Bool { store.isNarrowed }
 
     /// Done starts collapsed; Later collapses past its 15-row threshold. An active
     /// filter opens everything, because a hidden match is a broken search.
     /// `count` is an autoclosure because only Later's threshold ever needs it, and
     /// asking the store for a section count is a full pass over every task.
-    private func isCollapsed(_ section: TickCore.Section, count: @autoclosure () -> Int) -> Bool {
-        guard !isFiltering else { return false }
-        if let override = collapseOverrides[section] { return override }
+    /// A tag group never collapses: it is the thing the user asked to see.
+    private func isCollapsed(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
+        guard !isFiltering, let section = group.section else { return false }
+        if let override = collapseOverrides[group] { return override }
         if section.isCollapsedByDefault { return true }
         if let threshold = section.collapseThreshold { return count() > threshold }
         return false
     }
 
-    private func isCollapsible(_ section: TickCore.Section, count: @autoclosure () -> Int) -> Bool {
+    private func isCollapsible(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
+        guard let section = group.section else { return false }
         if section.isCollapsedByDefault { return true }
         guard let threshold = section.collapseThreshold else { return false }
         return count() > threshold
@@ -290,7 +309,7 @@ struct TaskListView: View {
 
     private func toggleCollapse(_ block: SectionBlock) {
         withAnimation(Theme.rollAnimation) {
-            collapseOverrides[block.section] = !block.isCollapsed
+            collapseOverrides[block.group] = !block.isCollapsed
         }
     }
 
@@ -301,6 +320,8 @@ struct TaskListView: View {
         hasher.combine(store.tasks.count)
         hasher.combine(store.boundaryRevision)
         hasher.combine(store.filterText)
+        hasher.combine(store.shownTag)
+        hasher.combine(store.grouping)
         hasher.combine(collapseOverrides)
         // Ticking a row off re-sorts it below the open rows, which is a shape change too.
         hasher.combine(store.tasks.lazy.filter(\.isCompleted).count)
@@ -328,9 +349,9 @@ struct TaskListView: View {
     /// - Returns: `true` when a section had to be opened.
     private func expandSection(containing id: UUID) -> Bool {
         guard let task = store.task(id: id) else { return false }
-        let section = store.section(of: task)
-        guard isCollapsed(section, count: store.count(in: section)) else { return false }
-        withAnimation(Theme.rollAnimation) { collapseOverrides[section] = false }
+        let group = store.group(of: task)
+        guard let section = group.section, isCollapsed(group, count: store.count(in: section)) else { return false }
+        withAnimation(Theme.rollAnimation) { collapseOverrides[group] = false }
         return true
     }
 
@@ -377,8 +398,8 @@ struct TaskListView: View {
     private func updateDrag(taskID: UUID, value: DragGesture.Value) {
         // A filtered list shows a subset of each section, so a drop index computed from
         // it would not mean what the store's reorder means. Reorder is disabled instead
-        // of being subtly wrong.
-        guard !isFiltering else { return }
+        // of being subtly wrong. Grouped by tag there is no hand order to change at all.
+        guard !isFiltering, store.grouping == .day else { return }
         // Completed rows are ordered by when they were completed, not by hand, so there
         // is nowhere to drag one to.
         guard drag != nil || store.task(id: taskID)?.isCompleted == false else { return }
@@ -439,8 +460,8 @@ struct TaskListView: View {
     /// Where a row sits in a snapshot: its section and its index within it.
     private func origin(of taskID: UUID, in blocks: [SectionBlock]) -> (section: TickCore.Section, index: Int)? {
         for block in blocks {
-            if let index = block.rows.firstIndex(where: { $0.id == taskID }) {
-                return (block.section, index)
+            if let section = block.section, let index = block.rows.firstIndex(where: { $0.id == taskID }) {
+                return (section, index)
             }
         }
         return nil
@@ -500,14 +521,18 @@ struct TaskListView: View {
 
 // MARK: - Section block
 
-/// One rendered section: its rows and whether it is showing them.
+/// One rendered group - a date section or a tag - with its rows and whether it is
+/// showing them.
 struct SectionBlock: Identifiable {
-    let section: TickCore.Section
+    let group: ListGroup
     let rows: [TickCore.Task]
     let isCollapsed: Bool
     let isCollapsible: Bool
 
-    var id: String { section.id }
+    var id: String { group.id }
+
+    /// The date section, when the list is grouped by day.
+    var section: TickCore.Section? { group.section }
 }
 
 // MARK: - Drag state
@@ -553,7 +578,8 @@ struct DropPlan: Equatable {
 ///   both places. That is the price of not measuring; see `docs/renderer-notes.md`.
 struct ListLayout {
     struct Block {
-        let section: TickCore.Section
+        /// `nil` for a tag group, which takes no drops.
+        let section: TickCore.Section?
         let headerMinY: CGFloat
         let rowsMinY: CGFloat
         let rowIDs: [UUID]
@@ -604,7 +630,7 @@ struct ListLayout {
     func dropPlan(pointerY: CGFloat, dragging taskID: UUID) -> DropPlan? {
         guard let last = blocks.last else { return nil }
         let block = blocks.first { pointerY < $0.maxY } ?? last
-        guard block.section.acceptsDrop else { return nil }
+        guard let section = block.section, section.acceptsDrop else { return nil }
 
         var index = 0
         for position in block.rowIDs.indices {
@@ -615,7 +641,7 @@ struct ListLayout {
         index = min(index, block.openCount)
 
         return DropPlan(
-            section: block.section,
+            section: section,
             index: index,
             indicatorY: block.rowsMinY + CGFloat(index) * Theme.rowHeight
         )

@@ -20,7 +20,7 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 | Popover open | 60 ms | - | `popover.open` | Closed by `AppController.didPresentDatePopover()` from view appearance; no painted-frame assertion. |
 | Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | Tests assert apply and undo model work; `boundary.roll` instruments command apply only, not undo or animation. |
 | Drag frame time, 1,000 tasks | 8 ms | - | - | Neither an asserting test nor a signpost is implemented. Needs pointer/frame measurement. |
-| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame` (partial) | - | Test asserts a 25 ms model-read bound, not 120 fps (8.3 ms/frame). No scroll signpost is implemented. |
+| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `PerformanceBudgetTests.testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame` (partial) | - | Tests bound the model read relative to a sort of the same rows, not 120 fps (8.3 ms/frame): one for the day layout, one for the tag layout together with the tag bar's counts. No scroll signpost is implemented. |
 | Resident memory, 5,000 tasks | 60 MB | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 35 MB. |
 | Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
 
@@ -29,9 +29,15 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 They time work on a monotonic `ContinuousClock` while the store's own clock stays pinned, so no test reads the wall clock for its logic and none sleeps.
 They run unoptimised, which is the pessimistic case: the shipped binary is built with `swift build -c release`.
 
-One of them, the 5,000-task read, is deliberately given a looser bound than its spec row.
-Debug measures about 4.6 ms against roughly 1 ms in release, so asserting 8.3 ms would be asserting the machine's mood rather than the code's shape.
-What it does assert is the shape - one pass over the array, not one pass per section, which is the difference between about 1 ms and the 232 ms the naive read cost.
+Two of them, the 5,000-task reads, are not bounded in milliseconds at all.
+Debug measures about 5 ms against roughly 1 ms in release, so asserting 8.3 ms would be asserting the machine's mood rather than the code's shape.
+Worse, the CI runner is a shared Mac: when its performance cores are busy the whole test process can run several times slower for its entire life, which pushed the day layout's read from 5 ms to 35 ms with no change to the code.
+So each read is timed against a full sort of the same 5,000 rows, alternately in the same process, and bounded in sorts: the fastest of nine rounds of each, so a preempted round drops out.
+What it asserts is the shape - one pass over the array, not one pass per section, which is the difference between about 1 ms and the 232 ms the naive read cost.
+The day layout's read costs about 1.1 sorts and is held under 3.
+The tag layout with the tag bar's counts costs about 2.6 and is held under 4.
+Its tags come from the store's tag index, read once per change; reading every title on every pass instead costs about 8 sorts and fails.
+It is also built from the day layout's sorted rows rather than sorting again, but sorting again costs only about one more sort, too close to tell from noise, so that shortcut is not asserted.
 
 ## Reading the signposts
 

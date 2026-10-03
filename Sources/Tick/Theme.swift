@@ -156,14 +156,29 @@ enum Theme {
 
     // MARK: - Tags
 
-    /// A `#tag` chip after a row's title, borrowing the carry badge's radius and padding.
-    /// Its text is the tag's colour and its fill that colour at ``tagFillOpacity``.
+    /// A `#tag` label after a row's title, borrowing the carry badge's radius and padding.
+    /// Its text is the tag's colour; hovering fills it with that colour at
+    /// ``tagFillOpacity``.
     static let tagFontSize: CGFloat = 11
     static let tagPaddingX: CGFloat = 5
     static let tagPaddingY: CGFloat = 1
     static let tagFillOpacity: Double = 0.13
     static let tagSpacing: CGFloat = 4
     static let tagLeadingGap: CGFloat = 6
+
+    /// The tag bar under the capture field: one pill per tag with its open count, `All`
+    /// first, wrapping onto more lines as needed. A pill is the tag's dot, name and count on
+    /// a faint grey; the shown one takes the tag's colour for its text, a tint of it for its
+    /// fill and a hairline of it for its border.
+    static let tagBarFontSize: CGFloat = 11.5
+    static let tagPillHeight: CGFloat = 20
+    static let tagPillPaddingX: CGFloat = 8
+    static let tagPillSpacing: CGFloat = 5
+    static let tagPillDotSize: CGFloat = 6
+    static let tagPillRestOpacity: Double = 0.06
+    static let tagPillShownFillOpacity: Double = 0.16
+    static let tagPillShownBorderOpacity: Double = 0.35
+    static let tagBarTopGap: CGFloat = 3
 
     // MARK: - Notes
 
@@ -303,7 +318,8 @@ enum Theme {
         )
     }
 
-    /// The colours a `#tag` chip can wear, indexed by ``TagColors`` slot.
+    /// The colours a `#tag` can wear, indexed by ``TagColors`` slot: on its row labels, its
+    /// pill in the tag bar and its group header.
     ///
     /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
     /// blue, which already mean past due, carried and the default accent. Hand-tuned per

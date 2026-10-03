@@ -22,6 +22,14 @@ jobs:
     runs-on: [self-hosted, macOS, ARM64]
 
     steps:
+      # The runner is a laptop that is often left unattended, and macOS will put it to
+      # sleep mid-job: GitHub then reports "The self-hosted runner lost communication
+      # with the server" even though every step passed. Hold a sleep assertion for the
+      # whole job. The background process outlives this step, and the runner's orphan
+      # cleanup at the end of the job stops it; -t caps it in case that ever misses.
+      - name: Keep the Mac awake for the job
+        run: caffeinate -ims -t 3600 >/dev/null 2>&1 &
+
       - uses: actions/checkout@v4
 
       - name: Show toolchain

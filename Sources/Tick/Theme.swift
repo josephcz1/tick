@@ -156,7 +156,7 @@ enum Theme {
 
     // MARK: - Tags
 
-    /// A `#tag` chip after a row's title, borrowing the carry marker's radius and padding.
+    /// A `#tag` chip after a row's title, borrowing the carry badge's radius and padding.
     /// Its text is the tag's colour and its fill that colour at ``tagFillOpacity``.
     static let tagFontSize: CGFloat = 11
     static let tagPaddingX: CGFloat = 5
@@ -182,7 +182,7 @@ enum Theme {
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:
     /// group labels are section headers, descriptions are row titles a size down, and
-    /// key caps take the carry marker's 4 pt radius. Everything is a system grey.
+    /// key caps take the carry badge's 4 pt radius. Everything is a system grey.
     static let shortcutSheetMaxWidth: CGFloat = 360
     static let shortcutSheetMargin: CGFloat = 16
     static let shortcutSheetPadding: CGFloat = 16

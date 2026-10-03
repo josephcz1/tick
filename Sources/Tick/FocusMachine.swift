@@ -225,8 +225,12 @@ enum AppAction: Hashable, Sendable {
     /// `Cmd-F`.
     case beginFilter
 
-    /// `Esc` while browsing with a filter applied.
+    /// `Esc` while browsing: ends a `Cmd-F` filter, or with none open, stops showing
+    /// only one tag.
     case clearFilter
+
+    /// `Cmd-1` / `Cmd-2`, or the switch in the tag bar: group the list by day or by tag.
+    case setGrouping(ListGrouping)
 
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
@@ -293,7 +297,7 @@ enum AppAction: Hashable, Sendable {
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .commitInlineEdit, .cancelInlineEdit,
+             .beginFilter, .clearFilter, .setGrouping, .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:
             false
@@ -371,6 +375,11 @@ enum KeyRouter {
             return .focusCapture
         case .character("f"):
             return .beginFilter
+        // Finder's View menu uses the same keys for its layouts.
+        case .character("1") where chord.modifiers == .command:
+            return .setGrouping(.day)
+        case .character("2") where chord.modifiers == .command:
+            return .setGrouping(.tag)
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
         default:

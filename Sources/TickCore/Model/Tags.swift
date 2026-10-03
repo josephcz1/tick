@@ -47,7 +47,7 @@ public enum Tags {
         return occurrences(in: title).map(\.name).filter { seen.insert($0).inserted }
     }
 
-    /// `title` with its tags taken out, for the row to show beside its tag chips.
+    /// `title` with its tags taken out, for the row to show beside its tag labels.
     ///
     /// The whitespace around each tag collapses to one space; the rest of the title keeps
     /// its own spacing. A title made of nothing but tags is returned unchanged, so a row

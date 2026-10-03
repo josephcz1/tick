@@ -110,4 +110,37 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertEqual(rows, 5_000)
         XCTAssertLessThan(elapsed, .milliseconds(25), "the list's whole read took \(elapsed)")
     }
+
+    /// The same frame grouped by tag, with the tag bar's counts: every title is read for
+    /// its tags, so this is the heavier of the two layouts. Held to the same loose bound,
+    /// for the same reason: it asserts one pass per read rather than the frame budget.
+    func testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame() {
+        var seeds: [TickTask] = []
+        for day in 0..<10 {
+            let due = Fixtures.date(2026, 9, 15 + day)
+            seeds += (0..<500).map { index in
+                Fixtures.task(
+                    title: "task \(index) for the week #course\(index % 20) #term",
+                    dueAt: due,
+                    plannedFor: due,
+                    sortKey: Double(index) * SortKey.gap
+                )
+            }
+        }
+        let store = Fixtures.store(tasks: seeds)
+        store.grouping = .tag
+
+        _ = store.groupedTasks()
+        var rows = 0
+        var tags = 0
+        let elapsed = time {
+            rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
+            tags = store.tagCounts().count
+            _ = store.openCount
+        }
+
+        XCTAssertEqual(rows, 5_000)
+        XCTAssertEqual(tags, 21)
+        XCTAssertLessThan(elapsed, .milliseconds(25), "the tag layout's read took \(elapsed)")
+    }
 }

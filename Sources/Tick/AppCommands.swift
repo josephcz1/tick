@@ -126,6 +126,9 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .clearDone: return store.count(in: .done) > 0
+        // Grouped by tag, rows run in the day order and have no hand order of their own.
+        case .moveWithinSection: return store.grouping == .day
+        case .setGrouping(let grouping): return store.grouping != grouping
         default: return true
         }
     }
@@ -193,9 +196,18 @@ final class AppController {
             transition(.focusCapture)
 
         case .clearFilter:
-            store.filterText = ""
-            isFilterActive = false
+            // One thing at a time, newest first: a search typed while one tag is shown
+            // goes, and the tag stays; the next `Esc` shows every tag again.
+            if isFilterActive || !store.filterText.isEmpty {
+                store.filterText = ""
+                isFilterActive = false
+            } else {
+                store.shownTag = nil
+            }
             transition(.focusList)
+
+        case .setGrouping(let grouping):
+            setGrouping(grouping)
 
         case .moveSelection(let delta):
             moveSelection(by: delta)
@@ -380,21 +392,38 @@ final class AppController {
 
     // MARK: Tags
 
-    /// Show only the tasks carrying one tag: a click on a row's `#tag` chip.
+    /// Show only the tasks carrying one tag: a click on a row's `#tag`, or on the tag's
+    /// pill in the tag bar. `nil` shows every task again: the bar's `All` pill.
     ///
-    /// It is the ordinary `Cmd-F` filter with the tag typed in, so the field shows what
-    /// is being filtered and `Esc`, `Return` or the field's clear button end it. The list
-    /// keeps the keyboard, so the arrows walk the group straight away. An open inline
-    /// edit is committed and an open popover closed first, as any row click does.
-    func showTag(_ name: String) {
+    /// The tag bar marks which tag is shown, and `Esc` or `All` goes back to everything.
+    /// The list keeps the keyboard, so the arrows walk the group straight away, and the
+    /// selection moves onto it when the selected row is not part of it. An open inline
+    /// edit is committed and an open popover closed first, as any row click does. A
+    /// `Cmd-F` search stays as it is, so the two narrow the list together.
+    func showTag(_ name: String?) {
         guard acceptsInput, !isShowingShortcuts else { return }
         closeNotes()
         dismissDatePopover()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
-        store.filterText = "#\(name)"
-        isFilterActive = true
+        store.shownTag = name
+        keepSelectionOnScreen()
         transition(.focusList)
+    }
+
+    /// Group the list by day or by tag: `Cmd-1` / `Cmd-2`, the View menu and the tag
+    /// bar's switch. The selected row stays selected and is scrolled back into view.
+    private func setGrouping(_ grouping: ListGrouping) {
+        touch()
+        store.grouping = grouping
+    }
+
+    /// After the list narrows, a selected row that is no longer on screen gives way to
+    /// the first row that is, so the arrows and `Space` never act on something hidden.
+    private func keepSelectionOnScreen() {
+        let ids = store.orderedTaskIDs()
+        guard let selected = store.selectedTaskID, !ids.contains(selected) else { return }
+        store.selectedTaskID = ids.first
     }
 
     private func openNotes(for id: UUID) {
@@ -477,11 +506,22 @@ final class AppController {
 
         touch()
         let destination = captureDestination(for: parse)
-        let task = store.add(title: parse.title, dueAt: destination.date, hasTime: destination.hasTime)
+        let task = store.add(title: captureTitle(for: parse), dueAt: destination.date, hasTime: destination.hasTime)
         captureText = ""
         store.selectedTaskID = task.id
         // Return adds and keeps focus, so the next thought can go straight in.
         transition(.captureCommitted)
+    }
+
+    /// The title a capture is saved with: the parsed title, plus the shown tag when the
+    /// tag bar is showing one and the text did not already name it.
+    ///
+    /// While the list shows only `#pset`, a task typed without the tag would vanish the
+    /// moment it was added. Tagging it keeps it on screen, in the group the user is
+    /// looking at, which is almost always where they meant it to go.
+    func captureTitle(for parse: DueDateParse) -> String {
+        guard let tag = store.shownTag, !Tags.names(in: parse.title).contains(tag) else { return parse.title }
+        return "\(parse.title) #\(tag)"
     }
 
     private func moveSelection(by delta: Int) {
@@ -722,6 +762,12 @@ struct TickCommands: Commands {
         CommandGroup(after: .pasteboard) {
             Divider()
             item("Filter Tasks", .beginFilter, key: "f")
+        }
+
+        CommandGroup(before: .toolbar) {
+            item("Group by Day", .setGrouping(.day), key: "1")
+            item("Group by Tag", .setGrouping(.tag), key: "2")
+            Divider()
         }
 
         CommandMenu("Task") {

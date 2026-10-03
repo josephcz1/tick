@@ -14,6 +14,10 @@ struct TaskRowView: View {
     let suppressesSeparator: Bool
     let isLastInSection: Bool
 
+    /// The tag of the group this row sits under when the list is grouped by tag. The
+    /// header already names it, so the row does not repeat it.
+    let hiddenTag: String?
+
     @Binding var focus: FocusMode
 
     /// The app's single inline-edit session. The row draws the field; the draft and the
@@ -26,7 +30,7 @@ struct TaskRowView: View {
     /// The notes box, anchored to this row's title when it is this row's turn.
     let notesPopover: RowPopoverPresenter
 
-    /// A click on one of the row's `#tag` chips: show only that tag's tasks.
+    /// A click on one of the row's `#tag` labels: show only that tag's tasks.
     let onSelectTag: (String) -> Void
 
     let onSelect: () -> Void
@@ -39,6 +43,7 @@ struct TaskRowView: View {
         isSelected: Bool,
         suppressesSeparator: Bool,
         isLastInSection: Bool,
+        hiddenTag: String? = nil,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
@@ -51,6 +56,7 @@ struct TaskRowView: View {
         self.isSelected = isSelected
         self.suppressesSeparator = suppressesSeparator
         self.isLastInSection = isLastInSection
+        self.hiddenTag = hiddenTag
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
@@ -74,7 +80,7 @@ struct TaskRowView: View {
                     notesPopover.content()
                 }
 
-            tagChips
+            tagLabels
 
             notesIcon
 
@@ -159,7 +165,7 @@ struct TaskRowView: View {
         }
     }
 
-    /// The title as the row shows it: its tags are drawn as chips beside it instead.
+    /// The title as the row shows it: its tags are drawn as labels beside it instead.
     private var titleText: Text {
         Text(Tags.strippingTags(from: task.title))
             .font(.system(size: Theme.rowTitleSize))
@@ -170,37 +176,25 @@ struct TaskRowView: View {
         return false
     }
 
-    // MARK: - Tag chips
+    // MARK: - Tag labels
 
-    /// One chip per `#tag`, after the title, in the tag's own colour so groups can be told
-    /// apart at a glance (see ``TagColors``). Clicking one shows only that tag's tasks. The chips keep their size and the title truncates first. While the title
-    /// is being edited its tags are in the text field, so the chips step aside. A title
-    /// made only of tags already shows them as its text, so it gets no chips either.
+    /// One `#tag` label per tag, after the title, in the tag's own colour so groups can be
+    /// told apart at a glance (see ``TagColors``). Clicking one shows only that tag's
+    /// tasks, as its pill in the tag bar does. The labels keep their size and the title
+    /// truncates first. While the title is being edited its tags are in the text field,
+    /// so the labels step aside. A title made only of tags already shows them as its
+    /// text, so it gets no labels either.
     @ViewBuilder
-    private var tagChips: some View {
-        let tags = task.tags
+    private var tagLabels: some View {
+        let tags = task.tags.filter { $0 != hiddenTag }
         if !tags.isEmpty && !isEditing && Tags.strippingTags(from: task.title) != task.title {
             HStack(spacing: Theme.tagSpacing) {
                 ForEach(tags, id: \.self) { tag in
-                    let color = Theme.tagColor(slot: store.tagColors.slot(for: tag))
-                    Button {
-                        onSelectTag(tag)
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.system(size: Theme.tagFontSize, weight: .medium))
-                            .lineLimit(1)
-                            .foregroundStyle(color)
-                            .padding(.horizontal, Theme.tagPaddingX)
-                            .padding(.vertical, Theme.tagPaddingY)
-                            .background(
-                                RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
-                                    .fill(color.opacity(Theme.tagFillOpacity))
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Show only #\(tag)")
-                    .accessibilityLabel("Tag \(tag). Show only this group")
+                    TagLabel(
+                        tag: tag,
+                        color: Theme.tagColor(slot: store.tagColors.slot(for: tag)),
+                        onSelect: { onSelectTag(tag) }
+                    )
                 }
             }
             .fixedSize()
@@ -339,5 +333,38 @@ struct TaskRowView: View {
                 .frame(height: Theme.separatorHeight)
                 .padding(.leading, Theme.separatorInset)
         }
+    }
+}
+
+// MARK: - Tag label
+
+/// A row's `#tag`: the tag in its colour, with no box, so a row with tags stays as quiet
+/// as one without. The pills in the tag bar are the boxed form. Hovering tints a box in
+/// behind it, which says it can be clicked.
+private struct TagLabel: View {
+    let tag: String
+    let color: Color
+    let onSelect: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: onSelect) {
+            Text("#\(tag)")
+                .font(.system(size: Theme.tagFontSize, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(color)
+                .padding(.horizontal, Theme.tagPaddingX)
+                .padding(.vertical, Theme.tagPaddingY)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
+                        .fill(color.opacity(isHovering ? Theme.tagFillOpacity : 0))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help("Show only #\(tag)")
+        .accessibilityLabel("Tag \(tag). Show only this group")
     }
 }

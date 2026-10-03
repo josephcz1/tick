@@ -92,6 +92,9 @@ enum ShortcutGuide {
               bind(KeyChord(.downArrow, .command), .moveWithinSection(delta: 1))),
         entry(.movingAround, "Filter all sections", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
         entry(.movingAround, "Clear the filter", bind(KeyChord(.escape), .clearFilter)),
+        entry(.movingAround, "Group by day or by tag",
+              bind(.letter("1", .command), .setGrouping(.day), in: ShortcutContext.allCases),
+              bind(.letter("2", .command), .setGrouping(.tag), in: ShortcutContext.allCases)),
         entry(.movingAround, "Show or hide these shortcuts",
               bind(KeyChord(.character(KeyRouter.shortcutSheetKey), .shift), .toggleShortcutSheet)),
     ]

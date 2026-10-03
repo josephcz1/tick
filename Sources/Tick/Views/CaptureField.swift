@@ -71,10 +71,16 @@ struct CaptureBar: View {
     @Bindable var controller: AppController
 
     var body: some View {
+        let tags = controller.store.tagCounts()
+        let showsTags = TagBar.isShown(for: controller.store, tags: tags)
         VStack(alignment: .leading, spacing: 5) {
             field
-            hintRow
+            hintRow(showsGroupingSwitch: showsTags)
             if controller.isFilterActive { filterField }
+            if showsTags {
+                TagBar(controller: controller, tags: tags)
+                    .padding(.top, Theme.tagBarTopGap)
+            }
         }
         .padding(.horizontal, Theme.capturePaddingX)
         .padding(.vertical, Theme.capturePaddingY)
@@ -89,7 +95,7 @@ struct CaptureBar: View {
     private var field: some View {
         CaptureTextField(
             text: $controller.captureText,
-            placeholder: "What needs doing?",
+            placeholder: placeholder,
             isFirstResponder: isFocused,
             fontSize: Theme.captureFontSize,
             onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
@@ -112,10 +118,17 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
+    /// While the tag bar shows one tag, a new task joins it (see
+    /// ``AppController/captureTitle(for:)``), and the placeholder says so.
+    private var placeholder: String {
+        guard let tag = controller.store.shownTag else { return "What needs doing?" }
+        return "What needs doing in #\(tag)?"
+    }
+
     // MARK: Chip and hint
 
     /// The hint line is permanent, because `Option-Return` is not discoverable otherwise.
-    private var hintRow: some View {
+    private func hintRow(showsGroupingSwitch: Bool) -> some View {
         HStack(spacing: 6) {
             if let chip = chipText {
                 Text(chip)
@@ -133,7 +146,11 @@ struct CaptureBar: View {
             Text("Return adds · Option-Return adds verbatim")
                 .font(.system(size: Theme.captureHintFontSize))
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
             Spacer(minLength: 0)
+            if showsGroupingSwitch {
+                GroupingSwitch(controller: controller)
+            }
         }
         .animation(.snappy(duration: 0.12), value: chipText)
     }

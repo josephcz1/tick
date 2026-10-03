@@ -20,7 +20,7 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 | Popover open | 60 ms | - | `popover.open` | Closed by `AppController.didPresentDatePopover()` from view appearance; no painted-frame assertion. |
 | Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | Tests assert apply and undo model work; `boundary.roll` instruments command apply only, not undo or animation. |
 | Drag frame time, 1,000 tasks | 8 ms | - | - | Neither an asserting test nor a signpost is implemented. Needs pointer/frame measurement. |
-| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame` (partial) | - | Test asserts a 25 ms model-read bound, not 120 fps (8.3 ms/frame). No scroll signpost is implemented. |
+| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `PerformanceBudgetTests.testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame` (partial) | - | Tests assert a 25 ms model-read bound, not 120 fps (8.3 ms/frame): one for the day layout, one for the tag layout together with the tag bar's counts. No scroll signpost is implemented. |
 | Resident memory, 5,000 tasks | 60 MB | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 35 MB. |
 | Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
 
@@ -29,9 +29,10 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 They time work on a monotonic `ContinuousClock` while the store's own clock stays pinned, so no test reads the wall clock for its logic and none sleeps.
 They run unoptimised, which is the pessimistic case: the shipped binary is built with `swift build -c release`.
 
-One of them, the 5,000-task read, is deliberately given a looser bound than its spec row.
+Two of them, the 5,000-task reads, are deliberately given a looser bound than their spec row.
 Debug measures about 4.6 ms against roughly 1 ms in release, so asserting 8.3 ms would be asserting the machine's mood rather than the code's shape.
 What it does assert is the shape - one pass over the array, not one pass per section, which is the difference between about 1 ms and the 232 ms the naive read cost.
+The tag layout is built from the day layout's sorted rows rather than sorting again, and every title's tags are read once per change into the store's tag index rather than on every pass; either shortcut missing puts it over the bound.
 
 ## Reading the signposts
 

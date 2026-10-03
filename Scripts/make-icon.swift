@@ -14,10 +14,11 @@ let canvas: CGFloat = 1024
 let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
 let tileRadius: CGFloat = 185
 
-func drawIcon(in context: CGContext) {
-    // A soft shadow under the tile, as every macOS app icon has.
+func drawIcon(in context: CGContext, scale: CGFloat) {
+    // A soft shadow under the tile, as every macOS app icon has. Shadow offset and blur are
+    // in device pixels and ignore the context's scale, so scale them by hand.
     context.saveGState()
-    context.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: CGColor(gray: 0, alpha: 0.28))
+    context.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 28 * scale, color: CGColor(gray: 0, alpha: 0.28))
     let tilePath = CGPath(roundedRect: tile, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
     context.addPath(tilePath)
     context.setFillColor(CGColor(red: 0.04, green: 0.39, blue: 0.88, alpha: 1))
@@ -77,7 +78,7 @@ func png(pixels: Int) -> Data {
     let scale = CGFloat(pixels) / canvas
     context.scaleBy(x: scale, y: scale)
     context.interpolationQuality = .high
-    drawIcon(in: context)
+    drawIcon(in: context, scale: scale)
     graphics.flushGraphics()
     return rep.representation(using: .png, properties: [:])!
 }

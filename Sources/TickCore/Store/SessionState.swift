@@ -1,12 +1,13 @@
 import Foundation
 
-/// The one fact about the app that has to outlive the process: when it was last running.
+/// The facts about the app that have to outlive the process but are not task data: when
+/// it was last running, and which colour each `#tag` wears.
 ///
-/// It is not task data, so it does not belong in the task table - the schema is one
-/// table of ten columns and stays that way. It is a single scalar the window remembers
-/// between launches, which is what `UserDefaults` is for.
+/// Neither belongs in the task table - the schema is one table of ten columns and stays
+/// that way. They are small values the window remembers between launches, which is what
+/// `UserDefaults` is for.
 ///
-/// Injected into ``TaskStore`` so tests can hand it a value without touching the user's
+/// Injected into ``TaskStore`` so tests can hand it values without touching the user's
 /// defaults, and so an in-memory store simply has none.
 @MainActor
 public protocol SessionState: AnyObject {
@@ -16,6 +17,9 @@ public protocol SessionState: AnyObject {
     /// whether a day roll is due, which is what lets `Away N days · M carried` appear
     /// after a quit rather than only after a sleep.
     var lastSeenAt: Date? { get set }
+
+    /// Every tag's colour slot, by lowercased name. See ``TagColors``.
+    var tagColorSlots: [String: Int] { get set }
 }
 
 /// ``SessionState`` in `UserDefaults`. The app's implementation.
@@ -23,10 +27,16 @@ public protocol SessionState: AnyObject {
 public final class UserDefaultsSessionState: SessionState {
     private let defaults: UserDefaults
     private let key: String
+    private let tagColorsKey: String
 
-    public init(defaults: UserDefaults = .standard, key: String = "tick.lastSeenAt") {
+    public init(
+        defaults: UserDefaults = .standard,
+        key: String = "tick.lastSeenAt",
+        tagColorsKey: String = "tick.tagColors"
+    ) {
         self.defaults = defaults
         self.key = key
+        self.tagColorsKey = tagColorsKey
     }
 
     public var lastSeenAt: Date? {
@@ -40,5 +50,10 @@ public final class UserDefaultsSessionState: SessionState {
             guard let newValue else { return defaults.removeObject(forKey: key) }
             defaults.set(newValue.timeIntervalSince1970, forKey: key)
         }
+    }
+
+    public var tagColorSlots: [String: Int] {
+        get { defaults.dictionary(forKey: tagColorsKey) as? [String: Int] ?? [:] }
+        set { defaults.set(newValue, forKey: tagColorsKey) }
     }
 }

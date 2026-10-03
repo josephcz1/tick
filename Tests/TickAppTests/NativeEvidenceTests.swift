@@ -560,6 +560,8 @@ final class NativeEvidenceTests: XCTestCase {
             done,
             AppFixtures.task("stats pset #pset", dueAt: tomorrow, sortKey: 1000),
             AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 2000),
+            // Enough distinct tags to show all seven palette colours in one frame.
+            AppFixtures.task("sign up #club #gym #lab", dueAt: tomorrow, sortKey: 3000),
         ]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo

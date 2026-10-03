@@ -71,16 +71,11 @@ struct CaptureBar: View {
     @Bindable var controller: AppController
 
     var body: some View {
-        let tags = controller.store.tagCounts()
-        let showsTags = TagBar.isShown(for: controller.store, tags: tags)
         VStack(alignment: .leading, spacing: 5) {
             field
-            hintRow(showsGroupingSwitch: showsTags)
+            hintRow
             if controller.isFilterActive { filterField }
-            if showsTags {
-                TagBar(controller: controller, tags: tags)
-                    .padding(.top, Theme.tagBarTopGap)
-            }
+            TagBar(controller: controller)
         }
         .padding(.horizontal, Theme.capturePaddingX)
         .padding(.vertical, Theme.capturePaddingY)
@@ -128,7 +123,7 @@ struct CaptureBar: View {
     // MARK: Chip and hint
 
     /// The hint line is permanent, because `Option-Return` is not discoverable otherwise.
-    private func hintRow(showsGroupingSwitch: Bool) -> some View {
+    private var hintRow: some View {
         HStack(spacing: 6) {
             if let chip = chipText {
                 Text(chip)
@@ -148,9 +143,7 @@ struct CaptureBar: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            if showsGroupingSwitch {
-                GroupingSwitch(controller: controller)
-            }
+            GroupingSwitch(controller: controller)
         }
         .animation(.snappy(duration: 0.12), value: chipText)
     }

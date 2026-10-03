@@ -13,10 +13,6 @@ import TickCore
 struct TagBar: View {
     let controller: AppController
 
-    /// The pills, read once per pass by the capture bar: ``TaskStore/tagCounts()`` reads
-    /// every title, so it is not asked again for each place that needs the answer.
-    let tags: [TagCount]
-
     private var store: TaskStore { controller.store }
 
     /// Whether the bar, and the grouping switch with it, is on screen.
@@ -25,6 +21,14 @@ struct TagBar: View {
     }
 
     var body: some View {
+        let tags = store.tagCounts()
+        if Self.isShown(for: store, tags: tags) {
+            pills(tags)
+                .padding(.top, Theme.tagBarTopGap)
+        }
+    }
+
+    private func pills(_ tags: [TagCount]) -> some View {
         FlowLayout(spacing: Theme.tagPillSpacing, lineSpacing: Theme.tagPillSpacing) {
             TagPill(
                 title: "All",
@@ -53,11 +57,18 @@ struct TagBar: View {
 
 /// `Day | Tag`: group the list by day or by tag. It sits at the end of the capture bar's
 /// hint line, beside the tag bar it belongs with, and goes through the controller so it
-/// shares `Cmd-1` / `Cmd-2`'s path.
+/// shares `Cmd-1` / `Cmd-2`'s path. On screen exactly when the tag bar is.
 struct GroupingSwitch: View {
     let controller: AppController
 
     var body: some View {
+        let store = controller.store
+        if TagBar.isShown(for: store, tags: store.tagCounts()) {
+            picker
+        }
+    }
+
+    private var picker: some View {
         Picker("Group by", selection: grouping) {
             ForEach(ListGrouping.allCases, id: \.self) { grouping in
                 Text(grouping.title).tag(grouping)

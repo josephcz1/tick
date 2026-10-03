@@ -110,6 +110,10 @@ struct TaskListView: View {
                 guard let selection, drag == nil else { return }
                 reveal(selection, using: proxy)
             }
+            .onChange(of: store.grouping) { _, _ in
+                guard let selection, drag == nil else { return }
+                _Concurrency.Task { reveal(selection, using: proxy) }
+            }
             .onChange(of: datePopover.targetID) { _, target in
                 guard let target else { return }
                 reveal(target, using: proxy)

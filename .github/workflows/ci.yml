@@ -57,15 +57,18 @@ jobs:
       - name: Release build
         run: swift build -c release
 
+      # --no-install: the runner is the developer's own Mac, so installing would put
+      # every pull request's build over the Tick they use every day.
       - name: Assemble the app bundle
-        run: ./Scripts/make-app.sh
+        run: ./Scripts/make-app.sh --no-install
 
       # Catches a bundle that builds but cannot launch: a missing Info.plist key,
       # a broken ad-hoc signature, or a dylib that did not make it into the bundle.
       - name: Verify the bundle is well formed
         run: |
-          APP=~/Applications/Tick.app
+          APP=.build/bundle/Tick.app
           test -x "$APP/Contents/MacOS/Tick" || { echo "::error::binary missing"; exit 1; }
           test -f "$APP/Contents/Info.plist" || { echo "::error::Info.plist missing"; exit 1; }
+          test -f "$APP/Contents/Resources/AppIcon.icns" || { echo "::error::app icon missing"; exit 1; }
           codesign --verify --deep --strict "$APP"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"

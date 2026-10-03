@@ -385,7 +385,7 @@ The badge is the system's own; it is not a notification and has no setting.
 Its red is system chrome drawn by the Dock, not one of the app's colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
-It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
+It ignores the `Cmd-F` filter and a shown tag, because the badge is about the day, not the search.
 It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
 `DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
 Writing an unchanged label is a no-op.

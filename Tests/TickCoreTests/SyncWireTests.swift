@@ -72,6 +72,29 @@ final class SyncWireTests: XCTestCase {
         XCTAssertThrowsError(try SyncWire.encode(envelope(.set(.sortKey, .number(.nan)))))
     }
 
+    func testAValueItsFieldCannotHoldIsRefusedRatherThanWritten() {
+        for (field, value) in [(SyncField.title, SyncValue.null), (.title, .number(3)), (.dueHasTime, .number(1)),
+                               (.sortKey, .text("7")), (.createdAt, .null), (.dueAt, .flag(true))] {
+            XCTAssertThrowsError(try SyncWire.encode(envelope(.set(field, value))), "\(field) with \(value)")
+        }
+    }
+
+    func testAPositionOrStampNoReaderAcceptsIsRefusedRatherThanWritten() {
+        let device = SyncDeviceID(rawValue: "d")
+        let refused = [
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: stamp), generation: "g", seq: 0),
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: stamp), generation: "g", seq: -1),
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: stamp), generation: "", seq: 1),
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: SyncStamp(wall: 1, counter: 0, device: SyncDeviceID(rawValue: ""))),
+                         generation: "g", seq: 1),
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: SyncStamp(wall: -1, counter: 0, device: device)), generation: "g", seq: 1),
+            SyncEnvelope(op: SyncOp(taskID: task, action: .delete, stamp: SyncStamp(wall: 1, counter: -1, device: device)), generation: "g", seq: 1),
+        ]
+        for envelope in refused {
+            XCTAssertThrowsError(try SyncWire.encode(envelope), "\(envelope)")
+        }
+    }
+
     // MARK: - Lines from a newer Tick
 
     func testANewerFormatVersionStopsTheReader() {
@@ -91,6 +114,19 @@ final class SyncWireTests: XCTestCase {
     func testAnUnknownFieldStopsTheReader() {
         let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":1,"field":"priority","value":3}"#
         XCTAssertEqual(decode(line), .unsupported("field priority"))
+    }
+
+    func testAnUnknownOpWithoutATaskStopsTheReader() {
+        let line = #"{"count":0,"device":"d","gen":"g","op":"tagColor","seq":1,"v":1,"wall":1,"tag":"pset","value":{"hue":210}}"#
+        XCTAssertEqual(decode(line), .unsupported("op tagColor"))
+        XCTAssertEqual(decode(#"{"v":1,"op":"archive"}"#), .unsupported("op archive"))
+    }
+
+    func testAnUnknownFieldStopsTheReaderWhateverShapeItsValueHas() {
+        let base = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":1,"field":"tags","value":"#
+        XCTAssertEqual(decode(base + #"["a","b"]}"#), .unsupported("field tags"))
+        XCTAssertEqual(decode(base + #"{"name":"a"}}"#), .unsupported("field tags"))
+        XCTAssertEqual(decode(#"{"v":1,"op":"set","field":"tags","value":[1]}"#), .unsupported("field tags"))
     }
 
     func testKeysANewerTickAddsAtTheSameVersionAreIgnored() {

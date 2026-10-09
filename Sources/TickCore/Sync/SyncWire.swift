@@ -24,8 +24,9 @@ public enum SyncWire {
         case malformed(String)
     }
 
-    /// Something that cannot be written as a line. Only a value JSON cannot hold, such as
-    /// an infinite `sortKey`, gets here.
+    /// Something that cannot be written as a line: a value its field cannot hold, a value
+    /// JSON cannot hold such as an infinite `sortKey`, or a position or stamp no reader
+    /// would accept. Whatever this writes, ``decode(_:)`` reads back as the same op.
     public struct EncodingFailure: Error, CustomStringConvertible {
         public let description: String
     }
@@ -45,8 +46,14 @@ public enum SyncWire {
             field: nil,
             value: nil
         )
+        guard wire.hasValidPosition else {
+            throw EncodingFailure(description: "device, generation, seq or stamp")
+        }
         switch op.action {
         case .set(let field, let value):
+            guard field.accepts(value) else {
+                throw EncodingFailure(description: "\(field.rawValue) cannot hold \(value)")
+            }
             if case .number(let number) = value, !number.isFinite {
                 throw EncodingFailure(description: "\(field.rawValue) is not a finite number")
             }
@@ -74,6 +81,23 @@ public enum SyncWire {
         guard probe.v >= 1 else { return .malformed("version \(probe.v)") }
         guard probe.v <= version else { return .unsupported("format version \(probe.v)") }
 
+        let opProbe: OpProbe
+        do {
+            opProbe = try decoder.decode(OpProbe.self, from: line)
+        } catch {
+            return .malformed("missing or mistyped op")
+        }
+        switch opProbe.op {
+        case "set":
+            if let rawField = opProbe.field, SyncField(rawValue: rawField) == nil {
+                return .unsupported("field \(rawField)")
+            }
+        case "delete", "undelete":
+            break
+        default:
+            return .unsupported("op \(opProbe.op)")
+        }
+
         let wire: WireLine
         do {
             wire = try decoder.decode(WireLine.self, from: line)
@@ -81,14 +105,15 @@ public enum SyncWire {
             return .malformed("missing or mistyped keys")
         }
         guard let taskID = UUID(uuidString: wire.task) else { return .malformed("task id \(wire.task)") }
-        guard !wire.device.isEmpty, !wire.gen.isEmpty, wire.seq >= 1, wire.wall >= 0, wire.count >= 0 else {
+        guard wire.hasValidPosition else {
             return .malformed("device, generation, seq or stamp")
         }
         let action: SyncOp.Action
         switch wire.op {
         case "set":
-            guard let rawField = wire.field else { return .malformed("set without a field") }
-            guard let field = SyncField(rawValue: rawField) else { return .unsupported("field \(rawField)") }
+            guard let rawField = wire.field, let field = SyncField(rawValue: rawField) else {
+                return .malformed("set without a field")
+            }
             guard let value = wire.value else { return .malformed("set of \(rawField) without a value") }
             guard field.accepts(value) else { return .malformed("\(rawField) cannot hold \(value)") }
             action = .set(field, value)
@@ -137,6 +162,13 @@ public enum SyncWire {
         let v: Int
     }
 
+    /// Just enough of a line to tell whether a newer Tick wrote it, before the keys and
+    /// value shapes this build expects are required.
+    private struct OpProbe: Decodable {
+        let op: String
+        let field: String?
+    }
+
     private struct WireLine: Codable {
         var v: Int
         var device: String
@@ -168,6 +200,11 @@ public enum SyncWire {
             self.op = op
             self.field = field
             self.value = value
+        }
+
+        /// `true` when the device, generation, seq and stamp are ones a reader accepts.
+        var hasValidPosition: Bool {
+            !device.isEmpty && !gen.isEmpty && seq >= 1 && wall >= 0 && count >= 0
         }
 
         init(from decoder: any Decoder) throws {

@@ -31,7 +31,6 @@ public struct AddTask: Command {
     @MainActor
     @discardableResult
     public func reapply(to store: TaskStore) -> [TaskChange] {
-        store.upsert(task)
-        return [.upsert(task, .reinsert)]
+        store.changes(reinserting: task)
     }
 }

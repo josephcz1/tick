@@ -31,6 +31,14 @@ public struct RollDayForward: Command {
     public let previousSectionContext: Sectioning.DayContext?
     public let sectionContext: Sectioning.DayContext?
 
+    /// The stamp sync held for each carried task's `dueAt` when the roll ran. Empty with
+    /// sync off.
+    ///
+    /// Undoing the roll skips any task whose stamp has moved since: the other Mac
+    /// rescheduled it, and putting the old date back would undo their choice with a date
+    /// this Mac only derived.
+    public let syncedDueAtStamps: [UUID: SyncStamp]
+
     public init(
         carries: [RollPlan.Carry],
         pruned: [Task],
@@ -39,7 +47,8 @@ public struct RollDayForward: Command {
         awayDays: Int,
         previousAwaySummary: AwaySummary? = nil,
         previousSectionContext: Sectioning.DayContext? = nil,
-        sectionContext: Sectioning.DayContext? = nil
+        sectionContext: Sectioning.DayContext? = nil,
+        syncedDueAtStamps: [UUID: SyncStamp] = [:]
     ) {
         self.carries = carries
         self.pruned = pruned
@@ -49,6 +58,7 @@ public struct RollDayForward: Command {
         self.previousAwaySummary = previousAwaySummary
         self.previousSectionContext = previousSectionContext
         self.sectionContext = sectionContext
+        self.syncedDueAtStamps = syncedDueAtStamps
     }
 
     /// Build the command from a plan. `now` stamps `updatedAt` on every carried row.
@@ -59,7 +69,8 @@ public struct RollDayForward: Command {
         awayDays: Int,
         previousAwaySummary: AwaySummary? = nil,
         previousSectionContext: Sectioning.DayContext? = nil,
-        sectionContext: Sectioning.DayContext? = nil
+        sectionContext: Sectioning.DayContext? = nil,
+        syncedDueAtStamps: [UUID: SyncStamp] = [:]
     ) {
         let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var stamps: [UUID: Date] = [:]
@@ -74,7 +85,8 @@ public struct RollDayForward: Command {
             awayDays: awayDays,
             previousAwaySummary: previousAwaySummary,
             previousSectionContext: previousSectionContext,
-            sectionContext: sectionContext
+            sectionContext: sectionContext,
+            syncedDueAtStamps: syncedDueAtStamps
         )
     }
 
@@ -89,6 +101,9 @@ public struct RollDayForward: Command {
         os_signpost(.begin, log: TickLog.signposts, name: "boundary.roll", signpostID: signpost)
         defer { os_signpost(.end, log: TickLog.signposts, name: "boundary.roll", signpostID: signpost) }
 
+        // `Away N days · M carried` counts the open tasks pulled into today, not completed
+        // ones settled on the day they were ticked off.
+        let carriedOpen = carries.filter { store.task(id: $0.taskID)?.isCompleted == false }.count
         var changes: [TaskChange] = []
         for carry in carries {
             changes += store.changes(mutating: carry.taskID, sync: .local) { task in
@@ -107,7 +122,7 @@ public struct RollDayForward: Command {
             store.remove(id: task.id)
         }
         store.applySectionContext(sectionContext ?? Sectioning.DayContext(now: newUpdatedAt, calendar: store.calendar))
-        store.applyAwaySummary(awayDays > 0 ? AwaySummary(days: awayDays, carried: carries.count) : nil)
+        store.applyAwaySummary(awayDays > 0 ? AwaySummary(days: awayDays, carried: carriedOpen) : nil)
         TickLog.boundary.info("rolled forward: carried \(carries.count), pruned \(pruned.count)")
         return changes
     }
@@ -116,7 +131,8 @@ public struct RollDayForward: Command {
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
         var changes: [TaskChange] = []
-        for carry in carries {
+        // The other Mac rescheduled it since the roll: its date is theirs, not ours to undo.
+        for carry in carries where store.dueAtIsUnchangedSinceRoll(carry.taskID, captured: syncedDueAtStamps[carry.taskID]) {
             changes += store.changes(mutating: carry.taskID, sync: .local) { task in
                 task.dueAt = carry.previousDueAt
                 task.dueHasTime = carry.previousDueHasTime
@@ -124,7 +140,7 @@ public struct RollDayForward: Command {
             }
         }
         for task in pruned {
-            store.upsert(task)
+            store.restoreHidden(task)
         }
         if let previousSectionContext { store.applySectionContext(previousSectionContext) }
         store.applyAwaySummary(previousAwaySummary)

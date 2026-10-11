@@ -9,7 +9,7 @@ public struct RollPlan: Hashable, Sendable {
         public let taskID: UUID
         public let previousDueAt: Date?
         public let previousDueHasTime: Bool
-        /// Always start of today.
+        /// The start of the day it is carried to: today for an open task.
         public let newDueAt: Date
 
         public init(taskID: UUID, previousDueAt: Date?, previousDueHasTime: Bool, newDueAt: Date) {
@@ -66,36 +66,70 @@ public enum DayBoundary {
     ///    the 9:30 appointment did not happen and keeping the hour would show a red row
     ///    the user could not have avoided.
     /// 3. `plannedFor` is NOT touched. This is what keeps the carry counter derived.
+    ///
+    /// A completed task due before the day it was completed is settled on that day, as
+    /// ``carried(_:now:calendar:)`` says. One the roll carried before it was ticked off
+    /// is there already; this catches one ticked off before a roll reached it, so every
+    /// row is the same pure function of its synced values on both Macs after a roll.
     public static func plan(tasks: [Task], now: Date, calendar: Calendar) -> RollPlan {
-        let today = calendar.startOfDay(for: now)
-
         var carries: [RollPlan.Carry] = []
         var pruned: [Task] = []
 
         for task in tasks {
-            if let completedAt = task.completedAt {
-                // Trim the visible history without deleting completed work on disk.
-                let age = Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar)
-                if age > donePruneDays {
-                    pruned.append(task)
-                }
+            // Trim the visible history without deleting completed work on disk.
+            if isHidden(task, now: now, calendar: calendar) {
+                pruned.append(task)
                 continue
             }
 
-            guard let dueAt = task.dueAt else { continue }  // Someday is never carried.
-            guard Sectioning.dayDelta(from: dueAt, to: now, calendar: calendar) > 0 else { continue }
+            guard let day = carryDay(of: task, now: now, calendar: calendar), let dueAt = task.dueAt else { continue }
 
             carries.append(
                 RollPlan.Carry(
                     taskID: task.id,
                     previousDueAt: dueAt,
                     previousDueHasTime: task.dueHasTime,
-                    newDueAt: today
+                    newDueAt: day
                 )
             )
         }
 
         return RollPlan(carries: carries, pruned: pruned)
+    }
+
+    /// The start of the day `task` is carried to on the day containing `now`, or `nil`
+    /// when it is not carried.
+    ///
+    /// An open task due before today is carried to today. A completed task was carried
+    /// until the day it was completed, so one due before that day sits on that day.
+    /// Someday tasks are never carried.
+    public static func carryDay(of task: Task, now: Date, calendar: Calendar) -> Date? {
+        guard let dueAt = task.dueAt else { return nil }
+        let through = min(task.completedAt ?? now, now)
+        guard Sectioning.dayDelta(from: dueAt, to: through, calendar: calendar) > 0 else { return nil }
+        return calendar.startOfDay(for: through)
+    }
+
+    /// `task` as the list shows it on the day containing `now`: carried, all-day, to the
+    /// day ``carryDay(of:now:calendar:)`` gives, or unchanged.
+    ///
+    /// The rule the roll applies, as a pure function of a task's synced values, so a Mac
+    /// derives the carry for a change that arrives from the other Mac instead of
+    /// receiving one: carries are never sent. `plannedFor` is untouched, so the carry
+    /// badge comes out the same on both Macs.
+    public static func carried(_ task: Task, now: Date, calendar: Calendar) -> Task {
+        guard let day = carryDay(of: task, now: now, calendar: calendar) else { return task }
+        var carried = task
+        carried.dueAt = day
+        carried.dueHasTime = false
+        return carried
+    }
+
+    /// `true` for a task completed more than ``donePruneDays`` calendar days before `now`:
+    /// kept on disk, hidden from the list.
+    public static func isHidden(_ task: Task, now: Date, calendar: Calendar) -> Bool {
+        guard let completedAt = task.completedAt else { return false }
+        return Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > donePruneDays
     }
 
     /// Whole calendar days between `lastSeen` and `now`, clamped at 0.

@@ -1,0 +1,415 @@
+import Foundation
+import XCTest
+@testable import TickCore
+
+/// Joseph's sync rules, one scenario each, through real store intents on two Macs.
+///
+/// Done means checks 3, 4 and 6 of `docs/plans/2026-10-08-mac-sync.md`. The tag-colour
+/// scenario of check 3 arrives with tag colour sync in slice 3b.
+@MainActor
+final class SyncScenarioTests: XCTestCase {
+    private let minute: TimeInterval = 60
+    private let day: TimeInterval = 86_400
+    private let monday = Fixtures.date(2026, 9, 21)
+    private let tuesday = Fixtures.date(2026, 9, 22)
+    private let friday = Fixtures.date(2026, 9, 25)
+
+    // MARK: - Check 3: the merge rules
+
+    func testDifferentFieldsChangedOnEachMacBothSurvive() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "buy milk")
+        try await macs.sync()
+
+        macs.a.store.toggleComplete(task.id)
+        macs.b.store.editTitle(task.id, to: "buy oat milk")
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let merged = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertEqual(merged.title, "buy oat milk", mac.name)
+            XCTAssertTrue(merged.isCompleted, mac.name)
+        }
+    }
+
+    func testTheSameFieldEditedOnBothKeepsTheLaterEdit() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "call mom")
+        try await macs.sync()
+
+        macs.a.store.editTitle(task.id, to: "call mom at noon", reparse: false)
+        macs.b.advance(by: minute)
+        macs.b.store.editTitle(task.id, to: "call mom tonight", reparse: false)
+        try await macs.sync()
+
+        XCTAssertEqual(macs.a.store.task(id: task.id)?.title, "call mom tonight")
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.title, "call mom tonight")
+    }
+
+    func testADeleteBeatsALaterEdit() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "renew passport")
+        try await macs.sync()
+
+        macs.a.store.delete(task.id)
+        macs.b.advance(by: minute)
+        macs.b.store.editTitle(task.id, to: "renew passport before the trip", reparse: false)
+        try await macs.sync()
+
+        XCTAssertNil(macs.a.store.task(id: task.id))
+        XCTAssertNil(macs.b.store.task(id: task.id))
+        XCTAssertNil(try macs.b.rowsOnDisk()[task.id], "and it is gone from disk too")
+    }
+
+    func testUndoingADeleteBringsTheTaskBackWithTheOtherMacsLaterEdits() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "renew passport")
+        try await macs.sync()
+
+        macs.a.store.delete(task.id)
+        macs.b.advance(by: minute)
+        macs.b.store.editTitle(task.id, to: "renew passport before the trip", reparse: false)
+        try await macs.sync()
+        XCTAssertNil(macs.b.store.task(id: task.id))
+
+        macs.a.advance(by: 2 * minute)
+        macs.a.store.undo()
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.task(id: task.id)?.title, "renew passport before the trip", mac.name)
+        }
+    }
+
+    func testRedoingAnAddDoesNotBringBackATaskTheOtherMacDeleted() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "buy milk")
+        try await macs.sync()
+
+        macs.b.advance(by: minute)
+        macs.b.store.delete(task.id)
+        try await macs.sync()
+        XCTAssertNil(macs.a.store.task(id: task.id))
+
+        macs.a.store.undo()
+        macs.a.store.redo()
+        try await macs.sync()
+
+        XCTAssertNil(macs.a.store.task(id: task.id), "delete wins")
+        XCTAssertNil(macs.b.store.task(id: task.id))
+    }
+
+    func testUndoingATitleEditAfterTheOtherMacChangedTheDueDateLeavesTheDateAlone() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "ship the deck", dueAt: tuesday)
+        try await macs.sync()
+
+        macs.a.store.editTitle(task.id, to: "ship the final deck", reparse: false)
+        macs.b.advance(by: minute)
+        macs.b.store.reschedule(task.id, to: friday, hasTime: false)
+        try await macs.sync()
+
+        macs.a.advance(by: 2 * minute)
+        macs.a.store.undo()
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let merged = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertEqual(merged.title, "ship the deck", mac.name)
+            XCTAssertEqual(merged.dueAt, friday, mac.name)
+        }
+    }
+
+    func testATaskAddedOnEachMacAtOnceGivesTwoTasks() async throws {
+        let macs = try await TwoMacs.make()
+        macs.a.store.add(title: "buy milk")
+        macs.b.store.add(title: "buy milk")
+        try await macs.sync()
+
+        XCTAssertEqual(macs.a.store.tasks.map(\.title), ["buy milk", "buy milk"])
+        XCTAssertEqual(Set(macs.a.store.tasks.map(\.id)), Set(macs.b.store.tasks.map(\.id)))
+    }
+
+    func testAnEditMadeWhileTheOtherMacIsOfflineForThreeDaysStillArrives() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "file taxes", dueAt: friday)
+        try await macs.sync()
+
+        macs.a.store.editNotes(task.id, to: "receipts are in the blue folder")
+        try await macs.a.publish()
+        macs.a.advance(by: 3 * day)
+        macs.b.advance(by: 3 * day)
+        try await macs.sync()
+
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.notes, "receipts are in the blue folder")
+    }
+
+    func testAClockAFewMinutesWrongOnOneMacStillMerges() async throws {
+        // Mac B's clock is five minutes slow.
+        let macs = try await TwoMacs.make(clockB: Fixtures.clock.advanced(by: -5 * 60))
+        let task = macs.a.store.add(title: "book flights")
+        try await macs.sync()
+
+        macs.a.store.editTitle(task.id, to: "book flights to Boston", reparse: false)
+        try await macs.sync()
+        // A minute later in real time, B edits the title it now shows: its clock reads
+        // four minutes before A's edit, yet its edit is the later one and must win.
+        macs.b.advance(by: minute)
+        macs.b.store.editTitle(task.id, to: "book flights to Boston and back", reparse: false)
+        macs.a.store.toggleComplete(task.id)
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let merged = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertEqual(merged.title, "book flights to Boston and back", mac.name)
+            XCTAssertTrue(merged.isCompleted, mac.name)
+        }
+    }
+
+    func testAnEditThatLosesToAClockDaysAheadShowsTheWinnerOnBothMacs() async throws {
+        // Mac A's clock runs four days ahead. Its stamps are merged as they are but pull
+        // B's clock at most a day ahead, so A's edit keeps winning the field, as the plan
+        // accepts, and B must show A's value rather than its own losing edit.
+        let macs = try await TwoMacs.make(clockA: Fixtures.clock.advanced(byDays: 4))
+        let task = macs.a.store.add(title: "plan the trip")
+        try await macs.sync()
+
+        macs.a.store.editTitle(task.id, to: "plan the trip to Lisbon", reparse: false)
+        try await macs.sync()
+        macs.b.advance(by: minute)
+        macs.b.store.editTitle(task.id, to: "plan the trip to Porto", reparse: false)
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.title, "plan the trip to Lisbon", "B's edit lost at once")
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.task(id: task.id)?.title, "plan the trip to Lisbon", mac.name)
+            XCTAssertEqual(try mac.rowsOnDisk()[task.id]?.title, "plan the trip to Lisbon", mac.name)
+        }
+    }
+
+    func testDeliveriesThatRepeatOrArriveInPiecesChangeNothingExtra() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "water plants", dueAt: friday)
+        macs.a.store.editNotes(task.id, to: "the fern too")
+        macs.a.store.toggleComplete(task.id)
+
+        // Each op on its own, then everything again.
+        try await macs.a.publish()
+        for _ in macs.a.log {
+            try await macs.deliver(from: macs.a, to: macs.b, count: 1)
+        }
+        try await macs.redeliverEverything(from: macs.a, to: macs.b)
+
+        let onB = try XCTUnwrap(macs.b.store.task(id: task.id))
+        let onA = try XCTUnwrap(macs.a.store.task(id: task.id))
+        XCTAssertEqual(onB.notes, "the fern too")
+        XCTAssertEqual(onB.completedAt, onA.completedAt)
+        XCTAssertEqual(macs.b.store.tasks.count, 1)
+        XCTAssertFalse(macs.b.undo.canUndo, "receiving puts nothing on the undo stack")
+    }
+
+    // MARK: - Check 4: the midnight roll and sync never fight
+
+    /// Monday: a task due Monday, on both Macs. Tuesday: Mac B wakes, rolls and moves it to
+    /// Friday, while Mac A sleeps through B's change.
+    private func overdueTaskMovedToFridayWhileMacASlept() async throws -> (TwoMacs, TickTask) {
+        let mondayMorning = Fixtures.clock.advanced(byDays: -1)
+        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
+        try await macs.sync()
+
+        macs.b.advance(by: day)
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.dueAt, tuesday, "B carried it")
+        macs.b.store.reschedule(task.id, to: friday, hasTime: false)
+        try await macs.b.publish()
+        return (macs, task)
+    }
+
+    func testDayRollOnAStaleMacDoesNotUndoTheOtherMacsReschedule() async throws {
+        let (macs, task) = try await overdueTaskMovedToFridayWhileMacASlept()
+
+        // A wakes on Tuesday without B's change and rolls: it carries the task itself.
+        macs.a.advance(by: day)
+        XCTAssertEqual(macs.a.store.task(id: task.id)?.dueAt, tuesday)
+        try await macs.sync()
+
+        XCTAssertEqual(macs.a.store.task(id: task.id)?.dueAt, friday)
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.dueAt, friday, "A's carry was never sent")
+    }
+
+    func testDayRollCarryIsKeptWhenTheOtherMacRenamesTheTask() async throws {
+        let mondayMorning = Fixtures.clock.advanced(byDays: -1)
+        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
+        try await macs.sync()
+        macs.a.advance(by: day)
+        macs.b.advance(by: day)
+        let carried = try XCTUnwrap(macs.a.store.task(id: task.id))
+        XCTAssertEqual(carried.dueAt, tuesday)
+        XCTAssertFalse(carried.dueHasTime)
+        XCTAssertEqual(macs.a.store.carriedDays(for: carried), 1)
+
+        macs.b.store.editTitle(task.id, to: "pay rent and the water bill", reparse: false)
+        try await macs.sync()
+
+        let renamed = try XCTUnwrap(macs.a.store.task(id: task.id))
+        XCTAssertEqual(renamed.title, "pay rent and the water bill")
+        XCTAssertEqual(renamed.dueAt, tuesday, "still carried to today")
+        XCTAssertFalse(renamed.dueHasTime, "still all-day")
+        XCTAssertEqual(macs.a.store.carriedDays(for: renamed), 1, "the same carry badge")
+        XCTAssertEqual(macs.a.store.section(of: renamed), .today)
+    }
+
+    func testDayRollUndoDoesNotPutTheOldDateBackOnEitherMac() async throws {
+        let (macs, task) = try await overdueTaskMovedToFridayWhileMacASlept()
+        macs.a.advance(by: day)
+        try await macs.sync()
+        XCTAssertEqual(macs.a.undo.undoActionName, "Roll Day Forward")
+
+        macs.a.store.undo()
+        try await macs.sync()
+
+        XCTAssertEqual(macs.a.store.task(id: task.id)?.dueAt, friday)
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.dueAt, friday)
+    }
+
+    func testDayRollUndoOfTheLaunchRollStillRestoresDatesAfterSyncStarts() async throws {
+        // The roll a launch runs comes before sync starts, so it saw no stamps; turning
+        // sync on then stamps every task. Undoing that roll must still put dates back.
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let overdue = Fixtures.task(title: "pay rent", dueAt: monday, dueHasTime: true, plannedFor: monday)
+        let mac = try await SimulatedMac("mac-a", rows: [overdue])
+        XCTAssertEqual(mac.store.task(id: overdue.id)?.dueAt, tuesday, "the launch roll carried it")
+        XCTAssertEqual(mac.undo.undoActionName, "Roll Day Forward")
+
+        mac.store.undo()
+        XCTAssertEqual(mac.store.task(id: overdue.id)?.dueAt, monday)
+        XCTAssertEqual(mac.store.task(id: overdue.id)?.dueHasTime, true)
+    }
+
+    func testDayRollUndoOfTheLaunchRollStillSkipsTheOtherMacsReschedule() async throws {
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let overdue = Fixtures.task(title: "pay rent", dueAt: monday, plannedFor: monday)
+        let a = try await SimulatedMac("mac-a", rows: [overdue])
+        let b = try await SimulatedMac("mac-b")
+        let macs = TwoMacs(a: a, b: b)
+        try await macs.deliverSnapshot(from: a, to: b)
+        b.advance(by: minute)
+        b.store.reschedule(overdue.id, to: friday, hasTime: false)
+        try await macs.deliver(from: b, to: a)
+
+        a.store.undo()
+        XCTAssertEqual(a.store.task(id: overdue.id)?.dueAt, friday)
+    }
+
+    func testDayRollUndoBringsBackHiddenRowsWithTheOtherMacsEditsMadeWhileHidden() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "file the report")
+        macs.a.store.toggleComplete(task.id)
+        try await macs.sync()
+
+        // Eight days on, B's roll hides the old completed task; A, not rolled, renames it.
+        macs.b.advance(by: 8 * day)
+        XCTAssertNil(macs.b.store.task(id: task.id))
+        macs.a.store.editTitle(task.id, to: "file the quarterly report", reparse: false)
+        try await macs.sync()
+        XCTAssertNil(macs.b.store.task(id: task.id), "a change to a hidden task keeps it hidden")
+
+        macs.b.store.undo()
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.title, "file the quarterly report",
+                       "undoing the roll shows it as it is now, not as the roll saw it")
+    }
+
+    // MARK: - Check 6: hidden Done history
+
+    func testHiddenDoneHistoryIsSentWholeAndStaysHiddenOnTheOtherMac() async throws {
+        let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
+        let history = Fixtures.task(title: "finished long ago", completedAt: longAgo, createdAt: longAgo, updatedAt: longAgo)
+        let open = Fixtures.task(title: "still to do", dueAt: friday, plannedFor: friday)
+        let a = try await SimulatedMac("mac-a", rows: [history, open])
+        let b = try await SimulatedMac("mac-b")
+        let macs = TwoMacs(a: a, b: b)
+        XCTAssertNil(a.store.task(id: history.id), "A keeps it on disk but does not show it")
+
+        try await macs.deliverSnapshot(from: a, to: b)
+
+        XCTAssertEqual(b.store.task(id: open.id)?.title, "still to do", "B picked up the whole list")
+        XCTAssertNil(b.store.task(id: history.id), "and keeps the old history hidden")
+        XCTAssertEqual(try b.rowsOnDisk()[history.id]?.title, "finished long ago", "but on disk, so nothing is lost")
+
+        // A remote change to the hidden task does not bring it into view.
+        let newer = SyncStamp(wall: HybridLogicalClock.milliseconds(Fixtures.now) + 1_000, counter: 0, device: a.device)
+        b.store.receive(SyncIncoming(ops: [SyncOp(taskID: history.id, action: .set(.notes, .text("kept for records")), stamp: newer)]))
+        try await b.store.flush()
+        XCTAssertNil(b.store.task(id: history.id))
+        XCTAssertEqual(try b.rowsOnDisk()[history.id]?.notes, "kept for records")
+    }
+
+    // MARK: - When changes are applied
+
+    func testChangesWaitWhileTheUserIsEditingAndArriveWhenTheEditEnds() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "buy milk")
+        try await macs.sync()
+
+        macs.a.store.editTitle(task.id, to: "buy oat milk", reparse: false)
+        macs.b.store.beginInteraction()
+        try await macs.deliver(from: macs.a, to: macs.b)
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.title, "buy milk", "not under the cursor")
+
+        macs.b.store.endInteraction()
+        XCTAssertEqual(macs.b.store.task(id: task.id)?.title, "buy oat milk")
+    }
+
+    func testChangesWaitWhileAPopoverIsOpen() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "buy milk")
+        try await macs.sync()
+
+        macs.a.store.toggleComplete(task.id)
+        macs.b.store.holdsRemoteChanges = true
+        try await macs.deliver(from: macs.a, to: macs.b)
+        XCTAssertFalse(macs.b.store.task(id: task.id)?.isCompleted ?? true)
+
+        macs.b.store.holdsRemoteChanges = false
+        XCTAssertTrue(macs.b.store.task(id: task.id)?.isCompleted ?? false)
+    }
+
+    func testChangesThatArriveBeforeTheListLoadsWaitForItAndAreNotWiped() async throws {
+        let a = try await SimulatedMac("mac-a")
+        let task = a.store.add(title: "buy milk")
+        try await a.publish()
+
+        let database = try TaskDatabase.inMemory()
+        let b = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
+        b.syncReplica = SyncReplica(device: SyncDeviceID(rawValue: "mac-b"))
+        b.receive(SyncIncoming(ops: a.log))
+        XCTAssertNil(b.task(id: task.id), "held while loading")
+
+        try await b.load()
+        XCTAssertEqual(b.task(id: task.id)?.title, "buy milk", "applied once the load finished, not wiped by it")
+    }
+
+    func testARemoteDeleteOfTheSelectedTaskClearsTheSelectionOrAsksTheApp() async throws {
+        let macs = try await TwoMacs.make()
+        let first = macs.a.store.add(title: "first")
+        let second = macs.a.store.add(title: "second")
+        try await macs.sync()
+
+        macs.b.store.selectedTaskID = first.id
+        macs.a.store.editTitle(first.id, to: "first, renamed", reparse: false)
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.selectedTaskID, first.id, "a remote edit keeps the selection")
+
+        macs.a.store.delete(first.id)
+        try await macs.sync()
+        XCTAssertNil(macs.b.store.selectedTaskID)
+
+        var asked: Set<UUID> = []
+        macs.b.store.selectedTaskID = second.id
+        macs.b.store.willRemoveRemotely = { asked = $0 }
+        macs.a.store.delete(second.id)
+        try await macs.sync()
+        XCTAssertEqual(asked, [second.id], "the app is told before the row goes, to move the selection")
+    }
+}

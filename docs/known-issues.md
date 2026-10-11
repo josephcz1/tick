@@ -31,4 +31,4 @@ A stale `Tick.app` left behind in a `.claude/worktrees/` directory was being res
 `log` is also a zsh builtin, which silently swallowed the first attempts to read the app's own diagnostics.
 
 The lesson worth keeping: confirm which binary is running before concluding a fix does not work, and reach for a mounted-view test before a third hypothesis.
-`NativeEvidenceTests` could not catch this because its surface omits `RootView`'s `.focused` and `.onKeyPress` wiring and calls `makeFirstResponder` by hand, skipping the transition under test.
+`NativeEvidenceTests` could not catch this because its surface omitted the window's `.focused` and `.onKeyPress` wiring (now in `RootContent`) and calls `makeFirstResponder` by hand, skipping the transition under test.

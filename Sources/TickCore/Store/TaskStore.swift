@@ -159,6 +159,12 @@ public final class TaskStore {
         }
     }
 
+    /// Called when this Mac queued something for the other Mac - an edit's ops, or a tag
+    /// colour it chose - so the app can publish it soon. Never called for changes that
+    /// came from the other Mac.
+    @ObservationIgnored
+    public var didQueueSyncWork: (() -> Void)?
+
     /// Called just before changes from the other Mac remove rows, so the app can move the
     /// selection off a row that is going, as deleting it here would. When `nil`, a
     /// selection on a removed row is simply cleared.
@@ -1031,6 +1037,7 @@ public final class TaskStore {
         // An edit that lost to a newer stamp already merged shows the winner instead,
         // saved after the edit it replaces.
         persist(changes + settle(sync.overruled), sync: sync)
+        if !sync.ops.isEmpty { didQueueSyncWork?() }
     }
 
     /// Hand row changes and their sync bookkeeping to the write queue, behind every earlier
@@ -1213,6 +1220,7 @@ public final class TaskStore {
             // With sync on, a new tag's colour is a choice the other Mac hears about.
             let chosen = tagColors.slots.filter { before[$0.key] == nil && syncReplica.tagColors[$0.key] == nil }
             persist([], sync: syncReplica.chooseTagColors(chosen, now: now))
+            if !chosen.isEmpty { didQueueSyncWork?() }
             refreshTagColors()
         }
     }

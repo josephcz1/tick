@@ -514,6 +514,23 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(store.tasks(in: .done).isEmpty, "Completing today never moves a row to Done")
     }
 
+    /// One window as the screen shows it, from ScreenCaptureKit: the real pixels, window
+    /// background and all, where a view snapshot draws only the view.
+    private func screenshot(_ window: NSWindow, to url: URL) async throws {
+        let content = try await withScreenDeadline {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
+        let target = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(target.frame.width * 2)
+        configuration.height = Int(target.frame.height * 2)
+        configuration.showsCursor = false
+        let image = try await withScreenDeadline {
+            try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration)
+        }
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
+    }
+
     /// Window-only frames from ScreenCaptureKit, so the capture never includes anything else
     /// on screen and still sees the render server's in-flight animation. The capture is set
     /// up before `action` runs, so the first frame after it lands on the animation's start.
@@ -1125,6 +1142,133 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
+    /// Done means check 8: two windows rendering the production window contents over two
+    /// syncing environments stay in step. A task typed into window A's capture field
+    /// appears in window B once the folder change A's publish causes reaches B, and a tick
+    /// in B shows in A. Light and dark screenshots of both.
+    func testTwoWindowsStayInStep() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let root = output.appendingPathComponent("Tick Sync", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Use a fresh evidence directory")
+
+        func syncingMac(_ name: String) async throws -> (environment: AppEnvironment, scheduler: SyncAppWiringTests.ManualScheduler, watcher: SyncAppWiringTests.ManualWatcher) {
+            let scheduler = SyncAppWiringTests.ManualScheduler()
+            let watcher = SyncAppWiringTests.ManualWatcher()
+            let databaseURL = output.appendingPathComponent("\(name)/tasks.sqlite")
+            try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let configuration = try XCTUnwrap(AppSyncConfiguration.make(
+                root: root, databaseURL: databaseURL, hardware: "evidence-\(name)", name: name, today: AppFixtures.now,
+                makeWatcher: { _ in watcher }, scheduler: scheduler, quitTimer: SyncAppWiringTests.ManualScheduler()))
+            let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
+            environment.store.clock = AppFixtures.clock
+            environment.store.lastSeenAt = AppFixtures.now
+            environment.undoManager.groupsByEvent = false
+            await environment.load()
+            await environment.syncStarted()
+            XCTAssertNotNil(environment.syncRunner, "\(name) syncs")
+            await environment.syncRunner?.idle()
+            return (environment, scheduler, watcher)
+        }
+        let a = try await syncingMac("mac-a")
+        let b = try await syncingMac("mac-b")
+
+        _ = NSApplication.shared
+        func window(for controller: AppController, x: CGFloat) -> (NSWindow, NSHostingView<WindowContents>) {
+            let host = NSHostingView(rootView: WindowContents(controller: controller))
+            let window = NSWindow(contentRect: NSRect(x: x, y: 0, width: 420, height: 640),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.appearance = NSAppearance(named: .aqua)
+            window.orderFrontRegardless()
+            return (window, host)
+        }
+        let (windowA, hostA) = window(for: a.environment.controller, x: 0)
+        let (windowB, hostB) = window(for: b.environment.controller, x: 440)
+        defer {
+            windowA.close()
+            windowB.close()
+        }
+        await settle(hostA)
+        await settle(hostB)
+
+        // Window A: type into the real capture field and press Return.
+        a.environment.controller.perform(.focusCapture)
+        await settle(hostA)
+        let field = try XCTUnwrap(descendants(hostA).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "What needs doing?" })
+        XCTAssertTrue(windowA.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("buy oat milk #errands", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(hostA)
+        let added = try XCTUnwrap(a.environment.store.tasks.first { $0.title == "buy oat milk #errands" })
+
+        // What the system would do: A's publish delay runs out, and the folder change it
+        // causes reaches B's watcher.
+        a.scheduler.runPending()
+        await a.environment.syncRunner?.idle()
+        b.watcher.fire()
+        await b.environment.syncRunner?.idle()
+        await settle(hostB)
+        // The production list animates rows in: let it finish before the screenshots.
+        await waitForFrames(hostA)
+        await waitForFrames(hostB)
+        XCTAssertEqual(b.environment.store.task(id: added.id)?.title, "buy oat milk #errands")
+        try snapshot(hostA, to: output.appendingPathComponent("01-a-captured-light.png"))
+        try snapshot(hostB, to: output.appendingPathComponent("02-b-received-light.png"))
+        try await screenshot(windowA, to: output.appendingPathComponent("01-a-captured-light-screen.png"))
+        try await screenshot(windowB, to: output.appendingPathComponent("02-b-received-light-screen.png"))
+        let received = try recognizedText(output.appendingPathComponent("02-b-received-light.png"))
+        XCTAssertTrue(received.contains("buy oat milk"), "window B shows the task typed in window A: \(received)")
+
+        // Window B: tick it off with the keyboard.
+        b.environment.store.selectedTaskID = added.id
+        b.environment.store.focus = .browsing
+        XCTAssertTrue(b.environment.controller.handle(KeyChord(.space)))
+        b.scheduler.runPending()
+        await b.environment.syncRunner?.idle()
+        a.watcher.fire()
+        await a.environment.syncRunner?.idle()
+        await settle(hostA)
+        await waitForFrames(hostA)
+        await waitForFrames(hostB)
+        XCTAssertNotNil(a.environment.store.task(id: added.id)?.completedAt, "window A shows B's tick")
+        try snapshot(hostA, to: output.appendingPathComponent("03-a-ticked-light.png"))
+        try snapshot(hostB, to: output.appendingPathComponent("04-b-ticked-light.png"))
+        try await screenshot(windowA, to: output.appendingPathComponent("03-a-ticked-light-screen.png"))
+        try await screenshot(windowB, to: output.appendingPathComponent("04-b-ticked-light-screen.png"))
+
+        for (window, host) in [(windowA, hostA), (windowB, hostB)] {
+            window.appearance = NSAppearance(named: .darkAqua)
+            await settle(host)
+            await waitForFrames(host)
+        }
+        try snapshot(hostA, to: output.appendingPathComponent("05-a-ticked-dark.png"))
+        try snapshot(hostB, to: output.appendingPathComponent("06-b-ticked-dark.png"))
+        try await screenshot(windowA, to: output.appendingPathComponent("05-a-ticked-dark-screen.png"))
+        try await screenshot(windowB, to: output.appendingPathComponent("06-b-ticked-dark-screen.png"))
+        let darkA = try recognizedText(output.appendingPathComponent("05-a-ticked-dark.png"))
+        XCTAssertTrue(darkA.contains("buy oat milk"), "the ticked row is still on screen in A: \(darkA)")
+    }
+
+    /// Let the native renderer present 30 frames, so an animation that started has ended
+    /// before a screenshot.
+    private func waitForFrames(_ view: NSView) async {
+        let frames = DisplayFrames()
+        let presented = expectation(description: "Native renderer presents 30 frames")
+        frames.done = { presented.fulfill() }
+        let link = view.displayLink(target: frames, selector: #selector(DisplayFrames.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        await fulfillment(of: [presented], timeout: 5)
+        link.invalidate()
+        await settle(view)
+    }
+
     private func settle(_ view: NSView) async {
         for _ in 0..<8 {
             await withCheckedContinuation { continuation in
@@ -1226,6 +1370,19 @@ private final class DisplayFrames: NSObject {
     @objc func tick(_ sender: CADisplayLink) {
         count += 1
         if count == 30 { done?() }
+    }
+}
+
+/// The production window contents, ``RootContent``, over the window's own background.
+///
+/// A view snapshot does not include the window behind the view, and the capture area has
+/// no background of its own, so without this it would come out white in dark mode.
+private struct WindowContents: View {
+    let controller: AppController
+
+    var body: some View {
+        RootContent(controller: controller)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

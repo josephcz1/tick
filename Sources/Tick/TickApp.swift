@@ -42,7 +42,10 @@ struct TickApp: App {
 /// the last view is gone.
 @MainActor
 final class AppEnvironment {
-    static let shared = AppEnvironment()
+    /// The app's environment, and the only one that syncs, through the `Tick Sync`
+    /// folder in iCloud Drive. Every test builds its own, which never does unless the test
+    /// hands it a temporary folder.
+    static let shared = AppEnvironment(sync: (try? TaskDatabase.defaultURL()).flatMap(AppSyncConfiguration.iCloudDrive(databaseURL:)))
 
     /// The scene id of the one window.
     static let mainWindowID = "tick-main"
@@ -65,6 +68,24 @@ final class AppEnvironment {
     private var hasStarted = false
     private var loadTask: _Concurrency.Task<Void, Never>?
 
+    /// Where and how this environment syncs, or `nil` for none.
+    let syncConfiguration: AppSyncConfiguration?
+
+    /// What runs sync once it has started; `nil` before then, with sync off, or when
+    /// another Tick on this Mac already syncs.
+    private(set) var syncRunner: SyncRunner?
+
+    /// Turning sync on, which runs after the list loads and off the path the user waits
+    /// on: it reads the sync folder, and a file iCloud has evicted downloads first.
+    private var syncStart: _Concurrency.Task<Void, Never>?
+
+    /// How long quitting waits for sync: a start still running, then a last publish.
+    static let syncQuitLimit: Duration = .seconds(3)
+
+    /// Set once quitting has stopped sync, before it writes the database for the last
+    /// time; cleared if that write fails and Tick stays open.
+    private var syncHasStopped = false
+
     /// Launch instrumentation; measurement limits are in `docs/performance-contract.md`.
     private let launchSignpost = OSSignpostID(log: TickLog.signposts)
 
@@ -83,8 +104,10 @@ final class AppEnvironment {
 
     init(
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
-        session: (any SessionState)? = UserDefaultsSessionState()
+        session: (any SessionState)? = UserDefaultsSessionState(),
+        sync: AppSyncConfiguration? = nil
     ) {
+        self.syncConfiguration = sync
         os_signpost(.begin, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
 
         var database: TaskDatabase?
@@ -146,7 +169,72 @@ final class AppEnvironment {
         } catch {
             controller.persistenceMessage = "Saved tasks could not be loaded. Editing is disabled. Restart Tick to retry. \(error.localizedDescription)"
             TickLog.store.error("load failed: \(error, privacy: .public)")
+            return
         }
+        // Sync starts only after the load, so the load can never wipe what sync brings in.
+        if syncConfiguration != nil, syncStart == nil {
+            syncStart = _Concurrency.Task { await startSync() }
+        }
+    }
+
+    // MARK: Sync
+
+    /// Turn sync on, then keep it running: publish after local changes, pull when the
+    /// folder changes, when the Mac wakes and when Tick comes forward. A start that
+    /// fails - iCloud Drive off, a full disk - leaves sync off for this launch; the list
+    /// works as before, and the next launch tries again.
+    ///
+    /// A start that finishes after quitting stopped sync leaves its runner stopped, as the
+    /// quit is writing the database for the last time. If that quit fails, it starts it.
+    private func startSync() async {
+        guard let configuration = syncConfiguration, let database = store.database else { return }
+        do {
+            guard let engine = try await SyncEngine.start(store: store, database: database, setup: configuration.setup) else {
+                TickLog.sync.notice("not syncing this launch")
+                return
+            }
+            let runner = SyncRunner(engine: engine, watcher: configuration.makeWatcher(configuration.setup.root), scheduler: configuration.scheduler)
+            syncRunner = runner
+            observeSyncTriggers()
+            guard !syncHasStopped else { return }
+            runner.start()
+            TickLog.sync.notice("syncing through \(configuration.setup.root.path, privacy: .public) as \(engine.folder.device.rawValue, privacy: .public)")
+        } catch {
+            TickLog.sync.error("sync did not start: \(error, privacy: .public)")
+        }
+    }
+
+    /// Run `work`, but stop waiting for it once `timer` has waited `limit`. The work
+    /// itself goes on.
+    private static func wait(
+        atMost limit: Duration, on timer: any SyncScheduler, for work: @escaping @MainActor () async -> Void
+    ) async {
+        let finished = FirstOfTwo()
+        await withCheckedContinuation { continuation in
+            finished.continuation = continuation
+            timer.schedule(after: limit) { finished.finish() }
+            _Concurrency.Task { @MainActor in
+                await work()
+                finished.finish()
+            }
+        }
+    }
+
+    /// Wait for sync to finish starting. For tests.
+    func syncStarted() async {
+        await syncStart?.value
+    }
+
+    /// A wake or Tick coming forward may mean the other Mac changed something while this
+    /// one was not looking: pull. No timer.
+    private func observeSyncTriggers() {
+        let pull: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncRunner?.pullNow() }
+        }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: pull))
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: pull))
     }
 
     func shutdown() async -> Bool {
@@ -156,12 +244,29 @@ final class AppEnvironment {
         controller.isShuttingDown = true
         defer { controller.isShuttingDown = false }
         await loadTask?.value
+        // What is queued for the other Mac goes out now if it can, within a few seconds,
+        // including behind a start still reading the folder: an evicted file waiting on a
+        // network that is not there must not hold the quit. Whatever does not go out
+        // waits in the outbox for the next launch. Publishing saves the list first.
+        if syncStart != nil, let configuration = syncConfiguration {
+            await Self.wait(atMost: Self.syncQuitLimit, on: configuration.quitTimer) { [self] in
+                await syncStart?.value
+                await syncRunner?.publishNow()
+            }
+        }
+        // Stopped before the last save, so it holds everything sync brought in.
+        syncHasStopped = true
+        syncRunner?.stop()
         do {
             try await store.flush()
             try await store.writeQueue?.shutdown()
             store.markSeen()
             return true
         } catch {
+            // Tick stays open, so sync goes on, including a runner whose start finished
+            // after this quit stopped sync.
+            syncHasStopped = false
+            syncRunner?.start()
             controller.persistenceMessage = "Changes could not be saved. Tick will stay open. Try Quit again to retry. \(error.localizedDescription)"
             TickLog.database.error("final flush failed: \(error, privacy: .public)")
             return false
@@ -286,5 +391,16 @@ final class TickAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         return .terminateLater
+    }
+}
+
+/// Resumes a waiter when the first of two things finishes, and ignores the second.
+@MainActor
+private final class FirstOfTwo {
+    var continuation: CheckedContinuation<Void, Never>?
+
+    func finish() {
+        continuation?.resume()
+        continuation = nil
     }
 }

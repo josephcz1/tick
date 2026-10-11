@@ -552,6 +552,26 @@ final class SyncSafetyTests: XCTestCase {
         return store
     }
 
+    func testAStartThatOutlastsTheQuitSavesNoIdentityAndTheNextLaunchSeedsAgain() async throws {
+        let database = try TaskDatabase.inMemory()
+        let made = Fixtures.task(title: "made before sync")
+        try database.apply([.upsert(made, .created)])
+        let store = try await loadedStore(database)
+        // Quitting wrote for the last time while the start was still reading the folder.
+        try await store.writeQueue?.shutdown()
+
+        do {
+            _ = try await SyncEngine.start(store: store, database: database, setup: setup())
+            XCTFail("the seed cannot reach the disk, so the start fails")
+        } catch {}
+        XCTAssertNil(try database.loadIdentity(), "no identity without the seed on disk")
+
+        let relaunched = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        XCTAssertNotNil(relaunched)
+        XCTAssertNotNil(try database.loadSyncState()[made.id], "the next launch is the first sync again, and seeds")
+        XCTAssertNotNil(try database.loadIdentity())
+    }
+
     func testTheDatabaseIsBackedUpBeforeTheFirstSyncEverRunsAndOnlyThen() async throws {
         let path = container.appendingPathComponent("tasks.sqlite")
         let database = try TaskDatabase.open(at: path)

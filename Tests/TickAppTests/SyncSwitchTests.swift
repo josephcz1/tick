@@ -3,12 +3,12 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// Until slice 4a of the sync plan switches sync on, the app Joseph runs every day must
-/// build no sync engine and queue nothing for another Mac, even though the code for it
-/// ships in every build before then.
+/// Only the installed app syncs, through `AppEnvironment.shared`. An environment built
+/// without a sync configuration - every test's, unless it hands one a temporary folder -
+/// builds no sync engine and queues nothing for another Mac.
 @MainActor
 final class SyncSwitchTests: XCTestCase {
-    func testTheAppBuildsNoSyncEngineAndQueuesNothing() async throws {
+    func testAnEnvironmentWithoutASyncConfigurationBuildsNoSyncEngineAndQueuesNothing() async throws {
         let database = try TaskDatabase.inMemory()
         let environment = AppEnvironment(openDatabase: { database }, session: nil)
         await environment.load()

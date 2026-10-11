@@ -11,7 +11,7 @@ You type a sentence like `ship the deck by friday 3pm` and it becomes a task wit
 ## Non-goals
 
 No calendar view, no projects, no subtasks, no recurrence, no notifications, no iPhone app, no settings window.
-No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md); it is being built and is off until its slice 4a).
+No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md)): the `Tick Sync` folder in iCloud Drive, one folder per Mac, merged field by field.
 No network code is linked into the binary at all: Tick only reads and writes files, and macOS's own iCloud daemon moves them.
 
 ## Platform and layout
@@ -44,7 +44,7 @@ The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resour
 
 Tasks live in one table of ten columns, `task`, which holds exactly what the list shows.
 
-Four more tables hold sync's bookkeeping, and stay empty until sync between your own Macs is switched on (see [the sync plan](plans/2026-10-08-mac-sync.md)):
+Four more tables hold sync's bookkeeping, and stay empty on a Mac that does not sync (see [the sync plan](plans/2026-10-08-mac-sync.md)):
 `sync_record` keeps each task's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted tasks included;
 `sync_outbox` queues the changes this Mac made that the other Mac has not been sent yet;
 `sync_meta` keeps this Mac's sync device id, the hardware UUID it was made on, its clock, and every tag colour choice either Mac has made, with its stamp;
@@ -75,6 +75,7 @@ Memory is the read path; SQLite is a durable log written behind the user.
 - Writes are coalesced with a 200 ms debounce and dispatched to a serial background queue.
 - The whole table is loaded with one unordered `SELECT *` at launch. There is no pagination, no cursors, no fetch windows.
 - GRDB `ValueObservation` is deliberately NOT used. One process, one window, one writer, so data flows one way: memory to disk.
+- Sync is the one way in from outside, and it goes through memory too: changes from the other Mac are merged into `TaskStore` as one change to `tasks`, then written behind the user like any edit. `SyncRunner` publishes the outbox 2 s after the last local change and pulls when the `Tick Sync` folder changes, the Mac wakes or Tick comes forward; see [the sync plan](plans/2026-10-08-mac-sync.md).
 - Every task mutation is a `Command` value type with `apply` and `revert`. Undo, the write queue and the tests all consume the same type.
 - `Command` instances are registered with the app-owned `UndoManager`, which drives Cmd-Z and the Edit menu.
 

@@ -86,7 +86,12 @@ public actor WriteQueue {
     ///
     /// Called at app termination and by every test that asserts on disk state.
     /// A test must call this instead of sleeping.
+    ///
+    /// Throws once the queue is shut down, as what was handed to it since was dropped:
+    /// a caller that goes on only once its changes are on disk, such as sync saving its
+    /// identity after the seed, must not go on.
     public func flush() async throws {
+        guard !isShutDown else { throw WriteQueueError.shutDown }
         disarm()
         try write()
     }
@@ -141,5 +146,17 @@ public actor WriteQueue {
         order.removeAll(keepingCapacity: true)
         sync = SyncWrite()
         TickLog.database.debug("wrote \(changes.count) change(s)")
+    }
+}
+
+/// Why a ``WriteQueue`` refused to flush.
+public enum WriteQueueError: Error, LocalizedError {
+    /// The app is quitting and has written for the last time.
+    case shutDown
+
+    public var errorDescription: String? {
+        switch self {
+        case .shutDown: "Tick is quitting and has already saved for the last time."
+        }
     }
 }

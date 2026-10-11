@@ -250,12 +250,19 @@ final class SyncAppWiringTests: XCTestCase {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
         let a = try await makeMac("mac-a", root: root, container: container, waitForSync: false, quitTimer: ImmediateScheduler())
+        let task = a.store.add(title: "added while sync was starting")
 
         let quit = await a.environment.shutdown()
         XCTAssertTrue(quit, "the quit did not wait for the start")
         await a.environment.syncStarted()
-        XCTAssertNotNil(a.environment.syncRunner)
-        XCTAssertEqual(a.environment.syncRunner?.isRunning, false, "a start finishing after the quit stays stopped")
+        // Whichever way the start and the last save interleave, nothing syncs after the
+        // quit, and an identity is only ever saved with the seed on disk; without one, the
+        // next launch is the first sync again.
+        XCTAssertNotEqual(a.environment.syncRunner?.isRunning, true, "a start finishing after the quit stays stopped")
+        let database = try XCTUnwrap(a.store.database)
+        if try database.loadIdentity() != nil {
+            XCTAssertNotNil(try database.loadSyncState()[task.id], "an identity saved with its seed")
+        }
     }
 
     func testAQuitThatCannotSaveKeepsTickSyncing() async throws {

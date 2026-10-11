@@ -21,6 +21,9 @@ public enum TickLog {
     /// App lifecycle, window and focus.
     public static let app = Logger(subsystem: subsystem, category: "app")
 
+    /// Sync between Macs: the folder, the outbox and what arrives from the other Mac.
+    public static let sync = Logger(subsystem: subsystem, category: "sync")
+
     /// Signpost log for the interaction budgets in the performance contract.
     public static let signposts = OSLog(subsystem: subsystem, category: "signposts")
 }

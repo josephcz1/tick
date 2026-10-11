@@ -6,9 +6,10 @@ import XCTest
 /// One Mac in a sync test: its own database, store, undo manager and clock, and the log
 /// of ops it has published so far.
 ///
-/// Until slice 3a's folder transport exists, "publishing" moves the outbox into
-/// ``log`` and "delivering" hands a slice of another Mac's log to ``TaskStore/receive(_:)``,
-/// which is the boundary the real transport will cross.
+/// With a `folder`, publishing writes this Mac's log into that shared folder through a
+/// real ``SyncEngine`` and delivering reads it back, exactly as the app will. Without
+/// one, publishing moves the outbox into ``log`` and delivering hands a slice of it to
+/// ``TaskStore/receive(_:)``, the boundary the folder transport crosses.
 @MainActor
 final class SimulatedMac {
     let name: String
@@ -17,21 +18,37 @@ final class SimulatedMac {
     let store: TaskStore
     let undo = UndoManager()
 
+    /// The real transport, when this Mac shares a folder.
+    let engine: SyncEngine?
+
     /// Every op this Mac has published, in order.
     private(set) var log: [SyncOp] = []
 
-    /// - Parameter rows: Rows already on this Mac's disk before Tick launches, such as
-    ///   completed history the Done section no longer shows.
-    init(_ name: String, clock: FixedClock = Fixtures.clock, rows: [TickTask] = []) async throws {
+    /// - Parameters:
+    ///   - rows: Rows already on this Mac's disk before Tick launches, such as completed
+    ///     history the Done section no longer shows.
+    ///   - folder: The shared `Tick Sync` folder, or `nil` to hand ops across in memory.
+    ///   - database: An existing database, for a Mac relaunched on the same disk.
+    init(
+        _ name: String,
+        clock: FixedClock = Fixtures.clock,
+        rows: [TickTask] = [],
+        folder: URL? = nil,
+        database: TaskDatabase? = nil
+    ) async throws {
         self.name = name
         self.device = SyncDeviceID(rawValue: name)
-        database = try TaskDatabase.inMemory()
+        let database = try database ?? TaskDatabase.inMemory()
+        self.database = database
         if !rows.isEmpty { try database.apply(rows.map { .upsert($0, .created) }) }
-        store = TaskStore(clock: clock, database: database, writeQueue: WriteQueue(database: database))
+        let store = TaskStore(clock: clock, database: database, writeQueue: WriteQueue(database: database))
+        self.store = store
+        engine = folder.map { SyncEngine(store: store, database: database, folder: SyncFolder(root: $0, device: SyncDeviceID(rawValue: name))) }
         undo.groupsByEvent = false
         store.undoManager = undo
         try await store.load()
-        try await store.startSync(SyncReplica(device: device))
+        let replica = SyncReplica(device: device, clock: try database.loadClock(), state: try database.loadSyncState())
+        try await store.startSync(replica)
         try await store.flush()
     }
 
@@ -42,15 +59,19 @@ final class SimulatedMac {
         return replica
     }
 
-    /// Move everything in the outbox to the published log.
-    func publish() async throws {
+    /// Publish up to `limit` ops from the outbox: into the shared folder, or into ``log``.
+    @discardableResult
+    func publish(limit: Int = .max) async throws -> [SyncOp] {
+        if let engine {
+            let ops = try await engine.publish(limit: limit)
+            log += ops
+            return ops
+        }
         try await store.flush()
-        log += try database.loadOutbox()
-        try clearOutbox()
-    }
-
-    private func clearOutbox() throws {
-        try database.writer.write { try $0.execute(sql: "DELETE FROM \(Migrations.Sync.outboxTable)") }
+        let ops = try database.loadOutbox(limit: limit)
+        log += ops.map(\.op)
+        if let last = ops.last { try database.removeOutbox(through: last.id) }
+        return ops.map(\.op)
     }
 
     /// Move the clock, and run the day roll if the move crossed midnight, as a wake does.
@@ -83,12 +104,30 @@ final class TwoMacs {
         self.b = b
     }
 
-    static func make(clockA: FixedClock = Fixtures.clock, clockB: FixedClock = Fixtures.clock) async throws -> TwoMacs {
-        TwoMacs(a: try await SimulatedMac("mac-a", clock: clockA), b: try await SimulatedMac("mac-b", clock: clockB))
+    /// Two Macs handing ops across in memory, or, with `folder`, through that shared
+    /// `Tick Sync` folder.
+    static func make(
+        clockA: FixedClock = Fixtures.clock,
+        clockB: FixedClock = Fixtures.clock,
+        folder: URL? = nil
+    ) async throws -> TwoMacs {
+        TwoMacs(
+            a: try await SimulatedMac("mac-a", clock: clockA, folder: folder),
+            b: try await SimulatedMac("mac-b", clock: clockB, folder: folder)
+        )
     }
 
-    /// Hand `receiver` the next `count` ops of `sender`'s log, or all it has not had yet.
+    /// Hand `receiver` up to `count` more of `sender`'s ops, or all of them.
+    ///
+    /// Through a folder, `sender` publishes that many more and `receiver` reads whatever
+    /// the folder now holds; in memory, `receiver` gets the next `count` already published.
     func deliver(from sender: SimulatedMac, to receiver: SimulatedMac, count: Int? = nil) async throws {
+        if let engine = receiver.engine {
+            try await sender.publish(limit: count ?? .max)
+            try await engine.pull()
+            try await receiver.store.flush()
+            return
+        }
         try await sender.publish()
         let key = "\(sender.name)>\(receiver.name)"
         let start = received[key, default: 0]
@@ -103,7 +142,11 @@ final class TwoMacs {
     /// replaced file would.
     func redeliverEverything(from sender: SimulatedMac, to receiver: SimulatedMac) async throws {
         try await sender.publish()
-        receiver.store.receive(SyncIncoming(ops: sender.log))
+        if let engine = receiver.engine {
+            try await engine.pull(fromTheStart: true)
+        } else {
+            receiver.store.receive(SyncIncoming(ops: sender.log))
+        }
         try await receiver.store.flush()
     }
 
@@ -119,4 +162,17 @@ final class TwoMacs {
         try await deliver(from: a, to: b)
         try await deliver(from: b, to: a)
     }
+}
+
+/// A fresh temporary folder standing in for iCloud Drive's own, removed by the test's
+/// teardown; its `Tick Sync` child is the sync root.
+@MainActor
+func makeTemporaryCloudDrive(for test: XCTestCase) throws -> URL {
+    let container = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tick-sync-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+    test.addTeardownBlock {
+        try? FileManager.default.removeItem(at: container)
+    }
+    return container
 }

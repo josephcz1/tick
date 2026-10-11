@@ -47,17 +47,23 @@ extension TaskStore {
     /// applied as one the moment the last of these ends.
     ///
     /// Remote changes are never put on the undo stack: Cmd-Z undoes this Mac's own actions.
-    public func receive(_ incoming: SyncIncoming) {
-        guard syncReplica != nil, !incoming.isEmpty else { return }
+    ///
+    /// - Returns: `true` when the batch was applied now, so a ``flush()`` saves it;
+    ///   `false` when it was held or sync is off.
+    @discardableResult
+    public func receive(_ incoming: SyncIncoming) -> Bool {
+        guard syncReplica != nil else { return false }
+        guard !incoming.isEmpty else { return true }
         if isHoldingIncoming {
             if heldIncoming == nil {
                 heldIncoming = incoming
             } else {
                 heldIncoming?.absorb(incoming)
             }
-            return
+            return false
         }
         apply(incoming)
+        return true
     }
 
     /// `true` while a change from the other Mac must wait.

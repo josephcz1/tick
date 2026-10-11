@@ -32,6 +32,22 @@ extension TaskDatabase {
         }
     }
 
+    /// The oldest `limit` ops in the outbox, each with its row id, for publishing.
+    public func loadOutbox(limit: Int) throws -> [(id: Int64, op: SyncOp)] {
+        try writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) ORDER BY id LIMIT ?", arguments: [limit])
+                .map { row in (id: row["id"], op: try Self.op(from: row)) }
+        }
+    }
+
+    /// Remove every outbox row up to and including `id`, once their ops are in this Mac's
+    /// log. A crash before this runs only publishes them again, which changes nothing.
+    public func removeOutbox(through id: Int64) throws {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM \(Migrations.Sync.outboxTable) WHERE id <= ?", arguments: [id])
+        }
+    }
+
     /// Every task's merged sync record.
     public func loadSyncState() throws -> SyncState {
         try writer.read { db in

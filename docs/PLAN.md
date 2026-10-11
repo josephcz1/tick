@@ -108,6 +108,11 @@ The centrepiece behaviour. At the day boundary, for every open task whose due da
 2. `due_has_time` is cleared to 0. A carried task becomes all-day, because the 9:30 appointment did not happen and keeping the hour would show a red row the user could not have avoided.
 3. `planned_for` is NOT touched.
 
+A completed task was carried until the day it was ticked off, so at the boundary one still due before that day is settled on that day, all-day.
+`Away N days · M carried` counts only the open tasks carried into today.
+Reopening a task due before today carries it to today at once, all-day, rather than waiting for the next boundary; undoing the reopen puts back the exact date it had.
+`DayBoundary.carryDay(of:now:calendar:)` owns the rule.
+
 The carry counter is derived, never stored:
 
 ```

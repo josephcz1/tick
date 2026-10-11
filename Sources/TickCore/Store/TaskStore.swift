@@ -144,6 +144,27 @@ public final class TaskStore {
     @ObservationIgnored
     public var syncReplica: SyncReplica?
 
+    /// Changes from the other Mac that arrived while the store could not apply them -
+    /// still loading, mid-drag, mid-inline-edit, a popover open, a day roll waiting - in
+    /// one batch, applied as soon as nothing holds them.
+    @ObservationIgnored
+    var heldIncoming: SyncIncoming?
+
+    /// Set by the app while the user has a popover or the notes box open, so a change from
+    /// the other Mac never rewrites a row under them. Releasing it applies what waited.
+    @ObservationIgnored
+    public var holdsRemoteChanges = false {
+        didSet {
+            if !holdsRemoteChanges { applyHeldIncoming() }
+        }
+    }
+
+    /// Called just before changes from the other Mac remove rows, so the app can move the
+    /// selection off a row that is going, as deleting it here would. When `nil`, a
+    /// selection on a removed row is simply cleared.
+    @ObservationIgnored
+    public var willRemoveRemotely: ((Set<UUID>) -> Void)?
+
     /// The undo manager retained by the app environment; the store holds it weakly.
     /// `nil` in tests that do not exercise undo.
     @ObservationIgnored
@@ -227,6 +248,7 @@ public final class TaskStore {
         // days were missed, and a launch that forgets it can never show `Away N days`.
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         rollDayForwardIfNeeded()
+        applyHeldIncoming()
     }
 
     /// Record that the app is running right now, so the next launch can tell how long it
@@ -234,6 +256,10 @@ public final class TaskStore {
     public func markSeen() {
         lastSeenAt = now
     }
+
+    /// `true` until ``load()`` has read the table, while edits are buffered so the read
+    /// cannot wipe them.
+    var isHydrating: Bool { hydrationChanges != nil }
 
     func hydrate(using read: () async throws -> [Task]) async throws {
         if hydrationChanges == nil { hydrationChanges = [:] }
@@ -591,6 +617,9 @@ public final class TaskStore {
                 taskID: id,
                 previousCompletedAt: task.completedAt,
                 newCompletedAt: task.isCompleted ? nil : now,
+                previousDueAt: task.dueAt,
+                previousDueHasTime: task.dueHasTime,
+                syncedDueAtStamp: syncStamp(of: id, .dueAt),
                 previousUpdatedAt: task.updatedAt,
                 newUpdatedAt: now
             )
@@ -848,9 +877,19 @@ public final class TaskStore {
                 // Captured so undo restores the footer it found, rather than blanking it.
                 previousAwaySummary: awaySummary,
                 previousSectionContext: sectionContext,
-                sectionContext: context
+                sectionContext: context,
+                syncedDueAtStamps: syncedDueAtStamps(of: plan.carries.map(\.taskID))
             )
         )
+    }
+
+    /// The stamp sync holds for each task's `dueAt`, for the roll to compare at undo.
+    private func syncedDueAtStamps(of ids: [UUID]) -> [UUID: SyncStamp] {
+        var stamps: [UUID: SyncStamp] = [:]
+        for id in ids {
+            stamps[id] = syncStamp(of: id, .dueAt)
+        }
+        return stamps
     }
 
     /// Force the roll from the `Date ▸ Roll Day Forward` menu item.
@@ -881,14 +920,17 @@ public final class TaskStore {
         interactionDepth += 1
     }
 
-    /// Mark the end of a drag or an inline edit, running any roll that was deferred once
-    /// the last open interaction closes.
+    /// Mark the end of a drag or an inline edit, running any roll that was deferred, then
+    /// any changes from the other Mac that waited, once the last open interaction closes.
     public func endInteraction() {
         guard interactionDepth > 0 else { return }
         interactionDepth -= 1
-        guard interactionDepth == 0, hasPendingRoll else { return }
-        hasPendingRoll = false
-        rollDayForward()
+        guard interactionDepth == 0 else { return }
+        if hasPendingRoll {
+            hasPendingRoll = false
+            rollDayForward()
+        }
+        applyHeldIncoming()
     }
 
     // MARK: - Commands and undo
@@ -986,9 +1028,18 @@ public final class TaskStore {
         }
         guard !changes.isEmpty else { return }
         let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
-        // A store with no queue persists nothing, ops included; only tests build one, and
-        // they read the replica's state directly.
-        guard let writeQueue else { return }
+        // An edit that lost to a newer stamp already merged shows the winner instead,
+        // saved after the edit it replaces.
+        persist(changes + settle(sync.overruled), sync: sync)
+    }
+
+    /// Hand row changes and their sync bookkeeping to the write queue, behind every earlier
+    /// hand-off, without exporting anything: the caller has decided what sync sends.
+    ///
+    /// A store with no queue persists nothing, sync bookkeeping included; only tests build
+    /// one, and they read the replica's state directly.
+    func persist(_ changes: [TaskChange], sync: SyncWrite) {
+        guard let writeQueue, !changes.isEmpty || !sync.isEmpty else { return }
         writeChainGeneration += 1
         let previous = writeChain
         writeChain = _Concurrency.Task {
@@ -1043,6 +1094,32 @@ public final class TaskStore {
         colorTags(of: newTasks)
         tagIndex = [:]
         indexTags(of: newTasks)
+    }
+
+    /// Apply many row changes as one change to ``tasks``: one assignment, so the list
+    /// re-renders once, and only the changed rows' tags read and coloured.
+    ///
+    /// What a batch from the other Mac uses: upserting a thousand rows one by one would
+    /// be a thousand changes to the array the list observes.
+    func applyRows(upserting upserts: [Task], removing removals: Set<UUID>) {
+        guard !upserts.isEmpty || !removals.isEmpty else { return }
+        var next = tasks
+        var position = Dictionary(next.indices.map { (next[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        for task in upserts {
+            if let index = position[task.id] {
+                next[index] = task
+            } else {
+                position[task.id] = next.count
+                next.append(task)
+            }
+        }
+        if !removals.isEmpty {
+            next.removeAll { removals.contains($0.id) }
+            for id in removals { tagIndex[id] = nil }
+        }
+        tasks = next
+        colorTags(of: upserts)
+        indexTags(of: upserts)
     }
 
     /// Insert a task, or replace the existing row with the same id.

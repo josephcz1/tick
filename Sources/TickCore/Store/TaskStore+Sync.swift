@@ -1,0 +1,205 @@
+import Foundation
+
+/// The store's side of receiving changes from the other Mac.
+///
+/// Every row a change from the other Mac touches is recomputed from the merged state, as
+/// `shown = carry(merged, today)` and then the Done-hiding rule, so this Mac's view of a
+/// task is always a pure function of what both Macs said about it. Carries are never
+/// received: each Mac derives them, which is why a Mac waking with stale data can never
+/// overwrite the other Mac's reschedule.
+extension TaskStore {
+    // MARK: - Turning sync on
+
+    /// Switch sync on with `replica`, after ``load()``.
+    ///
+    /// Every task this Mac already has - including completed ones the Done section no
+    /// longer shows, which are only on disk - gets a sync record of its current values,
+    /// so the first snapshot carries the whole list and the other Mac, starting empty,
+    /// picks it all up. The records are saved before any change from the other Mac is
+    /// applied.
+    public func startSync(_ replica: SyncReplica) async throws {
+        try await flush()
+        var onDisk: [Task] = []
+        if let database {
+            onDisk = try await _Concurrency.Task.detached(priority: .utility) { try database.loadAll() }.value
+        }
+        // Memory is the truth for every row it holds; the disk adds only the hidden Done
+        // history. A row on disk but neither in memory nor hidden was deleted while the
+        // read ran, and must not come back.
+        let inMemory = Set(tasks.map(\.id))
+        let hidden = onDisk.filter {
+            !inMemory.contains($0.id) && DayBoundary.isHidden($0, now: sectionDate, calendar: sectionCalendar)
+        }
+        let seed = replica.seed(tasks + hidden, now: now)
+        syncReplica = replica
+        persist([], sync: seed)
+        applyHeldIncoming()
+    }
+
+    // MARK: - Receiving
+
+    /// Apply a batch from other Macs, or hold it until nothing is in the way.
+    ///
+    /// Held while the list is still loading, so the load can never wipe it; while the user
+    /// is mid-drag or mid-inline-edit, or has a popover or the notes box open
+    /// (``holdsRemoteChanges``), so no row changes under them; and while a day roll is
+    /// waiting, so the batch is applied against the right day. Held batches are merged and
+    /// applied as one the moment the last of these ends.
+    ///
+    /// Remote changes are never put on the undo stack: Cmd-Z undoes this Mac's own actions.
+    public func receive(_ incoming: SyncIncoming) {
+        guard syncReplica != nil, !incoming.isEmpty else { return }
+        if isHoldingIncoming {
+            if heldIncoming == nil {
+                heldIncoming = incoming
+            } else {
+                heldIncoming?.absorb(incoming)
+            }
+            return
+        }
+        apply(incoming)
+    }
+
+    /// `true` while a change from the other Mac must wait.
+    var isHoldingIncoming: Bool {
+        isHydrating || isInteracting || holdsRemoteChanges || hasPendingRoll
+    }
+
+    /// Apply whatever waited, if nothing holds it any more.
+    func applyHeldIncoming() {
+        guard !isHoldingIncoming, let held = heldIncoming else { return }
+        heldIncoming = nil
+        apply(held)
+    }
+
+    /// Merge `incoming` and bring every row it changed in line with the merged state, as
+    /// one change to ``tasks`` and one transaction on disk.
+    private func apply(_ incoming: SyncIncoming) {
+        guard let replica = syncReplica else { return }
+        let changed = replica.receive(incoming, now: now)
+        let rowChanges = settle(changed)
+        var records: [UUID: SyncRecord] = [:]
+        for id in changed {
+            records[id] = replica.state[id]
+        }
+        persist(rowChanges, sync: SyncWrite(records: records, clock: replica.clock, positions: incoming.positions))
+    }
+
+    /// Bring the rows of `ids` in line with the merged state, in memory as one change to
+    /// ``tasks``, and return the row changes to save. Nothing is sent.
+    ///
+    /// Used for changes from the other Mac, and for this Mac's own edits that lost to a
+    /// newer stamp already merged (``SyncWrite/overruled``): the row then shows the winner,
+    /// as the other Mac does.
+    func settle(_ ids: Set<UUID>) -> [TaskChange] {
+        guard let replica = syncReplica, !ids.isEmpty else { return [] }
+        let current = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var upserts: [Task] = []
+        var removals: Set<UUID> = []
+        var rowChanges: [TaskChange] = []
+        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard let record = replica.state[id] else { continue }
+            let row = current[id]
+            if record.isDeleted {
+                if row != nil { removals.insert(id) }
+                rowChanges.append(.delete(id: id))
+                continue
+            }
+            // Not every field heard yet: the rest of the batch that wrote it is still on
+            // its way, so the row waits for it.
+            guard var shown = record.syncedTask(id: id, updatedAt: row?.updatedAt ?? now).map(shownRow) else { continue }
+            if let row, shown == row { continue }
+            shown.updatedAt = now
+            rowChanges.append(.upsert(shown, .local))
+            // Completed long ago and not on screen: it stays hidden, kept on disk only.
+            if row == nil, DayBoundary.isHidden(shown, now: sectionDate, calendar: sectionCalendar) { continue }
+            upserts.append(shown)
+        }
+
+        if !removals.isEmpty {
+            if let willRemoveRemotely {
+                willRemoveRemotely(removals)
+            } else if let selectedTaskID, removals.contains(selectedTaskID) {
+                self.selectedTaskID = nil
+            }
+        }
+        applyRows(upserting: upserts, removing: removals)
+        return rowChanges
+    }
+
+    /// A synced task as this Mac's list shows it today: carried forward when it is open
+    /// and overdue.
+    func shownRow(_ synced: Task) -> Task {
+        DayBoundary.carried(synced, now: sectionDate, calendar: sectionCalendar)
+    }
+
+    // MARK: - Undo and redo with sync on
+
+    /// Bring a deleted row back, for undoing a delete or redoing an add.
+    ///
+    /// With sync on, the row comes back as the merged state says, not as the command's old
+    /// snapshot, so edits the other Mac made after the delete survive; and when the other
+    /// Mac made the newest delete, it stays deleted and nothing comes back.
+    func changes(reinserting task: Task) -> [TaskChange] {
+        guard let replica = syncReplica, let record = replica.state[task.id], record.isComplete else {
+            upsert(task)
+            return [.upsert(task, .reinsert)]
+        }
+        if let deletion = record.deletion, deletion.value, deletion.stamp.device != replica.device { return [] }
+        var row = shownRow(record.task(id: task.id, updatedAt: task.updatedAt))
+        row.updatedAt = task.updatedAt
+        upsert(row)
+        return [.upsert(row, .reinsert)]
+    }
+
+    /// Bring back into memory a completed row the day roll hid, for undoing the roll.
+    ///
+    /// With sync on it comes back as the merged state has it now, not as the roll saw
+    /// it, since the other Mac may have changed it while it was hidden; and not at all if
+    /// the other Mac deleted it meanwhile. Memory only: the row never left the disk.
+    func restoreHidden(_ task: Task) {
+        guard let replica = syncReplica, let record = replica.state[task.id], record.isComplete else {
+            upsert(task)
+            return
+        }
+        guard let synced = record.syncedTask(id: task.id, updatedAt: task.updatedAt) else { return }
+        upsert(shownRow(synced))
+    }
+
+    /// `true` when the task's synced `dueAt` still holds the stamp a command captured, so
+    /// undoing or redoing the command may put the date it saw back.
+    ///
+    /// - Parameter captured: The stamp the command saw, or `nil` when sync was off then -
+    ///   the roll a launch runs comes before sync starts. Without one, only a stamp from
+    ///   the other Mac counts as a change: turning sync on stamps every task as this Mac's.
+    func dueAtIsUnchanged(_ id: UUID, since captured: SyncStamp?) -> Bool {
+        guard let replica = syncReplica, let current = replica.state[id]?.fields[.dueAt]?.stamp else { return true }
+        if let captured { return current == captured }
+        return current.device == replica.device
+    }
+
+    /// Give `task`, whose `completedAt` a toggle has just set, the `dueAt` and `dueHasTime`
+    /// the list shows for it today.
+    ///
+    /// The values the toggle found come back exactly, and an open task due before today
+    /// is then carried to today. When the other Mac has set `dueAt` since the toggle was
+    /// made, its merged values replace them and take the carry rule whether open or not,
+    /// as the other Mac shows them. Local either way: the toggle sends only `completedAt`.
+    func showDue(of task: inout Task, dueAt: Date?, dueHasTime: Bool, captured: SyncStamp?) {
+        if dueAtIsUnchanged(task.id, since: captured) {
+            task.dueAt = dueAt
+            task.dueHasTime = dueHasTime
+        } else if let synced = syncReplica?.state[task.id]?.syncedTask(id: task.id, updatedAt: task.updatedAt) {
+            task.dueAt = synced.dueAt
+            task.dueHasTime = synced.dueHasTime
+            task = shownRow(task)
+            return
+        }
+        if task.completedAt == nil { task = shownRow(task) }
+    }
+
+    /// The stamp sync holds for one field of one task, or `nil` with sync off.
+    func syncStamp(of id: UUID, _ field: SyncField) -> SyncStamp? {
+        syncReplica?.state[id]?.fields[field]?.stamp
+    }
+}

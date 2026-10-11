@@ -48,6 +48,17 @@ extension TaskDatabase {
         }
     }
 
+    /// How far each other device's log has been read.
+    public func loadPositions() throws -> [SyncLogPosition: Int64] {
+        try writer.read { db in
+            var positions: [SyncLogPosition: Int64] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT device, generation, seq FROM \(Migrations.Sync.positionTable)") {
+                positions[SyncLogPosition(device: SyncDeviceID(rawValue: row["device"]), generation: row["generation"])] = row["seq"]
+            }
+            return positions
+        }
+    }
+
     /// This Mac's device id and clock as last saved, or `nil` before sync ever ran.
     public func loadClock() throws -> HybridLogicalClock? {
         try writer.read { db in
@@ -74,6 +85,15 @@ extension TaskDatabase {
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Migrations.Sync.recordTable) (task_id, record) VALUES (?, ?)",
                 arguments: [id.uuidString, json])
+        }
+        for (position, seq) in sync.positions {
+            // Positions only move forward, whatever order two writes land in.
+            try db.execute(
+                sql: """
+                    INSERT INTO \(Migrations.Sync.positionTable) (device, generation, seq) VALUES (?, ?, ?)
+                    ON CONFLICT (device, generation) DO UPDATE SET seq = MAX(seq, excluded.seq)
+                    """,
+                arguments: [position.device.rawValue, position.generation, seq])
         }
         if let clock = sync.clock {
             for (key, value) in [

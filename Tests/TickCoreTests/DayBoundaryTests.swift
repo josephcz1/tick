@@ -336,6 +336,86 @@ final class DayBoundaryTests: XCTestCase {
         XCTAssertEqual(store.task(id: completedYesterday.id)?.dueAt, Fixtures.date(2026, 9, 21))
     }
 
+    /// A task due Monday, ticked off on Tuesday before Tuesday's roll reached it, sits on
+    /// Tuesday like one the roll had carried first, so both Macs show the same row
+    /// whichever order the roll and the tick came in. It is not counted as carried.
+    @MainActor
+    func testACompletedTaskTickedOffBeforeTheRollReachedItSettlesOnTheDayItWasTickedOff() {
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let ticked = Fixtures.task(
+            title: "ticked before the roll",
+            dueAt: monday,
+            dueHasTime: true,
+            plannedFor: monday,
+            completedAt: Fixtures.date(2026, 9, 22, 8, 0)
+        )
+        let open = Fixtures.task(title: "still open", dueAt: monday, plannedFor: monday)
+        let store = Fixtures.store(tasks: [ticked, open])
+        store.lastSeenAt = Fixtures.date(2026, 9, 21, 20, 0)
+
+        store.rollDayForward()
+
+        let settled = store.task(id: ticked.id)
+        XCTAssertEqual(settled?.dueAt, Fixtures.date(2026, 9, 22))
+        XCTAssertEqual(settled?.dueHasTime, false)
+        XCTAssertEqual(settled.map { DayBoundary.carried($0, now: store.now, calendar: store.calendar) }, settled,
+                       "the roll leaves it exactly as the carry rule says")
+        XCTAssertEqual(store.awaySummary, AwaySummary(days: 1, carried: 1), "only the open task counts as carried")
+    }
+
+    @MainActor
+    func testTheCarryRuleIsThePureFunctionTheRollApplies() {
+        let calendar = Fixtures.calendar
+        let now = Fixtures.now
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let open = Fixtures.task(dueAt: monday, dueHasTime: true, plannedFor: monday)
+        XCTAssertEqual(DayBoundary.carried(open, now: now, calendar: calendar).dueAt, Fixtures.date(2026, 9, 22))
+        XCTAssertFalse(DayBoundary.carried(open, now: now, calendar: calendar).dueHasTime)
+
+        let doneSameDay = Fixtures.task(dueAt: monday, completedAt: Fixtures.date(2026, 9, 21, 17, 0))
+        XCTAssertEqual(DayBoundary.carried(doneSameDay, now: now, calendar: calendar), doneSameDay)
+
+        let future = Fixtures.task(dueAt: Fixtures.date(2026, 9, 25))
+        XCTAssertEqual(DayBoundary.carried(future, now: now, calendar: calendar), future)
+
+        let someday = Fixtures.task(dueAt: nil)
+        XCTAssertEqual(DayBoundary.carried(someday, now: now, calendar: calendar), someday)
+
+        // Completed "later" than now by the other Mac's fast clock: carried no further than today.
+        let aheadOfUs = Fixtures.task(dueAt: monday, completedAt: Fixtures.date(2026, 9, 23, 1, 0))
+        XCTAssertEqual(DayBoundary.carried(aheadOfUs, now: now, calendar: calendar).dueAt, Fixtures.date(2026, 9, 22))
+    }
+
+    /// The carry rule counts calendar days, so a 23- or 25-hour day is still one day, and a
+    /// carry always lands on a start of day, across both DST changes and a westward hop.
+    @MainActor
+    func testTheCarryRuleCountsCalendarDaysAcrossDSTAndAWestwardHop() {
+        let calendar = Fixtures.calendar
+        // Spring forward: Sunday 8 March 2026 has 23 hours in Los Angeles.
+        let beforeSpring = Fixtures.date(2026, 3, 7, 23, 30)
+        let afterSpring = Fixtures.date(2026, 3, 9, 0, 30)
+        let open = Fixtures.task(dueAt: beforeSpring, dueHasTime: true, plannedFor: beforeSpring)
+        XCTAssertEqual(DayBoundary.carried(open, now: afterSpring, calendar: calendar).dueAt, Fixtures.date(2026, 3, 9))
+
+        // Fall back: Sunday 1 November 2026 has 25 hours.
+        let saturday = Fixtures.date(2026, 10, 31)
+        let completedMonday = Fixtures.task(dueAt: saturday, completedAt: Fixtures.date(2026, 11, 2, 0, 15))
+        XCTAssertEqual(
+            DayBoundary.carried(completedMonday, now: Fixtures.date(2026, 11, 5, 9, 0), calendar: calendar).dueAt,
+            Fixtures.date(2026, 11, 2), "a completed task sits on the day it was ticked off")
+        let completedSunday = Fixtures.task(dueAt: Fixtures.date(2026, 11, 1, 0, 30), completedAt: Fixtures.date(2026, 11, 1, 23, 30))
+        XCTAssertEqual(DayBoundary.carried(completedSunday, now: Fixtures.date(2026, 11, 5), calendar: calendar), completedSunday,
+                       "due and ticked off on the 25-hour day itself: not carried")
+
+        // A westward hop: due Tuesday in Berlin, read in Los Angeles on what is still
+        // Monday there. Nothing is carried backwards.
+        let berlin = Fixtures.makeCalendar(timeZone: Fixtures.easternTimeZone)
+        let tuesdayInBerlin = Fixtures.date(2026, 9, 22, 1, 0, calendar: berlin)
+        let task = Fixtures.task(dueAt: tuesdayInBerlin, plannedFor: tuesdayInBerlin)
+        let mondayInLosAngeles = Fixtures.date(2026, 9, 21, 17, 0)
+        XCTAssertEqual(DayBoundary.carried(task, now: mondayInLosAngeles, calendar: calendar), task)
+    }
+
     @MainActor
     func testATaskDueLaterTodayIsNotCarriedEvenWhenItsHourHasPassed() {
         let thisMorning = Fixtures.date(2026, 9, 22, 8, 0)

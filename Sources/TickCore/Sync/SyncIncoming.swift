@@ -1,0 +1,74 @@
+import Foundation
+
+/// Where one device's log has been read up to: the device and the generation of its
+/// sync state. Positions are kept per generation, so a device whose state was restored
+/// from a backup, and so starts a new generation, can never reuse one.
+public struct SyncLogPosition: Hashable, Sendable {
+    public var device: SyncDeviceID
+    public var generation: String
+
+    public init(device: SyncDeviceID, generation: String) {
+        self.device = device
+        self.generation = generation
+    }
+}
+
+/// A batch of changes from other Macs, handed to the store to apply as one.
+public struct SyncIncoming: Hashable, Sendable {
+    /// Ops read from other devices' logs.
+    public var ops: [SyncOp]
+
+    /// Whole records read from another device's snapshot, merged field by field.
+    public var records: [UUID: SyncRecord]
+
+    /// How far each log has now been read, saved in the same transaction as what was
+    /// read, so a crash re-reads rather than skips.
+    public var positions: [SyncLogPosition: Int64]
+
+    public init(ops: [SyncOp] = [], records: [UUID: SyncRecord] = [:], positions: [SyncLogPosition: Int64] = [:]) {
+        self.ops = ops
+        self.records = records
+        self.positions = positions
+    }
+
+    public var isEmpty: Bool {
+        ops.isEmpty && records.isEmpty && positions.isEmpty
+    }
+
+    /// A later batch folded in, for batches held back while the user is mid-edit.
+    public mutating func absorb(_ later: SyncIncoming) {
+        ops += later.ops
+        for (id, record) in later.records {
+            records[id, default: SyncRecord()].merge(record)
+        }
+        positions.merge(later.positions) { max($0, $1) }
+    }
+}
+
+extension SyncRecord {
+    /// `true` when every synced field has a value.
+    public var isComplete: Bool {
+        fields.count == SyncField.allCases.count
+    }
+
+    /// The task with every field at its merged value, as synced: before this Mac's carry.
+    ///
+    /// `nil` while the task does not exist, and while sync has not heard every field yet,
+    /// which a log read halfway through a batch can leave for a moment. `updatedAt` is
+    /// this Mac's own and is never synced, so the caller supplies it.
+    public func syncedTask(id: UUID, updatedAt: Date) -> Task? {
+        guard exists, isComplete else { return nil }
+        return task(id: id, updatedAt: updatedAt)
+    }
+
+    /// The task with every field this record holds at its merged value, whether or not it
+    /// is deleted; a field it lacks keeps ``Task``'s default.
+    public func task(id: UUID, updatedAt: Date) -> Task {
+        var task = Task(id: id, title: "", createdAt: updatedAt, updatedAt: updatedAt)
+        for (field, stamped) in fields {
+            field.assign(stamped.value, to: &task)
+        }
+        return task
+    }
+}
+

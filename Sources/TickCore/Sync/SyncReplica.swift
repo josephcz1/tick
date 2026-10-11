@@ -16,23 +16,39 @@ public struct SyncWrite: Hashable, Sendable {
     /// The clock after stamping the ops, so a restart never reuses a stamp.
     public var clock: HybridLogicalClock?
 
-    public init(ops: [SyncOp] = [], records: [UUID: SyncRecord] = [:], clock: HybridLogicalClock? = nil) {
+    /// How far other devices' logs have been read, saved with what was read from them.
+    public var positions: [SyncLogPosition: Int64] = [:]
+
+    /// Tasks where an op just made here lost to one the merged state already held - a
+    /// stamp from a Mac whose clock runs days ahead - so the row this Mac wrote is not
+    /// what sync says and must be rebuilt from the merged state. Not saved.
+    public var overruled: Set<UUID> = []
+
+    public init(
+        ops: [SyncOp] = [],
+        records: [UUID: SyncRecord] = [:],
+        clock: HybridLogicalClock? = nil,
+        positions: [SyncLogPosition: Int64] = [:]
+    ) {
         self.ops = ops
         self.records = records
         self.clock = clock
+        self.positions = positions
     }
 
     /// `true` when there is nothing to write.
     public var isEmpty: Bool {
-        ops.isEmpty && records.isEmpty && clock == nil
+        ops.isEmpty && records.isEmpty && clock == nil && positions.isEmpty
     }
 
-    /// Fold a later write in: its ops follow these, and its records and clock replace
-    /// these, since they were computed after them.
+    /// Fold a later write in: its ops follow these, its records and clock replace these,
+    /// since they were computed after them, and positions only move forward.
     public mutating func absorb(_ later: SyncWrite) {
         ops += later.ops
         records.merge(later.records) { _, newer in newer }
         if let clock = later.clock { self.clock = clock }
+        positions.merge(later.positions) { max($0, $1) }
+        overruled.formUnion(later.overruled)
     }
 }
 
@@ -77,9 +93,12 @@ public final class SyncReplica {
     /// batch sees what the earlier ones sent.
     public func export(_ changes: [TaskChange], now: Date) -> SyncWrite {
         var ops: [SyncOp] = []
+        var overruled: Set<UUID> = []
         func send(_ taskID: UUID, _ action: SyncOp.Action) {
             let op = stamp(taskID, action, now: now)
-            state.apply(op)
+            // Folding an op in that changes nothing means a newer stamp already holds
+            // the field: the row this Mac just wrote is not what sync says.
+            if !state.apply(op) { overruled.insert(taskID) }
             ops.append(op)
         }
         func sendEveryField(of task: Task) {
@@ -117,12 +136,47 @@ public final class SyncReplica {
         for op in ops {
             records[op.taskID] = state[op.taskID]
         }
-        return SyncWrite(ops: ops, records: records, clock: clock)
+        var write = SyncWrite(ops: ops, records: records, clock: clock)
+        write.overruled = overruled
+        return write
+    }
+
+    /// Fold a batch from other Macs into ``state`` and move the clock past every stamp in
+    /// it, so this Mac's next edit is later than everything it has seen. Returns the tasks
+    /// whose records changed.
+    public func receive(_ incoming: SyncIncoming, now: Date) -> Set<UUID> {
+        var changed = state.apply(incoming.ops)
+        for (id, record) in incoming.records where state.merge(record, for: id) {
+            changed.insert(id)
+        }
+        let stamps = incoming.ops.map(\.stamp) + incoming.records.values.compactMap(\.newestStamp)
+        if let newest = stamps.max() {
+            clock.observe(newest, now: now)
+        }
+        return changed
+    }
+
+    /// Give every task sync has not heard in full a record of its current values, stamped
+    /// now: what turning sync on does with the tasks already on this Mac, hidden Done
+    /// history included.
+    ///
+    /// Records only, no ops: the first snapshot carries them to the other Mac. A field
+    /// sync already holds keeps its value and stamp.
+    public func seed(_ tasks: [Task], now: Date) -> SyncWrite {
+        var records: [UUID: SyncRecord] = [:]
+        for task in tasks where !(state[task.id]?.isComplete ?? false) {
+            for field in SyncField.allCases where state[task.id]?.fields[field] == nil {
+                state.apply(stamp(task.id, .set(field, field.value(of: task)), now: now))
+            }
+            records[task.id] = state[task.id]
+        }
+        guard !records.isEmpty else { return SyncWrite() }
+        return SyncWrite(records: records, clock: clock)
     }
 
     /// `true` when sync holds a value for every field of this task.
     private func hasEveryField(_ taskID: UUID) -> Bool {
-        state[taskID]?.fields.count == SyncField.allCases.count
+        state[taskID]?.isComplete == true
     }
 
     /// One op, stamped with a fresh reading, so two ops in one batch never share a stamp

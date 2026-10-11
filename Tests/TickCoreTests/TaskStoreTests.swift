@@ -77,11 +77,76 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertNil(store.task(id: task.id)?.completedAt)
     }
 
+    func testReopeningATaskTickedOffOnAnEarlierDayCarriesItToTodayAndUndoPutsItBack() throws {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let task = Fixtures.task(title: "pay rent", dueAt: monday, dueHasTime: true, plannedFor: monday, completedAt: monday)
+        let store = Fixtures.store(tasks: [task])
+        store.undoManager = manager
+
+        store.toggleComplete(task.id)
+        let reopened = try XCTUnwrap(store.task(id: task.id))
+        XCTAssertNil(reopened.completedAt)
+        XCTAssertEqual(reopened.dueAt, Fixtures.date(2026, 9, 22), "carried to today at once, not at the next roll")
+        XCTAssertFalse(reopened.dueHasTime, "and all-day, as the roll would make it")
+        XCTAssertEqual(reopened.plannedFor, monday, "plannedFor is untouched")
+        XCTAssertEqual(store.carriedDays(for: reopened), 1)
+        XCTAssertEqual(store.section(of: reopened), .today)
+
+        store.undo()
+        XCTAssertEqual(store.tasks, [task], "undo puts back the exact date and time it found")
+
+        store.redo()
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, Fixtures.date(2026, 9, 22), "redo carries it again")
+        XCTAssertEqual(store.task(id: task.id)?.dueHasTime, false)
+    }
+
+    func testUndoingACompletionMadeOnAnEarlierDayCarriesTheTaskToTodayAndRedoPutsItBack() {
+        let monday = Fixtures.date(2026, 9, 21, 9, 30)
+        let task = Fixtures.task(title: "pay rent", dueAt: monday, dueHasTime: true, plannedFor: monday)
+        let store = Fixtures.store(tasks: [task])
+        let complete = ToggleComplete(
+            taskID: task.id,
+            previousCompletedAt: nil,
+            newCompletedAt: monday,
+            previousDueAt: monday,
+            previousDueHasTime: true,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: monday
+        )
+
+        complete.apply(to: store)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, monday, "completing leaves the date alone")
+
+        complete.revert(in: store)
+        XCTAssertNil(store.task(id: task.id)?.completedAt)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, Fixtures.date(2026, 9, 22), "open again, so carried to today")
+        XCTAssertEqual(store.task(id: task.id)?.dueHasTime, false)
+
+        complete.reapply(to: store)
+        XCTAssertEqual(store.task(id: task.id)?.completedAt, monday)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, monday, "redo puts back the date the completion found")
+        XCTAssertEqual(store.task(id: task.id)?.dueHasTime, true)
+    }
+
+    func testReopeningATaskDueTodayOrLaterLeavesItsDateAlone() {
+        let friday = Fixtures.date(2026, 9, 25, 15, 0)
+        let task = Fixtures.task(title: "ship it", dueAt: friday, dueHasTime: true, plannedFor: friday, completedAt: Fixtures.now)
+        let store = Fixtures.store(tasks: [task])
+
+        store.toggleComplete(task.id)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, friday)
+        XCTAssertEqual(store.task(id: task.id)?.dueHasTime, true)
+    }
+
     func testToggleCompleteUndoNameReadsRight() {
         let complete = ToggleComplete(
             taskID: UUID(),
             previousCompletedAt: nil,
             newCompletedAt: Fixtures.now,
+            previousDueAt: nil,
+            previousDueHasTime: false,
             previousUpdatedAt: Fixtures.now,
             newUpdatedAt: Fixtures.now
         )
@@ -91,6 +156,8 @@ final class TaskStoreTests: XCTestCase {
             taskID: UUID(),
             previousCompletedAt: Fixtures.now,
             newCompletedAt: nil,
+            previousDueAt: nil,
+            previousDueHasTime: false,
             previousUpdatedAt: Fixtures.now,
             newUpdatedAt: Fixtures.now
         )
@@ -488,9 +555,65 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.tasks, [task])
     }
 
+    /// What the test below leaves out: ticking, unticking, undo and redo on overdue tasks,
+    /// with day rolls in between. However they interleave, an open row is never left
+    /// overdue and uncarried, and a redo straight after an undo lands exactly where the
+    /// undo started.
+    func testRandomTicksAndUndoOnOverdueTasksKeepOpenRowsCarried() {
+        for seed in 0..<100 as Range<UInt64> {
+            var random = StoreRandom(seed: 0x71C4_0000_0000_0000 ^ seed)
+            let manager = UndoManager()
+            manager.groupsByEvent = false
+            let rows = (0..<6).map { index -> TickTask in
+                let offset = [-4, -1, 0, 2, -2, -6][index]
+                let due = Fixtures.calendar.date(byAdding: .day, value: offset, to: Fixtures.date(2026, 9, 22))
+                let ticked = Bool.random(using: &random) ? Fixtures.calendar.date(byAdding: .day, value: Int.random(in: -3...0, using: &random), to: Fixtures.now) : nil
+                return Fixtures.task(title: "row \(index)", dueAt: index == 5 ? nil : due, plannedFor: due,
+                                     completedAt: ticked, sortKey: Double(index) * SortKey.gap)
+            }
+            let store = Fixtures.store(tasks: rows)
+            store.undoManager = manager
+            store.rollDayForward()
+            // Undoing a roll rightly puts overdue dates back; this test is about ticks, so
+            // rolls stay off the undo stack.
+            manager.removeAllActions()
+
+            for _ in 0..<30 {
+                switch Int.random(in: 0..<10, using: &random) {
+                case 0...4:
+                    let row = store.tasks[Int.random(in: 0..<store.tasks.count, using: &random)]
+                    store.toggleComplete(row.id)
+                case 5, 6:
+                    let before = store.tasks.sorted { $0.id.uuidString < $1.id.uuidString }
+                    guard manager.canUndo else { continue }
+                    store.undo()
+                    store.redo()
+                    XCTAssertEqual(store.tasks.sorted { $0.id.uuidString < $1.id.uuidString }, before,
+                                   "seed \(seed): a redo after an undo is not where the undo started")
+                case 7:
+                    store.undo()
+                case 8:
+                    store.redo()
+                default:
+                    store.clock = (store.clock as? FixedClock ?? Fixtures.clock).advanced(byDays: 1)
+                    store.rollDayForwardIfNeeded()
+                    manager.removeAllActions()
+                }
+                for row in store.tasks where !row.isCompleted {
+                    XCTAssertEqual(row, DayBoundary.carried(row, now: store.sectionDate, calendar: store.sectionCalendar),
+                                   "seed \(seed): \(row.title) is open but overdue and not carried")
+                }
+            }
+        }
+    }
+
     /// 200 randomised steps of perform / undo / redo against a reference history.
     /// The store must match the reference after every single step, and unwinding the
     /// whole history must land on the exact starting state.
+    ///
+    /// Rows start, and are added, due today or later, as the day roll leaves them: a task
+    /// that comes back open takes the carry rule, so undoing the completion of a task the
+    /// roll never reached is not an exact inverse, by design.
     func testRandomisedUndoRedoAlwaysReturnsToTheStartingState() {
         var random = StoreRandom(seed: 0x5EED_0000_D00D_1111)
         let manager = UndoManager()
@@ -499,7 +622,7 @@ final class TaskStoreTests: XCTestCase {
         let seeded = (0..<6).map { index in
             Fixtures.task(
                 title: "seed \(index)",
-                dueAt: index.isMultiple(of: 2) ? Fixtures.date(2026, 9, 20 + index) : nil,
+                dueAt: index.isMultiple(of: 2) ? Fixtures.date(2026, 9, 22 + index) : nil,
                 sortKey: Double(index) * SortKey.gap
             )
         }
@@ -654,7 +777,7 @@ final class TaskStoreTests: XCTestCase {
         guard let task = victim, Int.random(in: 0..<5, using: &random) > 0 else {
             let fresh = Fixtures.task(
                 title: "added \(Int.random(in: 0..<1_000, using: &random))",
-                dueAt: Fixtures.date(2026, 9, Int.random(in: 1...28, using: &random)),
+                dueAt: Fixtures.date(2026, 9, Int.random(in: 22...28, using: &random)),
                 sortKey: Double(Int.random(in: 0..<100_000, using: &random))
             )
             return AddTask(task: fresh)
@@ -668,6 +791,8 @@ final class TaskStoreTests: XCTestCase {
                 taskID: task.id,
                 previousCompletedAt: task.completedAt,
                 newCompletedAt: task.isCompleted ? nil : stamp,
+                previousDueAt: task.dueAt,
+                previousDueHasTime: task.dueHasTime,
                 previousUpdatedAt: task.updatedAt,
                 newUpdatedAt: stamp
             )

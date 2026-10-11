@@ -187,6 +187,32 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertNil(a.problem, "gone once everything of B's is readable")
     }
 
+    func testATornDeviceFileDoesNotFlickerAnUpdateRequestAway() async throws {
+        let a = try await startMac("Mac A", hardware: "HW-A")
+        let b = try await startMac("Mac B", hardware: "HW-B")
+        try await a.pull()
+        let newer = ownFolder(of: b).appendingPathComponent("ops-ffffffffffffffff-1.jsonl")
+        let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        try Data((line + "\n").utf8).write(to: newer)
+        try await a.pull()
+        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"))
+
+        // B's device.json caught half written, and its log not readable this pull.
+        let deviceFile = ownFolder(of: b).appendingPathComponent("device.json")
+        try Data(#"{"v":1,"devi"#.utf8).write(to: deviceFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: newer.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: newer.path)
+        }
+        try await a.pull()
+        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"), "a torn device.json is not a clean read")
+
+        try FileManager.default.removeItem(at: newer)
+        try await b.writeDeviceFile()
+        try await a.pull()
+        XCTAssertNil(a.problem, "gone once B's device.json reads cleanly and nothing of B's is too new")
+    }
+
     func testAnUnreadableDeviceFileAsksForAnUpdateWithoutAName() async throws {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let other = root.appendingPathComponent("devices/0123456789abcdef", isDirectory: true)
@@ -265,6 +291,51 @@ final class SyncStatusTests: XCTestCase {
 
         try await a.pull()
         XCTAssertNil(a.problem, "neither silent nor too new: it is this Mac's own past")
+    }
+
+    func testAnOlderFolderOfThisMacWithANewerDeviceFileIsStillItsOwnPast() async throws {
+        let a = try await startMac("Mac A", hardware: "HW-A")
+        let past = root.appendingPathComponent("devices/00000000000000aa", isDirectory: true)
+        try FileManager.default.createDirectory(at: past, withIntermediateDirectories: true)
+        let deviceFile = #"{"v":2,"device":"00000000000000aa","name":"Mac A","hardware":"HW-A","heartbeat":0}"#
+        try Data(deviceFile.utf8).write(to: past.appendingPathComponent("device.json"))
+
+        try await a.pull()
+        XCTAssertNotNil(a.stopped[SyncDeviceID(rawValue: "00000000000000aa")], "still not read")
+        XCTAssertNil(a.problem, "its hardware says it is this Mac's own past")
+    }
+
+    func testANewerLineInThisMacsOwnEarlierLogIsNeverWarnedAbout() async throws {
+        let a = try await startMac("Mac A", hardware: "HW-A")
+        let own = a.folder.device
+        let earlier = ownFolder(of: a).appendingPathComponent("ops-ffffffffffffffff-1.jsonl")
+        let line = #"{"v":2,"device":"\#(own.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        try Data((line + "\n").utf8).write(to: earlier)
+
+        try await a.pull()
+        XCTAssertEqual(a.stopped[own], "format version 2", "reading this Mac's own past still stops there")
+        XCTAssertNil(a.problem)
+
+        try FileManager.default.removeItem(at: earlier)
+        try await a.pull()
+        XCTAssertNil(a.stopped[own], "never carried over")
+        XCTAssertNil(a.problem)
+    }
+
+    func testANewerSnapshotOfThisMacsOwnIsNeverWarnedAbout() async throws {
+        let a = try await startMac("Mac A", hardware: "HW-A")
+        let own = a.folder.device
+        let snapshot = ownFolder(of: a).appendingPathComponent("snapshot.json")
+        try Data(#"{"v":2,"device":"\#(own.rawValue)","covers":{},"records":{}}"#.utf8).write(to: snapshot)
+
+        try await a.pull()
+        XCTAssertEqual(a.stopped[own], "format version 2", "reading this Mac's own snapshot still stops there")
+        XCTAssertNil(a.problem)
+
+        try FileManager.default.removeItem(at: snapshot)
+        try await a.pull()
+        XCTAssertNil(a.stopped[own], "never carried over")
+        XCTAssertNil(a.problem)
     }
 
     func testAnOtherMacsOlderFolderDoesNotMakeItLookSilent() async throws {

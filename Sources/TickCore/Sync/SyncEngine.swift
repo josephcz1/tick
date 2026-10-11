@@ -57,9 +57,15 @@ public final class SyncEngine {
     public private(set) var devices: [SyncDeviceID: SyncDeviceInfo] = [:]
 
     /// Devices whose files hold something only a newer Tick reads, with what it was. A
-    /// device leaves it only when a pull reads its `device.json` and finds it all
-    /// readable, so a pull that cannot list the folder does not flicker it away.
+    /// device leaves it only when a pull reads its `device.json` cleanly and finds it all
+    /// readable, so a pull that cannot list the folder, or finds `device.json` torn, does
+    /// not flicker it away. This Mac's own earlier files are here only for the pull that
+    /// found them, and never warned about.
     public private(set) var stopped: [SyncDeviceID: String] = [:]
+
+    /// The hardware named by `device.json` files only a newer Tick reads, so a folder of
+    /// this Mac's own past is still known as its own.
+    private var stoppedHardware: [SyncDeviceID: String] = [:]
 
     /// When this launch last wrote this Mac's heartbeat: its `device.json`, rewritten once
     /// each calendar day while Tick runs, so the other Mac can tell a quiet Mac from one
@@ -278,16 +284,19 @@ public final class SyncEngine {
 
     /// What the footer should say, or `nil` while sync works.
     ///
-    /// This Mac's own trouble comes first, as it stops both directions. Folders that carry
-    /// this Mac's hardware under an older id are its own past, read for their ops and
-    /// never warned about; of several folders from one other Mac, its newest heartbeat
-    /// counts.
+    /// This Mac's own trouble comes first, as it stops both directions. This Mac's own
+    /// folder, and folders that carry its hardware under an older id, are its own past,
+    /// read for their ops and never warned about; of several folders from one other Mac,
+    /// its newest heartbeat counts.
     public var problem: SyncProblem? {
         if let writeProblem { return writeProblem }
         if storageFull { return .storageFull }
-        let isOwnPast = { (info: SyncDeviceInfo?) in !self.hardware.isEmpty && info?.hardware == self.hardware }
-        let others = devices.filter { $0.key != folder.device && !isOwnPast($0.value) }
-        let stoppedOthers = stopped.keys.filter { !isOwnPast(devices[$0]) }.sorted { $0.rawValue < $1.rawValue }
+        let isOwn = { (device: SyncDeviceID) in
+            device == self.folder.device
+                || (!self.hardware.isEmpty && (self.devices[device]?.hardware ?? self.stoppedHardware[device]) == self.hardware)
+        }
+        let others = devices.filter { !isOwn($0.key) }
+        let stoppedOthers = stopped.keys.filter { !isOwn($0) }.sorted { $0.rawValue < $1.rawValue }
         if let device = stoppedOthers.first {
             return .updateTick(on: devices[device]?.name ?? SyncProblem.unknownMacName)
         }
@@ -342,6 +351,9 @@ public final class SyncEngine {
         for (owner, decoded) in deviceFiles {
             if case .unsupported(let reason) = decoded { unreadable[owner] = reason }
         }
+        if !unreadable.isEmpty {
+            stoppedHardware.merge(await folder.readHardware(of: Set(unreadable.keys))) { _, now in now }
+        }
         let snapshots = await folder.readSnapshots(stopped: Set(unreadable.keys))
         for (owner, decoded) in snapshots {
             if case .unsupported(let reason) = decoded { unreadable[owner] = reason }
@@ -385,9 +397,13 @@ public final class SyncEngine {
             }
         }
 
-        // A device whose device file this pull did not read keeps the reason it had,
-        // unless its folder is gone altogether.
-        var unread = stopped.filter { deviceFiles[$0.key] == nil }
+        // A device whose device file this pull did not read cleanly keeps the reason it
+        // had, unless its folder is gone altogether. This Mac's own never stays.
+        var unread = stopped.filter { owner, _ in
+            if owner == folder.device { return false }
+            if case .value? = deviceFiles[owner] { return false }
+            return true
+        }
         for device in unread.keys where await folder.isGone(device) {
             unread[device] = nil
         }

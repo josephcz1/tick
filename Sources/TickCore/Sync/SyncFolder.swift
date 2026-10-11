@@ -319,6 +319,19 @@ public actor SyncFolder {
         return (try? await onQueue { Self.readDeviceFiles(root: root) }) ?? [:]
     }
 
+    /// The hardware UUID each of `owners`' `device.json` names, even one only a newer Tick
+    /// reads, when it can be found there.
+    public func readHardware(of owners: Set<SyncDeviceID>) async -> [SyncDeviceID: String] {
+        let root = root
+        return (try? await onQueue {
+            owners.reduce(into: [SyncDeviceID: String]()) { found, owner in
+                let url = root.appendingPathComponent("devices/\(owner.rawValue)/device.json")
+                guard let data = try? coordinatedRead(url) else { return }
+                found[owner] = SyncFiles.hardware(inDevice: data)
+            }
+        }) ?? [:]
+    }
+
     /// Mark resolved the conflict versions that were read, once what they held is saved,
     /// and remove old versions only when no unresolved one is left: a version that
     /// appeared since the read has not been read, and waits for the next.

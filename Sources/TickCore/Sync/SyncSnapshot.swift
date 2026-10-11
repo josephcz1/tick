@@ -125,10 +125,21 @@ public enum SyncFiles {
             tagColors: colors, heartbeat: file.heartbeat))
     }
 
+    /// The hardware UUID a `device.json` names, from any version that still says it as
+    /// this one does, or `nil`.
+    public static func hardware(inDevice data: Data) -> String? {
+        guard let probe = try? SyncJSON.decoder.decode(HardwareProbe.self, from: data), !probe.hardware.isEmpty else { return nil }
+        return probe.hardware
+    }
+
     // MARK: - Shapes
 
     private struct VersionProbe: Decodable {
         let v: Int
+    }
+
+    private struct HardwareProbe: Decodable {
+        let hardware: String
     }
 
     /// `nil` when the file is at a version this build reads.

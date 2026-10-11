@@ -240,8 +240,15 @@ public actor SyncFolder {
         }
         for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
             do {
-                found.data.append(try coordinatedRead(version.url))
-                found.versions?.insert(version.url)
+                let data = try coordinatedRead(version.url)
+                found.data.append(data)
+                // A version is a frozen copy: a half line at its end is never completed
+                // there, so a version holding one is never resolved and deleted.
+                if SyncWire.lines(in: data).partialTailLength == 0 {
+                    found.versions?.insert(version.url)
+                } else {
+                    found.versions = nil
+                }
             } catch {
                 found.problems.append("\(url.lastPathComponent), a conflict version: \(error.localizedDescription)")
                 found.versions = nil

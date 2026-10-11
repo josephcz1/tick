@@ -213,6 +213,7 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(unreadVersion.resolvable, [files[0].url: versions[0], files[2].url: versions[2]],
                        "a version that could not be read keeps only its own file's versions")
         XCTAssertEqual(unreadVersion.problems, ["a conflict version"])
+        XCTAssertEqual(Set(unreadVersion.ops.map(\.taskID)).count, 3, "and what it did read is still applied")
     }
 
     // MARK: - Gaps, restores

@@ -106,7 +106,8 @@ final class AppController {
         let ids = store.orderedTaskIDs()
         let index = ids.firstIndex(of: id) ?? 0
         let remaining = ids.filter { !removed.contains($0) }
-        store.selectedTaskID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+        let above = ids[..<index].filter { !removed.contains($0) }.count
+        store.selectedTaskID = remaining.isEmpty ? nil : remaining[min(above, remaining.count - 1)]
     }
 
     // MARK: Key entry

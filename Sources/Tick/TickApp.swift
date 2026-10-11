@@ -204,17 +204,17 @@ final class AppEnvironment {
         }
     }
 
-    /// Run `work`, but stop waiting for it after `limit`. The work itself goes on.
-    private static func wait(atMost limit: Duration, for work: @escaping @MainActor () async -> Void) async {
+    /// Run `work`, but stop waiting for it once `timer` has waited `limit`. The work
+    /// itself goes on.
+    private static func wait(
+        atMost limit: Duration, on timer: any SyncScheduler, for work: @escaping @MainActor () async -> Void
+    ) async {
         let finished = FirstOfTwo()
         await withCheckedContinuation { continuation in
             finished.continuation = continuation
+            timer.schedule(after: limit) { finished.finish() }
             _Concurrency.Task { @MainActor in
                 await work()
-                finished.finish()
-            }
-            _Concurrency.Task { @MainActor in
-                try? await _Concurrency.Task.sleep(for: limit)
                 finished.finish()
             }
         }
@@ -248,8 +248,8 @@ final class AppEnvironment {
         // including behind a start still reading the folder: an evicted file waiting on a
         // network that is not there must not hold the quit. Whatever does not go out
         // waits in the outbox for the next launch. Publishing saves the list first.
-        if syncStart != nil {
-            await Self.wait(atMost: Self.syncQuitLimit) { [self] in
+        if syncStart != nil, let configuration = syncConfiguration {
+            await Self.wait(atMost: Self.syncQuitLimit, on: configuration.quitTimer) { [self] in
                 await syncStart?.value
                 await syncRunner?.publishNow()
             }

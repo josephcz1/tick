@@ -27,6 +27,14 @@ final class SyncAppWiringTests: XCTestCase {
         }
     }
 
+    /// A scheduler that runs what it is handed at once, as a quit timer whose limit has
+    /// already passed.
+    final class ImmediateScheduler: SyncScheduler {
+        func schedule(after delay: Duration, _ work: @escaping @MainActor () -> Void) {
+            work()
+        }
+    }
+
     /// A watcher the test fires by hand, as FSEvents would on a delivery.
     final class ManualWatcher: SyncWatcher {
         private var onChange: (@MainActor () -> Void)?
@@ -71,9 +79,10 @@ final class SyncAppWiringTests: XCTestCase {
     /// A Mac whose database is `<container>/<name>/<database>`. Its sync lock sits beside
     /// the database, so two environments in one folder are two Ticks on one Mac.
     /// `waitForSync: false` returns as soon as the list has loaded, with sync still
-    /// starting.
+    /// starting. The quit timer never fires unless the test hands it one that does.
     private func makeMac(
-        _ name: String, root: URL, container: URL, database: String = "tasks.sqlite", waitForSync: Bool = true
+        _ name: String, root: URL, container: URL, database: String = "tasks.sqlite", waitForSync: Bool = true,
+        quitTimer: any SyncScheduler = ManualScheduler()
     ) async throws -> Mac {
         let scheduler = ManualScheduler()
         let watcher = ManualWatcher()
@@ -81,7 +90,7 @@ final class SyncAppWiringTests: XCTestCase {
         try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let configuration = try XCTUnwrap(AppSyncConfiguration.make(
             root: root, databaseURL: databaseURL, hardware: "hardware-\(name)", name: name, today: AppFixtures.now,
-            makeWatcher: { _ in watcher }, scheduler: scheduler))
+            makeWatcher: { _ in watcher }, scheduler: scheduler, quitTimer: quitTimer))
         let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
         // Tests never read the wall clock.
         environment.store.clock = AppFixtures.clock
@@ -224,6 +233,31 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertNotNil(b.store.task(id: last.id), "the quit waited for the start, then published")
     }
 
+    func testAQuitThatRunsOutOfTimeLeavesWhatIsQueuedForTheNextLaunch() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container, quitTimer: ImmediateScheduler())
+
+        let last = a.store.add(title: "added as the quit ran out of time")
+        let quit = await a.environment.shutdown()
+        XCTAssertTrue(quit, "the quit did not wait for the publish")
+        XCTAssertEqual(a.environment.syncRunner?.isRunning, false)
+        let outbox = try XCTUnwrap(a.store.database).loadOutbox()
+        XCTAssertTrue(outbox.contains { $0.taskID == last.id }, "it waits in the outbox for the next launch")
+    }
+
+    func testAStartThatOutlastsTheQuitIsLeftStopped() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container, waitForSync: false, quitTimer: ImmediateScheduler())
+
+        let quit = await a.environment.shutdown()
+        XCTAssertTrue(quit, "the quit did not wait for the start")
+        await a.environment.syncStarted()
+        XCTAssertNotNil(a.environment.syncRunner)
+        XCTAssertEqual(a.environment.syncRunner?.isRunning, false, "a start finishing after the quit stays stopped")
+    }
+
     func testAQuitThatCannotSaveKeepsTickSyncing() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
@@ -282,6 +316,23 @@ final class SyncAppWiringTests: XCTestCase {
 
         XCTAssertEqual(b.store.selectedTaskID, ordered[1], "the selection moved to the row that took its place")
         XCTAssertEqual(Set([first.id, second.id]).subtracting([ordered[0]]), [ordered[1]])
+
+        // One batch deleting the selected row and one above it: the row below takes its place.
+        for title in ["third", "fourth", "fifth", "sixth"] {
+            a.store.add(title: title)
+        }
+        await a.publish()
+        await b.folderChanged()
+        let five = b.store.orderedTaskIDs()
+        guard five.count == 5 else { return XCTFail("B should have five tasks, has \(five.count)") }
+        b.store.selectedTaskID = five[2]
+        a.store.delete(five[0])
+        a.store.delete(five[2])
+        await a.publish()
+        await b.folderChanged()
+
+        XCTAssertEqual(b.store.orderedTaskIDs(), [five[1], five[3], five[4]])
+        XCTAssertEqual(b.store.selectedTaskID, five[3], "as deleting both here would leave it")
     }
 
     func testTheLiveDatabaseIsNeverPlacedInsideTheSyncFolder() throws {
@@ -290,7 +341,7 @@ final class SyncAppWiringTests: XCTestCase {
         func configuration(database: URL) -> AppSyncConfiguration? {
             AppSyncConfiguration.make(
                 root: root, databaseURL: database, hardware: "x", name: "x", today: AppFixtures.now,
-                makeWatcher: { _ in ManualWatcher() }, scheduler: ManualScheduler())
+                makeWatcher: { _ in ManualWatcher() }, scheduler: ManualScheduler(), quitTimer: ManualScheduler())
         }
         XCTAssertNil(configuration(database: root.appendingPathComponent("tasks.sqlite")))
         XCTAssertNil(configuration(database: container.appendingPathComponent("tick sync/tasks.sqlite")),

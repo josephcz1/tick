@@ -1162,7 +1162,7 @@ final class NativeEvidenceTests: XCTestCase {
             try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let configuration = try XCTUnwrap(AppSyncConfiguration.make(
                 root: root, databaseURL: databaseURL, hardware: "evidence-\(name)", name: name, today: AppFixtures.now,
-                makeWatcher: { _ in watcher }, scheduler: scheduler))
+                makeWatcher: { _ in watcher }, scheduler: scheduler, quitTimer: SyncAppWiringTests.ManualScheduler()))
             let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
             environment.store.clock = AppFixtures.clock
             environment.store.lastSeenAt = AppFixtures.now

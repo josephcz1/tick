@@ -24,6 +24,8 @@ final class AppController {
     /// The capture field's text, re-parsed on every keystroke by the field itself.
     var captureText: String = ""
     var persistenceMessage: String?
+    /// What is wrong with sync, for the footer, or `nil` while it works or is off.
+    var syncProblem: SyncProblem?
     var isPersistenceReady = true
     var isShuttingDown = false
     var acceptsInput: Bool { isPersistenceReady && !isShuttingDown }

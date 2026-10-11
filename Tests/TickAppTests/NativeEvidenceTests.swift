@@ -1256,6 +1256,52 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(darkA.contains("buy oat milk"), "the ticked row is still on screen in A: \(darkA)")
     }
 
+    /// Done means check 9's screenshots: each sync message in the production footer, in
+    /// light and dark, under a list with a task in it, for a pixel review.
+    func testSyncStatusLines() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("sync-status", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil)
+        environment.store.clock = AppFixtures.clock
+        environment.store.lastSeenAt = AppFixtures.now
+        await environment.load()
+        environment.store.add(title: "renew passport #errands", dueAt: AppFixtures.now)
+        let controller = environment.controller
+
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: WindowContents(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 360),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+
+        let problems: [(name: String, problem: SyncProblem)] = [
+            ("1-icloud-off", .iCloudDriveOff),
+            ("2-cannot-write", .cannotWrite),
+            ("3-storage-full", .storageFull),
+            ("4-update-tick", .updateTick(on: "Joseph's MacBook Air")),
+            ("5-silent", .silent(name: "Joseph's MacBook Air", days: 8)),
+        ]
+        for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            window.appearance = NSAppearance(named: appearance)
+            for (name, problem) in problems {
+                controller.syncProblem = problem
+                await settle(host)
+                await waitForFrames(host)
+                let file = output.appendingPathComponent("\(name)-\(suffix).png")
+                try await screenshot(window, to: file)
+                let text = try recognizedText(file)
+                XCTAssertTrue(text.contains(problem.message.prefix(18)), "the footer says \(problem.message): \(text)")
+            }
+        }
+    }
+
     /// Let the native renderer present 30 frames, so an animation that started has ended
     /// before a screenshot.
     private func waitForFrames(_ view: NSView) async {

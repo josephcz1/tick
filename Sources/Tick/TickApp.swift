@@ -194,6 +194,7 @@ final class AppEnvironment {
                 return
             }
             let runner = SyncRunner(engine: engine, watcher: configuration.makeWatcher(configuration.setup.root), scheduler: configuration.scheduler)
+            runner.onProblemChange = { [controller] in controller.syncProblem = $0 }
             syncRunner = runner
             observeSyncTriggers()
             guard !syncHasStopped else { return }
@@ -226,15 +227,17 @@ final class AppEnvironment {
     }
 
     /// A wake or Tick coming forward may mean the other Mac changed something while this
-    /// one was not looking: pull. No timer.
+    /// one was not looking: pull. A new day pulls too, with nothing else to prompt it: the
+    /// pull sends this Mac's daily heartbeat and reckons the other Mac's anew. No timer.
     private func observeSyncTriggers() {
         let pull: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated { self?.syncRunner?.pullNow() }
         }
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: pull))
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: pull))
+        for name in [NSApplication.didBecomeActiveNotification, .NSCalendarDayChanged] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: pull))
+        }
     }
 
     func shutdown() async -> Bool {

@@ -356,6 +356,76 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(second.store.tasks.map(\.title), ["still works"])
     }
 
+    func testWhatIsWrongWithSyncReachesTheFooterAndLeavesWhenFixed() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let cloudDocs = container.appendingPathComponent("com~apple~CloudDocs", isDirectory: true)
+        let a = try await makeMac("mac-a", root: cloudDocs.appendingPathComponent("Tick Sync"), container: container)
+
+        XCTAssertEqual(a.controller.syncProblem, .iCloudDriveOff)
+        XCTAssertEqual(FooterView(store: a.store, syncProblem: a.controller.syncProblem).status, "iCloud Drive is off. Not syncing.")
+
+        try FileManager.default.createDirectory(at: cloudDocs, withIntermediateDirectories: false)
+        await a.folderChanged()
+        XCTAssertNil(a.controller.syncProblem, "the pull found iCloud Drive back and published")
+        XCTAssertEqual(FooterView(store: a.store, syncProblem: a.controller.syncProblem).status, "")
+    }
+
+    func testAFailedRetryIsNotRetriedByEveryPullWithinAMinute() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let device = try XCTUnwrap(a.environment.syncRunner?.engine.folder.device)
+        let folder = root.appendingPathComponent("devices/\(device.rawValue)", isDirectory: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        }
+
+        a.store.add(title: "cannot go out yet")
+        await a.publish()
+        XCTAssertEqual(a.controller.syncProblem, .cannotWrite)
+        await a.folderChanged()
+        XCTAssertEqual(a.controller.syncProblem, .cannotWrite, "the pull's retry failed too")
+
+        // Fixed now, but the next pulls within the minute do not try again.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        await a.folderChanged()
+        XCTAssertEqual(a.controller.syncProblem, .cannotWrite, "held back after a failed retry")
+
+        a.store.clock = AppFixtures.clock.advanced(by: SyncRunner.retryBackoff)
+        await a.folderChanged()
+        XCTAssertNil(a.controller.syncProblem, "a minute on, the retry goes out and works")
+    }
+
+    func testTheAwaySummaryComesBeforeASyncProblemUntilTheFirstInteraction() throws {
+        let (store, _) = AppFixtures.store(tasks: [AppFixtures.task("old", dueAt: AppFixtures.now.addingTimeInterval(-3 * 86_400))])
+        store.lastSeenAt = AppFixtures.now.addingTimeInterval(-3 * 86_400)
+        store.rollDayForwardIfNeeded()
+        let away = try XCTUnwrap(store.awaySummary, "a three-day absence")
+
+        XCTAssertEqual(FooterView(store: store, syncProblem: .iCloudDriveOff).status, "Away \(away.days) days · \(away.carried) carried")
+        store.clearAwaySummary()
+        XCTAssertEqual(FooterView(store: store, syncProblem: .iCloudDriveOff).status, "iCloud Drive is off. Not syncing.")
+    }
+
+    func testANewDaySendsTheHeartbeatWithNoEditsAtAll() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        await a.folderChanged()
+        let device = try XCTUnwrap(b.environment.syncRunner?.engine.folder.device)
+        let before = try XCTUnwrap(a.environment.syncRunner?.engine.devices[device]?.heartbeat)
+
+        b.store.clock = AppFixtures.clock.advanced(by: 86_400)
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        await b.environment.syncRunner?.idle()
+        await a.folderChanged()
+
+        let after = try XCTUnwrap(a.environment.syncRunner?.engine.devices[device]?.heartbeat)
+        XCTAssertEqual(after - before, 86_400_000, "B said it was alive a day later")
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

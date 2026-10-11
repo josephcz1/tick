@@ -111,6 +111,26 @@ public final class SyncRunner {
     private var wantsPull = false
     private var running: _Concurrency.Task<Void, Never>?
 
+    /// How long after a failed retry a pull may not ask for another.
+    public static let retryBackoff: TimeInterval = 60
+
+    /// Whether the publish asked for is a retry a pull asked for.
+    private var isRetrying = false
+
+    /// When the last retry a pull asked for failed, or `nil` since a publish succeeded.
+    private var lastFailedRetry: Date?
+
+    private var mayRetry: Bool {
+        guard let lastFailedRetry else { return true }
+        return engine.store.now.timeIntervalSince(lastFailedRetry) >= Self.retryBackoff
+    }
+
+    /// What is wrong with sync after the last run, or `nil` while it works.
+    public private(set) var problem: SyncProblem?
+
+    /// Told whenever ``problem`` changes, for the footer.
+    public var onProblemChange: (@MainActor (SyncProblem?) -> Void)?
+
     public init(engine: SyncEngine, watcher: any SyncWatcher, scheduler: any SyncScheduler) {
         self.engine = engine
         self.watcher = watcher
@@ -172,15 +192,27 @@ public final class SyncRunner {
         }
     }
 
+    /// Take the engine's verdict, and pass it on when it changed.
+    public func reportProblem() {
+        let current = engine.problem
+        guard current != problem else { return }
+        problem = current
+        onProblemChange?(current)
+    }
+
     private func drain() {
         guard running == nil else { return }
         running = _Concurrency.Task { @MainActor [weak self] in
             while let self, self.isRunning, self.wantsPublish || self.wantsPull {
                 if self.wantsPublish {
                     self.wantsPublish = false
+                    let retrying = self.isRetrying
+                    self.isRetrying = false
                     do {
                         try await self.engine.publish()
+                        self.lastFailedRetry = nil
                     } catch {
+                        if retrying { self.lastFailedRetry = self.engine.store.now }
                         TickLog.sync.error("publish failed: \(error, privacy: .public)")
                     }
                 }
@@ -191,7 +223,16 @@ public final class SyncRunner {
                     } catch {
                         TickLog.sync.error("pull failed: \(error, privacy: .public)")
                     }
+                    // A heartbeat due, or a failed write to try again, goes out now
+                    // rather than waiting for a local change; but not again within a
+                    // minute of such a retry failing, in case a failed write itself
+                    // changes the folder and so asks for the next pull.
+                    if self.isRunning, self.engine.wantsPublish, self.mayRetry {
+                        self.wantsPublish = true
+                        self.isRetrying = true
+                    }
                 }
+                self.reportProblem()
             }
             self?.running = nil
         }

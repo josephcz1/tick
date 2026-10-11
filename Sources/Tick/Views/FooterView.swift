@@ -6,9 +6,11 @@ import TickCore
 /// Status precedence and lifetime follow the footer contract in `docs/PLAN.md`.
 struct FooterView: View {
     let store: TaskStore
+    let syncProblem: SyncProblem?
 
-    init(store: TaskStore) {
+    init(store: TaskStore, syncProblem: SyncProblem? = nil) {
         self.store = store
+        self.syncProblem = syncProblem
     }
 
     var body: some View {
@@ -28,7 +30,7 @@ struct FooterView: View {
                     .monospacedDigit()
             }
             .font(.system(size: Theme.footerFontSize))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.footerTextColor)
             .padding(.horizontal, Theme.footerPaddingX)
             .frame(height: Theme.footerHeight)
             .frame(maxWidth: .infinity)
@@ -37,10 +39,13 @@ struct FooterView: View {
         .animation(Theme.rollAnimation, value: status)
     }
 
-    /// Empty unless the user has been away: then, the work that moved without them.
-    private var status: String {
-        guard let away = store.awaySummary, away.days > 0 else { return "" }
-        return "Away \(plural(away.days, "day")) · \(away.carried) carried"
+    /// Empty while all is well. After an absence, the work that moved without the user,
+    /// until their first interaction; otherwise what is wrong with sync, until it is not.
+    var status: String {
+        if let away = store.awaySummary, away.days > 0 {
+            return "Away \(plural(away.days, "day")) · \(away.carried) carried"
+        }
+        return syncProblem?.message ?? ""
     }
 
     private var openCount: String {

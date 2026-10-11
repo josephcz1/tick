@@ -17,7 +17,7 @@ public struct TagColors: Equatable, Sendable {
     /// Every tag ever given a colour, by lowercased name.
     public private(set) var slots: [String: Int]
 
-    /// Starts from remembered slots, dropping any outside the palette.
+    /// Starts from remembered or resolved slots, dropping any outside the palette.
     public init(slots: [String: Int] = [:]) {
         self.slots = slots.filter { (0..<Self.slotCount).contains($0.value) }
     }
@@ -30,6 +30,41 @@ public struct TagColors: Equatable, Sendable {
     /// `true` when every one of `tags` already has a slot.
     public func hasSlots(for tags: [String]) -> Bool {
         tags.allSatisfy { slots[$0] != nil }
+    }
+
+    /// The slots to show, from the slots both Macs have chosen and the tags live now.
+    ///
+    /// Each Mac chooses a colour for a new tag on its own, so two Macs can give two new
+    /// tags the same slot at once. While a free slot remains, of two live tags sharing a
+    /// slot the one chosen later moves to the least used slot, lowest first on a tie. The
+    /// rule reads only its inputs, so both Macs show the same colours once they hold the
+    /// same choices and the same tasks, and nothing has to be written back.
+    public static func resolving(_ chosen: [String: Stamped<Int>], live: Set<String>) -> [String: Int] {
+        var slots = chosen.mapValues(\.value).filter { (0..<slotCount).contains($0.value) }
+        var usage = Array(repeating: 0, count: slotCount)
+        for tag in live {
+            if let slot = slots[tag] { usage[slot] += 1 }
+        }
+        // Oldest choice first, so the tag that keeps a contested slot is the one that had it.
+        let order = live.filter { chosen[$0] != nil }.sorted { lhs, rhs in
+            guard let left = chosen[lhs], let right = chosen[rhs] else { return lhs < rhs }
+            return left.stamp != right.stamp ? left.stamp < right.stamp : lhs < rhs
+        }
+        var taken: Set<Int> = []
+        for tag in order {
+            guard let slot = slots[tag] else { continue }
+            guard taken.contains(slot) else {
+                taken.insert(slot)
+                continue
+            }
+            guard usage.contains(0) else { continue }
+            let free = usage.indices.min { usage[$0] < usage[$1] } ?? slot
+            usage[slot] -= 1
+            usage[free] += 1
+            slots[tag] = free
+            taken.insert(free)
+        }
+        return slots
     }
 
     /// Gives each of `tags` that has no slot yet the least used one, in order.

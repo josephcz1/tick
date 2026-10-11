@@ -19,6 +19,9 @@ public struct SyncWrite: Hashable, Sendable {
     /// How far other devices' logs have been read, saved with what was read from them.
     public var positions: [SyncLogPosition: Int64] = [:]
 
+    /// Every tag's chosen colour, when it changed: saved whole, it is small.
+    public var tagColors: [String: Stamped<Int>]?
+
     /// Tasks where an op just made here lost to one the merged state already held - a
     /// stamp from a Mac whose clock runs days ahead - so the row this Mac wrote is not
     /// what sync says and must be rebuilt from the merged state. Not saved.
@@ -28,17 +31,19 @@ public struct SyncWrite: Hashable, Sendable {
         ops: [SyncOp] = [],
         records: [UUID: SyncRecord] = [:],
         clock: HybridLogicalClock? = nil,
-        positions: [SyncLogPosition: Int64] = [:]
+        positions: [SyncLogPosition: Int64] = [:],
+        tagColors: [String: Stamped<Int>]? = nil
     ) {
         self.ops = ops
         self.records = records
         self.clock = clock
         self.positions = positions
+        self.tagColors = tagColors
     }
 
     /// `true` when there is nothing to write.
     public var isEmpty: Bool {
-        ops.isEmpty && records.isEmpty && clock == nil && positions.isEmpty
+        ops.isEmpty && records.isEmpty && clock == nil && positions.isEmpty && tagColors == nil
     }
 
     /// Fold a later write in: its ops follow these, its records and clock replace these,
@@ -48,6 +53,7 @@ public struct SyncWrite: Hashable, Sendable {
         records.merge(later.records) { _, newer in newer }
         if let clock = later.clock { self.clock = clock }
         positions.merge(later.positions) { max($0, $1) }
+        if let tagColors = later.tagColors { self.tagColors = tagColors }
         overruled.formUnion(later.overruled)
     }
 }
@@ -70,10 +76,42 @@ public final class SyncReplica {
     /// The merged state of every task, deleted ones included.
     public private(set) var state: SyncState
 
-    public init(device: SyncDeviceID, clock: HybridLogicalClock? = nil, state: SyncState = SyncState()) {
+    /// Each tag's colour slot as chosen on some Mac, with the stamp it was chosen under.
+    /// The latest choice wins, as for a field; ``TagColors/resolving(_:live:)`` turns it
+    /// into the colours shown.
+    public private(set) var tagColors: [String: Stamped<Int>]
+
+    /// `true` when ``tagColors`` changed since this Mac last wrote its `device.json`.
+    public private(set) var tagColorsUnpublished = false
+
+    public init(
+        device: SyncDeviceID,
+        clock: HybridLogicalClock? = nil,
+        state: SyncState = SyncState(),
+        tagColors: [String: Stamped<Int>] = [:]
+    ) {
         self.device = device
-        self.clock = clock ?? HybridLogicalClock(device: device)
+        // A clock saved under another device id - a database Migration Assistant copied
+        // to a new Mac - keeps its reading but stamps for this device.
+        self.clock = clock.map { HybridLogicalClock(device: device, wall: $0.wall, counter: $0.counter) } ?? HybridLogicalClock(device: device)
         self.state = state
+        self.tagColors = tagColors
+    }
+
+    /// Record the colour slots this Mac just chose for new tags, stamped now. Returns the
+    /// write that saves them.
+    public func chooseTagColors(_ slots: [String: Int], now: Date) -> SyncWrite {
+        guard !slots.isEmpty else { return SyncWrite() }
+        for (tag, slot) in slots.sorted(by: { $0.key < $1.key }) where tagColors[tag]?.value != slot {
+            tagColors[tag] = Stamped(slot, stamp: clock.tick(now: now))
+            tagColorsUnpublished = true
+        }
+        return SyncWrite(clock: clock, tagColors: tagColors)
+    }
+
+    /// Note that this Mac's `device.json` now carries ``tagColors``.
+    public func markTagColorsPublished() {
+        tagColorsUnpublished = false
     }
 
     /// The ops a batch of row changes means, stamped at `now` and already folded into
@@ -149,7 +187,14 @@ public final class SyncReplica {
         for (id, record) in incoming.records where state.merge(record, for: id) {
             changed.insert(id)
         }
+        for (tag, choice) in incoming.tagColors {
+            if let current = tagColors[tag] {
+                guard choice.stamp > current.stamp || (choice.stamp == current.stamp && choice.value > current.value) else { continue }
+            }
+            tagColors[tag] = choice
+        }
         let stamps = incoming.ops.map(\.stamp) + incoming.records.values.compactMap(\.newestStamp)
+            + incoming.tagColors.values.map(\.stamp)
         if let newest = stamps.max() {
             clock.observe(newest, now: now)
         }

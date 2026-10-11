@@ -20,18 +20,34 @@ public enum SortKey {
     ///
     /// - Returns: `nil` when the neighbours are too close to bisect, which is the
     ///   caller's signal to ``rebalanced(count:)`` the section and retry.
-    public static func between(_ a: Double?, _ b: Double?) -> Double? {
+    ///
+    /// - Parameter jitter: Where in the room the key lands, from -0.5 to 0.5; `0` is the
+    ///   middle the rules above describe. Each Mac uses its own (``jitter(for:)``) once sync
+    ///   is on, so two Macs inserting at one spot at once pick different keys.
+    public static func between(_ a: Double?, _ b: Double?, jitter: Double = 0) -> Double? {
+        let offset = min(max(jitter, -0.5), 0.5)
         switch (a, b) {
         case (nil, nil):
-            return 0
+            return offset * gap / 4
         case (nil, .some(let upper)):
-            return upper - gap
+            return upper - gap + offset * gap / 4
         case (.some(let lower), nil):
-            return lower + gap
+            return lower + gap + offset * gap / 4
         case (.some(let lower), .some(let upper)):
             guard (upper - lower) > minimumGap else { return nil }
-            return lower + (upper - lower) / 2
+            return lower + (upper - lower) * (0.5 + offset / 2)
         }
+    }
+
+    /// A device's own jitter: a fixed fraction from -0.5 to 0.5 read from its id, the same
+    /// on every launch and different for two devices.
+    public static func jitter(for device: SyncDeviceID) -> Double {
+        // FNV-1a, so the value never depends on Swift's per-launch hash seed.
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in device.rawValue.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
+        }
+        return Double(hash % 1_000_000) / 1_000_000 - 0.5
     }
 
     /// Fresh keys for a whole section, `index * gap`.
@@ -60,11 +76,11 @@ public enum SortKey {
     /// destination's current open rows sorted by `sortKey` and *excluding* the moved task.
     ///
     /// - Returns: `nil` when a rebalance is required first.
-    public static func key(forInserting index: Int, into section: [Task]) -> Double? {
+    public static func key(forInserting index: Int, into section: [Task], jitter: Double = 0) -> Double? {
         let position = min(max(index, 0), section.count)
         let lower = position > 0 ? section[position - 1].sortKey : nil
         let upper = position < section.count ? section[position].sortKey : nil
-        return between(lower, upper)
+        return between(lower, upper, jitter: jitter)
     }
 
     // MARK: - Chronological placement

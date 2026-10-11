@@ -342,4 +342,200 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(b.store.tasks.count, 1)
         XCTAssertFalse(SyncFolder.anyFileWorkOnMainThread, "every coordinated read and write ran off the main thread")
     }
+
+    // MARK: - Snapshots
+
+    func testANewMacStartingEmptyPicksUpTheWholeListHiddenHistoryIncluded() async throws {
+        let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
+        let history = Fixtures.task(title: "finished long ago", completedAt: longAgo, createdAt: longAgo, updatedAt: longAgo)
+        let open = Fixtures.task(title: "still to do", dueAt: Fixtures.date(2026, 9, 25), plannedFor: Fixtures.date(2026, 9, 25))
+        let a = try await SimulatedMac("mac-a", rows: [history, open], folder: root)
+        try await XCTUnwrap(a.engine).bootstrap()
+        XCTAssertNil(a.store.task(id: history.id), "A keeps it on disk but does not show it")
+        XCTAssertTrue(try logFiles(of: "mac-a").isEmpty, "the list went out as a snapshot, not as ops")
+
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        try await b.store.flush()
+        XCTAssertEqual(b.store.task(id: open.id)?.title, "still to do")
+        XCTAssertNil(b.store.task(id: history.id), "the old history stays hidden on the new Mac")
+        XCTAssertEqual(try b.rowsOnDisk()[history.id]?.title, "finished long ago", "and on its disk, so nothing is lost")
+    }
+
+    func testASnapshotDeletesTheLogsItCoversAndAMacThatMissedThemLosesNothing() async throws {
+        let a = try await mac("mac-a")
+        let ids = (0..<20).map { a.store.add(title: "task \($0)").id }
+        try await a.publish()
+        a.store.toggleComplete(ids[0])
+        a.store.delete(ids[1])
+        try await a.publish()
+        XCTAssertFalse(try logFiles(of: "mac-a").isEmpty)
+
+        try await XCTUnwrap(a.engine).writeSnapshot()
+        XCTAssertTrue(try logFiles(of: "mac-a").isEmpty, "every log the snapshot covers is gone")
+
+        a.store.editTitle(ids[2], to: "renamed after the snapshot", reparse: false)
+        try await a.publish()
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        XCTAssertEqual(b.store.tasks.count, 19)
+        XCTAssertTrue(b.store.task(id: ids[0])?.isCompleted ?? false)
+        XCTAssertNil(b.store.task(id: ids[1]))
+        XCTAssertEqual(b.store.task(id: ids[2])?.title, "renamed after the snapshot")
+        XCTAssertEqual(b.replica.state, a.replica.state)
+    }
+
+    func testCompactionKeepsEachDeviceFolderSmallAtFiveThousandTasks() async throws {
+        let friday = Fixtures.date(2026, 9, 25)
+        let rows = (0..<5_000).map { index in
+            Fixtures.task(title: "task \(index) #batch\(index % 9)", dueAt: index.isMultiple(of: 3) ? friday : nil,
+                          plannedFor: index.isMultiple(of: 3) ? friday : nil, sortKey: Double(index) * SortKey.gap)
+        }
+        let a = try await SimulatedMac("mac-a", rows: rows, folder: root)
+        try await XCTUnwrap(a.engine).bootstrap()
+        // Long notes on a thousand tasks, twice: each round alone is past the threshold, so
+        // publishing has to snapshot and delete logs to stay small.
+        let long = String(repeating: "a long note about the task ", count: 60)
+        for round in 0..<2 {
+            for task in a.store.tasks.prefix(1_000) {
+                a.store.editNotes(task.id, to: "\(round) \(long)")
+            }
+            try await a.publish()
+        }
+
+        let folder = root.appendingPathComponent("devices/mac-a", isDirectory: true)
+        let logBytes = try logFiles(of: "mac-a").map { try XCTUnwrap($0.resourceValues(forKeys: [.fileSizeKey]).fileSize) }.reduce(0, +)
+        XCTAssertLessThan(logBytes, SyncEngine.snapshotThreshold + SyncFolder.rotationSize, "the logs a snapshot covers were deleted")
+        let sizes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+            .map { try XCTUnwrap($0.resourceValues(forKeys: [.fileSizeKey]).fileSize) }
+        let snapshot = try Data(contentsOf: folder.appendingPathComponent("snapshot.json")).count
+        XCTAssertLessThan(sizes.reduce(0, +), snapshot + SyncEngine.snapshotThreshold + SyncFolder.rotationSize,
+                          "the folder holds the snapshot and at most one threshold of log")
+        XCTAssertLessThan(snapshot, 12_000_000, "5,000 tasks fit in a snapshot of a few megabytes")
+
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        XCTAssertEqual(b.store.tasks.count, 5_000)
+    }
+
+    func testDeletingTheWholeSyncFolderMakesTickPublishEverythingAgain() async throws {
+        let a = try await mac("mac-a")
+        let before = a.store.add(title: "before the folder was deleted")
+        try await a.publish()
+        try FileManager.default.removeItem(at: root)
+
+        let after = a.store.add(title: "after the folder was deleted")
+        try await a.publish()
+
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        XCTAssertNotNil(b.store.task(id: before.id), "republished")
+        XCTAssertNotNil(b.store.task(id: after.id))
+    }
+
+    // MARK: - Turning sync on
+
+    private func setup(hardware: String = "HW-1", lock: String = "sync.lock") -> SyncSetup {
+        SyncSetup(
+            root: root, hardware: hardware, name: "Test Mac",
+            lockURL: container.appendingPathComponent(lock), backupURL: container.appendingPathComponent("tasks-backup-presync.sqlite"))
+    }
+
+    private func loadedStore(_ database: TaskDatabase) async throws -> TaskStore {
+        let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
+        try await store.load()
+        return store
+    }
+
+    func testTheDatabaseIsBackedUpBeforeTheFirstSyncEverRunsAndOnlyThen() async throws {
+        let path = container.appendingPathComponent("tasks.sqlite")
+        let database = try TaskDatabase.open(at: path)
+        try database.apply([.upsert(Fixtures.task(title: "made before sync"), .created)])
+        let store = try await loadedStore(database)
+
+        var engine = try await SyncEngine.start(store: store, database: database, setup: setup())
+        XCTAssertNotNil(engine)
+        let backup = setup().backupURL
+        let copy = try TaskDatabase.open(at: backup)
+        XCTAssertEqual(try copy.loadAll().map(\.title), ["made before sync"])
+        XCTAssertNil(try copy.loadClock(), "the backup is from before sync touched anything")
+        try copy.close()
+        let written = try FileManager.default.attributesOfItem(atPath: backup.path)[.modificationDate] as? Date
+
+        engine = nil
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: backup.path)
+        _ = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        XCTAssertNotEqual(try FileManager.default.attributesOfItem(atPath: backup.path)[.modificationDate] as? Date, written)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: backup.path)[.modificationDate] as? Date,
+                       Date(timeIntervalSince1970: 0), "a later start leaves the first backup alone")
+        XCTAssertFalse(path.path.hasPrefix(root.path), "the live database is never in the sync folder")
+    }
+
+    func testASecondTickProcessOnThisMacDoesNotSync() async throws {
+        // Two Ticks on one Mac share its database file and its lock.
+        let database = try TaskDatabase.open(at: container.appendingPathComponent("tasks.sqlite"))
+        let first = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        XCTAssertNotNil(first)
+        let store = try await loadedStore(database)
+        let second = try await SyncEngine.start(store: store, database: database, setup: setup())
+        XCTAssertNil(second, "the lock is held, so the second runs without sync")
+        XCTAssertNil(store.syncReplica)
+        withExtendedLifetime(first) {}
+    }
+
+    func testALockFileThatCannotBeOpenedIsNotMistakenForAnotherTick() {
+        let unreachable = container.appendingPathComponent("no-such-folder/sync.lock")
+        guard case .unavailable = SyncInstanceLock.acquire(at: unreachable) else {
+            return XCTFail("an unopenable lock path is unavailable, not held by someone else")
+        }
+    }
+
+    func testLogsFromEarlierLaunchesCountTowardsTheNextSnapshot() async throws {
+        let database = try TaskDatabase.inMemory()
+        let long = String(repeating: "a long note about the task ", count: 60)
+        // Two launches, each publishing a little over half the threshold: neither alone
+        // reaches it, together they do.
+        for launch in 0..<2 {
+            let mac = try await SimulatedMac("mac-a", folder: root, database: database)
+            try await XCTUnwrap(mac.engine).bootstrap()
+            for index in 0..<250 {
+                mac.store.add(title: "launch \(launch) task \(index)", notes: long)
+            }
+            try await mac.publish()
+        }
+        let logBytes = try logFiles(of: "mac-a").map { try XCTUnwrap($0.resourceValues(forKeys: [.fileSizeKey]).fileSize) }.reduce(0, +)
+        XCTAssertLessThan(logBytes, SyncEngine.snapshotThreshold, "the second launch counted the first one's logs and compacted them")
+
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        XCTAssertEqual(b.store.tasks.count, 500)
+    }
+
+    func testADatabaseCopiedToAnotherMacBecomesANewDeviceAndARelaunchKeepsItsId() async throws {
+        let database = try TaskDatabase.inMemory()
+        var engine = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup(hardware: "HW-1"))
+        let original = try XCTUnwrap(engine).folder.device
+        engine = nil
+
+        // The same Mac relaunches, and queues a change it never gets to publish.
+        let relaunched = try await loadedStore(database)
+        engine = try await SyncEngine.start(store: relaunched, database: database, setup: setup(hardware: "HW-1"))
+        XCTAssertEqual(try XCTUnwrap(engine).folder.device, original, "the same Mac keeps its id")
+        let queued = relaunched.add(title: "queued but not yet published")
+        try await relaunched.flush()
+        XCTAssertFalse(try database.loadOutbox().isEmpty)
+        let before = try XCTUnwrap(try database.loadClock())
+        engine = nil
+
+        // Migration Assistant copies the database to a Mac with other hardware.
+        let copied = try await loadedStore(database)
+        engine = try await SyncEngine.start(store: copied, database: database, setup: setup(hardware: "HW-2"))
+        XCTAssertNotEqual(try XCTUnwrap(engine).folder.device, original, "a copy on new hardware is a new device")
+        let after = try XCTUnwrap(copied.syncReplica).clock
+        XCTAssertTrue((after.wall, after.counter) >= (before.wall, before.counter),
+                      "the clock keeps its reading under the new id, so it never goes back")
+        XCTAssertEqual(try database.loadOutbox(), [], "ops queued under the old id are dropped")
+        XCTAssertEqual(copied.task(id: queued.id)?.title, "queued but not yet published", "the task itself is kept")
+        XCTAssertTrue(copied.syncReplica?.state[queued.id]?.exists ?? false, "and its record, which the new device's snapshot publishes")
+    }
 }

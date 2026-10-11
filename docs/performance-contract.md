@@ -23,6 +23,7 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 | Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `PerformanceBudgetTests.testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame` (partial) | - | Tests bound the model read relative to a sort of the same rows, not 120 fps (8.3 ms/frame): one for the day layout, one for the tag layout together with the tag bar's counts. No scroll signpost is implemented. |
 | Resident memory, 5,000 tasks | 60 MB | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 35 MB. |
 | Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
+| Importing 1,000 changes from the other Mac into 5,000 tasks (sync plan, check 10) | one change to `tasks`, a few sorts | `PerformanceBudgetTests.testImportingAThousandRemoteChangesIntoFiveThousandTasksIsOneChangeAndAFewSorts` | - | Counts the changes the list observes (exactly one) and bounds the cost relative to a sort of the same rows: about 5.7, held under 9. Sync's file work is checked off the main thread by `SyncSafetyTests.testFileWorkIsOffTheMainActor`. |
 
 ## How the timing tests are written
 

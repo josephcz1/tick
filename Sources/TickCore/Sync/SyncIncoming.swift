@@ -25,14 +25,23 @@ public struct SyncIncoming: Hashable, Sendable {
     /// read, so a crash re-reads rather than skips.
     public var positions: [SyncLogPosition: Int64]
 
-    public init(ops: [SyncOp] = [], records: [UUID: SyncRecord] = [:], positions: [SyncLogPosition: Int64] = [:]) {
+    /// Tag colours chosen on other Macs, from their `device.json`.
+    public var tagColors: [String: Stamped<Int>]
+
+    public init(
+        ops: [SyncOp] = [],
+        records: [UUID: SyncRecord] = [:],
+        positions: [SyncLogPosition: Int64] = [:],
+        tagColors: [String: Stamped<Int>] = [:]
+    ) {
         self.ops = ops
         self.records = records
         self.positions = positions
+        self.tagColors = tagColors
     }
 
     public var isEmpty: Bool {
-        ops.isEmpty && records.isEmpty && positions.isEmpty
+        ops.isEmpty && records.isEmpty && positions.isEmpty && tagColors.isEmpty
     }
 
     /// A later batch folded in, for batches held back while the user is mid-edit.
@@ -42,6 +51,7 @@ public struct SyncIncoming: Hashable, Sendable {
             records[id, default: SyncRecord()].merge(record)
         }
         positions.merge(later.positions) { max($0, $1) }
+        tagColors.merge(later.tagColors) { current, newer in newer.stamp > current.stamp ? newer : current }
     }
 }
 

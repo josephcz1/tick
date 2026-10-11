@@ -23,6 +23,68 @@ extension TaskDatabase {
         static let device = "device"
         static let clockWall = "clock.wall"
         static let clockCounter = "clock.counter"
+        static let hardware = "hardware"
+        static let tagColors = "tagColors"
+    }
+
+    /// A tag colour choice as `sync_meta` keeps it.
+    struct StoredSlot: Codable {
+        var value: Int
+        var wall: Int64
+        var count: Int64
+        var device: String
+
+        init(_ stamped: Stamped<Int>) {
+            value = stamped.value
+            wall = stamped.stamp.wall
+            count = stamped.stamp.counter
+            device = stamped.stamp.device.rawValue
+        }
+
+        var stamped: Stamped<Int> {
+            Stamped(value, stamp: SyncStamp(wall: wall, counter: count, device: SyncDeviceID(rawValue: device)))
+        }
+    }
+
+    /// Every tag colour this Mac has chosen or heard of, with its stamp.
+    public func loadTagColors() throws -> [String: Stamped<Int>] {
+        try writer.read { db in
+            guard let json = try String.fetchOne(db, sql: "SELECT value FROM \(Migrations.Sync.metaTable) WHERE key = ?", arguments: [MetaKey.tagColors]),
+                  let stored = try? SyncJSON.decoder.decode([String: StoredSlot].self, from: Data(json.utf8))
+            else { return [:] }
+            return stored.mapValues(\.stamped)
+        }
+    }
+
+    /// This Mac's sync device id and the hardware it was made on, or `nil` before sync
+    /// ever ran.
+    public func loadIdentity() throws -> (device: SyncDeviceID, hardware: String?)? {
+        try writer.read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT key, value FROM \(Migrations.Sync.metaTable) WHERE key IN (?, ?)",
+                                        arguments: [MetaKey.device, MetaKey.hardware])
+            var meta: [String: String] = [:]
+            for row in rows { meta[row["key"]] = row["value"] }
+            guard let device = meta[MetaKey.device] else { return nil }
+            return (SyncDeviceID(rawValue: device), meta[MetaKey.hardware])
+        }
+    }
+
+    /// Remember this Mac's sync device id and the hardware it belongs to.
+    public func saveIdentity(device: SyncDeviceID, hardware: String) throws {
+        try writer.write { db in
+            for (key, value) in [(MetaKey.device, device.rawValue), (MetaKey.hardware, hardware)] {
+                try db.execute(sql: "INSERT OR REPLACE INTO \(Migrations.Sync.metaTable) (key, value) VALUES (?, ?)", arguments: [key, value])
+            }
+        }
+    }
+
+    /// Copy the whole database to `url` with `VACUUM INTO`: the backup taken before the
+    /// first sync ever runs. Does nothing if `url` exists.
+    public func backUp(to url: URL) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try writer.writeWithoutTransaction { db in
+            try db.execute(sql: "VACUUM INTO ?", arguments: [url.path])
+        }
     }
 
     /// Every op still waiting in the outbox, oldest first.
@@ -45,6 +107,15 @@ extension TaskDatabase {
     public func removeOutbox(through id: Int64) throws {
         try writer.write { db in
             try db.execute(sql: "DELETE FROM \(Migrations.Sync.outboxTable) WHERE id <= ?", arguments: [id])
+        }
+    }
+
+    /// Empty the outbox. For a database that has become a new device: its queued ops are
+    /// stamped with the old device's id, which the new device's folder may not carry, and
+    /// they are all in the merged state its first snapshot publishes.
+    public func clearOutbox() throws {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM \(Migrations.Sync.outboxTable)")
         }
     }
 
@@ -110,6 +181,12 @@ extension TaskDatabase {
                     ON CONFLICT (device, generation) DO UPDATE SET seq = MAX(seq, excluded.seq)
                     """,
                 arguments: [position.device.rawValue, position.generation, seq])
+        }
+        if let tagColors = sync.tagColors {
+            let json = String(decoding: try SyncJSON.encoder.encode(tagColors.mapValues(StoredSlot.init)), as: UTF8.self)
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Migrations.Sync.metaTable) (key, value) VALUES (?, ?)",
+                arguments: [MetaKey.tagColors, json])
         }
         if let clock = sync.clock {
             for (key, value) in [

@@ -30,9 +30,13 @@ extension TaskStore {
         let hidden = onDisk.filter {
             !inMemory.contains($0.id) && DayBoundary.isHidden($0, now: sectionDate, calendar: sectionCalendar)
         }
-        let seed = replica.seed(tasks + hidden, now: now)
+        var seed = replica.seed(tasks + hidden, now: now)
+        // Colours this Mac gave tags before sync was on become its first choices.
+        let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
+        seed.absorb(replica.chooseTagColors(unchosen, now: now))
         syncReplica = replica
         persist([], sync: seed)
+        refreshTagColors()
         applyHeldIncoming()
     }
 
@@ -82,13 +86,20 @@ extension TaskStore {
     /// one change to ``tasks`` and one transaction on disk.
     private func apply(_ incoming: SyncIncoming) {
         guard let replica = syncReplica else { return }
+        let colorsBefore = replica.tagColors
         let changed = replica.receive(incoming, now: now)
+        // Colours that arrived with these rows are in place before the rows, so a tag new
+        // to this Mac shows the colour the other Mac chose for it.
+        let colorsChanged = replica.tagColors != colorsBefore
+        if colorsChanged { refreshTagColors() }
         let rowChanges = settle(changed)
         var records: [UUID: SyncRecord] = [:]
         for id in changed {
             records[id] = replica.state[id]
         }
-        persist(rowChanges, sync: SyncWrite(records: records, clock: replica.clock, positions: incoming.positions))
+        persist(rowChanges, sync: SyncWrite(
+            records: records, clock: replica.clock, positions: incoming.positions,
+            tagColors: colorsChanged ? replica.tagColors : nil))
     }
 
     /// Bring the rows of `ids` in line with the merged state, in memory as one change to
@@ -99,13 +110,13 @@ extension TaskStore {
     /// as the other Mac does.
     func settle(_ ids: Set<UUID>) -> [TaskChange] {
         guard let replica = syncReplica, !ids.isEmpty else { return [] }
-        let current = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let positions = rowPositions()
         var upserts: [Task] = []
         var removals: Set<UUID> = []
         var rowChanges: [TaskChange] = []
-        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
+        for id in ids {
             guard let record = replica.state[id] else { continue }
-            let row = current[id]
+            let row = positions[id].map { tasks[$0] }
             if record.isDeleted {
                 if row != nil { removals.insert(id) }
                 rowChanges.append(.delete(id: id))
@@ -129,14 +140,19 @@ extension TaskStore {
                 self.selectedTaskID = nil
             }
         }
-        applyRows(upserting: upserts, removing: removals)
+        // Colours are resolved again only when some row's tags changed: walking every
+        // task's tags for each batch would cost more than the batch.
+        if applyRows(upserting: upserts, removing: removals, positions: positions) {
+            refreshTagColors()
+        }
         return rowChanges
     }
 
     /// A synced task as this Mac's list shows it today: carried forward when it is open
     /// and overdue.
     func shownRow(_ synced: Task) -> Task {
-        DayBoundary.carried(synced, now: sectionDate, calendar: sectionCalendar)
+        // The section date is already a start of day: no `Calendar` work per row.
+        DayBoundary.carried(synced, today: sectionDate, calendar: sectionCalendar)
     }
 
     // MARK: - Undo and redo with sync on
@@ -202,6 +218,13 @@ extension TaskStore {
             return
         }
         if task.completedAt == nil { task = shownRow(task) }
+    }
+
+    /// Where in the room between two rows this Mac puts a new sort key: its own fixed
+    /// jitter with sync on, so two Macs inserting at one spot pick different keys, and the
+    /// exact middle with sync off.
+    var sortJitter: Double {
+        syncReplica.map { SortKey.jitter(for: $0.device) } ?? 0
     }
 
     /// The stamp sync holds for one field of one task, or `nil` with sync off.

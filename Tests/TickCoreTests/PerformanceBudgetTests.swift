@@ -178,7 +178,7 @@ final class PerformanceBudgetTests: XCTestCase {
             Fixtures.task(title: "task \(index) #course\(index % 20)", dueAt: due, plannedFor: due, sortKey: Double(index) * SortKey.gap)
         }
         let store = Fixtures.store(tasks: seeds)
-        try? await store.startSync(SyncReplica(device: SyncDeviceID(rawValue: "mac-a")))
+        try? await store.startSync(SyncReplica(device: SyncDeviceID(rawValue: "mac-a")), seedingTagColors: true)
 
         // Ten batches, each renaming a different thousand tasks with newer stamps, so
         // every round of the measurement imports real changes.

@@ -17,7 +17,12 @@ extension TaskStore {
     /// so the first snapshot carries the whole list and the other Mac, starting empty,
     /// picks it all up. The records are saved before any change from the other Mac is
     /// applied.
-    public func startSync(_ replica: SyncReplica) async throws {
+    ///
+    /// - Parameter seedingTagColors: `true` only for the first sync ever on this Mac: the
+    ///   colours it gave tags before sync was on then become its first choices. On a later
+    ///   launch a colour without a choice was lent to a tag first seen in the other Mac's
+    ///   rows, and recording it as this Mac's choice would outrank the other Mac's.
+    public func startSync(_ replica: SyncReplica, seedingTagColors: Bool = false) async throws {
         try await flush()
         var onDisk: [Task] = []
         if let database {
@@ -31,9 +36,10 @@ extension TaskStore {
             !inMemory.contains($0.id) && DayBoundary.isHidden($0, now: sectionDate, calendar: sectionCalendar)
         }
         var seed = replica.seed(tasks + hidden, now: now)
-        // Colours this Mac gave tags before sync was on become its first choices.
-        let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
-        seed.absorb(replica.chooseTagColors(unchosen, now: now))
+        if seedingTagColors {
+            let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
+            seed.absorb(replica.chooseTagColors(unchosen, now: now))
+        }
         syncReplica = replica
         persist([], sync: seed)
         refreshTagColors()

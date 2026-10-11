@@ -135,11 +135,12 @@ public actor SyncFolder {
             data += try SyncWire.encode(SyncEnvelope(op: op, generation: generation, seq: nextSeq + Int64(offset)))
         }
         let (root, device, generation, number, payload) = (root, device, generation, fileNumber, data)
-        let written: Int
-        do {
-            written = try await onQueue {
+        // The file actually written to comes back whether or not the write failed: after
+        // a rotation it is not the one this append started from.
+        let (target, failure) = try await onQueue { () -> (Int, (any Error)?) in
+            var number = number
+            do {
                 let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
-                var number = number
                 let current = directory.appendingPathComponent(Self.logName(generation, number))
                 if let size = try? current.resourceValues(forKeys: [.fileSizeKey]).fileSize, size >= Self.rotationSize {
                     number += 1
@@ -157,13 +158,16 @@ public actor SyncFolder {
                     try handle.write(contentsOf: payload)
                     try handle.synchronize()
                 }
-                return number
+                return (number, nil)
+            } catch {
+                return (number, error)
             }
-        } catch {
-            fileNumber += 1
-            throw error
         }
-        fileNumber = written
+        if let failure {
+            fileNumber = target + 1
+            throw failure
+        }
+        fileNumber = target
         nextSeq += Int64(ops.count)
         bytesSinceSnapshot += data.count
     }
@@ -233,6 +237,14 @@ public actor SyncFolder {
         return (try? await onQueue { FileManager.default.fileExists(atPath: file.path) }) ?? false
     }
 
+    /// `true` once this Mac's snapshot may be replaced: the folder holds none, or this
+    /// launch has read or written it. One no launch has read yet may hold what a restored
+    /// database lost, so it is read before it is replaced.
+    public func mayReplaceOwnSnapshot() async -> Bool {
+        if seenSnapshots[device] != nil { return true }
+        return !(await hasOwnSnapshot())
+    }
+
     // MARK: - Reading
 
     /// Read every device's log past `positions`, except this launch's own.
@@ -240,10 +252,13 @@ public actor SyncFolder {
     /// This Mac's earlier generations are read too: after a restore from a backup they
     /// hold changes the database no longer has. Within one device's log, a line this
     /// build cannot read stops that device there; a line no Tick wrote is skipped.
-    public func read(after positions: [SyncLogPosition: Int64]) async -> SyncFolderRead {
+    ///
+    /// - Parameter stopped: Devices whose snapshot or `device.json` only a newer Tick
+    ///   reads: none of their logs is read.
+    public func read(after positions: [SyncLogPosition: Int64], stopped: Set<SyncDeviceID> = []) async -> SyncFolderRead {
         let (root, device, generation) = (root, device, generation)
         return (try? await onQueue {
-            Self.readLogs(root: root, skipping: device, generation, after: positions)
+            Self.readLogs(root: root, skipping: device, generation, stopped: stopped, after: positions)
         }) ?? SyncFolderRead()
     }
 
@@ -251,9 +266,12 @@ public actor SyncFolder {
     ///
     /// This Mac's own is included the first time: after a restore from a backup it holds
     /// what the database lost.
-    public func readSnapshots() async -> [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] {
+    ///
+    /// - Parameter stopped: Devices whose `device.json` only a newer Tick reads: their
+    ///   snapshots are neither read nor marked read, so they are read once readable.
+    public func readSnapshots(stopped: Set<SyncDeviceID> = []) async -> [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] {
         let (root, seen) = (root, seenSnapshots)
-        guard let found = try? await onQueue({ Self.readChangedSnapshots(root: root, seen: seen) }) else { return [:] }
+        guard let found = try? await onQueue({ Self.readChangedSnapshots(root: root, seen: seen, stopped: stopped) }) else { return [:] }
         var decoded: [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] = [:]
         for (owner, entry) in found {
             decoded[owner] = entry.decoded
@@ -312,10 +330,14 @@ public actor SyncFolder {
         return files
     }
 
-    private static func readLogs(root: URL, skipping device: SyncDeviceID, _ generation: String, after positions: [SyncLogPosition: Int64]) -> SyncFolderRead {
+    private static func readLogs(
+        root: URL, skipping device: SyncDeviceID, _ generation: String, stopped: Set<SyncDeviceID>,
+        after positions: [SyncLogPosition: Int64]
+    ) -> SyncFolderRead {
         var result = SyncFolderRead()
         for folder in deviceFolders(root: root) {
             let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
+            guard !stopped.contains(owner) else { continue }
             var logs: [String: [(number: Int, copy: Int, url: URL)]] = [:]
             for url in files(in: folder) {
                 guard case .log(let logGeneration, let number, let copy) = SyncFileName(url.lastPathComponent) else { continue }
@@ -420,10 +442,13 @@ public actor SyncFolder {
     ///
     /// A snapshot that holds something this build does not know stops that device; one
     /// that cannot be read, or holds no Tick snapshot, is reported for the log.
-    private static func readChangedSnapshots(root: URL, seen: [SyncDeviceID: [FileStamp]]) -> [SyncDeviceID: (stamp: [FileStamp], decoded: SyncFiles.Decoded<SyncSnapshot>)] {
+    private static func readChangedSnapshots(
+        root: URL, seen: [SyncDeviceID: [FileStamp]], stopped: Set<SyncDeviceID>
+    ) -> [SyncDeviceID: (stamp: [FileStamp], decoded: SyncFiles.Decoded<SyncSnapshot>)] {
         var found: [SyncDeviceID: (stamp: [FileStamp], decoded: SyncFiles.Decoded<SyncSnapshot>)] = [:]
         for folder in deviceFolders(root: root) {
             let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
+            guard !stopped.contains(owner) else { continue }
             // The snapshot and any conflict copy of it, all merged: records merge
             // idempotently, so no copy has to win.
             let snapshots = files(in: folder)

@@ -291,6 +291,57 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(macs.b.store.tagColors.slot(for: "email"), macs.a.store.tagColors.slot(for: "email"))
     }
 
+    func testALentColourStaysLentAcrossARelaunchAndTheOtherMacsChoiceStillWins() async throws {
+        let a = try await SimulatedMac("mac-a")
+        a.store.add(title: "math pset #pset")
+        let fromA = try await a.publish()
+
+        let mac = SyncDeviceID(rawValue: "mac-b")
+        let database = try TaskDatabase.inMemory()
+        try database.apply([.upsert(Fixtures.task(title: "stretch #gym"), .created)])
+        let session = RememberedSession()
+        func launch(firstSync: Bool) async throws -> TaskStore {
+            let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database), session: session)
+            try await store.load()
+            let replica = SyncReplica(
+                device: mac, clock: try database.loadClock(), state: try database.loadSyncState(),
+                tagColors: try database.loadTagColors())
+            try await store.startSync(replica, seedingTagColors: firstSync)
+            try await store.flush()
+            return store
+        }
+
+        let first = try await launch(firstSync: true)
+        XCTAssertEqual(first.syncReplica?.tagColors["gym"]?.stamp.device, mac, "a colour from before sync is B's first choice")
+        first.receive(SyncIncoming(ops: fromA))
+        try await first.flush()
+        let lent = try XCTUnwrap(first.tagColors.slot(for: "pset"))
+        XCTAssertNil(first.syncReplica?.tagColors["pset"])
+
+        // Tick quits before A's device file arrives, and launches again.
+        let relaunched = try await launch(firstSync: false)
+        XCTAssertEqual(relaunched.tagColors.slot(for: "pset"), lent, "the lent colour survives the relaunch")
+        XCTAssertNil(relaunched.syncReplica?.tagColors["pset"], "without becoming B's choice")
+        XCTAssertNil(try database.loadTagColors()["pset"])
+
+        relaunched.receive(SyncIncoming(tagColors: a.replica.tagColors))
+        try await relaunched.flush()
+        XCTAssertEqual(relaunched.syncReplica?.tagColors["pset"], a.replica.tagColors["pset"], "A's choice wins when it comes")
+    }
+
+    func testAColourChosenWhileTheDeviceFileIsWrittenIsWrittenNextTime() {
+        let replica = SyncReplica(device: SyncDeviceID(rawValue: "mac-a"))
+        _ = replica.chooseTagColors(["pset": 0], now: Fixtures.now)
+        let written = replica.tagColors
+        // Chosen while the device file that copied `written` was still being written.
+        _ = replica.chooseTagColors(["email": 1], now: Fixtures.now)
+        replica.markTagColorsPublished(written)
+        XCTAssertTrue(replica.tagColorsUnpublished, "the file written lacks the new choice, so the next publish writes it")
+
+        replica.markTagColorsPublished(replica.tagColors)
+        XCTAssertFalse(replica.tagColorsUnpublished)
+    }
+
     func testDeliveriesThatRepeatOrArriveInPiecesChangeNothingExtra() async throws {
         let macs = try await makeMacs()
         let task = macs.a.store.add(title: "water plants", dueAt: friday)

@@ -50,7 +50,8 @@ public final class SyncEngine {
     /// What every other device last said about itself, for the status line.
     public private(set) var devices: [SyncDeviceID: SyncDeviceInfo] = [:]
 
-    /// Devices whose files hold something only a newer Tick reads, with what it was.
+    /// Devices whose files held something only a newer Tick reads at the last pull, with
+    /// what it was.
     public private(set) var stopped: [SyncDeviceID: String] = [:]
 
     /// The claim to sync on this Mac, held for the engine's life.
@@ -115,7 +116,7 @@ public final class SyncEngine {
         let replica = SyncReplica(
             device: device, clock: try database.loadClock(),
             state: try database.loadSyncState(), tagColors: try database.loadTagColors())
-        try await store.startSync(replica)
+        try await store.startSync(replica, seedingTagColors: identity == nil)
         let engine = SyncEngine(
             store: store, database: database, folder: SyncFolder(root: setup.root, device: device),
             name: setup.name, hardware: setup.hardware, lock: lock)
@@ -134,11 +135,16 @@ public final class SyncEngine {
     ///
     /// Logs left by earlier launches count towards the next snapshot, so a Mac that
     /// restarts often still compacts them; past the threshold already, it snapshots now.
+    /// This Mac's own snapshot is read first: after a restore from a backup it holds what
+    /// the database lost, and a new snapshot must not replace it unread.
     public func bootstrap() async throws {
         deviceFileUnpublished = true
         try await writeDeviceFile()
         await folder.countOwnLogs()
         let hasSnapshot = await folder.hasOwnSnapshot()
+        if hasSnapshot {
+            try await pull()
+        }
         let logged = await folder.bytesSinceSnapshot
         if !hasSnapshot || logged > Self.snapshotThreshold {
             try await writeSnapshot()
@@ -183,7 +189,12 @@ public final class SyncEngine {
 
     /// Write this Mac's whole merged state as its snapshot, and let the folder delete the
     /// log files it covers.
+    ///
+    /// Waits, writing nothing, while this Mac's snapshot in the folder has not been read
+    /// this launch, or changes read from the folder are held: either may hold what the
+    /// merged state does not have yet. A later publish tries again.
     public func writeSnapshot() async throws {
+        guard await folder.mayReplaceOwnSnapshot(), store.heldIncoming == nil else { return }
         try await store.flush()
         let database = database
         let me = folder.device
@@ -208,7 +219,7 @@ public final class SyncEngine {
             device: folder.device, name: name, hardware: hardware,
             tagColors: replica.tagColors, heartbeat: HybridLogicalClock.milliseconds(store.now))
         try await folder.writeDevice(info)
-        replica.markTagColorsPublished()
+        replica.markTagColorsPublished(info.tagColors)
         deviceFileUnpublished = false
     }
 
@@ -216,6 +227,10 @@ public final class SyncEngine {
 
     /// Read the other Macs' snapshots and logs past the saved positions, and their device
     /// files, and hand the store what is new.
+    ///
+    /// A device whose snapshot or `device.json` holds something only a newer Tick reads is
+    /// not read at all: neither its snapshot, its tag colours nor its logs, and its
+    /// positions stay where they were, so all of it is read once this build can.
     ///
     /// - Parameter fromTheStart: Read every log from the beginning, as a re-delivered or
     ///   replaced file would make the store see it all again. For tests.
@@ -227,8 +242,18 @@ public final class SyncEngine {
             try database.loadPositions()
         }.value
 
+        var unreadable: [SyncDeviceID: String] = [:]
+        let deviceFiles = await folder.readDevices().filter { $0.key != folder.device }
+        for (owner, decoded) in deviceFiles {
+            if case .unsupported(let reason) = decoded { unreadable[owner] = reason }
+        }
+        let snapshots = await folder.readSnapshots(stopped: Set(unreadable.keys))
+        for (owner, decoded) in snapshots {
+            if case .unsupported(let reason) = decoded { unreadable[owner] = reason }
+        }
+
         var incoming = SyncIncoming()
-        for (owner, decoded) in await folder.readSnapshots() {
+        for (owner, decoded) in snapshots where unreadable[owner] == nil {
             switch decoded {
             case .value(let snapshot):
                 for (id, record) in snapshot.records {
@@ -239,34 +264,35 @@ public final class SyncEngine {
                     incoming.positions[position] = max(incoming.positions[position] ?? 0, seq)
                     positions[position] = max(positions[position] ?? 0, seq)
                 }
-            case .unsupported(let reason):
-                stopped[owner] = reason
+            case .unsupported:
+                continue
             case .malformed(let reason):
                 TickLog.sync.error("skipped \(owner.rawValue, privacy: .public)'s snapshot: \(reason, privacy: .public)")
             }
         }
 
-        let read = await folder.read(after: positions)
+        let read = await folder.read(after: positions, stopped: Set(unreadable.keys))
         incoming.ops = read.ops
         incoming.positions.merge(read.positions) { max($0, $1) }
         for problem in read.problems {
             TickLog.sync.error("skipped in the sync folder: \(problem, privacy: .public)")
         }
-        for (device, reason) in read.stopped {
-            stopped[device] = reason
-            TickLog.sync.notice("stopped reading \(device.rawValue, privacy: .public): \(reason, privacy: .public)")
-        }
 
-        for (owner, decoded) in await folder.readDevices() where owner != folder.device {
+        for (owner, decoded) in deviceFiles where unreadable[owner] == nil {
             switch decoded {
             case .value(let info):
                 devices[owner] = info
                 incoming.tagColors.merge(info.tagColors) { current, newer in newer.stamp > current.stamp ? newer : current }
-            case .unsupported(let reason):
-                stopped[owner] = reason
+            case .unsupported:
+                continue
             case .malformed(let reason):
                 TickLog.sync.error("skipped \(owner.rawValue, privacy: .public)'s device file: \(reason, privacy: .public)")
             }
+        }
+
+        stopped = unreadable.merging(read.stopped) { files, _ in files }
+        for (device, reason) in stopped {
+            TickLog.sync.notice("stopped reading \(device.rawValue, privacy: .public): \(reason, privacy: .public)")
         }
 
         // Conflict versions are the only copy of what they hold until the store has saved

@@ -109,8 +109,11 @@ public final class SyncReplica {
         return SyncWrite(clock: clock, tagColors: tagColors)
     }
 
-    /// Note that this Mac's `device.json` now carries ``tagColors``.
-    public func markTagColorsPublished() {
+    /// Note that this Mac's `device.json` now carries `published`, the colours copied for
+    /// the write. A colour chosen while the file was being written is not in it, so the
+    /// colours stay unpublished until a later write carries them too.
+    public func markTagColorsPublished(_ published: [String: Stamped<Int>]) {
+        guard published == tagColors else { return }
         tagColorsUnpublished = false
     }
 

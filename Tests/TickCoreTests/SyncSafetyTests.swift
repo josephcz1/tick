@@ -572,6 +572,70 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertNotNil(try database.loadIdentity())
     }
 
+    // MARK: - An import that fails
+
+    /// Done means check 5: an import that fails at any step (rows, field clocks and
+    /// shadow, the clock, read positions) leaves the database exactly as before, and the
+    /// next launch completes it.
+    func testAnImportThatFailsAtAnyStepLeavesTheDatabaseAsItWasAndTheNextLaunchCompletesIt() async throws {
+        let steps = [
+            Migrations.taskTableName, Migrations.Sync.recordTable, Migrations.Sync.metaTable, Migrations.Sync.positionTable,
+        ]
+        for table in steps {
+            let drive = container.appendingPathComponent("drive-\(table)", isDirectory: true)
+            try FileManager.default.createDirectory(at: drive, withIntermediateDirectories: true)
+            let folder = drive.appendingPathComponent("Tick Sync", isDirectory: true)
+            let a = try await SimulatedMac("mac-a", folder: folder)
+            let path = drive.appendingPathComponent("mac-b.sqlite")
+            let b = try await SimulatedMac("mac-b", folder: folder, database: try TaskDatabase.open(at: path))
+            a.store.add(title: "renew passport #errands")
+            a.store.add(title: "call the dentist")
+            try await a.publish()
+            let before = try contents(of: b.database)
+
+            // The disk refuses this one step of the import's transaction.
+            try await b.database.writer.write { db in
+                try db.execute(sql: "CREATE TRIGGER refuse_insert BEFORE INSERT ON \(table) BEGIN SELECT RAISE(ABORT, 'refused'); END")
+                try db.execute(sql: "CREATE TRIGGER refuse_update BEFORE UPDATE ON \(table) BEGIN SELECT RAISE(ABORT, 'refused'); END")
+            }
+            try await XCTUnwrap(b.engine).pull()
+            XCTAssertEqual(b.store.tasks.count, 2, "\(table): the list shows the import")
+            do {
+                try await b.store.flush()
+                XCTFail("\(table): the import's write is refused")
+            } catch {}
+            XCTAssertEqual(try contents(of: b.database), before, "\(table): nothing of the import reached the disk")
+
+            // Tick quits without saving it; the disk works again by the next launch.
+            try await b.database.writer.write { db in
+                try db.execute(sql: "DROP TRIGGER refuse_insert")
+                try db.execute(sql: "DROP TRIGGER refuse_update")
+            }
+            try b.database.close()
+            let relaunched = try await SimulatedMac("mac-b", folder: folder, database: try TaskDatabase.open(at: path))
+            try await XCTUnwrap(relaunched.engine).pull()
+            try await relaunched.store.flush()
+
+            XCTAssertEqual(Set(try relaunched.rowsOnDisk().values.map(\.title)), ["renew passport #errands", "call the dentist"],
+                           "\(table): the next launch completed the import")
+            XCTAssertEqual(try relaunched.database.loadSyncState(), a.replica.state, "\(table): with every field's clock")
+            XCTAssertFalse(try relaunched.database.loadPositions().isEmpty, "\(table): and where it read to")
+        }
+    }
+
+    /// Every row of every table an import writes, for comparing a database before and
+    /// after.
+    private func contents(of database: TaskDatabase) throws -> [String: [Row]] {
+        try database.writer.read { db in
+            var tables: [String: [Row]] = [:]
+            for table in [Migrations.taskTableName, Migrations.Sync.recordTable, Migrations.Sync.metaTable,
+                          Migrations.Sync.positionTable, Migrations.Sync.outboxTable] {
+                tables[table] = try Row.fetchAll(db, sql: "SELECT * FROM \(table) ORDER BY rowid")
+            }
+            return tables
+        }
+    }
+
     func testTheDatabaseIsBackedUpBeforeTheFirstSyncEverRunsAndOnlyThen() async throws {
         let path = container.appendingPathComponent("tasks.sqlite")
         let database = try TaskDatabase.open(at: path)

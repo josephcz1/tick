@@ -516,6 +516,28 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertNotNil(b.store.task(id: after.id))
     }
 
+    func testASnapshotPutOffWhileChangesAreHeldIsWrittenByTheNextPull() async throws {
+        let a = try await mac("mac-a")
+        let task = a.store.add(title: "buy milk")
+        try await a.publish()
+        let b = try await mac("mac-b")
+        let engine = try XCTUnwrap(b.engine)
+
+        b.store.holdsRemoteChanges = true
+        try await engine.pull()
+        XCTAssertNil(b.store.task(id: task.id), "held under the popover")
+        let putOff = await engine.folder.hasOwnSnapshot()
+        XCTAssertFalse(putOff, "a snapshot written now would miss the held change")
+
+        b.store.holdsRemoteChanges = false
+        XCTAssertEqual(b.store.task(id: task.id)?.title, "buy milk")
+        try await engine.pull()
+        let written = await engine.folder.hasOwnSnapshot()
+        let logged = await engine.folder.bytesSinceSnapshot
+        XCTAssertTrue(written, "the next pull writes it, with no local edit needed")
+        XCTAssertEqual(logged, 0)
+    }
+
     // MARK: - Turning sync on
 
     private func setup(hardware: String = "HW-1", lock: String = "sync.lock") -> SyncSetup {
@@ -707,6 +729,34 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertNotNil(relaunched.tagColors.slot(for: "gym"), "it still shows a colour")
         XCTAssertNil(relaunched.syncReplica?.tagColors["gym"], "and a relaunch never turns it into this Mac's choice")
         XCTAssertNotNil(relaunched.syncReplica?.tagColors["pset"])
+    }
+
+    func testAFirstStartThatFailsBeforeSavingTheIdentityStillSeedsColoursFromBeforeSyncNextTime() async throws {
+        let database = try TaskDatabase.inMemory()
+        try database.apply([.upsert(Fixtures.task(title: "math pset #pset"), .created)])
+        try await database.writer.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_identity BEFORE INSERT ON \(Migrations.Sync.metaTable)
+                WHEN NEW.key = 'hardware' BEGIN SELECT RAISE(ABORT, 'refused'); END
+                """)
+        }
+        do {
+            _ = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+            XCTFail("the identity could not be saved, so the start fails")
+        } catch {}
+        XCTAssertNil(try database.loadIdentity())
+        XCTAssertNotNil(try database.loadTagColors()["pset"], "the seed reached the disk before the identity was tried")
+
+        // Without sync meanwhile, a new tag gets a colour; the next start is still the first sync.
+        try database.apply([.upsert(Fixtures.task(title: "draft the essay #essay"), .created)])
+        try await database.writer.write { db in try db.execute(sql: "DROP TRIGGER refuse_identity") }
+        let engine = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        let store = try XCTUnwrap(engine).store
+        XCTAssertNotNil(try database.loadIdentity())
+        let device = try XCTUnwrap(engine).folder.device
+        XCTAssertTrue(try database.loadOutbox(limit: .max).allSatisfy { $0.op.stamp.device == device }, "no op under the unsaved id")
+        XCTAssertNotNil(store.syncReplica?.tagColors["pset"])
+        XCTAssertNotNil(store.syncReplica?.tagColors["essay"], "a colour from before sync becomes a choice on the start that succeeds")
     }
 
     func testADatabaseCopiedToAnotherMacBecomesANewDeviceAndARelaunchKeepsItsId() async throws {

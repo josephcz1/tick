@@ -56,16 +56,17 @@ extension TaskDatabase {
         }
     }
 
-    /// This Mac's sync device id and the hardware it was made on, or `nil` before sync
-    /// ever ran.
-    public func loadIdentity() throws -> (device: SyncDeviceID, hardware: String?)? {
+    /// This Mac's sync device id and the hardware it was made on, or `nil` until a start
+    /// of sync has saved them. A device id the clock saved alone, from a start that failed
+    /// before it saved its identity, is not an identity.
+    public func loadIdentity() throws -> (device: SyncDeviceID, hardware: String)? {
         try writer.read { db in
             let rows = try Row.fetchAll(db, sql: "SELECT key, value FROM \(Migrations.Sync.metaTable) WHERE key IN (?, ?)",
                                         arguments: [MetaKey.device, MetaKey.hardware])
             var meta: [String: String] = [:]
             for row in rows { meta[row["key"]] = row["value"] }
-            guard let device = meta[MetaKey.device] else { return nil }
-            return (SyncDeviceID(rawValue: device), meta[MetaKey.hardware])
+            guard let device = meta[MetaKey.device], let hardware = meta[MetaKey.hardware] else { return nil }
+            return (SyncDeviceID(rawValue: device), hardware)
         }
     }
 

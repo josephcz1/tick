@@ -107,17 +107,21 @@ public final class SyncEngine {
         // A database Migration Assistant copied from another Mac keeps that Mac's id but
         // not its hardware: this Mac is then a new device.
         let device = identity.flatMap { $0.hardware == setup.hardware ? $0.device : nil } ?? SyncDeviceID.random()
-        if let identity, identity.device != device {
-            // Its queued ops carry the old id, which this device's folder must not hold;
+        let clock = try database.loadClock()
+        if let clock, clock.device != device {
+            // A new device, or one replacing the id a failed first start left unsaved:
+            // its queued ops carry the old id, which this device's folder must not hold;
             // the merged state, which the first snapshot publishes, already has them.
             try database.clearOutbox()
         }
         let replica = SyncReplica(
-            device: device, clock: try database.loadClock(),
+            device: device, clock: clock,
             state: try database.loadSyncState(), tagColors: try database.loadTagColors())
         try await store.startSync(replica, seedingTagColors: identity == nil)
-        // Saved only once sync has started, so a start that fails part way is a first
-        // sync again next launch: the colours from before sync still become its choices.
+        // Saved only once sync has started and its seed is on disk, so a start that fails
+        // part way is a first sync again next launch: the colours from before sync still
+        // become its choices.
+        try await store.flush()
         try database.saveIdentity(device: device, hardware: setup.hardware)
         let engine = SyncEngine(
             store: store, database: database, folder: SyncFolder(root: setup.root, device: device),

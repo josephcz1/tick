@@ -1,7 +1,8 @@
 import Foundation
 
-/// Insert one task. Reverting removes it again, and changes nothing when it is already
-/// gone, so a delete made on the other Mac stays the newest.
+/// Insert one task. Reverting removes it again, and changes nothing when sync already
+/// holds a newer delete for it, so a delete made on the other Mac stays the newest; see
+/// `TaskStore.changes(deleting:)`.
 public struct AddTask: Command {
     /// The task exactly as it should be inserted, `sortKey` and stamps already set.
     public let task: Task

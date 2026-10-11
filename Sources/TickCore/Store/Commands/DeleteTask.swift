@@ -1,7 +1,8 @@
 import Foundation
 
 /// Remove one task. The full snapshot is kept so one Cmd-Z restores the row exactly,
-/// including its `sortKey` and its stamps. A task that is already gone changes nothing.
+/// including its `sortKey` and its stamps. A task sync already holds as deleted by a
+/// newer delete changes nothing; see `TaskStore.changes(deleting:)`.
 public struct DeleteTask: Command {
     public let task: Task
 

@@ -14,10 +14,16 @@ final class SyncScenarioTests: XCTestCase {
     private let tuesday = Fixtures.date(2026, 9, 22)
     private let friday = Fixtures.date(2026, 9, 25)
 
+    /// Two Macs sharing one temporary `Tick Sync` folder through the real transport.
+    private func makeMacs(clockA: FixedClock = Fixtures.clock, clockB: FixedClock = Fixtures.clock) async throws -> TwoMacs {
+        let folder = try makeTemporaryCloudDrive(for: self).appendingPathComponent("Tick Sync", isDirectory: true)
+        return try await TwoMacs.make(clockA: clockA, clockB: clockB, folder: folder)
+    }
+
     // MARK: - Check 3: the merge rules
 
     func testDifferentFieldsChangedOnEachMacBothSurvive() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "buy milk")
         try await macs.sync()
 
@@ -33,7 +39,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testTheSameFieldEditedOnBothKeepsTheLaterEdit() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "call mom")
         try await macs.sync()
 
@@ -47,7 +53,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testADeleteBeatsALaterEdit() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "renew passport")
         try await macs.sync()
 
@@ -62,7 +68,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testUndoingADeleteBringsTheTaskBackWithTheOtherMacsLaterEdits() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "renew passport")
         try await macs.sync()
 
@@ -82,7 +88,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testRedoingAnAddDoesNotBringBackATaskTheOtherMacDeleted() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "buy milk")
         try await macs.sync()
 
@@ -100,7 +106,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testUndoingATitleEditAfterTheOtherMacChangedTheDueDateLeavesTheDateAlone() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "ship the deck", dueAt: tuesday)
         try await macs.sync()
 
@@ -121,7 +127,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testATaskAddedOnEachMacAtOnceGivesTwoTasks() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         macs.a.store.add(title: "buy milk")
         macs.b.store.add(title: "buy milk")
         try await macs.sync()
@@ -131,7 +137,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testAnEditMadeWhileTheOtherMacIsOfflineForThreeDaysStillArrives() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "file taxes", dueAt: friday)
         try await macs.sync()
 
@@ -146,7 +152,7 @@ final class SyncScenarioTests: XCTestCase {
 
     func testAClockAFewMinutesWrongOnOneMacStillMerges() async throws {
         // Mac B's clock is five minutes slow.
-        let macs = try await TwoMacs.make(clockB: Fixtures.clock.advanced(by: -5 * 60))
+        let macs = try await makeMacs(clockB: Fixtures.clock.advanced(by: -5 * 60))
         let task = macs.a.store.add(title: "book flights")
         try await macs.sync()
 
@@ -170,7 +176,7 @@ final class SyncScenarioTests: XCTestCase {
         // Mac A's clock runs four days ahead. Its stamps are merged as they are but pull
         // B's clock at most a day ahead, so A's edit keeps winning the field, as the plan
         // accepts, and B must show A's value rather than its own losing edit.
-        let macs = try await TwoMacs.make(clockA: Fixtures.clock.advanced(byDays: 4))
+        let macs = try await makeMacs(clockA: Fixtures.clock.advanced(byDays: 4))
         let task = macs.a.store.add(title: "plan the trip")
         try await macs.sync()
 
@@ -188,7 +194,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testDeliveriesThatRepeatOrArriveInPiecesChangeNothingExtra() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "water plants", dueAt: friday)
         macs.a.store.editNotes(task.id, to: "the fern too")
         macs.a.store.toggleComplete(task.id)
@@ -214,7 +220,7 @@ final class SyncScenarioTests: XCTestCase {
     /// Friday, while Mac A sleeps through B's change.
     private func overdueTaskMovedToFridayWhileMacASlept() async throws -> (TwoMacs, TickTask) {
         let mondayMorning = Fixtures.clock.advanced(byDays: -1)
-        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let macs = try await makeMacs(clockA: mondayMorning, clockB: mondayMorning)
         let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
         try await macs.sync()
 
@@ -239,7 +245,7 @@ final class SyncScenarioTests: XCTestCase {
 
     func testDayRollCarryIsKeptWhenTheOtherMacRenamesTheTask() async throws {
         let mondayMorning = Fixtures.clock.advanced(byDays: -1)
-        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let macs = try await makeMacs(clockA: mondayMorning, clockB: mondayMorning)
         let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
         try await macs.sync()
         macs.a.advance(by: day)
@@ -303,7 +309,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testDayRollUndoBringsBackHiddenRowsWithTheOtherMacsEditsMadeWhileHidden() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "file the report")
         macs.a.store.toggleComplete(task.id)
         try await macs.sync()
@@ -324,7 +330,7 @@ final class SyncScenarioTests: XCTestCase {
     /// A ticks it off. Friday: both roll again, which leaves it on Tuesday.
     private func taskTickedOffTuesdaySeenOnFriday() async throws -> (TwoMacs, TickTask) {
         let mondayMorning = Fixtures.clock.advanced(byDays: -1)
-        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let macs = try await makeMacs(clockA: mondayMorning, clockB: mondayMorning)
         let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
         try await macs.sync()
         macs.a.advance(by: day)
@@ -390,7 +396,7 @@ final class SyncScenarioTests: XCTestCase {
     // MARK: - Read positions
 
     func testReadPositionsAreSavedWithTheBatchAndNeverMoveBack() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "buy milk")
         try await macs.a.publish()
         let position = SyncLogPosition(device: macs.a.device, generation: "generation-1")
@@ -439,7 +445,7 @@ final class SyncScenarioTests: XCTestCase {
     // MARK: - When changes are applied
 
     func testChangesWaitWhileTheUserIsEditingAndArriveWhenTheEditEnds() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "buy milk")
         try await macs.sync()
 
@@ -453,7 +459,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testChangesWaitWhileAPopoverIsOpen() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let task = macs.a.store.add(title: "buy milk")
         try await macs.sync()
 
@@ -482,7 +488,7 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     func testARemoteDeleteOfTheSelectedTaskClearsTheSelectionOrAsksTheApp() async throws {
-        let macs = try await TwoMacs.make()
+        let macs = try await makeMacs()
         let first = macs.a.store.add(title: "first")
         let second = macs.a.store.add(title: "second")
         try await macs.sync()

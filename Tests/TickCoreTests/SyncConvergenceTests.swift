@@ -15,10 +15,21 @@ import XCTest
 @MainActor
 final class SyncConvergenceTests: XCTestCase {
     func testRandomEditsOnTwoMacsConverge() async throws {
+        try await runHistories(throughAFolder: false)
+    }
+
+    func testRandomEditsOnTwoMacsConvergeThroughASharedFolder() async throws {
+        try await runHistories(throughAFolder: true)
+    }
+
+    private func runHistories(throughAFolder: Bool) async throws {
         for seed in 0..<300 as Range<UInt64> {
             var random = StoreRandom(seed: 0x5EED_2B00_0000_0000 ^ seed)
             let skew = TimeInterval(Int.random(in: -300...300, using: &random))
-            let macs = try await TwoMacs.make(clockB: Fixtures.clock.advanced(by: skew))
+            let folder = throughAFolder
+                ? try makeTemporaryCloudDrive(for: self).appendingPathComponent("Tick Sync", isDirectory: true)
+                : nil
+            let macs = try await TwoMacs.make(clockB: Fixtures.clock.advanced(by: skew), folder: folder)
             var history = RandomHistory(macs: macs)
             for _ in 0..<Int.random(in: 10...45, using: &random) {
                 try await history.step(using: &random)

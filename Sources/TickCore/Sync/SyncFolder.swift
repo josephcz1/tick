@@ -92,6 +92,14 @@ public actor SyncFolder {
     /// Each snapshot as it was when last read, so an unchanged one is not parsed again.
     private var seenSnapshots: [SyncDeviceID: [FileStamp]] = [:]
 
+    /// What went wrong with the last write to this Mac's folder, or `nil` once one
+    /// succeeds. A pull that finds iCloud Drive's own folder gone also sets it.
+    public private(set) var writeProblem: SyncProblem?
+
+    /// Reads iCloud's upload error for one of this Mac's files. Injected, as no test can
+    /// fill an iCloud account.
+    private let uploadError: @Sendable (URL) -> (any Error)?
+
     private let queue = DispatchQueue(label: "com.josephchen.tick.sync-files", qos: .utility)
     private var writing = false
     private var waitingWriters: [CheckedContinuation<Void, Never>] = []
@@ -104,10 +112,22 @@ public actor SyncFolder {
 
     /// - Parameter root: The `Tick Sync` folder. Its parent must exist; it is never
     ///   created, because in iCloud Drive the parent missing means iCloud Drive is off.
-    public init(root: URL, device: SyncDeviceID, generation: String = SyncFolder.newGeneration()) {
+    /// - Parameter uploadError: iCloud's upload error for a file of this Mac's, if any.
+    public init(
+        root: URL,
+        device: SyncDeviceID,
+        generation: String = SyncFolder.newGeneration(),
+        uploadError: @escaping @Sendable (URL) -> (any Error)? = SyncFolder.uploadingError(of:)
+    ) {
         self.root = root
         self.device = device
         self.generation = generation
+        self.uploadError = uploadError
+    }
+
+    /// What iCloud last said when it could not upload `url`, or `nil`.
+    public static func uploadingError(of url: URL) -> (any Error)? {
+        (try? url.resourceValues(forKeys: [.ubiquitousItemUploadingErrorKey]))?.ubiquitousItemUploadingError
     }
 
     /// A fresh generation id: sixteen lowercase hex digits.
@@ -165,8 +185,10 @@ public actor SyncFolder {
         }
         if let failure {
             fileNumber = target + 1
+            writeProblem = .writing(failure)
             throw failure
         }
+        writeProblem = nil
         fileNumber = target
         nextSeq += Int64(ops.count)
         bytesSinceSnapshot += data.count
@@ -184,7 +206,7 @@ public actor SyncFolder {
         defer { endWriting() }
         let data = try SyncFiles.encode(snapshot)
         let (root, device) = (root, device)
-        let stamp = try await onQueue {
+        let stamp = try await recordingWrite {
             let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
             let file = directory.appendingPathComponent("snapshot.json")
             try replaceCoordinated(file, with: data)
@@ -209,7 +231,7 @@ public actor SyncFolder {
         defer { endWriting() }
         let data = try SyncFiles.encode(info)
         let (root, device) = (root, device)
-        try await onQueue {
+        try await recordingWrite {
             let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
             try replaceCoordinated(directory.appendingPathComponent("device.json"), with: data)
         }
@@ -295,6 +317,19 @@ public actor SyncFolder {
     public func readDevices() async -> [SyncDeviceID: SyncFiles.Decoded<SyncDeviceInfo>] {
         let root = root
         return (try? await onQueue { Self.readDeviceFiles(root: root) }) ?? [:]
+    }
+
+    /// The hardware UUID each of `owners`' `device.json` names, even one only a newer Tick
+    /// reads, when it can be found there.
+    public func readHardware(of owners: Set<SyncDeviceID>) async -> [SyncDeviceID: String] {
+        let root = root
+        return (try? await onQueue {
+            owners.reduce(into: [SyncDeviceID: String]()) { found, owner in
+                let url = root.appendingPathComponent("devices/\(owner.rawValue)/device.json")
+                guard let data = try? coordinatedRead(url) else { return }
+                found[owner] = SyncFiles.hardware(inDevice: data)
+            }
+        }) ?? [:]
     }
 
     /// Mark resolved the conflict versions that were read, once what they held is saved,
@@ -562,7 +597,51 @@ public actor SyncFolder {
         "ops-\(generation)-\(number).jsonl"
     }
 
+    // MARK: - Health
+
+    /// Note that iCloud Drive is off when the folder `Tick Sync` lives in is gone. Only a
+    /// write that succeeds says it is back, as it is the write that matters.
+    public func checkContainer() async {
+        let container = root.deletingLastPathComponent()
+        let exists = (try? await onQueue {
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: container.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }) ?? true
+        if !exists { writeProblem = .iCloudDriveOff }
+    }
+
+    /// `true` only when `owner`'s folder is certainly gone: `devices` is there and it is
+    /// not. A folder that merely cannot be listed is not gone.
+    public func isGone(_ owner: SyncDeviceID) async -> Bool {
+        let devices = root.appendingPathComponent("devices", isDirectory: true)
+        return (try? await onQueue {
+            FileManager.default.fileExists(atPath: devices.path)
+                && !FileManager.default.fileExists(atPath: devices.appendingPathComponent(owner.rawValue).path)
+        }) ?? false
+    }
+
+    /// The first upload error iCloud reports for any of this Mac's files, or `nil`.
+    public func ownUploadError() async -> (any Error)? {
+        let (folder, uploadError) = (root.appendingPathComponent("devices/\(device.rawValue)", isDirectory: true), uploadError)
+        return try? await onQueue { () -> (any Error)? in
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            return files.lazy.compactMap(uploadError).first
+        }
+    }
+
     // MARK: - Running file work
+
+    /// Run a write to this Mac's folder on the folder's queue, and remember how it went.
+    private func recordingWrite<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        do {
+            let result = try await onQueue(work)
+            writeProblem = nil
+            return result
+        } catch {
+            writeProblem = .writing(error)
+            throw error
+        }
+    }
 
     /// Run blocking file work on the folder's own queue.
     private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

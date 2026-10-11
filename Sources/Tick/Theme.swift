@@ -364,6 +364,11 @@ enum Theme {
     /// The rule above the footer. The system divider, not the row hairline.
     static let footerRuleColor = Color(nsColor: .separatorColor)
 
+    /// The footer's text: the system's secondary label colour as a plain colour. The
+    /// hierarchical `.secondary` over the bar material lost its grey on a status that
+    /// changed under the footer's animation, and was drawn in the primary colour.
+    static let footerTextColor = Color(nsColor: .secondaryLabelColor)
+
     // MARK: - Motion
 
     /// "The whole boundary is a single `RollDayForward` command, animated with

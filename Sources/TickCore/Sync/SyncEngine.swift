@@ -12,13 +12,19 @@ public struct SyncSetup: Sendable {
     public var lockURL: URL
     /// Where the database is copied before the first sync ever runs.
     public var backupURL: URL
+    /// Reads iCloud's upload error for one of this Mac's sync files.
+    public var uploadError: @Sendable (URL) -> (any Error)?
 
-    public init(root: URL, hardware: String, name: String, lockURL: URL, backupURL: URL) {
+    public init(
+        root: URL, hardware: String, name: String, lockURL: URL, backupURL: URL,
+        uploadError: @escaping @Sendable (URL) -> (any Error)? = SyncFolder.uploadingError(of:)
+    ) {
         self.root = root
         self.hardware = hardware
         self.name = name
         self.lockURL = lockURL
         self.backupURL = backupURL
+        self.uploadError = uploadError
     }
 }
 
@@ -50,9 +56,26 @@ public final class SyncEngine {
     /// What every other device last said about itself, for the status line.
     public private(set) var devices: [SyncDeviceID: SyncDeviceInfo] = [:]
 
-    /// Devices whose files held something only a newer Tick reads at the last pull, with
-    /// what it was.
+    /// Devices whose files hold something only a newer Tick reads, with what it was. A
+    /// device leaves it only when a pull reads its `device.json` cleanly and finds it all
+    /// readable, so a pull that cannot list the folder, or finds `device.json` torn, does
+    /// not flicker it away. This Mac's own earlier files are here only for the pull that
+    /// found them, and never warned about.
     public private(set) var stopped: [SyncDeviceID: String] = [:]
+
+    /// The hardware named by `device.json` files only a newer Tick reads, so a folder of
+    /// this Mac's own past is still known as its own.
+    private var stoppedHardware: [SyncDeviceID: String] = [:]
+
+    /// When this launch last wrote this Mac's heartbeat: its `device.json`, rewritten once
+    /// each calendar day while Tick runs, so the other Mac can tell a quiet Mac from one
+    /// that is gone.
+    private var lastHeartbeat: Date?
+
+    /// The folder's write problem and iCloud's upload verdict at the last publish or
+    /// pull.
+    private var writeProblem: SyncProblem?
+    private var storageFull = false
 
     /// The claim to sync on this Mac, held for the engine's life.
     private let lock: SyncInstanceLock?
@@ -124,7 +147,7 @@ public final class SyncEngine {
         try await store.flush()
         try database.saveIdentity(device: device, hardware: setup.hardware)
         let engine = SyncEngine(
-            store: store, database: database, folder: SyncFolder(root: setup.root, device: device),
+            store: store, database: database, folder: SyncFolder(root: setup.root, device: device, uploadError: setup.uploadError),
             name: setup.name, hardware: setup.hardware, lock: lock)
         do {
             try await engine.bootstrap()
@@ -133,6 +156,7 @@ public final class SyncEngine {
             // outbox and the next publish tries again.
             TickLog.sync.error("could not publish at start: \(error, privacy: .public)")
         }
+        await engine.checkHealth()
         return engine
     }
 
@@ -166,6 +190,17 @@ public final class SyncEngine {
     /// and a tag colour chosen since the last `device.json` is written to a new one.
     @discardableResult
     public func publish(limit: Int = .max) async throws -> [SyncOp] {
+        do {
+            let published = try await publishOutbox(limit: limit)
+            await checkHealth()
+            return published
+        } catch {
+            await checkHealth()
+            throw error
+        }
+    }
+
+    private func publishOutbox(limit: Int) async throws -> [SyncOp] {
         try await store.flush()
         if !(await folder.hasOwnSnapshot()) {
             try await writeSnapshot()
@@ -187,10 +222,25 @@ public final class SyncEngine {
         if await folder.bytesSinceSnapshot > Self.snapshotThreshold {
             try await writeSnapshot()
         }
-        if deviceFileUnpublished || store.syncReplica?.tagColorsUnpublished == true {
+        // A write problem is retried here too: the device file is the smallest write that
+        // proves the folder works again.
+        if deviceFileUnpublished || store.syncReplica?.tagColorsUnpublished == true || heartbeatIsDue || writeProblem != nil {
             try await writeDeviceFile()
         }
         return published
+    }
+
+    /// `true` when this launch has not written a heartbeat today. Keyed on the calendar
+    /// day, not an interval, so the day change that prompts a pull always finds it due.
+    private var heartbeatIsDue: Bool {
+        guard let lastHeartbeat else { return true }
+        return !store.calendar.isDate(lastHeartbeat, inSameDayAs: store.now)
+    }
+
+    /// Whether a publish is owed although nothing local changed: the device file or the
+    /// heartbeat is due, or a write failed and should be tried again.
+    public var wantsPublish: Bool {
+        deviceFileUnpublished || heartbeatIsDue || writeProblem != nil
     }
 
     /// Write this Mac's whole merged state as its snapshot, and let the folder delete the
@@ -227,6 +277,42 @@ public final class SyncEngine {
         try await folder.writeDevice(info)
         replica.markTagColorsPublished(info.tagColors)
         deviceFileUnpublished = false
+        lastHeartbeat = store.now
+    }
+
+    // MARK: - Health
+
+    /// What the footer should say, or `nil` while sync works.
+    ///
+    /// This Mac's own trouble comes first, as it stops both directions. This Mac's own
+    /// folder, and folders that carry its hardware under an older id, are its own past,
+    /// read for their ops and never warned about; of several folders from one other Mac,
+    /// its newest heartbeat counts.
+    public var problem: SyncProblem? {
+        if let writeProblem { return writeProblem }
+        if storageFull { return .storageFull }
+        let isOwn = { (device: SyncDeviceID) in
+            device == self.folder.device
+                || (!self.hardware.isEmpty && (self.devices[device]?.hardware ?? self.stoppedHardware[device]) == self.hardware)
+        }
+        let others = devices.filter { !isOwn($0.key) }
+        let stoppedOthers = stopped.keys.filter { !isOwn($0) }.sorted { $0.rawValue < $1.rawValue }
+        if let device = stoppedOthers.first {
+            return .updateTick(on: devices[device]?.name ?? SyncProblem.unknownMacName)
+        }
+        let newest = Dictionary(grouping: others.values, by: \.hardware).compactMap { $0.value.max { $0.heartbeat < $1.heartbeat } }
+        let now = HybridLogicalClock.milliseconds(store.now)
+        let silent = newest
+            .map { (name: $0.name, days: Int((now - $0.heartbeat) / 86_400_000)) }
+            .filter { $0.days > SyncProblem.silentAfterDays }
+            .max { $0.days < $1.days }
+        return silent.map { .silent(name: $0.name, days: $0.days) }
+    }
+
+    /// Read the folder's write verdict and iCloud's upload verdict for this Mac's files.
+    private func checkHealth() async {
+        writeProblem = await folder.writeProblem
+        storageFull = (await folder.ownUploadError()).map(SyncProblem.isQuotaExceeded) ?? false
     }
 
     // MARK: - Pulling
@@ -242,6 +328,18 @@ public final class SyncEngine {
     ///   replaced file would make the store see it all again. For tests.
     @discardableResult
     public func pull(fromTheStart: Bool = false) async throws -> SyncFolderRead {
+        await folder.checkContainer()
+        do {
+            let read = try await pullFolder(fromTheStart: fromTheStart)
+            await checkHealth()
+            return read
+        } catch {
+            await checkHealth()
+            throw error
+        }
+    }
+
+    private func pullFolder(fromTheStart: Bool) async throws -> SyncFolderRead {
         try await store.flush()
         let database = database
         var positions = fromTheStart ? [:] : try await _Concurrency.Task.detached(priority: .utility) {
@@ -252,6 +350,9 @@ public final class SyncEngine {
         let deviceFiles = await folder.readDevices().filter { $0.key != folder.device }
         for (owner, decoded) in deviceFiles {
             if case .unsupported(let reason) = decoded { unreadable[owner] = reason }
+        }
+        if !unreadable.isEmpty {
+            stoppedHardware.merge(await folder.readHardware(of: Set(unreadable.keys))) { _, now in now }
         }
         let snapshots = await folder.readSnapshots(stopped: Set(unreadable.keys))
         for (owner, decoded) in snapshots {
@@ -296,7 +397,17 @@ public final class SyncEngine {
             }
         }
 
-        stopped = unreadable.merging(read.stopped) { files, _ in files }
+        // A device whose device file this pull did not read cleanly keeps the reason it
+        // had, unless its folder is gone altogether. This Mac's own never stays.
+        var unread = stopped.filter { owner, _ in
+            if owner == folder.device { return false }
+            if case .value? = deviceFiles[owner] { return false }
+            return true
+        }
+        for device in unread.keys where await folder.isGone(device) {
+            unread[device] = nil
+        }
+        stopped = unread.merging(unreadable.merging(read.stopped) { files, _ in files }) { _, now in now }
         for (device, reason) in stopped {
             TickLog.sync.notice("stopped reading \(device.rawValue, privacy: .public): \(reason, privacy: .public)")
         }

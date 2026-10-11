@@ -17,9 +17,22 @@ public struct SyncFolderRead: Hashable, Sendable {
     /// Files or lines that could not be read and were skipped, for the log.
     public var problems: [String] = []
 
-    /// Files whose iCloud conflict versions were all read, with the versions read, to
-    /// resolve once what they held is saved.
+    /// Files whose iCloud conflict versions were all read to the end, with the file, and
+    /// the versions read, to resolve once what they held is saved.
     public var resolvable: [URL: Set<URL>] = [:]
+}
+
+/// A log file's contents and those of its unresolved iCloud conflict versions.
+struct SyncLogContents {
+    /// The file's contents, then each conflict version's.
+    var data: [Data] = []
+
+    /// The conflict versions read, or nil when one could not be: only a file whose every
+    /// version was read may have them resolved.
+    var versions: Set<URL>? = []
+
+    /// What could not be read, for the log.
+    var problems: [String] = []
 }
 
 /// A sync folder that cannot be used.
@@ -151,23 +164,31 @@ public actor SyncFolder {
                 if owner == device, generation == self.generation { continue }
                 logs[generation, default: []].append((number, copy, url))
             }
-            readLogs(of: owner, logs, after: positions, into: &result)
+            Self.readLogs(of: owner, logs, after: positions, into: &result, contents: Self.contents(of:))
         }
         return result
     }
 
-    private func readLogs(
+    /// Read one device's logs, each file through `contents`.
+    ///
+    /// A file's conflict versions become resolvable only once every line of the file and
+    /// of each version was read: a line that stops the device leaves them, and those of
+    /// every file after it, unresolved, since what they hold past it is not saved yet.
+    static func readLogs(
         of owner: SyncDeviceID,
         _ logs: [String: [(number: Int, copy: Int, url: URL)]],
         after positions: [SyncLogPosition: Int64],
-        into result: inout SyncFolderRead
+        into result: inout SyncFolderRead,
+        contents: (URL) -> SyncLogContents
     ) {
         for (generation, files) in logs.sorted(by: { $0.key < $1.key }) {
             let position = SyncLogPosition(device: owner, generation: generation)
             let start = positions[position] ?? 0
             var seen: Set<Int64> = []
             for file in files.sorted(by: { ($0.number, $0.copy) < ($1.number, $1.copy) }) {
-                for data in contents(of: file.url, into: &result) {
+                let found = contents(file.url)
+                result.problems += found.problems
+                for data in found.data {
                     for line in SyncWire.lines(in: data).complete {
                         switch SyncWire.decode(line) {
                         case .op(let envelope):
@@ -187,6 +208,7 @@ public actor SyncFolder {
                         }
                     }
                 }
+                if let versions = found.versions, !versions.isEmpty { result.resolvable[file.url] = versions }
             }
             let reached = Self.contiguous(from: start, seen)
             if reached > start { result.positions[position] = reached }
@@ -204,30 +226,27 @@ public actor SyncFolder {
     /// A file's contents, then those of any unresolved conflict versions iCloud keeps of
     /// it, which no listing shows.
     ///
-    /// Conflict versions are left in place here. A file whose every version was read is
-    /// listed in ``SyncFolderRead/resolvable``, and only ``resolveConflicts(in:)``, run
-    /// once the store has saved what was read, removes them: until then they are the only
-    /// copy of the ops they hold.
-    private func contents(of url: URL, into result: inout SyncFolderRead) -> [Data] {
-        var found: [Data] = []
+    /// Conflict versions are left in place here. Only ``resolveConflicts(in:)``, run once
+    /// the store has saved what was read, removes them: until then they are the only copy
+    /// of the ops they hold.
+    private static func contents(of url: URL) -> SyncLogContents {
+        var found = SyncLogContents()
         do {
-            found.append(try coordinatedRead(url))
+            found.data.append(try coordinatedRead(url))
         } catch {
-            result.problems.append("\(url.lastPathComponent): \(error.localizedDescription)")
-            return []
+            found.problems.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            found.versions = nil
+            return found
         }
-        let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
-        guard !conflicts.isEmpty else { return found }
-        var read: Set<URL> = []
-        for version in conflicts {
+        for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? [] {
             do {
-                found.append(try coordinatedRead(version.url))
-                read.insert(version.url)
+                found.data.append(try coordinatedRead(version.url))
+                found.versions?.insert(version.url)
             } catch {
-                result.problems.append("\(url.lastPathComponent), a conflict version: \(error.localizedDescription)")
+                found.problems.append("\(url.lastPathComponent), a conflict version: \(error.localizedDescription)")
+                found.versions = nil
             }
         }
-        if read.count == conflicts.count { result.resolvable[url] = read }
         return found
     }
 

@@ -177,6 +177,44 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(a.store.task(id: id)?.title, "renamed after the newer line")
     }
 
+    /// iCloud conflict versions cannot be made in a temporary folder, so each file's
+    /// contents, versions included, are handed to the reader directly.
+    func testConflictVersionsStayUnresolvedWhenALineFromANewerTickStopsTheirDevice() throws {
+        let owner = SyncDeviceID(rawValue: "mac-b")
+        let newer = Data(#"{"v":2,"device":"mac-b","gen":"aaaa","seq":99,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
+        let folder = root.appendingPathComponent("devices/mac-b", isDirectory: true)
+        let files = (1...3).map { (number: $0, copy: 0, url: folder.appendingPathComponent("ops-aaaa-\($0).jsonl")) }
+        let versions = files.map { Set([container.appendingPathComponent("versions/\($0.number)")]) }
+        let lines = try files.map { try newTask(UUID(), title: "in file \($0.number)", device: "mac-b", from: Int64($0.number) * 100) }
+
+        func read(_ contents: [SyncLogContents]) -> SyncFolderRead {
+            var result = SyncFolderRead()
+            SyncFolder.readLogs(of: owner, ["aaaa": files], after: [:], into: &result) { url in
+                contents[files.firstIndex { $0.url == url } ?? 0]
+            }
+            return result
+        }
+        func clean(_ index: Int) -> SyncLogContents {
+            SyncLogContents(data: [lines[index], lines[index]], versions: versions[index])
+        }
+
+        let stoppedInFile = read([clean(0), SyncLogContents(data: [newer, lines[1]], versions: versions[1]), clean(2)])
+        XCTAssertEqual(stoppedInFile.stopped[owner], "format version 2")
+        XCTAssertEqual(stoppedInFile.resolvable, [files[0].url: versions[0]],
+                       "a stop in the file itself leaves its versions, and every later file's, unresolved")
+
+        let stoppedInVersion = read([clean(0), SyncLogContents(data: [lines[1], newer + lines[1]], versions: versions[1]), clean(2)])
+        XCTAssertEqual(stoppedInVersion.stopped[owner], "format version 2")
+        XCTAssertEqual(stoppedInVersion.resolvable, [files[0].url: versions[0]],
+                       "so does a stop in one of its conflict versions")
+
+        let unreadVersion = read([clean(0), SyncLogContents(data: [lines[1]], versions: nil, problems: ["a conflict version"]), clean(2)])
+        XCTAssertTrue(unreadVersion.stopped.isEmpty)
+        XCTAssertEqual(unreadVersion.resolvable, [files[0].url: versions[0], files[2].url: versions[2]],
+                       "a version that could not be read keeps only its own file's versions")
+        XCTAssertEqual(unreadVersion.problems, ["a conflict version"])
+    }
+
     // MARK: - Gaps, restores
 
     func testALogFileThatArrivesLateIsStillReadWhenItComes() async throws {

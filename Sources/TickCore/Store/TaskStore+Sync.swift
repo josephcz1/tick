@@ -166,16 +166,36 @@ extension TaskStore {
         upsert(shownRow(synced))
     }
 
-    /// `true` when nobody but this Mac's roll has set the task's synced `dueAt` since the
-    /// roll ran, so undoing the roll may put its old date back.
+    /// `true` when the task's synced `dueAt` still holds the stamp a command captured, so
+    /// undoing or redoing the command may put the date it saw back.
     ///
-    /// - Parameter captured: The stamp the roll saw, or `nil` when sync was off then - the
-    ///   roll a launch runs comes before sync starts. Without one, only a stamp from the
-    ///   other Mac counts as a change: turning sync on stamps every task as this Mac's.
-    func dueAtIsUnchangedSinceRoll(_ id: UUID, captured: SyncStamp?) -> Bool {
+    /// - Parameter captured: The stamp the command saw, or `nil` when sync was off then -
+    ///   the roll a launch runs comes before sync starts. Without one, only a stamp from
+    ///   the other Mac counts as a change: turning sync on stamps every task as this Mac's.
+    func dueAtIsUnchanged(_ id: UUID, since captured: SyncStamp?) -> Bool {
         guard let replica = syncReplica, let current = replica.state[id]?.fields[.dueAt]?.stamp else { return true }
         if let captured { return current == captured }
         return current.device == replica.device
+    }
+
+    /// Give `task`, whose `completedAt` a toggle has just set, the `dueAt` and `dueHasTime`
+    /// the list shows for it today.
+    ///
+    /// The values the toggle found come back exactly, and an open task due before today
+    /// is then carried to today. When the other Mac has set `dueAt` since the toggle was
+    /// made, its merged values replace them and take the carry rule whether open or not,
+    /// as the other Mac shows them. Local either way: the toggle sends only `completedAt`.
+    func showDue(of task: inout Task, dueAt: Date?, dueHasTime: Bool, captured: SyncStamp?) {
+        if dueAtIsUnchanged(task.id, since: captured) {
+            task.dueAt = dueAt
+            task.dueHasTime = dueHasTime
+        } else if let synced = syncReplica?.state[task.id]?.syncedTask(id: task.id, updatedAt: task.updatedAt) {
+            task.dueAt = synced.dueAt
+            task.dueHasTime = synced.dueHasTime
+            task = shownRow(task)
+            return
+        }
+        if task.completedAt == nil { task = shownRow(task) }
     }
 
     /// The stamp sync holds for one field of one task, or `nil` with sync off.

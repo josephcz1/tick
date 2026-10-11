@@ -617,6 +617,9 @@ public final class TaskStore {
                 taskID: id,
                 previousCompletedAt: task.completedAt,
                 newCompletedAt: task.isCompleted ? nil : now,
+                previousDueAt: task.dueAt,
+                previousDueHasTime: task.dueHasTime,
+                syncedDueAtStamp: syncStamp(of: id, .dueAt),
                 previousUpdatedAt: task.updatedAt,
                 newUpdatedAt: now
             )
@@ -882,10 +885,9 @@ public final class TaskStore {
 
     /// The stamp sync holds for each task's `dueAt`, for the roll to compare at undo.
     private func syncedDueAtStamps(of ids: [UUID]) -> [UUID: SyncStamp] {
-        guard let replica = syncReplica else { return [:] }
         var stamps: [UUID: SyncStamp] = [:]
         for id in ids {
-            stamps[id] = replica.state[id]?.fields[.dueAt]?.stamp
+            stamps[id] = syncStamp(of: id, .dueAt)
         }
         return stamps
     }

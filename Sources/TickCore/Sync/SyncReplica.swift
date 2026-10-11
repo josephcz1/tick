@@ -176,7 +176,7 @@ public final class SyncReplica {
 
     /// `true` when sync holds a value for every field of this task.
     private func hasEveryField(_ taskID: UUID) -> Bool {
-        state[taskID]?.fields.count == SyncField.allCases.count
+        state[taskID]?.isComplete == true
     }
 
     /// One op, stamped with a fresh reading, so two ops in one batch never share a stamp

@@ -320,6 +320,97 @@ final class SyncScenarioTests: XCTestCase {
                        "undoing the roll shows it as it is now, not as the roll saw it")
     }
 
+    /// Monday: a task due Monday 9:30, on both Macs. Tuesday: both roll, carrying it, and
+    /// A ticks it off. Friday: both roll again, which leaves it on Tuesday.
+    private func taskTickedOffTuesdaySeenOnFriday() async throws -> (TwoMacs, TickTask) {
+        let mondayMorning = Fixtures.clock.advanced(byDays: -1)
+        let macs = try await TwoMacs.make(clockA: mondayMorning, clockB: mondayMorning)
+        let task = macs.a.store.add(title: "pay rent", dueAt: Fixtures.date(2026, 9, 21, 9, 30), hasTime: true)
+        try await macs.sync()
+        macs.a.advance(by: day)
+        macs.b.advance(by: day)
+        macs.a.store.toggleComplete(task.id)
+        try await macs.sync()
+        macs.a.advance(by: 3 * day)
+        macs.b.advance(by: 3 * day)
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.task(id: task.id)?.dueAt, tuesday, mac.name)
+        }
+        return (macs, task)
+    }
+
+    func testUntickingATaskTickedOffDaysAgoShowsTheSameRowOnBothMacsAtOnce() async throws {
+        let (macs, task) = try await taskTickedOffTuesdaySeenOnFriday()
+
+        macs.a.store.toggleComplete(task.id)
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let row = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertNil(row.completedAt, mac.name)
+            XCTAssertEqual(row.dueAt, friday, mac.name)
+            XCTAssertFalse(row.dueHasTime, mac.name)
+            XCTAssertEqual(mac.store.carriedDays(for: row), 4, mac.name)
+        }
+
+        macs.a.advance(by: minute)
+        macs.a.store.undo()
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let row = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertTrue(row.isCompleted, mac.name)
+            XCTAssertEqual(row.dueAt, tuesday, "back on the day it was ticked off on " + mac.name)
+            XCTAssertFalse(row.dueHasTime, mac.name)
+            XCTAssertEqual(mac.store.carriedDays(for: row), 1, mac.name)
+        }
+    }
+
+    func testUndoingAnUntickAfterTheOtherMacRescheduledKeepsTheirDateOnBothMacs() async throws {
+        let (macs, task) = try await taskTickedOffTuesdaySeenOnFriday()
+        let nextMonday = Fixtures.date(2026, 9, 28)
+
+        macs.a.store.toggleComplete(task.id)
+        try await macs.sync()
+        macs.b.advance(by: minute)
+        macs.b.store.reschedule(task.id, to: nextMonday, hasTime: false)
+        try await macs.sync()
+
+        macs.a.advance(by: 2 * minute)
+        macs.a.store.undo()
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let row = try XCTUnwrap(mac.store.task(id: task.id), mac.name)
+            XCTAssertTrue(row.isCompleted, mac.name)
+            XCTAssertEqual(row.dueAt, nextMonday, "the other Mac's date, not the one the untick found, on " + mac.name)
+        }
+    }
+
+    // MARK: - Read positions
+
+    func testReadPositionsAreSavedWithTheBatchAndNeverMoveBack() async throws {
+        let macs = try await TwoMacs.make()
+        let task = macs.a.store.add(title: "buy milk")
+        try await macs.a.publish()
+        let position = SyncLogPosition(device: macs.a.device, generation: "generation-1")
+        let read = Int64(macs.a.log.count)
+
+        macs.b.store.receive(SyncIncoming(ops: macs.a.log, positions: [position: read]))
+        try await macs.b.store.flush()
+        XCTAssertEqual(try macs.b.database.loadPositions(), [position: read])
+        XCTAssertEqual(try macs.b.rowsOnDisk()[task.id]?.title, "buy milk", "saved with the rows it read")
+
+        // A file read again from an older copy must not make the next read start over.
+        macs.b.store.receive(SyncIncoming(ops: Array(macs.a.log.prefix(1)), positions: [position: 1]))
+        try await macs.b.store.flush()
+        XCTAssertEqual(try macs.b.database.loadPositions(), [position: read], "never moves back")
+
+        macs.b.store.receive(SyncIncoming(positions: [position: read + 2]))
+        try await macs.b.store.flush()
+        XCTAssertEqual(try macs.b.database.loadPositions(), [position: read + 2], "and moves on")
+    }
+
     // MARK: - Check 6: hidden Done history
 
     func testHiddenDoneHistoryIsSentWholeAndStaysHiddenOnTheOtherMac() async throws {

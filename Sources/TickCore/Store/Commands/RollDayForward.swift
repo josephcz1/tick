@@ -132,7 +132,7 @@ public struct RollDayForward: Command {
     public func revert(in store: TaskStore) -> [TaskChange] {
         var changes: [TaskChange] = []
         // The other Mac rescheduled it since the roll: its date is theirs, not ours to undo.
-        for carry in carries where store.dueAtIsUnchangedSinceRoll(carry.taskID, captured: syncedDueAtStamps[carry.taskID]) {
+        for carry in carries where store.dueAtIsUnchanged(carry.taskID, since: syncedDueAtStamps[carry.taskID]) {
             changes += store.changes(mutating: carry.taskID, sync: .local) { task in
                 task.dueAt = carry.previousDueAt
                 task.dueHasTime = carry.previousDueHasTime

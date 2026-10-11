@@ -272,6 +272,25 @@ final class SyncOutboxTests: XCTestCase {
         ], "undo writes the nudged Saturday back, and only the three date fields")
     }
 
+    func testUntickingAnOldCompletedTaskCarriesItHereButSendsOnlyTheCompletion() async throws {
+        let monday = Fixtures.date(2026, 9, 21)
+        let old = Fixtures.task(title: "ticked off monday", dueAt: monday, plannedFor: monday,
+                                completedAt: Fixtures.date(2026, 9, 21, 17, 0))
+        store.perform(AddTask(task: old))
+        titles[old.id] = old.title
+        sent = try await drain()
+
+        store.toggleComplete(old.id)
+        XCTAssertEqual(store.task(id: old.id)?.dueAt, today, "carried to today here, at once")
+        sent = try await drain()
+        XCTAssertEqual(sent, ["ticked off monday set completedAt=nil"], "the carry itself is never sent")
+
+        store.undo()
+        XCTAssertEqual(store.task(id: old.id)?.dueAt, monday, "undo puts the old date back")
+        sent = try await drain()
+        XCTAssertEqual(sent, ["ticked off monday set completedAt=day-0.708333"])
+    }
+
     // MARK: - Ordering
 
     func testAReorderSendsOnlyTheMovedRowsSortKey() async throws {

@@ -555,6 +555,58 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.tasks, [task])
     }
 
+    /// What the test below leaves out: ticking, unticking, undo and redo on overdue tasks,
+    /// with day rolls in between. However they interleave, an open row is never left
+    /// overdue and uncarried, and a redo straight after an undo lands exactly where the
+    /// undo started.
+    func testRandomTicksAndUndoOnOverdueTasksKeepOpenRowsCarried() {
+        for seed in 0..<100 as Range<UInt64> {
+            var random = StoreRandom(seed: 0x71C4_0000_0000_0000 ^ seed)
+            let manager = UndoManager()
+            manager.groupsByEvent = false
+            let rows = (0..<6).map { index -> TickTask in
+                let offset = [-4, -1, 0, 2, -2, -6][index]
+                let due = Fixtures.calendar.date(byAdding: .day, value: offset, to: Fixtures.date(2026, 9, 22))
+                let ticked = Bool.random(using: &random) ? Fixtures.calendar.date(byAdding: .day, value: Int.random(in: -3...0, using: &random), to: Fixtures.now) : nil
+                return Fixtures.task(title: "row \(index)", dueAt: index == 5 ? nil : due, plannedFor: due,
+                                     completedAt: ticked, sortKey: Double(index) * SortKey.gap)
+            }
+            let store = Fixtures.store(tasks: rows)
+            store.undoManager = manager
+            store.rollDayForward()
+            // Undoing a roll rightly puts overdue dates back; this test is about ticks, so
+            // rolls stay off the undo stack.
+            manager.removeAllActions()
+
+            for _ in 0..<30 {
+                switch Int.random(in: 0..<10, using: &random) {
+                case 0...4:
+                    let row = store.tasks[Int.random(in: 0..<store.tasks.count, using: &random)]
+                    store.toggleComplete(row.id)
+                case 5, 6:
+                    let before = store.tasks.sorted { $0.id.uuidString < $1.id.uuidString }
+                    guard manager.canUndo else { continue }
+                    store.undo()
+                    store.redo()
+                    XCTAssertEqual(store.tasks.sorted { $0.id.uuidString < $1.id.uuidString }, before,
+                                   "seed \(seed): a redo after an undo is not where the undo started")
+                case 7:
+                    store.undo()
+                case 8:
+                    store.redo()
+                default:
+                    store.clock = (store.clock as? FixedClock ?? Fixtures.clock).advanced(byDays: 1)
+                    store.rollDayForwardIfNeeded()
+                    manager.removeAllActions()
+                }
+                for row in store.tasks where !row.isCompleted {
+                    XCTAssertEqual(row, DayBoundary.carried(row, now: store.sectionDate, calendar: store.sectionCalendar),
+                                   "seed \(seed): \(row.title) is open but overdue and not carried")
+                }
+            }
+        }
+    }
+
     /// 200 randomised steps of perform / undo / redo against a reference history.
     /// The store must match the reference after every single step, and unwinding the
     /// whole history must land on the exact starting state.

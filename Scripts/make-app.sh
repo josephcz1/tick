@@ -70,9 +70,10 @@ if ! HEAD_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)"; then
 	exit 1
 fi
 BUILD_NUMBER="$(git -C "$REPO_ROOT" rev-list --count --first-parent HEAD)"
+MAIN_FIRST_PARENTS="$(git -C "$REPO_ROOT" rev-list --first-parent origin/main 2>/dev/null || true)"
 PUBLISHABLE=false
 if [[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ]] \
-	&& git -C "$REPO_ROOT" rev-list --first-parent origin/main 2>/dev/null | grep -qx "$HEAD_COMMIT"; then
+	&& grep -qx "$HEAD_COMMIT" <<<"$MAIN_FIRST_PARENTS"; then
 	PUBLISHABLE=true
 fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP_BUNDLE/Contents/Info.plist"

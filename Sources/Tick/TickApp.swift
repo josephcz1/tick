@@ -221,7 +221,8 @@ final class AppEnvironment {
     private var updateCheck: _Concurrency.Task<Void, Never>?
 
     /// Publish this build if it is newer than every published one, then offer the newest
-    /// build another Mac published, if this Mac can run it and no sync work is unsent.
+    /// build another Mac published, if this Mac can run it, its zip is whole here and no
+    /// sync work is unsent.
     /// Runs whenever sync goes idle: after it starts, and after every pull. No timer.
     func checkForUpdate() {
         guard updateCheck == nil else {
@@ -243,13 +244,16 @@ final class AppEnvironment {
                     TickLog.app.error("could not publish build \(running.build): \(error, privacy: .public)")
                 }
             }
+            // Only a build whose zip is already whole on this Mac is offered; one still on
+            // its way is asked for, and the pull its arrival causes looks again.
+            let downloaded = await shelf.downloaded(AppUpdate.candidates(for: running, from: published))
             let outboxIsEmpty = await _Concurrency.Task.detached(priority: .utility) {
                 (try? database.loadOutbox(limit: 1).isEmpty) ?? false
             }.value
             guard let self else { return }
             updateCheck = nil
             let syncIsIdle = outboxIsEmpty && !store.hasHeldIncoming
-            let offer = AppUpdate.offer(for: running, from: published, syncIsIdle: syncIsIdle)
+            let offer = AppUpdate.offer(for: running, from: downloaded, syncIsIdle: syncIsIdle)
             switch controller.updateLine {
             case .installing:
                 break

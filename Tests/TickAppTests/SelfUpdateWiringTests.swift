@@ -131,16 +131,40 @@ final class SelfUpdateWiringTests: XCTestCase {
         guard case .ready? = older.controller.updateLine else { return XCTFail("offered once the edit went out") }
     }
 
-    func testAFailedUpdateLeavesTheRunningTickAndSaysSo() async throws {
+    func testABuildIsOfferedOnlyOnceItsZipIsHereAndMatches() async throws {
         let (container, root) = try roots()
         let newer = try await makeMac("mac-a", build: 8, root: root, container: container)
-        let older = try await makeMac("mac-b", build: 7, root: root, container: container)
-        await older.folderChanged()
         let device = try XCTUnwrap(newer.environment.syncRunner?.engine.folder.device)
         let zip = root.appendingPathComponent("app/\(device.rawValue)/Tick.zip")
-        var bytes = try Data(contentsOf: zip)
-        bytes[bytes.count / 2] ^= 0xFF
-        try bytes.write(to: zip)
+        let right = try Data(contentsOf: zip)
+        try FileManager.default.removeItem(at: zip)
+
+        let older = try await makeMac("mac-b", build: 7, root: root, container: container)
+        XCTAssertNil(older.controller.updateLine, "the manifest is here, its zip is not")
+
+        var wrong = right
+        wrong[wrong.count / 2] ^= 0xFF
+        try wrong.write(to: zip)
+        await older.folderChanged()
+        XCTAssertNil(older.controller.updateLine, "a zip that does not match its manifest")
+
+        try right.write(to: zip)
+        await older.folderChanged()
+        guard case .ready(let offered, _)? = older.controller.updateLine else {
+            return XCTFail("offered once the right zip arrived, has \(String(describing: older.controller.updateLine))")
+        }
+        XCTAssertEqual(offered.build, 8)
+    }
+
+    func testAFailedUpdateLeavesTheRunningTickAndSaysSo() async throws {
+        let (container, root) = try roots()
+        _ = try await makeMac("mac-a", build: 8, root: root, container: container)
+        let older = try await makeMac("mac-b", build: 7, root: root, container: container)
+        await older.folderChanged()
+        // macOS refuses the swap, as a read-only Applications folder would.
+        let applications = older.app.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: applications.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: applications.path) }
 
         older.controller.installUpdate?()
         await older.environment.updateInstalled()

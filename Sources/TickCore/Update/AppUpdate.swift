@@ -142,10 +142,15 @@ public enum AppUpdate {
         for running: RunningApp, from published: [SyncDeviceID: AppBuild], syncIsIdle: Bool
     ) -> (device: SyncDeviceID, build: AppBuild)? {
         guard syncIsIdle else { return nil }
-        return published
-            .filter { $0.value.build > running.build && running.canRun($0.value) }
+        return candidates(for: running, from: published)
             .max { $0.value.build < $1.value.build }
             .map { (device: $0.key, build: $0.value) }
+    }
+
+    /// The published builds newer than `running` that this Mac can run: the ones whose
+    /// zip is worth bringing here.
+    public static func candidates(for running: RunningApp, from published: [SyncDeviceID: AppBuild]) -> [SyncDeviceID: AppBuild] {
+        published.filter { $0.value.build > running.build && running.canRun($0.value) }
     }
 }
 
@@ -228,6 +233,12 @@ public struct AppShelf: Sendable {
         try await Self.onQueue { try writeBuild(running, format: format) }
     }
 
+    /// The builds in `builds` whose zip is whole on this Mac and matches its manifest:
+    /// see ``zipIsHere(_:from:)``.
+    public func downloaded(_ builds: [SyncDeviceID: AppBuild]) async -> [SyncDeviceID: AppBuild] {
+        (try? await Self.onQueue { builds.filter { zipIsHere($0.value, from: $0.key) } }) ?? [:]
+    }
+
     /// Unpack and check `build`: see ``unpack(_:from:replacing:)``.
     public func prepare(_ build: AppBuild, from owner: SyncDeviceID, replacing installed: URL) async throws -> PreparedUpdate {
         try await Self.onQueue { try unpack(build, from: owner, replacing: installed) }
@@ -239,6 +250,16 @@ public struct AppShelf: Sendable {
     }
 
     private static let queue = DispatchQueue(label: "com.josephchen.tick.app-shelf", qos: .utility)
+
+    /// The zips already found to match their manifest, as they were when checked. Touched
+    /// only on ``queue``.
+    nonisolated(unsafe) private static var verifiedZips: [URL: ZipStamp] = [:]
+
+    private struct ZipStamp: Equatable {
+        var sha256: String
+        var size: Int
+        var modified: Date
+    }
 
     private static func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
@@ -257,6 +278,28 @@ public struct AppShelf: Sendable {
             found[SyncDeviceID(rawValue: folder.lastPathComponent)] = build
         }
         return found
+    }
+
+    /// Whether `owner`'s `Tick.zip` is whole on this Mac and is the zip `build` names.
+    ///
+    /// A zip iCloud has not finished bringing here is asked for and not offered yet; the
+    /// pull that follows its arrival looks again. A zip already found to match is not
+    /// hashed again while its size and modification date stay the same.
+    private func zipIsHere(_ build: AppBuild, from owner: SyncDeviceID) -> Bool {
+        let zip = folder(of: owner).appendingPathComponent("Tick.zip")
+        let keys: Set<URLResourceKey> = [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey, .fileSizeKey, .contentModificationDateKey]
+        guard let values = try? zip.resourceValues(forKeys: keys),
+              values.isUbiquitousItem != true || values.ubiquitousItemDownloadingStatus == .current
+        else {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: zip)
+            return false
+        }
+        guard let size = values.fileSize, let modified = values.contentModificationDate else { return false }
+        let stamp = ZipStamp(sha256: build.sha256, size: size, modified: modified)
+        if Self.verifiedZips[zip] == stamp { return true }
+        guard let data = try? coordinatedRead(zip), Self.sha256(data) == build.sha256 else { return false }
+        Self.verifiedZips[zip] = stamp
+        return true
     }
 
     /// Publish `running`'s bundle as this Mac's build: the zip first, then the manifest
@@ -291,9 +334,9 @@ public struct AppShelf: Sendable {
     /// Unpack and check `build` from `owner`'s folder, ready to replace `installed`.
     ///
     /// The copy is unpacked into a staging folder on `installed`'s volume, so the swap is
-    /// one rename. It must match the manifest's checksum, carry a valid code signature,
-    /// be Tick by bundle id, be the build the manifest names, and carry no quarantine
-    /// mark.
+    /// one rename. It must match the manifest's checksum, hold exactly one app, whatever
+    /// either Mac named it, carry a valid code signature, be Tick by bundle id, be the
+    /// build the manifest names, and carry no quarantine mark.
     private func unpack(_ build: AppBuild, from owner: SyncDeviceID, replacing installed: URL) throws -> PreparedUpdate {
         let zip = folder(of: owner).appendingPathComponent("Tick.zip")
         let data: Data
@@ -315,14 +358,14 @@ public struct AppShelf: Sendable {
             try? FileManager.default.removeItem(at: staging)
             throw AppUpdateError.unpackFailed("\(error)")
         }
-        let app = unpacked.appendingPathComponent(installed.lastPathComponent, isDirectory: true)
         do {
+            let app = try Self.onlyApp(in: unpacked)
             try check(app, isBuild: build.build)
+            return PreparedUpdate(app: app, staging: staging)
         } catch {
             try? FileManager.default.removeItem(at: staging)
             throw error
         }
-        return PreparedUpdate(app: app, staging: staging)
     }
 
     /// Swap `prepared` in for `installed` in one step: either the new bundle is in place
@@ -338,8 +381,20 @@ public struct AppShelf: Sendable {
 
     // MARK: Checks
 
+    /// The one app bundle at the top of `folder`.
+    private static func onlyApp(in folder: URL) throws -> URL {
+        let items = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        let apps = items.filter {
+            $0.pathExtension == "app" && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }
+        guard apps.count == 1, let app = apps.first else {
+            throw AppUpdateError.unpackFailed("\(apps.count) apps inside, not one")
+        }
+        return app
+    }
+
     private func check(_ app: URL, isBuild expected: Int) throws {
-        guard FileManager.default.fileExists(atPath: app.path) else { throw AppUpdateError.unpackFailed("no \(app.lastPathComponent) inside") }
         try Self.verifySignature(of: app)
         // Read from the file, not through `Bundle`, which keeps what it first read of a path.
         let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))

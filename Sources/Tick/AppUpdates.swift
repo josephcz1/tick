@@ -13,18 +13,27 @@ struct AppUpdates {
     /// path, which saves first.
     ///
     /// A tiny shell process waits for this one to exit before opening the new copy, so
-    /// the new Tick never starts while this one still holds the sync lock. If that
+    /// the new Tick never starts while this one still holds the sync lock. It waits by
+    /// reading a pipe only this process can write to and never does, which ends when
+    /// this process does, so it uses no CPU however long Tick stays open. If that
     /// process cannot start, this Tick does not quit: the new copy opens next time.
     static func relaunch(into app: URL) throws {
-        let waiter = Process()
-        waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
-        waiter.arguments = [
-            "-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"",
-            "tick-relaunch", "\(ProcessInfo.processInfo.processIdentifier)", app.path,
-        ]
-        try waiter.run()
+        if relaunchWaiter == nil {
+            let exited = Pipe()
+            let waiter = Process()
+            waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
+            waiter.arguments = ["-c", "read _; /usr/bin/open \"$1\"", "tick-relaunch", app.path]
+            waiter.standardInput = exited
+            try waiter.run()
+            relaunchWaiter = exited
+        }
         NSApplication.shared.terminate(nil)
     }
+
+    /// The pipe the relaunch waiter reads, held open until this process exits. A quit
+    /// that did not happen leaves it waiting, so a later update reuses it rather than
+    /// letting it open the new copy while this one still runs.
+    private static var relaunchWaiter: Pipe?
 }
 
 /// What the footer says about updating Tick, when there is anything to say.

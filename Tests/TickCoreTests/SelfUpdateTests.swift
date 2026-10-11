@@ -31,12 +31,12 @@ final class SelfUpdateTests: XCTestCase {
 
     // MARK: - Bundles
 
-    /// A signed `Tick.app` of `build` in `folder`.
+    /// A signed `Tick.app` of `build` in `folder`, or one named `name`.
     @discardableResult
     private func makeBundle(
-        build: Int, in folder: URL, identifier: String = "com.josephchen.tick", signed: Bool = true
+        build: Int, in folder: URL, name: String = "Tick.app", identifier: String = "com.josephchen.tick", signed: Bool = true
     ) throws -> URL {
-        let app = folder.appendingPathComponent("Tick.app", isDirectory: true)
+        let app = folder.appendingPathComponent(name, isDirectory: true)
         let macOS = app.appendingPathComponent("Contents/MacOS", isDirectory: true)
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: macOS.appendingPathComponent("Tick"))
@@ -155,6 +155,44 @@ final class SelfUpdateTests: XCTestCase {
         XCTAssertEqual(offered?.build.build, 9, "the newest")
     }
 
+    func testOnlyABuildWhoseZipIsWholeHereAndMatchesItsManifestIsDownloaded() async throws {
+        let published = try await publishFromA(build: 7)
+        let shelf = AppShelf(root: root, device: macB)
+        let zip = root.appendingPathComponent("app/\(macA.rawValue)/Tick.zip")
+        let right = try Data(contentsOf: zip)
+        let downloaded = await shelf.downloaded([macA: published])
+        XCTAssertEqual(downloaded, [macA: published])
+
+        try FileManager.default.removeItem(at: zip)
+        let missing = await shelf.downloaded([macA: published])
+        XCTAssertTrue(missing.isEmpty, "the manifest arrived before its zip")
+
+        var wrong = right
+        wrong.append(0)
+        try wrong.write(to: zip)
+        let mismatched = await shelf.downloaded([macA: published])
+        XCTAssertTrue(mismatched.isEmpty, "an older or partial zip than the manifest names")
+
+        try right.write(to: zip)
+        let arrived = await shelf.downloaded([macA: published])
+        XCTAssertEqual(arrived, [macA: published], "offered once the right zip is here")
+
+        try wrong.write(to: zip)
+        let changed = await shelf.downloaded([macA: published])
+        XCTAssertTrue(changed.isEmpty, "a zip checked before is checked again once it changes")
+    }
+
+    func testOnlyNewerBuildsThisMacCanRunAreWorthDownloading() throws {
+        let installed = try makeBundle(build: 6, in: applications)
+        func build(_ number: Int, architectures: [String] = [RunningApp.currentArchitecture]) -> AppBuild {
+            AppBuild(build: number, version: "0.1.\(number)", format: 1, sha256: String(repeating: "0", count: 64),
+                     minimumSystem: "14.0", architectures: architectures)
+        }
+        let candidates = AppUpdate.candidates(
+            for: running(installed, build: 6), from: [macA: build(9), macB: build(5), SyncDeviceID(rawValue: "c"): build(9, architectures: ["ppc"])])
+        XCTAssertEqual(candidates, [macA: build(9)])
+    }
+
     func testAManifestOnlyANewerTickReadsIsNotOffered() async throws {
         let published = try await publishFromA(build: 7)
         let manifest = root.appendingPathComponent("app/\(macA.rawValue)/manifest.json")
@@ -184,6 +222,37 @@ final class SelfUpdateTests: XCTestCase {
         XCTAssertFalse(AppShelf.isQuarantined(installed))
         XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.staging.path), "the staging folder is gone")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: applications.path), ["Tick.app"], "nothing left beside it")
+    }
+
+    func testATickInstalledUnderAnotherNameIsUpdatedInPlace() async throws {
+        let published = try await publishFromA(build: 7)
+        // A duplicate saved as "Tick 2.app" and then moved to Applications.
+        let installed = try makeBundle(build: 6, in: applications, name: "Tick 2.app")
+
+        let prepared = try await AppShelf(root: root, device: macB).prepare(published, from: macA, replacing: installed)
+        try await AppShelf.install(prepared, over: installed)
+
+        XCTAssertEqual(installedBuild(installed), 7)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: applications.path), ["Tick 2.app"], "under the name it had")
+    }
+
+    func testAZipThatDoesNotHoldExactlyOneAppIsRefused() async throws {
+        let two = container.appendingPathComponent("two", isDirectory: true)
+        try makeBundle(build: 7, in: two)
+        try makeBundle(build: 7, in: two, name: "Tick 2.app")
+        let mine = root.appendingPathComponent("app/\(macA.rawValue)", isDirectory: true)
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        let zip = mine.appendingPathComponent("Tick.zip")
+        try run("/usr/bin/ditto", "-c", "-k", two.path, zip.path)
+        let build = AppBuild(
+            build: 7, version: "0.1.7", format: 1, sha256: AppShelf.sha256(try Data(contentsOf: zip)),
+            minimumSystem: "14.0", architectures: [RunningApp.currentArchitecture])
+        let installed = try makeBundle(build: 6, in: applications)
+
+        await assertThrows({ try await AppShelf(root: root, device: macB).prepare(build, from: macA, replacing: installed) }) {
+            guard case .unpackFailed? = $0 as? AppUpdateError else { return XCTFail("\($0)") }
+        }
+        XCTAssertEqual(installedBuild(installed), 6)
     }
 
     func testAQuarantinedPublisherPassesNoQuarantineOn() async throws {

@@ -385,6 +385,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
   Its left side is empty while all is well.
   After a long absence it shows `Away N days · M carried` until the first interaction.
+  Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed.
 - Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, tag-bar pills and tag group headers). Nothing else is ever coloured.
 

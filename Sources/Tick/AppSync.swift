@@ -20,6 +20,10 @@ struct AppSyncConfiguration {
     /// replaces the first, and a publish asked for while quitting must not cancel it.
     var quitTimer: any SyncScheduler
 
+    /// How Tick updates itself through the sync folder, or `nil` for a Tick that does
+    /// not: one not run from a bundle with a build number, or a test that did not ask.
+    var updates: AppUpdates?
+
     /// A configuration syncing through `root`, or `nil` when the database would live
     /// inside the sync folder, which sync must never do: SQLite's write-ahead log cannot
     /// survive a sync daemon copying files under it.
@@ -67,7 +71,7 @@ struct AppSyncConfiguration {
             TickLog.sync.error("could not read this Mac's hardware UUID; not syncing")
             return nil
         }
-        return make(
+        var configuration = make(
             root: iCloudDriveRoot(home: FileManager.default.homeDirectoryForCurrentUser),
             databaseURL: databaseURL,
             hardware: hardware,
@@ -76,6 +80,8 @@ struct AppSyncConfiguration {
             makeWatcher: { FolderWatcher(folder: $0) },
             scheduler: DelayScheduler(),
             quitTimer: DelayScheduler())
+        configuration?.updates = RunningApp.current().map { AppUpdates(running: $0, relaunch: AppUpdates.relaunch(into:)) }
+        return configuration
     }
 
     /// The real `Tick Sync` folder under `home`. Only names the path; touches nothing.

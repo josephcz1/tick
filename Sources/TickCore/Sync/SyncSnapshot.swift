@@ -30,7 +30,7 @@ public struct SyncSnapshot: Hashable, Sendable {
 /// ```
 /// {"v":1,"device":"9f2c…","name":"Joseph's MacBook Air","hardware":"FEB554…",
 ///  "tagColors":{"pset":{"value":3,"wall":1791234567123,"count":0,"device":"9f2c…"}},
-///  "heartbeat":1791234567123}
+///  "heartbeat":1791234567123,"reads":1}
 /// ```
 public struct SyncDeviceInfo: Hashable, Sendable {
     public var device: SyncDeviceID
@@ -42,13 +42,20 @@ public struct SyncDeviceInfo: Hashable, Sendable {
     public var tagColors: [String: Stamped<Int>]
     /// When this device last said it was alive, in milliseconds since 1970.
     public var heartbeat: Int64
+    /// The highest sync format this device's Tick reads. A file written before Tick said
+    /// so reads as 1, the only format there was.
+    public var reads: Int
 
-    public init(device: SyncDeviceID, name: String, hardware: String, tagColors: [String: Stamped<Int>] = [:], heartbeat: Int64 = 0) {
+    public init(
+        device: SyncDeviceID, name: String, hardware: String, tagColors: [String: Stamped<Int>] = [:], heartbeat: Int64 = 0,
+        reads: Int = SyncWire.version
+    ) {
         self.device = device
         self.name = name
         self.hardware = hardware
         self.tagColors = tagColors
         self.heartbeat = heartbeat
+        self.reads = reads
     }
 }
 
@@ -104,7 +111,7 @@ public enum SyncFiles {
         }
         return try SyncJSON.encoder.encode(DeviceFile(
             v: SyncWire.version, device: info.device.rawValue, name: info.name, hardware: info.hardware,
-            tagColors: colors, heartbeat: info.heartbeat))
+            tagColors: colors, heartbeat: info.heartbeat, reads: info.reads))
     }
 
     public static func decodeDevice(_ data: Data) -> Decoded<SyncDeviceInfo> {
@@ -112,7 +119,7 @@ public enum SyncFiles {
         case .some(let refusal): return refusal.cast()
         case .none: break
         }
-        guard let file = try? SyncJSON.decoder.decode(DeviceFile.self, from: data) else { return .malformed("device.json") }
+        guard let file = try? SyncJSON.decoder.decode(DeviceFile.self, from: data), (file.reads ?? 1) >= 1 else { return .malformed("device.json") }
         var colors: [String: Stamped<Int>] = [:]
         for (tag, slot) in file.tagColors ?? [:] {
             guard (0..<TagColors.slotCount).contains(slot.value), slot.wall >= 0, slot.count >= 0, !slot.device.isEmpty else {
@@ -122,7 +129,7 @@ public enum SyncFiles {
         }
         return .value(SyncDeviceInfo(
             device: SyncDeviceID(rawValue: file.device), name: file.name, hardware: file.hardware,
-            tagColors: colors, heartbeat: file.heartbeat))
+            tagColors: colors, heartbeat: file.heartbeat, reads: file.reads ?? 1))
     }
 
     /// The hardware UUID a `device.json` names, from any version that still says it as
@@ -176,6 +183,7 @@ public enum SyncFiles {
         var hardware: String
         var tagColors: [String: StampedSlot]?
         var heartbeat: Int64
+        var reads: Int?
     }
 
     private struct StampedSlot: Codable {

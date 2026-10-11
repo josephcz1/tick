@@ -26,6 +26,10 @@ final class AppController {
     var persistenceMessage: String?
     /// What is wrong with sync, for the footer, or `nil` while it works or is off.
     var syncProblem: SyncProblem?
+    /// What the footer says about updating Tick, or `nil` for nothing.
+    var updateLine: UpdateLine?
+    /// Installs the update the footer offers. Set by the environment that can.
+    var installUpdate: (() -> Void)?
     var isPersistenceReady = true
     var isShuttingDown = false
     var acceptsInput: Bool { isPersistenceReady && !isShuttingDown }

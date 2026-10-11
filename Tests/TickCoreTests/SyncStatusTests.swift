@@ -160,7 +160,7 @@ final class SyncStatusTests: XCTestCase {
 
     // MARK: - The other Mac
 
-    func testANewerTickOnTheOtherMacAsksForAnUpdateAndAFailedListingDoesNotFlickerIt() async throws {
+    func testANewerTickOnTheOtherMacAsksToUpdateThisOneAndAFailedListingDoesNotFlickerIt() async throws {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let b = try await startMac("Mac B", hardware: "HW-B")
         try await a.pull()
@@ -169,8 +169,8 @@ final class SyncStatusTests: XCTestCase {
         try Data((line + "\n").utf8).write(to: newer)
 
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"))
-        XCTAssertEqual(a.problem?.message, "Update Tick on Mac B to sync.")
+        XCTAssertEqual(a.problem, .updateThisMac)
+        XCTAssertEqual(a.problem?.message, "Update Tick on this Mac to sync.", "B runs a newer Tick: this one is behind")
 
         // A pull that cannot list B's folder reads nothing of B's, and so changes nothing.
         let folderOfB = ownFolder(of: b)
@@ -179,7 +179,7 @@ final class SyncStatusTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folderOfB.path)
         }
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"), "still there, not flickering away")
+        XCTAssertEqual(a.problem, .updateThisMac, "still there, not flickering away")
 
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folderOfB.path)
         try FileManager.default.removeItem(at: newer)
@@ -195,7 +195,7 @@ final class SyncStatusTests: XCTestCase {
         let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: newer)
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"))
+        XCTAssertEqual(a.problem, .updateThisMac)
 
         // B's device.json caught half written, and its log not readable this pull.
         let deviceFile = ownFolder(of: b).appendingPathComponent("device.json")
@@ -205,7 +205,7 @@ final class SyncStatusTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: newer.path)
         }
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"), "a torn device.json is not a clean read")
+        XCTAssertEqual(a.problem, .updateThisMac, "a torn device.json is not a clean read")
 
         try FileManager.default.removeItem(at: newer)
         try await b.writeDeviceFile()
@@ -213,14 +213,36 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertNil(a.problem, "gone once B's device.json reads cleanly and nothing of B's is too new")
     }
 
-    func testAnUnreadableDeviceFileAsksForAnUpdateWithoutAName() async throws {
+    func testAnOtherMacThatCannotReadThisOnesFormatIsNamedForAnUpdate() async throws {
+        let a = try await startMac("Mac A", hardware: "HW-A")
+        _ = try await startMac("Mac B", hardware: "HW-B")
+        try await a.pull()
+        XCTAssertNil(a.problem, "both read what the other writes")
+
+        // A stands in for a newer Tick writing a format B's Tick says it does not read.
+        a.writesFormat = SyncWire.version + 1
+        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"))
+        XCTAssertEqual(a.problem?.message, "Update Tick on Mac B to sync.")
+    }
+
+    func testADeviceFileFromBeforeTickSaidWhatItReadsReadsAsTheFirstFormat() {
+        let data = Data(#"{"v":1,"device":"0123456789abcdef","name":"Mac B","hardware":"HW-B","heartbeat":0}"#.utf8)
+        guard case .value(let info) = SyncFiles.decodeDevice(data) else { return XCTFail("a 4b device.json still reads") }
+        XCTAssertEqual(info.reads, 1)
+
+        let written = try? SyncFiles.encode(SyncDeviceInfo(device: info.device, name: "Mac B", hardware: "HW-B"))
+        guard let written, case .value(let back) = SyncFiles.decodeDevice(written) else { return XCTFail("round trip") }
+        XCTAssertEqual(back.reads, SyncWire.version, "this Tick says what it reads")
+    }
+
+    func testAnUnreadableDeviceFileAsksToUpdateThisMac() async throws {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let other = root.appendingPathComponent("devices/0123456789abcdef", isDirectory: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try Data(#"{"v":2,"device":"0123456789abcdef"}"#.utf8).write(to: other.appendingPathComponent("device.json"))
 
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "your other Mac"))
+        XCTAssertEqual(a.problem, .updateThisMac)
     }
 
     func testAnOtherMacSilentForMoreThanSevenDaysIsSaid() async throws {
@@ -274,7 +296,7 @@ final class SyncStatusTests: XCTestCase {
         let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: ownFolder(of: b).appendingPathComponent("ops-ffffffffffffffff-1.jsonl"))
         try await a.pull()
-        XCTAssertEqual(a.problem, .updateTick(on: "Mac B"))
+        XCTAssertEqual(a.problem, .updateThisMac)
 
         try FileManager.default.removeItem(at: ownFolder(of: b))
         try await a.pull()

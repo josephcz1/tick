@@ -195,6 +195,10 @@ final class AppEnvironment {
             }
             let runner = SyncRunner(engine: engine, watcher: configuration.makeWatcher(configuration.setup.root), scheduler: configuration.scheduler)
             runner.onProblemChange = { [controller] in controller.syncProblem = $0 }
+            if configuration.updates != nil {
+                runner.onIdle = { [weak self] in self?.checkForUpdate() }
+                controller.installUpdate = { [weak self] in self?.installOfferedUpdate() }
+            }
             syncRunner = runner
             observeSyncTriggers()
             guard !syncHasStopped else { return }
@@ -202,6 +206,120 @@ final class AppEnvironment {
             TickLog.sync.notice("syncing through \(configuration.setup.root.path, privacy: .public) as \(engine.folder.device.rawValue, privacy: .public)")
         } catch {
             TickLog.sync.error("sync did not start: \(error, privacy: .public)")
+        }
+    }
+
+    // MARK: Updating Tick
+
+    /// The shelf both Macs publish their builds on, once sync runs.
+    private var shelf: AppShelf? {
+        guard let folder = syncRunner?.engine.folder else { return nil }
+        return AppShelf(root: folder.root, device: folder.device)
+    }
+
+    /// The update check under way, so two never overlap.
+    private var updateCheck: _Concurrency.Task<Void, Never>?
+
+    /// Publish this build if it is newer than every published one, then offer the newest
+    /// build another Mac published, if this Mac can run it and no sync work is unsent.
+    /// Runs whenever sync goes idle: after it starts, and after every pull. No timer.
+    func checkForUpdate() {
+        guard updateCheck == nil else {
+            // One under way may have looked before what prompted this arrived.
+            checksAgain = true
+            return
+        }
+        guard controller.updateLine != .installing,
+              let updates = syncConfiguration?.updates, let shelf, let database = store.database
+        else { return }
+        let running = updates.running
+        updateCheck = _Concurrency.Task { [weak self] in
+            var published = await shelf.published()
+            if AppUpdate.shouldPublish(running, over: published) {
+                do {
+                    published[shelf.device] = try await shelf.publish(running)
+                    TickLog.app.notice("published build \(running.build) for the other Mac")
+                } catch {
+                    TickLog.app.error("could not publish build \(running.build): \(error, privacy: .public)")
+                }
+            }
+            let outboxIsEmpty = await _Concurrency.Task.detached(priority: .utility) {
+                (try? database.loadOutbox(limit: 1).isEmpty) ?? false
+            }.value
+            guard let self else { return }
+            updateCheck = nil
+            let syncIsIdle = outboxIsEmpty && !store.hasHeldIncoming
+            let offer = AppUpdate.offer(for: running, from: published, syncIsIdle: syncIsIdle)
+            switch controller.updateLine {
+            case .installing:
+                break
+            case .failed(let build, _) where offer?.build == build:
+                // Still the build that failed: keep saying so until the user tries again.
+                break
+            default:
+                // While this Mac's changes wait to go out nothing is offered; the check
+                // after they go out offers it again.
+                controller.updateLine = offer.map {
+                    running.isTranslocated ? .moveToApplications : .ready($0.build, from: $0.device)
+                }
+            }
+            if checksAgain {
+                checksAgain = false
+                checkForUpdate()
+            }
+        }
+    }
+
+    /// Set when a check was asked for while one ran, so it runs once more after.
+    private var checksAgain = false
+
+    /// Wait for update checks under way, including one asked for meanwhile. For tests.
+    func updateChecked() async {
+        while let check = updateCheck {
+            await check.value
+            if updateCheck == check { return }
+        }
+    }
+
+    /// The install under way, if any.
+    private var updateInstall: _Concurrency.Task<Void, Never>?
+
+    /// Wait for an install under way. For tests.
+    func updateInstalled() async {
+        await updateInstall?.value
+    }
+
+    /// Install the build the footer offers: send and save what is pending, check the
+    /// build, swap it in, and relaunch. Any failure leaves this Tick running as it was
+    /// and says so in the footer.
+    func installOfferedUpdate() {
+        guard let updates = syncConfiguration?.updates, let shelf, let runner = syncRunner, let database = store.database else { return }
+        let build: AppBuild
+        let owner: SyncDeviceID
+        switch controller.updateLine {
+        case .ready(let offered, let from), .failed(let offered, let from):
+            (build, owner) = (offered, from)
+        case .installing, .moveToApplications, nil:
+            return
+        }
+        controller.updateLine = .installing
+        let installed = updates.running.bundleURL
+        updateInstall = _Concurrency.Task { [weak self] in
+            // Nothing this Mac changed may wait on the update.
+            await runner.publishNow()
+            do {
+                guard let self else { return }
+                try await store.flush()
+                let outboxIsEmpty = try await _Concurrency.Task.detached { try database.loadOutbox(limit: 1).isEmpty }.value
+                guard outboxIsEmpty, !store.hasHeldIncoming else { throw AppUpdateError.syncWorkUnsent }
+                let prepared = try await shelf.prepare(build, from: owner, replacing: installed)
+                try await AppShelf.install(prepared, over: installed)
+                TickLog.app.notice("updated Tick to build \(build.build); relaunching")
+                try updates.relaunch(installed)
+            } catch {
+                TickLog.app.error("update to build \(build.build) failed: \(error, privacy: .public)")
+                self?.controller.updateLine = .failed(build, from: owner)
+            }
         }
     }
 
@@ -270,6 +388,9 @@ final class AppEnvironment {
             // after this quit stopped sync.
             syncHasStopped = false
             syncRunner?.start()
+            // A quit an update asked for: the new Tick is in place and opens once this
+            // one does quit, so the footer stops saying it is updating.
+            if controller.updateLine == .installing { controller.updateLine = nil }
             controller.persistenceMessage = "Changes could not be saved. Tick will stay open. Try Quit again to retry. \(error.localizedDescription)"
             TickLog.database.error("final flush failed: \(error, privacy: .public)")
             return false

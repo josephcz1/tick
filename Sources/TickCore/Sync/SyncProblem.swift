@@ -10,7 +10,10 @@ public enum SyncProblem: Hashable, Sendable {
     /// iCloud refuses this Mac's sync files for lack of storage. The local writes still
     /// succeed, so nothing else would ever say the other Mac is not getting changes.
     case storageFull
-    /// The other Mac writes a format only a newer Tick reads; it is not read until then.
+    /// The other Mac writes a format only a newer Tick reads: this Mac's Tick is behind,
+    /// and the other Mac's files wait unread until it is updated.
+    case updateThisMac
+    /// The other Mac's Tick reads only an older format than this Mac writes.
     case updateTick(on: String)
     /// The other Mac's daily heartbeat is more than ``silentAfterDays`` days old.
     case silent(name: String, days: Int)
@@ -18,14 +21,12 @@ public enum SyncProblem: Hashable, Sendable {
     /// How many whole days without the other Mac's heartbeat are still quiet.
     public static let silentAfterDays = 7
 
-    /// The name used for a Mac whose `device.json` this Tick cannot read.
-    public static let unknownMacName = "your other Mac"
-
     public var message: String {
         switch self {
         case .iCloudDriveOff: "iCloud Drive is off. Not syncing."
         case .cannotWrite: "Can't write to iCloud Drive. Not syncing."
         case .storageFull: "iCloud storage is full. Not syncing."
+        case .updateThisMac: "Update Tick on this Mac to sync."
         case .updateTick(let name): "Update Tick on \(name) to sync."
         case .silent(let name, let days): "Haven't heard from \(name) in \(days) days."
         }

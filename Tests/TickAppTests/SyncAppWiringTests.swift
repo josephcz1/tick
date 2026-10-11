@@ -175,6 +175,58 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(b.store.task(id: task.id)?.title, "call the dentist about Friday")
     }
 
+    func testClosingTheNotesBoxUnchangedLeavesTheOtherMacsNotes() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let task = a.store.add(title: "renew passport")
+        a.store.editNotes(task.id, to: "form DS-82")
+        await a.publish()
+        await b.folderChanged()
+
+        b.store.selectedTaskID = task.id
+        b.store.focus = .browsing
+        b.controller.perform(.openNotes)
+        XCTAssertEqual(b.controller.notesDraft, "form DS-82")
+        a.store.editNotes(task.id, to: "form DS-82, two photos")
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.task(id: task.id)?.notes, "form DS-82", "not under the open notes box")
+
+        b.controller.closeNotes()
+        XCTAssertEqual(b.store.task(id: task.id)?.notes, "form DS-82, two photos", "B typed nothing")
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: task.id)?.notes, "form DS-82, two photos", "and nothing undid A's notes")
+    }
+
+    func testClosingTheNotesBoxWithANewDraftWinsOverTheOtherMacsNotes() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let task = a.store.add(title: "renew passport")
+        a.store.editNotes(task.id, to: "form DS-82")
+        await a.publish()
+        await b.folderChanged()
+
+        b.store.selectedTaskID = task.id
+        b.store.focus = .browsing
+        b.controller.perform(.openNotes)
+        a.store.editNotes(task.id, to: "form DS-82, two photos")
+        await a.publish()
+        await b.folderChanged()
+
+        b.store.clock = AppFixtures.clock.advanced(by: 60)
+        b.controller.notesDraft = "form DS-82, two photos, old passport"
+        b.controller.closeNotes()
+        XCTAssertEqual(b.store.task(id: task.id)?.notes, "form DS-82, two photos, old passport", "B's draft is the later edit")
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: task.id)?.notes, "form DS-82, two photos, old passport")
+    }
+
     func testWakingAndComingForwardPullWhatTheOtherMacPublished() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

@@ -62,6 +62,9 @@ final class AppController {
     /// every other command under one undo entry per letter.
     var notesDraft: String = ""
 
+    /// The notes the box opened with. Closing it with the draft unchanged writes nothing.
+    private var notesAtOpen: String = ""
+
     /// `true` while either row popover is open. Each one owns the keyboard, so every
     /// list command waits for it to close.
     var isRowPopoverOpen: Bool { datePopoverTaskID != nil || notesTaskID != nil }
@@ -404,12 +407,15 @@ final class AppController {
     func closeNotes() {
         guard let id = notesTaskID else { return }
         let draft = notesDraft
-        notesTaskID = nil
+        let changed = draft != notesAtOpen
         notesDraft = ""
+        notesAtOpen = ""
         // Saved tasks never loaded, so nothing can be written back.
-        guard isPersistenceReady else { return }
-        touch()
-        store.editNotes(id, to: draft)
+        if isPersistenceReady {
+            touch()
+            if changed { store.editNotes(id, to: draft) }
+        }
+        notesTaskID = nil
     }
 
     // MARK: Tags
@@ -451,6 +457,7 @@ final class AppController {
     private func openNotes(for id: UUID) {
         guard let task = store.task(id: id) else { return }
         notesDraft = task.notes ?? ""
+        notesAtOpen = notesDraft
         notesTaskID = id
     }
 

@@ -1105,6 +1105,17 @@ public final class TaskStore {
 
     // MARK: - Command support
 
+    /// ``remove(id:)`` reported as the delete to persist and send.
+    ///
+    /// A row already gone because sync holds a newer delete - the other Mac deleted it -
+    /// changes nothing, so this Mac never stamps a delete over the other Mac's and a later
+    /// redo cannot bring the task back. A row that is merely not in memory, such as hidden
+    /// Done history, is still deleted on disk and sent.
+    func changes(deleting id: UUID) -> [TaskChange] {
+        if remove(id: id) == nil, syncReplica?.state[id]?.isDeleted == true { return [] }
+        return [.delete(id: id)]
+    }
+
     /// ``mutate(id:_:)`` reported as the row change to persist, with what sync should send
     /// for it.
     ///

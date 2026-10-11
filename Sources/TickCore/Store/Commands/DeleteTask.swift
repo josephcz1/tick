@@ -14,8 +14,7 @@ public struct DeleteTask: Command {
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        guard store.remove(id: task.id) != nil else { return [] }
-        return [.delete(id: task.id)]
+        store.changes(deleting: task.id)
     }
 
     @MainActor

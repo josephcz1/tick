@@ -22,8 +22,7 @@ public struct AddTask: Command {
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        guard store.remove(id: task.id) != nil else { return [] }
-        return [.delete(id: task.id)]
+        store.changes(deleting: task.id)
     }
 
     /// Redoing an add brings back the task the undo deleted: a reinsert, not a new task,

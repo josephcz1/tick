@@ -127,14 +127,48 @@ final class SyncOutboxTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(store.syncReplica?.state[task.id]).isDeleted)
     }
 
-    func testDeletingATaskThatIsAlreadyGoneQueuesNothing() async throws {
+    func testDeletingATaskTheOtherMacAlreadyDeletedQueuesNothing() async throws {
         let task = add("buy milk")
         _ = try await drain()
+        var state = try XCTUnwrap(store.syncReplica).state
+        let newest = try XCTUnwrap(state[task.id]?.newestStamp)
+        state.apply(SyncOp(taskID: task.id, action: .delete,
+                           stamp: SyncStamp(wall: newest.wall + 1, counter: 0, device: SyncDeviceID(rawValue: "mac-b"))))
+        store.syncReplica = SyncReplica(device: macA, clock: store.syncReplica?.clock, state: state)
         store.remove(id: task.id)
 
         store.perform(DeleteTask(task: task))
         sent = try await drain()
         XCTAssertEqual(sent, [])
+    }
+
+    func testRedoingClearDoneStillDeletesRowsTheDayRollHidMeanwhile() async throws {
+        // Clear Done, undo it, let a roll hide the restored rows from memory, then redo:
+        // the rows are gone from memory but alive on disk and in sync, so the redo must
+        // still delete them on disk and tell the other Mac.
+        let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
+        let old = Fixtures.task(title: "finished long ago", completedAt: longAgo)
+        store.perform(AddTask(task: old))
+        titles[old.id] = old.title
+        _ = try await drain()
+
+        store.clearDone()
+        sent = try await drain()
+        XCTAssertEqual(sent, ["finished long ago delete"])
+        store.undo()
+        sent = try await drain()
+        XCTAssertEqual(sent, ["finished long ago undelete"])
+
+        store.clock = Fixtures.clock.advanced(byDays: 1)
+        store.rollDayForward()
+        XCTAssertNil(store.task(id: old.id), "the roll hid it from memory")
+        XCTAssertEqual(try database.loadAll().map(\.id), [old.id], "but it is still on disk")
+
+        undo.removeAllActions(withTarget: store as AnyObject)
+        store.perform(DeleteTask(task: old))
+        sent = try await drain()
+        XCTAssertEqual(sent, ["finished long ago delete"])
+        XCTAssertEqual(try database.loadAll(), [], "and the delete reached the disk")
     }
 
     // MARK: - Editing

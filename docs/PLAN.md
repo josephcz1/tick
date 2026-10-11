@@ -37,7 +37,7 @@ docs/
 Core rules are tested in `TickCoreTests`; keyboard routing, focus, and view helpers are tested in `TickAppTests`.
 
 SwiftUI `@main App` types misbehave when run as a bare SPM executable (activation policy, menu bar).
-`Scripts/make-app.sh` therefore builds the binary with `swift build -c release` and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `/Applications/Tick.app`, removing any copy an older version of the script left in `~/Applications`.
+`Scripts/make-app.sh` therefore builds a universal binary (`swift build -c release` once per architecture, joined with `lipo`) and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `/Applications/Tick.app`, removing any copy an older version of the script left in `~/Applications`.
 The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resources/AppIcon.icns`.
 
 ## Data model

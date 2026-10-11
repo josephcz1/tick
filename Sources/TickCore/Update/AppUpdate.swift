@@ -12,7 +12,8 @@ import Security
 ///  "minimumSystem":"14.0","architectures":["arm64","x86_64"]}
 /// ```
 public struct AppBuild: Hashable, Sendable {
-    /// The build number, which only goes up: the commit count of the build's source.
+    /// The build number, which only goes up along `main`: the first-parent commit count of
+    /// the build's source.
     public var build: Int
     /// The version people see.
     public var version: String

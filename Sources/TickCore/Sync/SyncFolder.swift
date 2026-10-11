@@ -267,6 +267,10 @@ public actor SyncFolder {
     /// This Mac's own is included the first time: after a restore from a backup it holds
     /// what the database lost.
     ///
+    /// A snapshot counts as read only when every copy of it could be loaded, whatever it
+    /// held. One that could not be, such as an evicted file while offline, is read again
+    /// next time, and until then this Mac's own may not be replaced.
+    ///
     /// - Parameter stopped: Devices whose `device.json` only a newer Tick reads: their
     ///   snapshots are neither read nor marked read, so they are read once readable.
     public func readSnapshots(stopped: Set<SyncDeviceID> = []) async -> [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] {
@@ -275,9 +279,13 @@ public actor SyncFolder {
         var decoded: [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] = [:]
         for (owner, entry) in found {
             decoded[owner] = entry.decoded
+            for failure in entry.unloaded {
+                TickLog.sync.error("could not load \(owner.rawValue, privacy: .public)'s snapshot, reading it again next time: \(failure, privacy: .public)")
+            }
             // A snapshot this build cannot read is read again next time, in case a newer
             // reader runs by then; one it read is not.
-            if case .unsupported = entry.decoded { continue }
+            if case .unsupported? = entry.decoded { continue }
+            guard entry.unloaded.isEmpty else { continue }
             seenSnapshots[owner] = entry.stamp
         }
         return decoded
@@ -441,11 +449,12 @@ public actor SyncFolder {
     /// files changed since `seen`.
     ///
     /// A snapshot that holds something this build does not know stops that device; one
-    /// that cannot be read, or holds no Tick snapshot, is reported for the log.
+    /// that holds no Tick snapshot is reported for the log. A copy that could not be
+    /// loaded at all is listed in `unloaded`, apart from what the others held.
     private static func readChangedSnapshots(
         root: URL, seen: [SyncDeviceID: [FileStamp]], stopped: Set<SyncDeviceID>
-    ) -> [SyncDeviceID: (stamp: [FileStamp], decoded: SyncFiles.Decoded<SyncSnapshot>)] {
-        var found: [SyncDeviceID: (stamp: [FileStamp], decoded: SyncFiles.Decoded<SyncSnapshot>)] = [:]
+    ) -> [SyncDeviceID: SnapshotRead] {
+        var found: [SyncDeviceID: SnapshotRead] = [:]
         for folder in deviceFolders(root: root) {
             let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
             guard !stopped.contains(owner) else { continue }
@@ -459,13 +468,14 @@ public actor SyncFolder {
             if seen[owner] == stamp { continue }
             var merged: SyncSnapshot?
             var problems: [String] = []
+            var unloaded: [String] = []
             var unsupported: String?
             for url in snapshots {
                 let data: Data
                 do {
                     data = try coordinatedRead(url)
                 } catch {
-                    problems.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    unloaded.append("\(url.lastPathComponent): \(error.localizedDescription)")
                     continue
                 }
                 switch SyncFiles.decodeSnapshot(data) {
@@ -489,11 +499,13 @@ public actor SyncFolder {
                 if unsupported != nil { break }
             }
             if let unsupported {
-                found[owner] = (stamp, .unsupported(unsupported))
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .unsupported(unsupported), unloaded: unloaded)
             } else if let merged {
-                found[owner] = (stamp, .value(merged))
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .value(merged), unloaded: unloaded)
             } else if !problems.isEmpty {
-                found[owner] = (stamp, .malformed(problems.joined(separator: "; ")))
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .malformed(problems.joined(separator: "; ")), unloaded: unloaded)
+            } else if !unloaded.isEmpty {
+                found[owner] = SnapshotRead(stamp: stamp, decoded: nil, unloaded: unloaded)
             }
         }
         return found
@@ -577,6 +589,17 @@ public actor SyncFolder {
             waitingWriters.removeFirst().resume()
         }
     }
+}
+
+/// What reading one device's snapshot and its conflict copies found.
+struct SnapshotRead: Sendable {
+    /// The files as they were when read.
+    var stamp: [FileStamp]
+    /// What the copies that loaded held, or `nil` when none loaded.
+    var decoded: SyncFiles.Decoded<SyncSnapshot>?
+    /// The copies that could not be loaded at all, with why: the snapshot does not count
+    /// as read until they are.
+    var unloaded: [String]
 }
 
 /// A file's modification date and size, enough to tell that it changed.

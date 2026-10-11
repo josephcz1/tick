@@ -594,7 +594,10 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(b.store.tasks.count, 500)
     }
 
-    func testAStartAfterARestoreReadsItsOwnSnapshotBeforeReplacingIt() async throws {
+    /// A Mac whose snapshot alone holds a task, with more than the threshold of log a
+    /// crashed launch left, and its database restored from a backup that never heard of
+    /// the task.
+    private func restoredMacWithLogsPastTheThreshold() async throws -> (database: TaskDatabase, device: SyncDeviceID, lost: TickTask) {
         let live = try DatabaseQueue(configuration: TaskDatabase.configuration())
         try Migrations.migrate(live)
         let backup = try DatabaseQueue(configuration: TaskDatabase.configuration())
@@ -626,9 +629,11 @@ final class SyncSafetyTests: XCTestCase {
         })
         let logged = await crashed.bytesSinceSnapshot
         XCTAssertGreaterThan(logged, SyncEngine.snapshotThreshold)
+        return (TaskDatabase(writer: backup), device, lost)
+    }
 
-        // The Mac's disk is restored from the backup, which never heard of the task.
-        let database = TaskDatabase(writer: backup)
+    func testAStartAfterARestoreReadsItsOwnSnapshotBeforeReplacingIt() async throws {
+        let (database, device, lost) = try await restoredMacWithLogsPastTheThreshold()
         let store = try await loadedStore(database)
         XCTAssertNil(store.task(id: lost.id))
         let started = try await SyncEngine.start(store: store, database: database, setup: setup())
@@ -638,6 +643,39 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(store.task(id: lost.id)?.title, "only in the snapshot", "read back from its own snapshot")
         XCTAssertTrue(try logFiles(of: device.rawValue).isEmpty, "and the start still compacted the logs")
 
+        let b = try await mac("mac-b")
+        try await b.engine?.pull()
+        XCTAssertEqual(b.store.task(id: lost.id)?.title, "only in the snapshot", "the new snapshot kept it")
+    }
+
+    func testAnOwnSnapshotThatCannotBeLoadedIsNeverReplacedUntilItIsRead() async throws {
+        let (database, device, lost) = try await restoredMacWithLogsPastTheThreshold()
+        // Evicted and offline, as far as reading it goes: it cannot be loaded.
+        let snapshot = root.appendingPathComponent("devices/\(device.rawValue)/snapshot.json")
+        let old = try Data(contentsOf: snapshot)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: snapshot.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: snapshot.path)
+        }
+
+        let store = try await loadedStore(database)
+        let started = try await SyncEngine.start(store: store, database: database, setup: setup())
+        let restored = try XCTUnwrap(started)
+        try await restored.pull()
+        try await restored.publish()
+        XCTAssertNil(store.task(id: lost.id))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: snapshot.path)
+        XCTAssertEqual(try Data(contentsOf: snapshot), old, "past the threshold, but the snapshot it could not read is kept")
+        XCTAssertFalse(try logFiles(of: device.rawValue).isEmpty, "and so are the logs")
+
+        try await restored.publish()
+        XCTAssertEqual(try Data(contentsOf: snapshot), old, "readable now, but not read yet")
+
+        try await restored.pull()
+        XCTAssertEqual(store.task(id: lost.id)?.title, "only in the snapshot", "read once it loads")
+        try await restored.publish()
+        XCTAssertNotEqual(try Data(contentsOf: snapshot), old, "and only then replaced")
+        XCTAssertTrue(try logFiles(of: device.rawValue).isEmpty)
         let b = try await mac("mac-b")
         try await b.engine?.pull()
         XCTAssertEqual(b.store.task(id: lost.id)?.title, "only in the snapshot", "the new snapshot kept it")

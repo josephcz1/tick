@@ -12,16 +12,16 @@ final class ReviewRegressionTests: XCTestCase {
             try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         let task = Fixtures.task(title: "original")
-        await queue.enqueue([.upsert(task)])
+        await queue.enqueue([.upsert(task, .created)])
         do {
             try await queue.shutdown()
             XCTFail("failed persistence must refuse shutdown")
         } catch {}
         let pending = await queue.pending
-        XCTAssertEqual(pending, [.upsert(task)])
+        XCTAssertEqual(pending, [.upsert(task, .created)])
         var edited = task
         edited.title = "edited after failed quit"
-        await queue.enqueue([.upsert(edited)])
+        await queue.enqueue([.upsert(edited, .created)])
         try await database.writer.write { db in
             try db.execute(sql: "DROP TRIGGER reject_write")
         }
@@ -38,7 +38,7 @@ final class ReviewRegressionTests: XCTestCase {
         let undo = UndoManager()
         undo.groupsByEvent = false
         store.undoManager = undo
-        try database.apply([.upsert(first), .upsert(deleted)])
+        try database.apply([.upsert(first, .created), .upsert(deleted, .created)])
         let early = store.add(DueDateParse.verbatim("before load"))
         var capturedID: UUID?
         try await store.hydrate {

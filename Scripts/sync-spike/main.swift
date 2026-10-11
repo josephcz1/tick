@@ -269,6 +269,26 @@ final class Spike {
     var lastConflictContent = ""
     var lastConflictVersions: [String: Int] = [:]
     var lastLogSize: [String: Int] = [:]
+    var attributesLogged: Set<String> = []
+
+    /// Logs the extended attributes of a file the other Mac wrote, once. The question is
+    /// whether iCloud Drive marks delivered files with `com.apple.quarantine`, which is
+    /// what makes Gatekeeper ask for Open Anyway: if it does not, Tick can update itself
+    /// from a build the other Mac put in iCloud Drive without that prompt.
+    func logAttributesOnce(_ url: URL, key: String) {
+        guard !attributesLogged.contains(key) else { return }
+        attributesLogged.insert(key)
+        let size = listxattr(url.path, nil, 0, 0)
+        guard size > 0 else {
+            log("XATTR \(key): none (no quarantine mark)")
+            return
+        }
+        var buffer = [CChar](repeating: 0, count: size)
+        _ = listxattr(url.path, &buffer, size, 0)
+        let names = buffer.split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        let quarantined = names.contains("com.apple.quarantine")
+        log("XATTR \(key): \(names.joined(separator: ", "))\(quarantined ? " QUARANTINED" : " (no quarantine mark)")")
+    }
     var cloudDocsExisted: Bool?
     var watcherEvents = 0
     var remoteWatcherEvents = 0
@@ -512,6 +532,7 @@ final class Spike {
 
     func readLog(_ url: URL, device: String, trigger: String) {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
+        logAttributesOnce(url, key: "\(device)/\(url.lastPathComponent)")
         let started = Date()
         let data: Data
         do { data = try coordinatedRead(url) } catch {

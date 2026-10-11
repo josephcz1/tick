@@ -10,8 +10,9 @@ You type a sentence like `ship the deck by friday 3pm` and it becomes a task wit
 
 ## Non-goals
 
-No calendar view, no projects, no subtasks, no recurrence, no notifications, no sync, no iPhone app, no settings window.
-No network code is linked into the binary at all.
+No calendar view, no projects, no subtasks, no recurrence, no notifications, no iPhone app, no settings window.
+No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md); it is being built and is off until its slice 4a).
+No network code is linked into the binary at all: Tick only reads and writes files, and macOS's own iCloud daemon moves them.
 
 ## Platform and layout
 
@@ -41,7 +42,15 @@ The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resour
 
 ## Data model
 
-One table, ten columns.
+Tasks live in one table of ten columns, `task`, which holds exactly what the list shows.
+
+Four more tables hold sync's bookkeeping, and stay empty until sync between your own Macs is switched on (see [the sync plan](plans/2026-10-08-mac-sync.md)):
+`sync_record` keeps each task's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted tasks included;
+`sync_outbox` queues the changes this Mac made that the other Mac has not been sent yet;
+`sync_meta` keeps this Mac's sync device id and clock;
+`sync_position` keeps how far this Mac has read each other device's changes.
+Every change to `task` is written in the same transaction as its sync bookkeeping, so one is never saved without the other.
+`updated_at` is never synced: undo moves it backwards, so it stays each Mac's own.
 
 The schema and indexes are owned by [Migrations.swift](../Sources/TickCore/Store/Migrations.swift); storage encoding and connection pragmas are owned by [Database.swift](../Sources/TickCore/Store/Database.swift).
 Dates are stored as Unix seconds; `NULL` due dates mean Someday.

@@ -138,6 +138,12 @@ public final class TaskStore {
     @ObservationIgnored
     public let session: (any SessionState)?
 
+    /// This Mac's side of sync, or `nil` while sync is off, which is how the app ships
+    /// until sync is switched on. When set, every row change is also turned into ops for
+    /// the other Mac, saved in the same transaction as the row.
+    @ObservationIgnored
+    public var syncReplica: SyncReplica?
+
     /// The undo manager retained by the app environment; the store holds it weakly.
     /// `nil` in tests that do not exercise undo.
     @ObservationIgnored
@@ -235,7 +241,7 @@ public final class TaskStore {
         var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for change in (hydrationChanges ?? [:]).values {
             switch change {
-            case .upsert(let task): merged[task.id] = task
+            case .upsert(let task, _): merged[task.id] = task
             case .delete(let id): merged[id] = nil
             }
         }
@@ -962,23 +968,32 @@ public final class TaskStore {
             register(command, replaying: .forward)
             enqueue(changes)
         case .forward:
-            let changes = command.apply(to: self)
+            let changes = command.reapply(to: self)
             register(command, replaying: .backward)
             enqueue(changes)
         }
     }
 
-    /// Hand row changes to the write queue. No-op when there is no queue.
+    /// Hand row changes to the write queue, with the ops they mean for sync when sync is
+    /// on. No-op when there is no queue.
+    ///
+    /// Every path that changes a row reaches this - an intent through ``perform(_:)``,
+    /// an undo or a redo through `replay` - which is why the sync exporter lives here and
+    /// not in ``perform(_:)``.
     public func enqueue(_ changes: [TaskChange]) {
         if hydrationChanges != nil {
             for change in changes { hydrationChanges?[change.id] = change }
         }
-        guard let writeQueue, !changes.isEmpty else { return }
+        guard !changes.isEmpty else { return }
+        let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
+        // A store with no queue persists nothing, ops included; only tests build one, and
+        // they read the replica's state directly.
+        guard let writeQueue else { return }
         writeChainGeneration += 1
         let previous = writeChain
         writeChain = _Concurrency.Task {
             await previous?.value
-            await writeQueue.enqueue(changes)
+            await writeQueue.enqueue(changes, sync: sync)
         }
     }
 
@@ -1090,13 +1105,14 @@ public final class TaskStore {
 
     // MARK: - Command support
 
-    /// ``mutate(id:_:)`` reported as the row change to persist.
+    /// ``mutate(id:_:)`` reported as the row change to persist, with what sync should send
+    /// for it.
     ///
     /// Commands return this straight out of `apply` and `revert`; a missing row yields
     /// no change rather than a crash, which is what makes replaying a stale command safe.
-    func changes(mutating id: UUID, _ body: (inout Task) -> Void) -> [TaskChange] {
+    func changes(mutating id: UUID, sync provenance: SyncProvenance, _ body: (inout Task) -> Void) -> [TaskChange] {
         guard let updated = mutate(id: id, body) else { return [] }
-        return [.upsert(updated)]
+        return [.upsert(updated, provenance)]
     }
 
     func applySectionContext(_ context: Sectioning.DayContext) {

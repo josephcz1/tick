@@ -68,7 +68,62 @@ public enum Migrations {
                 CREATE INDEX \(bySortIndexName) ON \(taskTableName)(\(Column.sortKey))
                 """)
         }
+        migrator.registerMigration("v2_sync") { db in
+            // Sync's bookkeeping, beside the task table rather than in it: the task table
+            // keeps holding exactly what the list shows. All four stay empty until sync
+            // is switched on.
+            try db.execute(sql: """
+                CREATE TABLE \(Sync.recordTable) (
+                    task_id TEXT PRIMARY KEY NOT NULL,
+                    record  TEXT NOT NULL
+                ) STRICT
+                """)
+            try db.execute(sql: """
+                CREATE TABLE \(Sync.outboxTable) (
+                    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT    NOT NULL,
+                    action  TEXT    NOT NULL,
+                    field   TEXT,
+                    value   TEXT,
+                    wall    INTEGER NOT NULL,
+                    counter INTEGER NOT NULL,
+                    device  TEXT    NOT NULL
+                ) STRICT
+                """)
+            try db.execute(sql: """
+                CREATE TABLE \(Sync.metaTable) (
+                    key   TEXT PRIMARY KEY NOT NULL,
+                    value TEXT NOT NULL
+                ) STRICT
+                """)
+            try db.execute(sql: """
+                CREATE TABLE \(Sync.positionTable) (
+                    device     TEXT    NOT NULL,
+                    generation TEXT    NOT NULL,
+                    seq        INTEGER NOT NULL,
+                    PRIMARY KEY (device, generation)
+                ) STRICT
+                """)
+        }
         return migrator
+    }
+
+    /// The sync tables.
+    public enum Sync {
+        /// Each task's merged sync record: every field's value and stamp, and its newest
+        /// delete or undelete, as ``SyncRecord`` JSON. Deleted tasks keep theirs.
+        public static let recordTable = "sync_record"
+
+        /// Ops made on this Mac and not yet written to its folder in iCloud Drive,
+        /// oldest first.
+        public static let outboxTable = "sync_outbox"
+
+        /// Small facts: this Mac's device id, its clock, its log's generation.
+        public static let metaTable = "sync_meta"
+
+        /// How far this Mac has read each device's log: the highest seq applied per
+        /// device and generation.
+        public static let positionTable = "sync_position"
     }
 
     /// Run every pending migration against `writer`.

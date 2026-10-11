@@ -61,10 +61,13 @@ public struct Reschedule: Command {
         self.undoName = undoName
     }
 
+    /// The three date columns move together, so sync sends all three, and only these.
+    static let touched = SyncProvenance.user([.dueAt, .dueHasTime, .plannedFor])
+
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID) { task in
+        store.changes(mutating: taskID, sync: Self.touched) { task in
             task.dueAt = after.dueAt
             task.dueHasTime = after.dueHasTime
             task.plannedFor = after.plannedFor
@@ -75,7 +78,7 @@ public struct Reschedule: Command {
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID) { task in
+        store.changes(mutating: taskID, sync: Self.touched) { task in
             task.dueAt = before.dueAt
             task.dueHasTime = before.dueHasTime
             task.plannedFor = before.plannedFor

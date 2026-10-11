@@ -35,7 +35,7 @@ struct RebalanceSection: Command {
         var changes: [TaskChange] = []
         for id in map.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard let key = map[id] else { continue }
-            changes += store.changes(mutating: id) { $0.sortKey = key }
+            changes += store.changes(mutating: id, sync: .user([.sortKey])) { $0.sortKey = key }
         }
         return changes
     }

@@ -22,6 +22,6 @@ public struct DeleteTask: Command {
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
         store.upsert(task)
-        return [.upsert(task)]
+        return [.upsert(task, .reinsert)]
     }
 }

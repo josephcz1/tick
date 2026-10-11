@@ -3,22 +3,46 @@ import Foundation
 /// One durable row change, the unit the write queue coalesces and flushes.
 ///
 /// Every command reports the changes it made as values of this type, so undo,
-/// the write queue and the tests all consume the same currency.
+/// the write queue, sync and the tests all consume the same currency.
 public enum TaskChange: Hashable, Sendable {
-    /// Insert the task, or replace the row with the same `id`.
-    case upsert(Task)
+    /// Insert the task, or replace the row with the same `id`, saying what sync should
+    /// send for it.
+    case upsert(Task, SyncProvenance)
 
-    /// Remove the row with this `id`, if present.
+    /// Remove the row with this `id`, if present. Sync sends a delete.
     case delete(id: UUID)
 
     /// The row this change touches. The write queue coalesces by this key:
     /// only the newest change per id survives a debounce window.
     public var id: UUID {
         switch self {
-        case .upsert(let task): task.id
+        case .upsert(let task, _): task.id
         case .delete(let id): id
         }
     }
+}
+
+/// What sync sends for a row a command wrote, declared by the command itself.
+///
+/// Sync never works this out by comparing rows: an undo writes old values back, and the
+/// day roll writes dates that are this Mac's own view, so only the command knows which
+/// of the values it wrote are news for the other Mac.
+public enum SyncProvenance: Hashable, Sendable {
+    /// The user changed these fields: send each one's new value, and nothing else, so a
+    /// field the command did not touch is never sent, not even by its undo.
+    case user(Set<SyncField>)
+
+    /// A change this Mac makes for itself, such as the day roll carrying a task and the
+    /// undo of that: send nothing. Each Mac derives carries on its own.
+    case local
+
+    /// A row coming back whole, from undoing a delete or redoing an add: send an
+    /// `undelete`, and only when this Mac made the newest delete, so the other Mac's
+    /// delete still wins.
+    case reinsert
+
+    /// Every synced field: what a new task sends.
+    public static let created = SyncProvenance.user(Set(SyncField.allCases))
 }
 
 /// Every mutation in Tick is a `Command` value.
@@ -47,6 +71,23 @@ public protocol Command: Sendable {
     @MainActor
     @discardableResult
     func revert(in store: TaskStore) -> [TaskChange]
+
+    /// Redo: ``apply(to:)`` again after an undo.
+    ///
+    /// The same rows, but not always the same news for sync: redoing an add brings back a
+    /// task this Mac's undo deleted, which is a ``SyncProvenance/reinsert``, not a new
+    /// task. Defaults to ``apply(to:)``.
+    @MainActor
+    @discardableResult
+    func reapply(to store: TaskStore) -> [TaskChange]
+}
+
+extension Command {
+    @MainActor
+    @discardableResult
+    public func reapply(to store: TaskStore) -> [TaskChange] {
+        apply(to: store)
+    }
 }
 
 /// Several commands that undo and redo as one.
@@ -75,5 +116,11 @@ public struct CompositeCommand: Command {
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
         commands.reversed().flatMap { $0.revert(in: store) }
+    }
+
+    @MainActor
+    @discardableResult
+    public func reapply(to store: TaskStore) -> [TaskChange] {
+        commands.flatMap { $0.reapply(to: store) }
     }
 }

@@ -71,9 +71,9 @@ public struct MoveTask: Command {
         var changes: [TaskChange] = []
         for id in keys.keys.sorted(by: { $0.uuidString < $1.uuidString }) where id != taskID {
             guard let renumbered = keys[id] else { continue }
-            changes += store.changes(mutating: id) { $0.sortKey = renumbered }
+            changes += store.changes(mutating: id, sync: .user([.sortKey])) { $0.sortKey = renumbered }
         }
-        changes += store.changes(mutating: taskID) { task in
+        changes += store.changes(mutating: taskID, sync: .user([.sortKey])) { task in
             task.sortKey = key
             task.updatedAt = updatedAt
         }

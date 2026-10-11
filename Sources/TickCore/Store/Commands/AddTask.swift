@@ -15,7 +15,7 @@ public struct AddTask: Command {
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
         store.upsert(task)
-        return [.upsert(task)]
+        return [.upsert(task, .created)]
     }
 
     @MainActor
@@ -23,5 +23,14 @@ public struct AddTask: Command {
     public func revert(in store: TaskStore) -> [TaskChange] {
         store.remove(id: task.id)
         return [.delete(id: task.id)]
+    }
+
+    /// Redoing an add brings back the task the undo deleted: a reinsert, not a new task,
+    /// so a delete made on the other Mac meanwhile still wins.
+    @MainActor
+    @discardableResult
+    public func reapply(to store: TaskStore) -> [TaskChange] {
+        store.upsert(task)
+        return [.upsert(task, .reinsert)]
     }
 }

@@ -144,7 +144,7 @@ final class PersistenceTests: XCTestCase {
         )
         let bare = Fixtures.task(title: "read chapter 5", sortKey: -1024)
 
-        try database.apply([.upsert(full), .upsert(bare)])
+        try database.apply([.upsert(full, .created), .upsert(bare, .created)])
 
         let loaded = try database.loadAll().sorted { $0.title < $1.title }
         XCTAssertEqual(loaded, [full, bare].sorted { $0.title < $1.title })
@@ -160,11 +160,11 @@ final class PersistenceTests: XCTestCase {
     func testApplyReplacesAndDeletesInOneTransaction() throws {
         let database = try TaskDatabase.inMemory()
         let task = Fixtures.task(title: "first")
-        try database.apply([.upsert(task)])
+        try database.apply([.upsert(task, .created)])
 
         var edited = task
         edited.title = "second"
-        try database.apply([.upsert(edited)])
+        try database.apply([.upsert(edited, .created)])
         XCTAssertEqual(try database.loadAll(), [edited])
 
         try database.apply([.delete(id: task.id)])
@@ -182,11 +182,11 @@ final class PersistenceTests: XCTestCase {
         var third = task
         third.title = "v3"
 
-        try database.apply([.upsert(task), .upsert(second), .upsert(third)])
+        try database.apply([.upsert(task, .created), .upsert(second, .created), .upsert(third, .created)])
         XCTAssertEqual(try database.loadAll().first?.title, "v3")
 
         // A delete arriving after an upsert for the same row wins.
-        try database.apply([.upsert(third), .delete(id: task.id)])
+        try database.apply([.upsert(third, .created), .delete(id: task.id)])
         XCTAssertTrue(try database.loadAll().isEmpty)
     }
 
@@ -196,8 +196,8 @@ final class PersistenceTests: XCTestCase {
         var firstAgain = first
         firstAgain.title = "a2"
 
-        let coalesced = TaskChange.coalesced([.upsert(first), .upsert(second), .upsert(firstAgain)])
-        XCTAssertEqual(coalesced, [.upsert(firstAgain), .upsert(second)])
+        let coalesced = TaskChange.coalesced([.upsert(first, .created), .upsert(second, .created), .upsert(firstAgain, .created)])
+        XCTAssertEqual(coalesced, [.upsert(firstAgain, .created), .upsert(second, .created)])
     }
 
     // MARK: - Write queue
@@ -209,10 +209,10 @@ final class PersistenceTests: XCTestCase {
         var edited = task
         edited.title = "v2"
 
-        await queue.enqueue([.upsert(task)])
-        await queue.enqueue([.upsert(edited)])
+        await queue.enqueue([.upsert(task, .created)])
+        await queue.enqueue([.upsert(edited, .created)])
         let pending = await queue.pending
-        XCTAssertEqual(pending, [.upsert(edited)], "one row waiting, holding the newest value")
+        XCTAssertEqual(pending, [.upsert(edited, .created)], "one row waiting, holding the newest value")
         XCTAssertTrue(try database.loadAll().isEmpty, "nothing reaches disk before the flush")
 
         try await queue.flush()
@@ -233,11 +233,11 @@ final class PersistenceTests: XCTestCase {
         let queue = WriteQueue(database: database)
         let task = Fixtures.task(title: "last words")
 
-        await queue.enqueue([.upsert(task)])
+        await queue.enqueue([.upsert(task, .created)])
         try await queue.shutdown()
         XCTAssertEqual(try database.loadAll(), [task])
 
-        await queue.enqueue([.upsert(Fixtures.task(title: "too late"))])
+        await queue.enqueue([.upsert(Fixtures.task(title: "too late"), .created)])
         let pending = await queue.pending
         XCTAssertTrue(pending.isEmpty)
         XCTAssertEqual(try database.loadAll(), [task])

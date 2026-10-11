@@ -27,8 +27,8 @@ struct SyncLogContents {
     /// The file's contents, then each conflict version's.
     var data: [Data] = []
 
-    /// The conflict versions read, or nil when one could not be: only a file whose every
-    /// version was read may have them resolved.
+    /// The conflict versions read, or nil when one could not be or ends in a half line:
+    /// only a file whose every version was read whole may have them resolved.
     var versions: Set<URL>? = []
 
     /// What could not be read, for the log.

@@ -44,7 +44,7 @@ The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resour
 
 Tasks live in one table of ten columns, `task`, which holds exactly what the list shows.
 
-Four more tables hold sync's bookkeeping, and stay empty until sync between your own Macs is switched on (see [the sync plan](plans/2026-10-08-mac-sync.md)):
+Four more tables hold sync's bookkeeping, and stay empty on a Mac that does not sync (see [the sync plan](plans/2026-10-08-mac-sync.md)):
 `sync_record` keeps each task's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted tasks included;
 `sync_outbox` queues the changes this Mac made that the other Mac has not been sent yet;
 `sync_meta` keeps this Mac's sync device id, the hardware UUID it was made on, its clock, and every tag colour choice either Mac has made, with its stamp;

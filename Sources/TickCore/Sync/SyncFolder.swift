@@ -54,6 +54,8 @@ public enum SyncFolderError: Error, Equatable, CustomStringConvertible {
 /// ```
 /// Tick Sync/
 ///   devices/<device-id>/ops-<generation>-<n>.jsonl
+///   devices/<device-id>/snapshot.json
+///   devices/<device-id>/device.json
 /// ```
 ///
 /// Every file has exactly one writer, the device whose folder it is in, so no two Macs
@@ -63,23 +65,36 @@ public enum SyncFolderError: Error, Equatable, CustomStringConvertible {
 /// never make this Mac write after a line it does not know the end of.
 ///
 /// Every read and write is coordinated with `NSFileCoordinator`, which is how iCloud
-/// Drive's daemon learns of them and keeps a reader from seeing half a write. An actor,
-/// so none of this runs on the main actor.
+/// Drive's daemon learns of them and keeps a reader from seeing half a write. The
+/// blocking file work runs on the folder's own serial queue, never on the main actor and
+/// never on a thread of the concurrency pool, since a read can wait for iCloud to
+/// download an evicted file. Writes run one at a time, so a sequence number is never
+/// handed out twice or skipped.
 public actor SyncFolder {
     /// The size past which this Mac starts a new log file.
     public static let rotationSize = 256 * 1024
 
     /// `Tick Sync`.
-    public let root: URL
+    public nonisolated let root: URL
 
     /// This Mac.
-    public let device: SyncDeviceID
+    public nonisolated let device: SyncDeviceID
 
     /// This launch's generation: a random id, so this run's file names are new.
-    public let generation: String
+    public nonisolated let generation: String
 
     private var fileNumber = 1
     private var nextSeq: Int64 = 1
+
+    /// Bytes appended to this Mac's log since its last snapshot.
+    public private(set) var bytesSinceSnapshot = 0
+
+    /// Each snapshot as it was when last read, so an unchanged one is not parsed again.
+    private var seenSnapshots: [SyncDeviceID: [FileStamp]] = [:]
+
+    private let queue = DispatchQueue(label: "com.josephchen.tick.sync-files", qos: .utility)
+    private var writing = false
+    private var waitingWriters: [CheckedContinuation<Void, Never>] = []
 
     /// Whether any coordinated read or write of a sync file has ever run on the main
     /// thread in this process. For the test that checks none does.
@@ -101,6 +116,9 @@ public actor SyncFolder {
         return String(format: "%016llx", generator.next() as UInt64)
     }
 
+    /// The seq of the last op this launch wrote, or 0 before any.
+    public var lastSeq: Int64 { nextSeq - 1 }
+
     // MARK: - Writing
 
     /// Append `ops` to the end of this Mac's log, numbering them on from the last.
@@ -108,37 +126,123 @@ public actor SyncFolder {
     /// A write that fails part way moves on to a new file, so nothing is ever appended
     /// after what may be half a line; the ops it held are written again there, and a
     /// reader that sees them twice changes nothing.
-    public func append(_ ops: [SyncOp]) throws {
+    public func append(_ ops: [SyncOp]) async throws {
         guard !ops.isEmpty else { return }
-        noteThread()
-        let directory = try deviceDirectory(of: device, creating: true)
-        var file = directory.appendingPathComponent(logName(generation: generation, number: fileNumber))
-        if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size >= Self.rotationSize {
-            fileNumber += 1
-            file = directory.appendingPathComponent(logName(generation: generation, number: fileNumber))
-        }
+        await beginWriting()
+        defer { endWriting() }
         var data = Data()
         for (offset, op) in ops.enumerated() {
             data += try SyncWire.encode(SyncEnvelope(op: op, generation: generation, seq: nextSeq + Int64(offset)))
         }
-        do {
-            try coordinatedWrite(file, options: .forMerging) { url in
-                if !FileManager.default.fileExists(atPath: url.path) {
-                    guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
-                        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
-                    }
+        let (root, device, generation, number, payload) = (root, device, generation, fileNumber, data)
+        // The file actually written to comes back whether or not the write failed: after
+        // a rotation it is not the one this append started from.
+        let (target, failure) = try await onQueue { () -> (Int, (any Error)?) in
+            var number = number
+            do {
+                let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
+                let current = directory.appendingPathComponent(Self.logName(generation, number))
+                if let size = try? current.resourceValues(forKeys: [.fileSizeKey]).fileSize, size >= Self.rotationSize {
+                    number += 1
                 }
-                let handle = try FileHandle(forWritingTo: url)
-                defer { try? handle.close() }
-                try handle.seekToEnd()
-                try handle.write(contentsOf: data)
-                try handle.synchronize()
+                let file = directory.appendingPathComponent(Self.logName(generation, number))
+                try coordinatedWrite(file, options: .forMerging) { url in
+                    if !FileManager.default.fileExists(atPath: url.path) {
+                        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+                            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+                        }
+                    }
+                    let handle = try FileHandle(forWritingTo: url)
+                    defer { try? handle.close() }
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: payload)
+                    try handle.synchronize()
+                }
+                return (number, nil)
+            } catch {
+                return (number, error)
             }
-        } catch {
-            fileNumber += 1
-            throw error
         }
+        if let failure {
+            fileNumber = target + 1
+            throw failure
+        }
+        fileNumber = target
         nextSeq += Int64(ops.count)
+        bytesSinceSnapshot += data.count
+    }
+
+    /// Replace this Mac's snapshot with `snapshot`, then delete every log file of this
+    /// Mac's that it covers.
+    ///
+    /// Written with a coordinated replacing write whose temporary file lives in the
+    /// system's item-replacement directory, never in the sync folder. A file is deleted
+    /// only when every op in it is at or below what the snapshot covers for its
+    /// generation, so a reader that missed it finds all of it in the snapshot.
+    public func writeSnapshot(_ snapshot: SyncSnapshot) async throws {
+        await beginWriting()
+        defer { endWriting() }
+        let data = try SyncFiles.encode(snapshot)
+        let (root, device) = (root, device)
+        let stamp = try await onQueue {
+            let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
+            let file = directory.appendingPathComponent("snapshot.json")
+            try replaceCoordinated(file, with: data)
+            for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+                guard case .log(let generation, _, _) = SyncFileName(url.lastPathComponent),
+                      let covered = snapshot.covers[generation],
+                      let highest = Self.highestSeq(in: url), highest <= covered
+                else { continue }
+                try coordinatedWrite(url, options: .forDeleting) { url in
+                    try FileManager.default.removeItem(at: url)
+                }
+            }
+            return [FileStamp(of: file)]
+        }
+        bytesSinceSnapshot = 0
+        seenSnapshots[device] = stamp
+    }
+
+    /// Replace this Mac's `device.json`.
+    public func writeDevice(_ info: SyncDeviceInfo) async throws {
+        await beginWriting()
+        defer { endWriting() }
+        let data = try SyncFiles.encode(info)
+        let (root, device) = (root, device)
+        try await onQueue {
+            let directory = try Self.deviceDirectory(root: root, of: device, creating: true)
+            try replaceCoordinated(directory.appendingPathComponent("device.json"), with: data)
+        }
+    }
+
+    /// Count every log byte of this Mac's already in the folder as written since the last
+    /// snapshot, at launch: the logs of earlier launches are not covered until a snapshot
+    /// covers them, and a Mac that restarts often must still reach the threshold.
+    public func countOwnLogs() async {
+        let folder = root.appendingPathComponent("devices/\(device.rawValue)", isDirectory: true)
+        let bytes = (try? await onQueue {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            return files.reduce(0) { total, url in
+                guard case .log = SyncFileName(url.lastPathComponent) else { return total }
+                return total + ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            }
+        }) ?? 0
+        bytesSinceSnapshot = max(bytesSinceSnapshot, bytes)
+    }
+
+    /// `true` while this Mac's snapshot is in the folder. `false` means it never wrote
+    /// one or someone deleted the folder, and it must publish everything again.
+    public func hasOwnSnapshot() async -> Bool {
+        let file = root.appendingPathComponent("devices/\(device.rawValue)/snapshot.json")
+        return (try? await onQueue { FileManager.default.fileExists(atPath: file.path) }) ?? false
+    }
+
+    /// `true` once this Mac's snapshot may be replaced: the folder holds none, or this
+    /// launch has read or written it. One no launch has read yet may hold what a restored
+    /// database lost, so it is read before it is replaced.
+    public func mayReplaceOwnSnapshot() async -> Bool {
+        if seenSnapshots[device] != nil { return true }
+        return !(await hasOwnSnapshot())
     }
 
     // MARK: - Reading
@@ -148,23 +252,107 @@ public actor SyncFolder {
     /// This Mac's earlier generations are read too: after a restore from a backup they
     /// hold changes the database no longer has. Within one device's log, a line this
     /// build cannot read stops that device there; a line no Tick wrote is skipped.
-    public func read(after positions: [SyncLogPosition: Int64]) -> SyncFolderRead {
-        noteThread()
-        var result = SyncFolderRead()
-        let devicesURL = root.appendingPathComponent("devices", isDirectory: true)
-        guard let folders = try? FileManager.default.contentsOfDirectory(
-            at: devicesURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        else { return result }
+    ///
+    /// - Parameter stopped: Devices whose snapshot or `device.json` only a newer Tick
+    ///   reads: none of their logs is read.
+    public func read(after positions: [SyncLogPosition: Int64], stopped: Set<SyncDeviceID> = []) async -> SyncFolderRead {
+        let (root, device, generation) = (root, device, generation)
+        return (try? await onQueue {
+            Self.readLogs(root: root, skipping: device, generation, stopped: stopped, after: positions)
+        }) ?? SyncFolderRead()
+    }
 
-        for folder in folders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
-            var logs: [String: [(number: Int, copy: Int, url: URL)]] = [:]
-            for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
-                guard case .log(let generation, let number, let copy) = SyncFileName(url.lastPathComponent) else { continue }
-                if owner == device, generation == self.generation { continue }
-                logs[generation, default: []].append((number, copy, url))
+    /// Every device's snapshot that changed since this folder last read or wrote it.
+    ///
+    /// This Mac's own is included the first time: after a restore from a backup it holds
+    /// what the database lost.
+    ///
+    /// A snapshot counts as read only when every copy of it could be loaded, whatever it
+    /// held. One that could not be, such as an evicted file while offline, is read again
+    /// next time, and until then this Mac's own may not be replaced.
+    ///
+    /// - Parameter stopped: Devices whose `device.json` only a newer Tick reads: their
+    ///   snapshots are neither read nor marked read, so they are read once readable.
+    public func readSnapshots(stopped: Set<SyncDeviceID> = []) async -> [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] {
+        let (root, seen) = (root, seenSnapshots)
+        guard let found = try? await onQueue({ Self.readChangedSnapshots(root: root, seen: seen, stopped: stopped) }) else { return [:] }
+        var decoded: [SyncDeviceID: SyncFiles.Decoded<SyncSnapshot>] = [:]
+        for (owner, entry) in found {
+            decoded[owner] = entry.decoded
+            for failure in entry.unloaded {
+                TickLog.sync.error("could not load \(owner.rawValue, privacy: .public)'s snapshot, reading it again next time: \(failure, privacy: .public)")
             }
-            Self.readLogs(of: owner, logs, after: positions, into: &result, contents: Self.contents(of:))
+            // A snapshot this build cannot read is read again next time, in case a newer
+            // reader runs by then; one it read is not.
+            if case .unsupported? = entry.decoded { continue }
+            guard entry.unloaded.isEmpty else { continue }
+            seenSnapshots[owner] = entry.stamp
+        }
+        return decoded
+    }
+
+    /// Every device's `device.json`.
+    public func readDevices() async -> [SyncDeviceID: SyncFiles.Decoded<SyncDeviceInfo>] {
+        let root = root
+        return (try? await onQueue { Self.readDeviceFiles(root: root) }) ?? [:]
+    }
+
+    /// Mark resolved the conflict versions that were read, once what they held is saved,
+    /// and remove old versions only when no unresolved one is left: a version that
+    /// appeared since the read has not been read, and waits for the next.
+    public func resolveConflicts(in files: [URL: Set<URL>]) async {
+        try? await onQueue {
+            for (url, read) in files {
+                guard let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url), !conflicts.isEmpty else { continue }
+                do {
+                    try coordinatedWrite(url, options: []) { url in
+                        for version in conflicts where read.contains(version.url) { version.isResolved = true }
+                        guard NSFileVersion.unresolvedConflictVersionsOfItem(at: url)?.isEmpty ?? true else { return }
+                        try NSFileVersion.removeOtherVersionsOfItem(at: url)
+                    }
+                } catch {
+                    TickLog.sync.error("could not resolve conflict versions of \(url.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Reading, on the queue
+
+    private static func deviceFolders(root: URL) -> [URL] {
+        let devices = root.appendingPathComponent("devices", isDirectory: true)
+        let folders = (try? FileManager.default.contentsOfDirectory(at: devices, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return folders.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    /// A folder's files, after asking iCloud to start downloading any that are evicted,
+    /// so the coordinated reads that follow wait for them together rather than one by one.
+    private static func files(in folder: URL) -> [URL] {
+        let keys: [URLResourceKey] = [.ubiquitousItemDownloadingStatusKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+        for url in files where SyncFileName(url.lastPathComponent) != nil {
+            if let status = try? url.resourceValues(forKeys: Set(keys)).ubiquitousItemDownloadingStatus, status != .current {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            }
+        }
+        return files
+    }
+
+    private static func readLogs(
+        root: URL, skipping device: SyncDeviceID, _ generation: String, stopped: Set<SyncDeviceID>,
+        after positions: [SyncLogPosition: Int64]
+    ) -> SyncFolderRead {
+        var result = SyncFolderRead()
+        for folder in deviceFolders(root: root) {
+            let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
+            guard !stopped.contains(owner) else { continue }
+            var logs: [String: [(number: Int, copy: Int, url: URL)]] = [:]
+            for url in files(in: folder) {
+                guard case .log(let logGeneration, let number, let copy) = SyncFileName(url.lastPathComponent) else { continue }
+                if owner == device, logGeneration == generation { continue }
+                logs[logGeneration, default: []].append((number, copy, url))
+            }
+            readLogs(of: owner, logs, after: positions, into: &result, contents: contents(of:))
         }
         return result
     }
@@ -257,30 +445,102 @@ public actor SyncFolder {
         return found
     }
 
-    /// Mark resolved the conflict versions that were read, once what they held is saved,
-    /// and remove old versions only when no unresolved one is left: a version that
-    /// appeared since the read has not been read, and waits for the next.
-    public func resolveConflicts(in files: [URL: Set<URL>]) {
-        noteThread()
-        for (url, read) in files {
-            guard let conflicts = NSFileVersion.unresolvedConflictVersionsOfItem(at: url), !conflicts.isEmpty else { continue }
-            do {
-                try coordinatedWrite(url, options: []) { url in
-                    for version in conflicts where read.contains(version.url) { version.isResolved = true }
-                    guard NSFileVersion.unresolvedConflictVersionsOfItem(at: url)?.isEmpty ?? true else { return }
-                    try NSFileVersion.removeOtherVersionsOfItem(at: url)
+    /// Each device's snapshot, merged with any conflict copy of it, when any of those
+    /// files changed since `seen`.
+    ///
+    /// A snapshot that holds something this build does not know stops that device; one
+    /// that holds no Tick snapshot is reported for the log. A copy that could not be
+    /// loaded at all is listed in `unloaded`, apart from what the others held.
+    private static func readChangedSnapshots(
+        root: URL, seen: [SyncDeviceID: [FileStamp]], stopped: Set<SyncDeviceID>
+    ) -> [SyncDeviceID: SnapshotRead] {
+        var found: [SyncDeviceID: SnapshotRead] = [:]
+        for folder in deviceFolders(root: root) {
+            let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
+            guard !stopped.contains(owner) else { continue }
+            // The snapshot and any conflict copy of it, all merged: records merge
+            // idempotently, so no copy has to win.
+            let snapshots = files(in: folder)
+                .filter { if case .snapshot = SyncFileName($0.lastPathComponent) { true } else { false } }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            guard !snapshots.isEmpty else { continue }
+            let stamp = snapshots.map(FileStamp.init(of:))
+            if seen[owner] == stamp { continue }
+            var merged: SyncSnapshot?
+            var problems: [String] = []
+            var unloaded: [String] = []
+            var unsupported: String?
+            for url in snapshots {
+                let data: Data
+                do {
+                    data = try coordinatedRead(url)
+                } catch {
+                    unloaded.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                    continue
                 }
-            } catch {
-                TickLog.sync.error("could not resolve conflict versions of \(url.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+                switch SyncFiles.decodeSnapshot(data) {
+                case .value(let snapshot) where snapshot.device != owner:
+                    problems.append("\(url.lastPathComponent): a snapshot of \(snapshot.device.rawValue)")
+                case .value(let snapshot):
+                    guard var into = merged else {
+                        merged = snapshot
+                        continue
+                    }
+                    for (id, record) in snapshot.records {
+                        into.records[id, default: SyncRecord()].merge(record)
+                    }
+                    into.covers.merge(snapshot.covers) { max($0, $1) }
+                    merged = into
+                case .unsupported(let reason):
+                    unsupported = reason
+                case .malformed(let reason):
+                    problems.append("\(url.lastPathComponent): \(reason)")
+                }
+                if unsupported != nil { break }
+            }
+            if let unsupported {
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .unsupported(unsupported), unloaded: unloaded)
+            } else if let merged {
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .value(merged), unloaded: unloaded)
+            } else if !problems.isEmpty {
+                found[owner] = SnapshotRead(stamp: stamp, decoded: .malformed(problems.joined(separator: "; ")), unloaded: unloaded)
+            } else if !unloaded.isEmpty {
+                found[owner] = SnapshotRead(stamp: stamp, decoded: nil, unloaded: unloaded)
             }
         }
+        return found
+    }
+
+    private static func readDeviceFiles(root: URL) -> [SyncDeviceID: SyncFiles.Decoded<SyncDeviceInfo>] {
+        var found: [SyncDeviceID: SyncFiles.Decoded<SyncDeviceInfo>] = [:]
+        for folder in deviceFolders(root: root) {
+            let owner = SyncDeviceID(rawValue: folder.lastPathComponent)
+            let url = folder.appendingPathComponent("device.json")
+            guard FileManager.default.fileExists(atPath: url.path), let data = try? coordinatedRead(url) else { continue }
+            let decoded = SyncFiles.decodeDevice(data)
+            if case .value(let info) = decoded, info.device != owner { continue }
+            found[owner] = decoded
+        }
+        return found
+    }
+
+    /// The highest seq in one of this Mac's own log files, or `nil` when it cannot be
+    /// read whole, in which case it is kept.
+    private static func highestSeq(in url: URL) -> Int64? {
+        guard let data = try? coordinatedRead(url) else { return nil }
+        var highest: Int64 = 0
+        for line in SyncWire.lines(in: data).complete {
+            guard case .op(let envelope) = SyncWire.decode(line) else { return nil }
+            highest = max(highest, envelope.seq)
+        }
+        return highest
     }
 
     // MARK: - Folders
 
     /// `devices/<device>`, created (with `Tick Sync` and `devices`) when `creating`.
     /// Never creates the folder `Tick Sync` lives in.
-    private func deviceDirectory(of owner: SyncDeviceID, creating: Bool) throws -> URL {
+    private static func deviceDirectory(root: URL, of owner: SyncDeviceID, creating: Bool) throws -> URL {
         let container = root.deletingLastPathComponent()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: container.path, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -298,12 +558,59 @@ public actor SyncFolder {
         return directory
     }
 
-    private func logName(generation: String, number: Int) -> String {
+    private static func logName(_ generation: String, _ number: Int) -> String {
         "ops-\(generation)-\(number).jsonl"
     }
 
-    private func noteThread() {
-        noteFileWorkThread()
+    // MARK: - Running file work
+
+    /// Run blocking file work on the folder's own queue.
+    private func onQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
+
+    /// Wait for any other write to finish: writes run one at a time.
+    private func beginWriting() async {
+        guard writing else {
+            writing = true
+            return
+        }
+        await withCheckedContinuation { waitingWriters.append($0) }
+    }
+
+    private func endWriting() {
+        if waitingWriters.isEmpty {
+            writing = false
+        } else {
+            waitingWriters.removeFirst().resume()
+        }
+    }
+}
+
+/// What reading one device's snapshot and its conflict copies found.
+struct SnapshotRead: Sendable {
+    /// The files as they were when read.
+    var stamp: [FileStamp]
+    /// What the copies that loaded held, or `nil` when none loaded.
+    var decoded: SyncFiles.Decoded<SyncSnapshot>?
+    /// The copies that could not be loaded at all, with why: the snapshot does not count
+    /// as read until they are.
+    var unloaded: [String]
+}
+
+/// A file's modification date and size, enough to tell that it changed.
+struct FileStamp: Hashable, Sendable {
+    var modified: Date?
+    var size: Int?
+
+    init(of url: URL) {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        modified = values?.contentModificationDate
+        size = values?.fileSize
     }
 }
 
@@ -326,6 +633,24 @@ func coordinatedWrite(_ url: URL, options: NSFileCoordinator.WritingOptions, _ b
     }
     if let coordinatorError { throw coordinatorError }
     if let bodyError { throw bodyError }
+}
+
+/// Replace `url`'s contents with `data` in one coordinated replacing write, through a
+/// temporary file in the system's item-replacement directory, so a reader sees the old
+/// file or the new one and never part of either.
+func replaceCoordinated(_ url: URL, with data: Data) throws {
+    try coordinatedWrite(url, options: .forReplacing) { url in
+        let temporaryDirectory = try FileManager.default.url(
+            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
+        let temporary = temporaryDirectory.appendingPathComponent(url.lastPathComponent)
+        try data.write(to: temporary)
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        } else {
+            try FileManager.default.moveItem(at: temporary, to: url)
+        }
+    }
 }
 
 /// The file's contents, read inside a coordinated read: an evicted iCloud file is

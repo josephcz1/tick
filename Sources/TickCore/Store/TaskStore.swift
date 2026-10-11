@@ -230,8 +230,8 @@ public final class TaskStore {
         // `lastSeenAt` is deliberately not assigned: it defaults to `nil`, and once every
         // other property is set an assignment here runs its `didSet`, which would wipe the
         // session's remembered instant before `load()` gets to read it.
-        colorTags(of: tasks)
         indexTags(of: tasks)
+        colorTags(of: tasks)
     }
 
     /// Read the whole table into memory with one unordered `SELECT *`, then run any
@@ -1091,9 +1091,9 @@ public final class TaskStore {
     /// Replace the whole array, e.g. after ``load()``.
     public func replaceAll(_ newTasks: [Task]) {
         tasks = newTasks
-        colorTags(of: newTasks)
         tagIndex = [:]
         indexTags(of: newTasks)
+        colorTags(of: newTasks)
     }
 
     /// Apply many row changes as one change to ``tasks``: one assignment, so the list
@@ -1101,10 +1101,16 @@ public final class TaskStore {
     ///
     /// What a batch from the other Mac uses: upserting a thousand rows one by one would
     /// be a thousand changes to the array the list observes.
-    func applyRows(upserting upserts: [Task], removing removals: Set<UUID>) {
-        guard !upserts.isEmpty || !removals.isEmpty else { return }
+    ///
+    /// - Parameter positions: Each row's index in ``tasks``, when the caller already built
+    ///   it, so a batch builds it once.
+    /// - Returns: `true` when some row's tags changed or a row went, so the tag colours may
+    ///   need resolving again.
+    @discardableResult
+    func applyRows(upserting upserts: [Task], removing removals: Set<UUID>, positions: [UUID: Int]? = nil) -> Bool {
+        guard !upserts.isEmpty || !removals.isEmpty else { return false }
         var next = tasks
-        var position = Dictionary(next.indices.map { (next[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        var position = positions ?? rowPositions()
         for task in upserts {
             if let index = position[task.id] {
                 next[index] = task
@@ -1118,8 +1124,21 @@ public final class TaskStore {
             for id in removals { tagIndex[id] = nil }
         }
         tasks = next
-        colorTags(of: upserts)
-        indexTags(of: upserts)
+        let tagsChanged = indexTags(of: upserts)
+        // These rows come from the other Mac (or are its winning values): it colours
+        // their tags.
+        colorTags(of: upserts, choosing: false)
+        return tagsChanged || !removals.isEmpty
+    }
+
+    /// Each row's index in ``tasks``, by id.
+    func rowPositions() -> [UUID: Int] {
+        var positions: [UUID: Int] = [:]
+        positions.reserveCapacity(tasks.count)
+        for (index, task) in tasks.enumerated() where positions[task.id] == nil {
+            positions[task.id] = index
+        }
+        return positions
     }
 
     /// Insert a task, or replace the existing row with the same id.
@@ -1129,8 +1148,8 @@ public final class TaskStore {
         } else {
             tasks.append(task)
         }
-        colorTags(of: [task])
         indexTags(of: [task])
+        colorTags(of: [task])
     }
 
     /// Remove the row with this id, if present.
@@ -1151,17 +1170,23 @@ public final class TaskStore {
     public func mutate(id: UUID, _ body: (inout Task) -> Void) -> Task? {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
         body(&tasks[index])
-        colorTags(of: [tasks[index]])
         indexTags(of: [tasks[index]])
+        colorTags(of: [tasks[index]])
         return tasks[index]
     }
 
     /// Reads `changed`'s titles into ``tagIndex``, skipping any whose title it already
     /// read: most changes are a tick or a date, not a new title.
-    private func indexTags(of changed: [Task]) {
+    /// - Returns: `true` when some task's tags changed.
+    @discardableResult
+    private func indexTags(of changed: [Task]) -> Bool {
+        var tagsChanged = false
         for task in changed where tagIndex[task.id]?.title != task.title {
-            tagIndex[task.id] = (task.title, task.tags)
+            let tags = task.tags
+            if tagIndex[task.id]?.tags != tags { tagsChanged = true }
+            tagIndex[task.id] = (task.title, tags)
         }
+        return tagsChanged
     }
 
     /// Gives any tag on `changed` that has no colour yet its colour, oldest task first.
@@ -1169,14 +1194,47 @@ public final class TaskStore {
     /// The common case, every tag already coloured, reads only `changed`'s titles, so a
     /// 500-row day roll stays one title scan per row. Only a brand new tag pays for the
     /// scan of every task that finds which colours are in use.
-    private func colorTags(of changed: [Task]) {
-        let found = changed.flatMap(\.tags)
+    ///
+    /// - Parameter choosing: `false` for rows from the other Mac. A tag first seen there is
+    ///   the other Mac's to colour: it is lent a colour to show until that choice arrives,
+    ///   and this Mac never records a choice that would outrank it.
+    private func colorTags(of changed: [Task], choosing: Bool = true) {
+        // From the tag index where it has them, so a title read once is not read again.
+        let found = changed.flatMap { tags(of: $0) }
         guard !tagColors.hasSlots(for: found) else { return }
         let ordered = changed
             .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             .flatMap(\.tags)
         let live = Set(tasks.flatMap(\.tags))
+        let before = tagColors.slots
         guard tagColors.assign(ordered, live: live) else { return }
+        session?.tagColorSlots = tagColors.slots
+        if let syncReplica, choosing {
+            // With sync on, a new tag's colour is a choice the other Mac hears about.
+            let chosen = tagColors.slots.filter { before[$0.key] == nil && syncReplica.tagColors[$0.key] == nil }
+            persist([], sync: syncReplica.chooseTagColors(chosen, now: now))
+            refreshTagColors()
+        }
+    }
+
+    /// Show the colours sync resolves from both Macs' choices and the tags live now.
+    func refreshTagColors() {
+        guard let syncReplica else { return }
+        // From the tag index, not the titles: reading 5,000 titles here would cost more
+        // than the import that called it.
+        var live: Set<String> = []
+        for task in tasks {
+            live.formUnion(tags(of: task))
+        }
+        var slots = TagColors.resolving(syncReplica.tagColors, live: live)
+        // A tag seen only in rows from the other Mac, whose choice has not arrived yet,
+        // keeps the colour it was lent.
+        for (tag, slot) in tagColors.slots where syncReplica.tagColors[tag] == nil {
+            slots[tag] = slot
+        }
+        let resolved = TagColors(slots: slots)
+        guard resolved != tagColors else { return }
+        tagColors = resolved
         session?.tagColorSlots = tagColors.slots
     }
 
@@ -1235,7 +1293,7 @@ public final class TaskStore {
     /// The key that puts a row at `index` among `rows`, renumbering the section first if
     /// the neighbours have run out of room to bisect.
     private func placement(atIndex index: Int, among rows: [Task]) -> Placement {
-        if let key = SortKey.key(forInserting: index, into: rows) {
+        if let key = SortKey.key(forInserting: index, into: rows, jitter: sortJitter) {
             return Placement(sortKey: key)
         }
 
@@ -1250,7 +1308,7 @@ public final class TaskStore {
             renumbered[position].sortKey = fresh[position]
         }
         // After renumbering every neighbour is a full gap apart, so this cannot fail.
-        let key = SortKey.key(forInserting: index, into: renumbered) ?? Double(index) * SortKey.gap
+        let key = SortKey.key(forInserting: index, into: renumbered, jitter: sortJitter) ?? Double(index) * SortKey.gap
         return Placement(sortKey: key, keys: keys, previousKeys: previousKeys)
     }
 }

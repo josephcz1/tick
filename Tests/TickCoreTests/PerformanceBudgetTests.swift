@@ -162,4 +162,69 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertEqual(tags, 21)
         XCTAssertLessThan(cost.sorts, 4, "the tag layout's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
+
+    // MARK: - Importing a batch from the other Mac
+
+    /// A thousand changes from the other Mac arriving at once into a 5,000-task list are
+    /// one change to ``TaskStore/tasks`` - one re-render - and cost a few sorts' worth, not
+    /// one walk of the array per change.
+    ///
+    /// It costs about 5.7 sorts: re-reading the tags of the thousand renamed titles, which
+    /// any rename costs, one index of the rows, and the merge itself. Held under 9. Before
+    /// the carry rule hoisted its start of day and tags were read once, it was 18.
+    func testImportingAThousandRemoteChangesIntoFiveThousandTasksIsOneChangeAndAFewSorts() async {
+        let due = Fixtures.date(2026, 9, 25)
+        let seeds = (0..<5_000).map { index in
+            Fixtures.task(title: "task \(index) #course\(index % 20)", dueAt: due, plannedFor: due, sortKey: Double(index) * SortKey.gap)
+        }
+        let store = Fixtures.store(tasks: seeds)
+        try? await store.startSync(SyncReplica(device: SyncDeviceID(rawValue: "mac-a")), seedingTagColors: true)
+
+        // Ten batches, each renaming a different thousand tasks with newer stamps, so
+        // every round of the measurement imports real changes.
+        let other = SyncDeviceID(rawValue: "mac-b")
+        let wall = HybridLogicalClock.milliseconds(Fixtures.now) + 60_000
+        let batches = (0..<10).map { round in
+            SyncIncoming(ops: seeds[(round % 5) * 1_000..<(round % 5) * 1_000 + 1_000].enumerated().map { offset, task in
+                SyncOp(taskID: task.id, action: .set(.title, .text("renamed \(round) \(offset) #course\(offset % 20)")),
+                       stamp: SyncStamp(wall: wall + Int64(round), counter: Int64(offset), device: other))
+            })
+        }
+
+        let changes = countChanges(to: store) { store.receive(batches[0]) }
+        XCTAssertEqual(changes, 1, "a batch is one change to the list")
+        XCTAssertEqual(store.tasks.filter { $0.title.hasPrefix("renamed 0 ") }.count, 1_000)
+
+        // Batches in stamp order, so every measured round renames a thousand tasks.
+        var round = 1
+        let cost = costInSorts(of: store) {
+            store.receive(batches[round])
+            round += 1
+        }
+        XCTAssertEqual(store.tasks.filter { $0.title.hasPrefix("renamed 9 ") }.count, 1_000, "every round imported")
+        XCTAssertLessThan(cost.sorts, 9, "importing a thousand changes took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
+    /// How many times `work` changes ``TaskStore/tasks``, as the list observing it sees.
+    private func countChanges(to store: TaskStore, _ work: () -> Void) -> Int {
+        let counter = ChangeCounter()
+        Self.observe(store, counter)
+        work()
+        return counter.count
+    }
+
+    /// Count the next change to `store.tasks`, and keep watching for the one after.
+    private static func observe(_ store: TaskStore, _ counter: ChangeCounter) {
+        withObservationTracking {
+            _ = store.tasks
+        } onChange: {
+            counter.count += 1
+            MainActor.assumeIsolated { observe(store, counter) }
+        }
+    }
+}
+
+/// A count an observation callback can bump.
+private final class ChangeCounter: @unchecked Sendable {
+    var count = 0
 }

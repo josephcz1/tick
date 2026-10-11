@@ -104,10 +104,23 @@ public enum DayBoundary {
     /// until the day it was completed, so one due before that day sits on that day.
     /// Someday tasks are never carried.
     public static func carryDay(of task: Task, now: Date, calendar: Calendar) -> Date? {
+        carryDay(of: task, today: calendar.startOfDay(for: now), calendar: calendar)
+    }
+
+    /// ``carryDay(of:now:calendar:)`` with the start of today already worked out, for a
+    /// batch: an open task is one comparison, with no `Calendar` work at all.
+    ///
+    /// Due before the start of a day is the same as due on an earlier day, because the
+    /// start of a day is itself `Calendar`'s answer, DST-shortened days included.
+    public static func carryDay(of task: Task, today: Date, calendar: Calendar) -> Date? {
         guard let dueAt = task.dueAt else { return nil }
-        let through = min(task.completedAt ?? now, now)
-        guard Sectioning.dayDelta(from: dueAt, to: through, calendar: calendar) > 0 else { return nil }
-        return calendar.startOfDay(for: through)
+        // An open task is carried up to today; a completed one up to the day it was ticked
+        // off, but never past today, whatever the other Mac's clock said.
+        var day = today
+        if let completedAt = task.completedAt, completedAt < today {
+            day = calendar.startOfDay(for: completedAt)
+        }
+        return dueAt < day ? day : nil
     }
 
     /// `task` as the list shows it on the day containing `now`: carried, all-day, to the
@@ -118,7 +131,12 @@ public enum DayBoundary {
     /// receiving one: carries are never sent. `plannedFor` is untouched, so the carry
     /// badge comes out the same on both Macs.
     public static func carried(_ task: Task, now: Date, calendar: Calendar) -> Task {
-        guard let day = carryDay(of: task, now: now, calendar: calendar) else { return task }
+        carried(task, today: calendar.startOfDay(for: now), calendar: calendar)
+    }
+
+    /// ``carried(_:now:calendar:)`` with the start of today already worked out.
+    public static func carried(_ task: Task, today: Date, calendar: Calendar) -> Task {
+        guard let day = carryDay(of: task, today: today, calendar: calendar) else { return task }
         var carried = task
         carried.dueAt = day
         carried.dueHasTime = false

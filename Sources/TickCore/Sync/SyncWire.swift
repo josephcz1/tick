@@ -150,13 +150,9 @@ public enum SyncWire {
 
     // MARK: - JSON
 
-    private static let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return encoder
-    }()
+    private static var encoder: JSONEncoder { SyncJSON.encoder }
 
-    private static let decoder = JSONDecoder()
+    private static var decoder: JSONDecoder { SyncJSON.decoder }
 
     private struct VersionProbe: Decodable {
         let v: Int
@@ -164,9 +160,22 @@ public enum SyncWire {
 
     /// Just enough of a line to tell whether a newer Tick wrote it, before the keys and
     /// value shapes this build expects are required.
+    ///
+    /// `field` is read leniently: a newer op may give it any shape, and only a `set`'s
+    /// field is checked here.
     private struct OpProbe: Decodable {
         let op: String
         let field: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case op, field
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            op = try container.decode(String.self, forKey: .op)
+            field = (try? container.decodeIfPresent(String.self, forKey: .field)) ?? nil
+        }
     }
 
     private struct WireLine: Codable {

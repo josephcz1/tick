@@ -43,6 +43,10 @@ public actor WriteQueue {
     /// The order rows were first touched in, so a flush writes them the way they arrived.
     private var order: [UUID] = []
 
+    /// What the pending changes mean for sync, written in the same transaction as them.
+    /// Its ops are never coalesced: each is a separate fact the other Mac must hear.
+    private var sync = SyncWrite()
+
     /// The sleeping debounce timer, if one is armed.
     private var timer: _Concurrency.Task<Void, Never>?
 
@@ -63,12 +67,13 @@ public actor WriteQueue {
     ///
     /// Never throws: a write failure is logged, not surfaced, because the user's edit
     /// already landed in memory and the UI must not roll back under them.
-    public func enqueue(_ changes: [TaskChange]) {
+    public func enqueue(_ changes: [TaskChange], sync: SyncWrite = SyncWrite()) {
         guard !isShutDown else {
             TickLog.database.error("write queue is shut down; dropped \(changes.count) change(s)")
             return
         }
-        guard !changes.isEmpty else { return }
+        guard !changes.isEmpty || !sync.isEmpty else { return }
+        self.sync.absorb(sync)
         for change in changes {
             if newest.updateValue(change, forKey: change.id) == nil {
                 order.append(change.id)
@@ -97,7 +102,7 @@ public actor WriteQueue {
 
     /// Start the debounce timer unless one is already sleeping.
     private func arm() {
-        guard timer == nil, !order.isEmpty else { return }
+        guard timer == nil, !order.isEmpty || !sync.isEmpty else { return }
         let window = debounce
         timer = _Concurrency.Task { [weak self] in
             try? await _Concurrency.Task.sleep(for: window)
@@ -130,10 +135,11 @@ public actor WriteQueue {
     /// interleave between reading the buffer and clearing it.
     private func write() throws {
         let changes = pending
-        guard !changes.isEmpty else { return }
-        try database.apply(changes)
+        guard !changes.isEmpty || !sync.isEmpty else { return }
+        try database.apply(changes, sync: sync)
         newest.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
+        sync = SyncWrite()
         TickLog.database.debug("wrote \(changes.count) change(s)")
     }
 }

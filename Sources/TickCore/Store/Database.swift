@@ -93,16 +93,18 @@ public struct TaskDatabase: Sendable {
         return tasks
     }
 
-    /// Apply a batch of row changes in one transaction.
+    /// Apply a batch of row changes, and what they mean for sync, in one transaction.
     ///
-    /// Safe to call with duplicates for the same id; later entries win.
-    public func apply(_ changes: [TaskChange]) throws {
+    /// Safe to call with duplicates for the same id; later entries win. If any part
+    /// fails, none of it is written: a row is never saved without its ops, nor ops
+    /// without their row.
+    public func apply(_ changes: [TaskChange], sync: SyncWrite = SyncWrite()) throws {
         let coalesced = TaskChange.coalesced(changes)
-        guard !coalesced.isEmpty else { return }
+        guard !coalesced.isEmpty || !sync.isEmpty else { return }
         try writer.write { db in
             for change in coalesced {
                 switch change {
-                case .upsert(let task):
+                case .upsert(let task, _):
                     try Self.upsert(task, in: db)
                 case .delete(let id):
                     try db.execute(
@@ -111,6 +113,7 @@ public struct TaskDatabase: Sendable {
                     )
                 }
             }
+            try Self.write(sync, in: db)
         }
     }
 

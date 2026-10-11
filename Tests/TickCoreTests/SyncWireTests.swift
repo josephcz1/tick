@@ -120,6 +120,13 @@ final class SyncWireTests: XCTestCase {
         let line = #"{"count":0,"device":"d","gen":"g","op":"tagColor","seq":1,"v":1,"wall":1,"tag":"pset","value":{"hue":210}}"#
         XCTAssertEqual(decode(line), .unsupported("op tagColor"))
         XCTAssertEqual(decode(#"{"v":1,"op":"archive"}"#), .unsupported("op archive"))
+        XCTAssertEqual(decode(#"{"v":1,"op":"archive","field":5}"#), .unsupported("op archive"),
+                       "a newer op may give field any shape")
+    }
+
+    func testASetWithAFieldThatIsNotTextIsMalformed() {
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":1,"field":5,"value":"x"}"#
+        guard case .malformed = decode(line) else { return XCTFail("expected malformed, got \(decode(line))") }
     }
 
     func testAnUnknownFieldStopsTheReaderWhateverShapeItsValueHas() {

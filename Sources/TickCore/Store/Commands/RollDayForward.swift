@@ -91,7 +91,7 @@ public struct RollDayForward: Command {
 
         var changes: [TaskChange] = []
         for carry in carries {
-            changes += store.changes(mutating: carry.taskID) { task in
+            changes += store.changes(mutating: carry.taskID, sync: .local) { task in
                 task.dueAt = carry.newDueAt
                 // A carried task becomes all-day: the 9:30 appointment did not happen,
                 // and keeping the hour would show a red row nobody could have avoided.
@@ -117,7 +117,7 @@ public struct RollDayForward: Command {
     public func revert(in store: TaskStore) -> [TaskChange] {
         var changes: [TaskChange] = []
         for carry in carries {
-            changes += store.changes(mutating: carry.taskID) { task in
+            changes += store.changes(mutating: carry.taskID, sync: .local) { task in
                 task.dueAt = carry.previousDueAt
                 task.dueHasTime = carry.previousDueHasTime
                 task.updatedAt = previousUpdatedAt[carry.taskID] ?? task.updatedAt

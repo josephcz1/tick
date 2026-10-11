@@ -4,9 +4,9 @@ import Foundation
 /// it was last running, which colour each `#tag` wears, and whether the list is grouped
 /// by day or by tag.
 ///
-/// Neither belongs in the task table - the schema is one table of ten columns and stays
-/// that way. They are small values the window remembers between launches, which is what
-/// `UserDefaults` is for.
+/// None belongs in the task table, whose ten columns are the task and nothing else. They
+/// are small values the window remembers between launches, which is what `UserDefaults`
+/// is for.
 ///
 /// Injected into ``TaskStore`` so tests can hand it values without touching the user's
 /// defaults, and so an in-memory store simply has none.

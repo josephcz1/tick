@@ -1,0 +1,138 @@
+import Foundation
+import GRDB
+
+/// A sync table holds something no Tick wrote. Only reachable if the file was edited
+/// outside Tick.
+enum SyncStorageError: Error, CustomStringConvertible {
+    case malformedOutboxRow(Int64)
+    case malformedRecord(String)
+
+    var description: String {
+        switch self {
+        case .malformedOutboxRow(let id): "sync_outbox row \(id) is not an op"
+        case .malformedRecord(let id): "sync_record for \(id) is not a record"
+        }
+    }
+}
+
+/// The sync tables, written only inside ``TaskDatabase/apply(_:sync:)``'s transaction
+/// and read back when sync starts.
+extension TaskDatabase {
+    /// Keys in `sync_meta`.
+    enum MetaKey {
+        static let device = "device"
+        static let clockWall = "clock.wall"
+        static let clockCounter = "clock.counter"
+    }
+
+    /// Every op still waiting in the outbox, oldest first.
+    public func loadOutbox() throws -> [SyncOp] {
+        try writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) ORDER BY id").map(Self.op(from:))
+        }
+    }
+
+    /// Every task's merged sync record.
+    public func loadSyncState() throws -> SyncState {
+        try writer.read { db in
+            var records: [UUID: SyncRecord] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT task_id, record FROM \(Migrations.Sync.recordTable)") {
+                let rawID: String = row["task_id"]
+                let json: String = row["record"]
+                guard let id = UUID(uuidString: rawID),
+                      let record = try? SyncJSON.decoder.decode(SyncRecord.self, from: Data(json.utf8))
+                else { throw SyncStorageError.malformedRecord(rawID) }
+                records[id] = record
+            }
+            return SyncState(records: records)
+        }
+    }
+
+    /// This Mac's device id and clock as last saved, or `nil` before sync ever ran.
+    public func loadClock() throws -> HybridLogicalClock? {
+        try writer.read { db in
+            let meta = try Dictionary(
+                Row.fetchAll(db, sql: "SELECT key, value FROM \(Migrations.Sync.metaTable)")
+                    .map { (row: Row) -> (String, String) in (row["key"], row["value"]) },
+                uniquingKeysWith: { _, last in last })
+            guard let device = meta[MetaKey.device] else { return nil }
+            return HybridLogicalClock(
+                device: SyncDeviceID(rawValue: device),
+                wall: meta[MetaKey.clockWall].flatMap { Int64($0) } ?? 0,
+                counter: meta[MetaKey.clockCounter].flatMap { Int64($0) } ?? 0)
+        }
+    }
+
+    // MARK: - Writing, inside apply's transaction
+
+    static func write(_ sync: SyncWrite, in db: GRDB.Database) throws {
+        for op in sync.ops {
+            try insert(op, in: db)
+        }
+        for (id, record) in sync.records {
+            let json = String(decoding: try SyncJSON.encoder.encode(record), as: UTF8.self)
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO \(Migrations.Sync.recordTable) (task_id, record) VALUES (?, ?)",
+                arguments: [id.uuidString, json])
+        }
+        if let clock = sync.clock {
+            for (key, value) in [
+                (MetaKey.device, clock.device.rawValue),
+                (MetaKey.clockWall, String(clock.wall)),
+                (MetaKey.clockCounter, String(clock.counter)),
+            ] {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Migrations.Sync.metaTable) (key, value) VALUES (?, ?)",
+                    arguments: [key, value])
+            }
+        }
+    }
+
+    private static func insert(_ op: SyncOp, in db: GRDB.Database) throws {
+        var action = ""
+        var field: String?
+        var value: String?
+        switch op.action {
+        case .set(let setField, let setValue):
+            action = "set"
+            field = setField.rawValue
+            value = String(decoding: try SyncJSON.encoder.encode(setValue), as: UTF8.self)
+        case .delete:
+            action = "delete"
+        case .undelete:
+            action = "undelete"
+        }
+        try db.execute(
+            sql: """
+                INSERT INTO \(Migrations.Sync.outboxTable) (task_id, action, field, value, wall, counter, device)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [op.taskID.uuidString, action, field, value, op.stamp.wall, op.stamp.counter, op.stamp.device.rawValue])
+    }
+
+    private static func op(from row: Row) throws -> SyncOp {
+        let rowID: Int64 = row["id"]
+        let rawID: String = row["task_id"]
+        let rawAction: String = row["action"]
+        let rawField: String? = row["field"]
+        let rawValue: String? = row["value"]
+        guard let taskID = UUID(uuidString: rawID) else { throw SyncStorageError.malformedOutboxRow(rowID) }
+        let action: SyncOp.Action
+        switch rawAction {
+        case "set":
+            guard let rawField, let field = SyncField(rawValue: rawField), let rawValue,
+                  let value = try? SyncJSON.decoder.decode(SyncValue.self, from: Data(rawValue.utf8)),
+                  field.accepts(value)
+            else { throw SyncStorageError.malformedOutboxRow(rowID) }
+            action = .set(field, value)
+        case "delete":
+            action = .delete
+        case "undelete":
+            action = .undelete
+        default:
+            throw SyncStorageError.malformedOutboxRow(rowID)
+        }
+        let stamp = SyncStamp(wall: row["wall"], counter: row["counter"], device: SyncDeviceID(rawValue: row["device"]))
+        return SyncOp(taskID: taskID, action: action, stamp: stamp)
+    }
+}

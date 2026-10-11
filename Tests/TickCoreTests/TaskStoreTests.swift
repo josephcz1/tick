@@ -37,7 +37,7 @@ final class TaskStoreTests: XCTestCase {
 
         let changes = command.apply(to: store)
         XCTAssertEqual(store.tasks, [task])
-        XCTAssertEqual(changes, [.upsert(task)])
+        XCTAssertEqual(changes, [.upsert(task, .created)])
         XCTAssertEqual(command.undoName, "Add Task")
 
         let reverted = command.revert(in: store)
@@ -59,7 +59,7 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(command.apply(to: store), [.delete(id: task.id)])
         XCTAssertTrue(store.tasks.isEmpty)
 
-        XCTAssertEqual(command.revert(in: store), [.upsert(task)])
+        XCTAssertEqual(command.revert(in: store), [.upsert(task, .reinsert)])
         XCTAssertEqual(store.tasks, [task], "one Cmd-Z restores every column, sort key included")
     }
 

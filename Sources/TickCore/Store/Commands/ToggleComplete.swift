@@ -36,10 +36,14 @@ public struct ToggleComplete: Command {
 
     public var undoName: String { newCompletedAt == nil ? "Reopen Task" : "Complete Task" }
 
+    /// Ticking a task off sends its completion and nothing else, so a rename made on the
+    /// other Mac at the same moment survives.
+    static let touched = SyncProvenance.user([.completedAt])
+
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID) { task in
+        store.changes(mutating: taskID, sync: Self.touched) { task in
             task.completedAt = newCompletedAt
             task.updatedAt = newUpdatedAt
         }
@@ -48,7 +52,7 @@ public struct ToggleComplete: Command {
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID) { task in
+        store.changes(mutating: taskID, sync: Self.touched) { task in
             task.completedAt = previousCompletedAt
             task.updatedAt = previousUpdatedAt
         }

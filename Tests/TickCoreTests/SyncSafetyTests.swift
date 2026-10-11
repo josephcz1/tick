@@ -681,6 +681,34 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(b.store.task(id: lost.id)?.title, "only in the snapshot", "the new snapshot kept it")
     }
 
+    func testColoursFromBeforeSyncBecomeChoicesOnTheFirstStartOnlyAndALentColourNever() async throws {
+        let database = try TaskDatabase.inMemory()
+        try database.apply([.upsert(Fixtures.task(title: "math pset #pset"), .created)])
+        var engine = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        let first = try XCTUnwrap(engine).store
+        XCTAssertNotNil(first.syncReplica?.tagColors["pset"], "a colour from before sync is this Mac's choice")
+
+        // A tag arrives in a row from the other Mac before its colour does: it is lent one.
+        let other = SyncDeviceID(rawValue: "mac-b")
+        let lentID = UUID()
+        let lentTask = Fixtures.task(id: lentID, title: "stretch #gym", sortKey: 5)
+        first.receive(SyncIncoming(ops: SyncField.allCases.enumerated().map { offset, field in
+            SyncOp(taskID: lentID, action: .set(field, field.value(of: lentTask)),
+                   stamp: SyncStamp(wall: HybridLogicalClock.milliseconds(Fixtures.now) + 1_000, counter: Int64(offset), device: other))
+        }))
+        try await first.flush()
+        XCTAssertNotNil(first.tagColors.slot(for: "gym"))
+        XCTAssertNil(first.syncReplica?.tagColors["gym"])
+        engine = nil
+
+        // Relaunched before the other Mac's colour arrived: still lent, still no choice.
+        engine = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup())
+        let relaunched = try XCTUnwrap(engine).store
+        XCTAssertNotNil(relaunched.tagColors.slot(for: "gym"), "it still shows a colour")
+        XCTAssertNil(relaunched.syncReplica?.tagColors["gym"], "and a relaunch never turns it into this Mac's choice")
+        XCTAssertNotNil(relaunched.syncReplica?.tagColors["pset"])
+    }
+
     func testADatabaseCopiedToAnotherMacBecomesANewDeviceAndARelaunchKeepsItsId() async throws {
         let database = try TaskDatabase.inMemory()
         var engine = try await SyncEngine.start(store: try await loadedStore(database), database: database, setup: setup(hardware: "HW-1"))

@@ -112,11 +112,13 @@ public final class SyncEngine {
             // the merged state, which the first snapshot publishes, already has them.
             try database.clearOutbox()
         }
-        try database.saveIdentity(device: device, hardware: setup.hardware)
         let replica = SyncReplica(
             device: device, clock: try database.loadClock(),
             state: try database.loadSyncState(), tagColors: try database.loadTagColors())
         try await store.startSync(replica, seedingTagColors: identity == nil)
+        // Saved only once sync has started, so a start that fails part way is a first
+        // sync again next launch: the colours from before sync still become its choices.
+        try database.saveIdentity(device: device, hardware: setup.hardware)
         let engine = SyncEngine(
             store: store, database: database, folder: SyncFolder(root: setup.root, device: device),
             name: setup.name, hardware: setup.hardware, lock: lock)
@@ -300,6 +302,17 @@ public final class SyncEngine {
         if store.receive(incoming), !read.resolvable.isEmpty {
             try await store.flush()
             await folder.resolveConflicts(in: read.resolvable)
+        }
+        // A snapshot put off while changes were held, or until this Mac's own was read,
+        // is written as soon as a pull finds it due, rather than waiting for a local edit.
+        let hasSnapshot = await folder.hasOwnSnapshot()
+        let logged = await folder.bytesSinceSnapshot
+        if !hasSnapshot || logged > Self.snapshotThreshold {
+            do {
+                try await writeSnapshot()
+            } catch {
+                TickLog.sync.error("could not write the snapshot after a pull: \(error, privacy: .public)")
+            }
         }
         return read
     }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Insert one task. Reverting removes it again.
+/// Insert one task. Reverting removes it again, and changes nothing when it is already
+/// gone, so a delete made on the other Mac stays the newest.
 public struct AddTask: Command {
     /// The task exactly as it should be inserted, `sortKey` and stamps already set.
     public let task: Task
@@ -21,7 +22,7 @@ public struct AddTask: Command {
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        store.remove(id: task.id)
+        guard store.remove(id: task.id) != nil else { return [] }
         return [.delete(id: task.id)]
     }
 

@@ -66,44 +66,63 @@ public final class SyncReplica {
     /// - A user change sends the new value of each field it touched, and only those.
     /// - A local change, such as the day roll, sends nothing.
     /// - A reinsert sends an `undelete` only when this Mac made the newest delete, so a
-    ///   delete made on the other Mac still wins. A task whose fields sync has never
-    ///   heard is new to it, and sends every field first.
+    ///   delete made on the other Mac still wins.
+    /// - A user change or a reinsert of a task whose record lacks any field, such as one
+    ///   made before sync was on, first sends every field's current value, so the other
+    ///   Mac never holds a task it knows only part of. A user change then has nothing
+    ///   more to send: its touched fields went with the rest.
     /// - A delete sends a `delete`.
+    ///
+    /// Each op is folded into ``state`` as it is made, so a later change in the same
+    /// batch sees what the earlier ones sent.
     public func export(_ changes: [TaskChange], now: Date) -> SyncWrite {
         var ops: [SyncOp] = []
+        func send(_ taskID: UUID, _ action: SyncOp.Action) {
+            let op = stamp(taskID, action, now: now)
+            state.apply(op)
+            ops.append(op)
+        }
+        func sendEveryField(of task: Task) {
+            for field in SyncField.allCases {
+                send(task.id, .set(field, field.value(of: task)))
+            }
+        }
+
         for change in changes {
             switch change {
             case .upsert(let task, .user(let fields)):
+                guard hasEveryField(task.id) else {
+                    sendEveryField(of: task)
+                    continue
+                }
                 for field in SyncField.allCases where fields.contains(field) {
-                    ops.append(stamp(task.id, .set(field, field.value(of: task)), now: now))
+                    send(task.id, .set(field, field.value(of: task)))
                 }
             case .upsert(_, .local):
                 continue
             case .upsert(let task, .reinsert):
-                let record = state[task.id]
-                // A task whose fields sync never heard - made before sync was on, then
-                // deleted and brought back - sends them all, or the other Mac would get
-                // an undelete for a task it knows nothing about.
-                if record?.fields.isEmpty ?? true {
-                    for field in SyncField.allCases {
-                        ops.append(stamp(task.id, .set(field, field.value(of: task)), now: now))
-                    }
+                if !hasEveryField(task.id) {
+                    sendEveryField(of: task)
                 }
-                if let deletion = record?.deletion, deletion.value, deletion.stamp.device == device {
-                    ops.append(stamp(task.id, .undelete, now: now))
+                if let deletion = state[task.id]?.deletion, deletion.value, deletion.stamp.device == device {
+                    send(task.id, .undelete)
                 }
             case .delete(let id):
-                ops.append(stamp(id, .delete, now: now))
+                send(id, .delete)
             }
         }
         guard !ops.isEmpty else { return SyncWrite() }
 
         var records: [UUID: SyncRecord] = [:]
         for op in ops {
-            state.apply(op)
             records[op.taskID] = state[op.taskID]
         }
         return SyncWrite(ops: ops, records: records, clock: clock)
+    }
+
+    /// `true` when sync holds a value for every field of this task.
+    private func hasEveryField(_ taskID: UUID) -> Bool {
+        state[taskID]?.fields.count == SyncField.allCases.count
     }
 
     /// One op, stamped with a fresh reading, so two ops in one batch never share a stamp

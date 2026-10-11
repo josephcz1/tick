@@ -279,6 +279,10 @@ final class Spike {
         guard !attributesLogged.contains(key) else { return }
         attributesLogged.insert(key)
         let size = listxattr(url.path, nil, 0, 0)
+        if size < 0 {
+            log("XATTR \(key): error reading attributes: \(String(cString: strerror(errno)))")
+            return
+        }
         guard size > 0 else {
             log("XATTR \(key): none (no quarantine mark)")
             return

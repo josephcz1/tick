@@ -71,7 +71,9 @@ struct RootContent: View {
             hairline
             list
                 .disabled(!controller.acceptsInput)
-            FooterView(store: store, syncProblem: controller.syncProblem)
+            FooterView(
+                store: store, syncProblem: controller.syncProblem, updateLine: controller.updateLine,
+                onUpdate: { controller.installUpdate?() })
         }
         .shortcutSheet(controller)
         .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)

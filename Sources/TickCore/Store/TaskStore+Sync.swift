@@ -76,6 +76,11 @@ extension TaskStore {
         return true
     }
 
+    /// `true` while changes from the other Mac wait to be applied.
+    public var hasHeldIncoming: Bool {
+        heldIncoming != nil
+    }
+
     /// `true` while a change from the other Mac must wait.
     var isHoldingIncoming: Bool {
         isHydrating || isInteracting || holdsRemoteChanges || hasPendingRoll

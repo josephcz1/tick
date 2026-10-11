@@ -282,6 +282,10 @@ public final class SyncEngine {
 
     // MARK: - Health
 
+    /// The sync format this Tick writes. Only a test sets it, to stand in for a newer
+    /// build.
+    var writesFormat = SyncWire.version
+
     /// What the footer should say, or `nil` while sync works.
     ///
     /// This Mac's own trouble comes first, as it stops both directions. This Mac's own
@@ -295,12 +299,13 @@ public final class SyncEngine {
             device == self.folder.device
                 || (!self.hardware.isEmpty && (self.devices[device]?.hardware ?? self.stoppedHardware[device]) == self.hardware)
         }
+        // A Mac whose files this Tick cannot read runs a newer Tick: this one is behind.
+        if stopped.keys.contains(where: { !isOwn($0) }) { return .updateThisMac }
         let others = devices.filter { !isOwn($0.key) }
-        let stoppedOthers = stopped.keys.filter { !isOwn($0) }.sorted { $0.rawValue < $1.rawValue }
-        if let device = stoppedOthers.first {
-            return .updateTick(on: devices[device]?.name ?? SyncProblem.unknownMacName)
-        }
         let newest = Dictionary(grouping: others.values, by: \.hardware).compactMap { $0.value.max { $0.heartbeat < $1.heartbeat } }
+        if let behind = newest.filter({ $0.reads < writesFormat }).min(by: { $0.name < $1.name }) {
+            return .updateTick(on: behind.name)
+        }
         let now = HybridLogicalClock.milliseconds(store.now)
         let silent = newest
             .map { (name: $0.name, days: Int((now - $0.heartbeat) / 86_400_000)) }

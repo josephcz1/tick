@@ -1281,23 +1281,33 @@ final class NativeEvidenceTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.close() }
 
-        let problems: [(name: String, problem: SyncProblem)] = [
-            ("1-icloud-off", .iCloudDriveOff),
-            ("2-cannot-write", .cannotWrite),
-            ("3-storage-full", .storageFull),
-            ("4-update-tick", .updateTick(on: "Joseph's MacBook Air")),
-            ("5-silent", .silent(name: "Joseph's MacBook Air", days: 8)),
+        let build = AppBuild(build: 140, version: "0.1.0", format: 1, sha256: String(repeating: "0", count: 64),
+                             minimumSystem: "14.0", architectures: ["arm64", "x86_64"])
+        let air = SyncDeviceID(rawValue: "air")
+        let lines: [(name: String, problem: SyncProblem?, update: UpdateLine?)] = [
+            ("1-icloud-off", .iCloudDriveOff, nil),
+            ("2-cannot-write", .cannotWrite, nil),
+            ("3-storage-full", .storageFull, nil),
+            ("4-update-other-mac", .updateTick(on: "Joseph's MacBook Air"), nil),
+            ("5-update-this-mac", .updateThisMac, nil),
+            ("6-silent", .silent(name: "Joseph's MacBook Air", days: 8), nil),
+            ("7-update-ready", .updateThisMac, .ready(build, from: air)),
+            ("8-updating", nil, .installing),
+            ("9-update-failed", nil, .failed(build, from: air)),
         ]
         for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             window.appearance = NSAppearance(named: appearance)
-            for (name, problem) in problems {
+            for (name, problem, update) in lines {
                 controller.syncProblem = problem
+                controller.updateLine = update
                 await settle(host)
                 await waitForFrames(host)
                 let file = output.appendingPathComponent("\(name)-\(suffix).png")
                 try await screenshot(window, to: file)
                 let text = try recognizedText(file)
-                XCTAssertTrue(text.contains(problem.message.prefix(18)), "the footer says \(problem.message): \(text)")
+                let message = update?.message ?? problem?.message ?? ""
+                // OCR reads an ellipsis as three dots, so only the first words are compared.
+                XCTAssertTrue(text.contains(message.prefix(13)), "the footer says \(message): \(text)")
             }
         }
     }

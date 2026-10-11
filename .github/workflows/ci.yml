@@ -80,3 +80,11 @@ jobs:
           test -f "$APP/Contents/Resources/AppIcon.icns" || { echo "::error::app icon missing"; exit 1; }
           codesign --verify --deep --strict "$APP"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"
+          # Universal, so a build one Mac publishes for self-update runs on the other.
+          lipo "$APP/Contents/MacOS/Tick" -verify_arch arm64 x86_64 || { echo "::error::not universal"; exit 1; }
+          # A build number self-update can compare. A pull request's build is never
+          # publishable; a clean build of main is, so this is checked on pull requests only.
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist" | grep -Eq '^[0-9]+$' || { echo "::error::no build number"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$(/usr/libexec/PlistBuddy -c 'Print :TickPublishable' "$APP/Contents/Info.plist")" = false || { echo "::error::a pull request build is publishable"; exit 1; }
+          fi

@@ -4,6 +4,7 @@
 
 It builds, enforces zero warnings in our own sources, runs the suite, builds in release, and then assembles and verifies the `.app` bundle.
 That last step is the one the test suite structurally cannot do: it catches a build that compiles but cannot launch, such as a missing `Info.plist` key or a broken ad-hoc signature.
+It also checks what Tick's self-update relies on: the binary is universal (arm64 and x86_64), the bundle carries a numeric build number, and a pull request's build is never marked publishable.
 
 ## Why the runner is self-hosted
 

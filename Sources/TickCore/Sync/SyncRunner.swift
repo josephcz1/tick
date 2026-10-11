@@ -131,6 +131,10 @@ public final class SyncRunner {
     /// Told whenever ``problem`` changes, for the footer.
     public var onProblemChange: (@MainActor (SyncProblem?) -> Void)?
 
+    /// Told each time the runner has nothing left to do, such as after a pull that may
+    /// have brought the other Mac's newer build.
+    public var onIdle: (@MainActor () -> Void)?
+
     public init(engine: SyncEngine, watcher: any SyncWatcher, scheduler: any SyncScheduler) {
         self.engine = engine
         self.watcher = watcher
@@ -235,6 +239,7 @@ public final class SyncRunner {
                 self.reportProblem()
             }
             self?.running = nil
+            if self?.isRunning == true { self?.onIdle?() }
         }
     }
 }

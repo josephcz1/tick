@@ -67,7 +67,10 @@ Your Tick list itself lives outside iCloud Drive, so it is safe throughout.
 
 | Footer | What it means | What to do |
 |---|---|---|
+| Away N days · M carried | Tick was closed for N days and M tasks moved to today. | Nothing; it goes away at your first click or key press. |
 | A new Tick is ready. Click to update. | The other Mac has a newer Tick. | Click it. |
+| Updating Tick… | Tick is installing the update. | Wait; Tick reopens by itself. |
+| Couldn't update Tick. Click to try again. | The update did not install; the running Tick is untouched. | Click to try again; tell me if it keeps failing. |
 | Move Tick to Applications to update it. | This Tick was opened from Downloads. | Quit it, drag it into Applications, open it from there. |
 | iCloud Drive is off. Not syncing. | iCloud Drive is turned off on this Mac. | Turn it on when you want sync back. |
 | Can't write to iCloud Drive. Not syncing. | Tick cannot save into its iCloud Drive folder. | Tell me. |

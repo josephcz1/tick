@@ -18,13 +18,40 @@ private let frameAutosaveName = "TickMainWindow"
 struct RootView: View {
     let controller: AppController
 
-    /// SwiftUI focus for the list. The focus machine decides its value; it never decides
-    /// the focus machine's.
-    @FocusState private var listHasKeyboard: Bool
-
     /// Handed to ``AppEnvironment/openMainWindow`` so Quick Capture can bring the window
     /// back from outside any scene.
     @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        RootContent(controller: controller)
+            .background(WindowConfigurator(
+                autosaveName: frameAutosaveName,
+                minSize: CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
+            ))
+            .task {
+                AppEnvironment.shared.start()
+            }
+            // Instrumentation limits are documented in `docs/performance-contract.md`.
+            .onAppear {
+                AppEnvironment.shared.didPaintFirstFrame()
+                AppEnvironment.shared.openMainWindow = { [openWindow] in
+                    openWindow(id: AppEnvironment.mainWindowID)
+                }
+            }
+    }
+}
+
+/// Everything the window shows, for any controller: what ``RootView`` wraps in the app's
+/// own lifecycle.
+///
+/// Kept apart so a test can mount the production window contents over an environment of
+/// its own, without touching ``AppEnvironment/shared``, which opens the real database.
+struct RootContent: View {
+    let controller: AppController
+
+    /// SwiftUI focus for the list. The focus machine decides its value; it never decides
+    /// the focus machine's.
+    @FocusState private var listHasKeyboard: Bool
 
     private var store: TaskStore { controller.store }
 
@@ -48,10 +75,6 @@ struct RootView: View {
         }
         .shortcutSheet(controller)
         .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
-        .background(WindowConfigurator(
-            autosaveName: frameAutosaveName,
-            minSize: CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
-        ))
         .focusable()
         .focusEffectDisabled()
         .focused($listHasKeyboard)
@@ -60,16 +83,6 @@ struct RootView: View {
         }
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
-        }
-        .task {
-            AppEnvironment.shared.start()
-        }
-        // Instrumentation limits are documented in `docs/performance-contract.md`.
-        .onAppear {
-            AppEnvironment.shared.didPaintFirstFrame()
-            AppEnvironment.shared.openMainWindow = { [openWindow] in
-                openWindow(id: AppEnvironment.mainWindowID)
-            }
         }
     }
 

@@ -1,0 +1,322 @@
+import AppKit
+import Foundation
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// Done means check 7: the real app wiring syncs by itself.
+///
+/// Two `AppEnvironment`s, each with its own database, share one temporary sync folder.
+/// The only things the test drives are what the system would: the scheduler's delay
+/// running out, and the watcher event the folder change would cause. No import is called
+/// by hand.
+@MainActor
+final class SyncAppWiringTests: XCTestCase {
+    /// A scheduler that runs what it holds when the test says.
+    final class ManualScheduler: SyncScheduler {
+        private var pending: (@MainActor () -> Void)?
+
+        func schedule(after delay: Duration, _ work: @escaping @MainActor () -> Void) {
+            pending = work
+        }
+
+        func runPending() {
+            let work = pending
+            pending = nil
+            work?()
+        }
+    }
+
+    /// A watcher the test fires by hand, as FSEvents would on a delivery.
+    final class ManualWatcher: SyncWatcher {
+        private var onChange: (@MainActor () -> Void)?
+
+        func start(_ onChange: @escaping @MainActor () -> Void) {
+            self.onChange = onChange
+        }
+
+        func stop() {
+            onChange = nil
+        }
+
+        func fire() {
+            onChange?()
+        }
+    }
+
+    /// One Mac running the real app wiring.
+    @MainActor
+    struct Mac {
+        let environment: AppEnvironment
+        let scheduler: ManualScheduler
+        let watcher: ManualWatcher
+
+        var store: TaskStore { environment.store }
+        var controller: AppController { environment.controller }
+
+        /// Let the publish the last edit asked for run, and wait for it.
+        func publish() async {
+            scheduler.runPending()
+            await environment.syncRunner?.idle()
+        }
+
+        /// The folder changed under this Mac.
+        func folderChanged() async {
+            watcher.fire()
+            await environment.syncRunner?.idle()
+            try? await store.flush()
+        }
+    }
+
+    /// A Mac whose database is `<container>/<name>/<database>`. Its sync lock sits beside
+    /// the database, so two environments in one folder are two Ticks on one Mac.
+    /// `waitForSync: false` returns as soon as the list has loaded, with sync still
+    /// starting.
+    private func makeMac(
+        _ name: String, root: URL, container: URL, database: String = "tasks.sqlite", waitForSync: Bool = true
+    ) async throws -> Mac {
+        let scheduler = ManualScheduler()
+        let watcher = ManualWatcher()
+        let databaseURL = container.appendingPathComponent("\(name)/\(database)")
+        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let configuration = try XCTUnwrap(AppSyncConfiguration.make(
+            root: root, databaseURL: databaseURL, hardware: "hardware-\(name)", name: name, today: AppFixtures.now,
+            makeWatcher: { _ in watcher }, scheduler: scheduler))
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
+        // Tests never read the wall clock.
+        environment.store.clock = AppFixtures.clock
+        environment.store.lastSeenAt = AppFixtures.now
+        environment.undoManager.groupsByEvent = false
+        await environment.load()
+        if waitForSync {
+            await environment.syncStarted()
+            XCTAssertNotNil(environment.syncRunner, "\(name) is syncing")
+            await environment.syncRunner?.idle()
+        }
+        return Mac(environment: environment, scheduler: scheduler, watcher: watcher)
+    }
+
+    func testATaskCapturedOnOneMacAppearsOnTheOtherAndATickComesBack() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+
+        a.controller.captureText = "buy oat milk"
+        a.controller.perform(.commitCapture(verbatim: false))
+        let added = try XCTUnwrap(a.store.tasks.first { $0.title == "buy oat milk" })
+        await a.publish()
+        await b.folderChanged()
+
+        XCTAssertEqual(b.store.task(id: added.id)?.title, "buy oat milk", "B has it with no import called by hand")
+
+        b.store.selectedTaskID = added.id
+        b.store.focus = .browsing
+        b.controller.perform(.toggleComplete)
+        XCTAssertTrue(b.store.task(id: added.id)?.isCompleted ?? false)
+        await b.publish()
+        await a.folderChanged()
+
+        XCTAssertTrue(a.store.task(id: added.id)?.isCompleted ?? false, "and B's tick reached A")
+    }
+
+    func testAnOpenPopoverHoldsChangesFromTheOtherMacUntilItCloses() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let task = a.store.add(title: "renew passport")
+        await a.publish()
+        await b.folderChanged()
+
+        b.store.selectedTaskID = task.id
+        b.store.focus = .browsing
+        b.controller.perform(.openNotes)
+        XCTAssertTrue(b.store.holdsRemoteChanges)
+        a.store.editTitle(task.id, to: "renew passport before the trip", reparse: false)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.task(id: task.id)?.title, "renew passport", "not under the open notes box")
+
+        b.controller.closeNotes()
+        XCTAssertFalse(b.store.holdsRemoteChanges)
+        XCTAssertEqual(b.store.task(id: task.id)?.title, "renew passport before the trip")
+    }
+
+    func testAnOpenDatePopoverHoldsChangesFromTheOtherMacUntilItCloses() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let task = a.store.add(title: "call the dentist")
+        await a.publish()
+        await b.folderChanged()
+
+        b.store.selectedTaskID = task.id
+        b.store.focus = .browsing
+        b.controller.requestDatePopover(for: task.id)
+        XCTAssertTrue(b.store.holdsRemoteChanges)
+        a.store.editTitle(task.id, to: "call the dentist about Friday", reparse: false)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.task(id: task.id)?.title, "call the dentist", "not under the open date popover")
+
+        b.controller.dismissDatePopover()
+        XCTAssertFalse(b.store.holdsRemoteChanges)
+        XCTAssertEqual(b.store.task(id: task.id)?.title, "call the dentist about Friday")
+    }
+
+    func testWakingAndComingForwardPullWhatTheOtherMacPublished() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+
+        let woke = a.store.add(title: "sent while B slept")
+        await a.publish()
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        await b.environment.syncRunner?.idle()
+        XCTAssertNotNil(b.store.task(id: woke.id), "a wake pulls, with no folder event")
+
+        let forward = a.store.add(title: "sent while B was behind other windows")
+        await a.publish()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        await b.environment.syncRunner?.idle()
+        XCTAssertNotNil(b.store.task(id: forward.id), "coming forward pulls, with no folder event")
+    }
+
+    func testQuittingPublishesWhatIsQueuedAndThenSyncStops() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+
+        // Quit before the publish delay runs out: the quit sends it.
+        let last = a.store.add(title: "added just before quitting")
+        let quit = await a.environment.shutdown()
+        XCTAssertTrue(quit)
+        await b.folderChanged()
+        XCTAssertNotNil(b.store.task(id: last.id), "the quit published it")
+
+        // Nothing wakes a stopped runner: not the folder, not a pull, not a delay.
+        XCTAssertEqual(a.environment.syncRunner?.isRunning, false)
+        let after = b.store.add(title: "added after A quit")
+        await b.publish()
+        a.watcher.fire()
+        a.environment.syncRunner?.pullNow()
+        a.environment.syncRunner?.publishSoon()
+        a.scheduler.runPending()
+        await a.environment.syncRunner?.idle()
+        XCTAssertNil(a.store.task(id: after.id), "A no longer reads the folder")
+    }
+
+    func testQuittingWhileSyncIsStillStartingWaitsForItAndPublishes() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let a = try await makeMac("mac-a", root: root, container: container, waitForSync: false)
+
+        let last = a.store.add(title: "added while sync was starting")
+        let quit = await a.environment.shutdown()
+        XCTAssertTrue(quit)
+        XCTAssertEqual(a.environment.syncRunner?.isRunning, false, "the start finished inside the quit, which then stopped it")
+        await b.folderChanged()
+        XCTAssertNotNil(b.store.task(id: last.id), "the quit waited for the start, then published")
+    }
+
+    func testAQuitThatCannotSaveKeepsTickSyncing() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let database = try XCTUnwrap(a.store.database)
+        try await database.writer.write { db in
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+        }
+        a.store.add(title: "cannot be saved")
+        let quit = await a.environment.shutdown()
+        XCTAssertFalse(quit, "Tick stays open")
+
+        XCTAssertEqual(a.environment.syncRunner?.isRunning, true)
+        // A pull saves first, so nothing arrives until storage works again.
+        try await database.writer.write { db in
+            try db.execute(sql: "DROP TRIGGER reject_write")
+        }
+        let fromB = b.store.add(title: "still arrives")
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertNotNil(a.store.task(id: fromB.id), "A still reads the folder")
+    }
+
+    func testASecondTickOnTheSameMacLeavesSyncOffAndTheListWorks() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let first = try await makeMac("mac-a", root: root, container: container)
+        let second = try await makeMac("mac-a", root: root, container: container, database: "copy.sqlite", waitForSync: false)
+        await second.environment.syncStarted()
+
+        XCTAssertNotNil(first.environment.syncRunner)
+        XCTAssertNil(second.environment.syncRunner, "the lock is held by the first Tick")
+        XCTAssertTrue(second.controller.acceptsInput)
+        second.controller.captureText = "still works"
+        second.controller.perform(.commitCapture(verbatim: true))
+        XCTAssertEqual(second.store.tasks.map(\.title), ["still works"])
+    }
+
+    func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let first = a.store.add(title: "first")
+        let second = a.store.add(title: "second")
+        await a.publish()
+        await b.folderChanged()
+
+        let ordered = b.store.orderedTaskIDs()
+        guard ordered.count == 2 else { return XCTFail("B should have both tasks, has \(ordered.count)") }
+        b.store.selectedTaskID = ordered[0]
+        a.store.delete(ordered[0])
+        await a.publish()
+        await b.folderChanged()
+
+        XCTAssertEqual(b.store.selectedTaskID, ordered[1], "the selection moved to the row that took its place")
+        XCTAssertEqual(Set([first.id, second.id]).subtracting([ordered[0]]), [ordered[1]])
+    }
+
+    func testTheLiveDatabaseIsNeverPlacedInsideTheSyncFolder() throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        func configuration(database: URL) -> AppSyncConfiguration? {
+            AppSyncConfiguration.make(
+                root: root, databaseURL: database, hardware: "x", name: "x", today: AppFixtures.now,
+                makeWatcher: { _ in ManualWatcher() }, scheduler: ManualScheduler())
+        }
+        XCTAssertNil(configuration(database: root.appendingPathComponent("tasks.sqlite")))
+        XCTAssertNil(configuration(database: container.appendingPathComponent("tick sync/tasks.sqlite")),
+                     "the Mac's volume ignores case, so neither does the guard")
+        let outside = try XCTUnwrap(configuration(database: container.appendingPathComponent("Tick/tasks.sqlite")))
+        XCTAssertEqual(outside.setup.backupURL.lastPathComponent, "tasks-backup-presync-2026-09-22.sqlite")
+        XCTAssertEqual(outside.setup.lockURL, container.appendingPathComponent("Tick/sync.lock"))
+    }
+
+    func testTheInstalledAppSyncsThroughTickSyncInICloudDriveAndTestsNever() throws {
+        let root = AppSyncConfiguration.iCloudDriveRoot(home: URL(fileURLWithPath: "/Users/someone"))
+        XCTAssertEqual(root.path, "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/Tick Sync")
+        XCTAssertNil(AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil).syncConfiguration,
+                     "an environment a test builds never syncs unless it is handed a folder")
+    }
+}
+
+/// A fresh temporary folder standing in for iCloud Drive's own, removed by the test's
+/// teardown.
+@MainActor
+func makeTemporaryCloudDrive(for test: XCTestCase) throws -> URL {
+    let container = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tick-sync-app-tests-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+    test.addTeardownBlock {
+        try? FileManager.default.removeItem(at: container)
+    }
+    return container
+}

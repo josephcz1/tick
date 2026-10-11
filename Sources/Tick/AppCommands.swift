@@ -43,13 +43,17 @@ final class AppController {
     /// Opened by ``requestDatePopover(for:)`` and the `D` key, closed by
     /// ``dismissDatePopover()`` or by choosing a date, so the `popover.open` signpost is
     /// never left open.
-    private(set) var datePopoverTaskID: UUID?
+    private(set) var datePopoverTaskID: UUID? {
+        didSet { holdRemoteChangesWhilePopoverIsOpen() }
+    }
 
     /// The row whose notes box is open, or `nil`.
     ///
     /// Opened by ``requestNotes(for:)`` and `Cmd-I`, closed by ``closeNotes()``, which
     /// is also what `Esc` and a click outside the box do: closing always saves.
-    private(set) var notesTaskID: UUID?
+    private(set) var notesTaskID: UUID? {
+        didSet { holdRemoteChangesWhilePopoverIsOpen() }
+    }
 
     /// What the notes box holds while it is open.
     ///
@@ -86,6 +90,23 @@ final class AppController {
 
     init(store: TaskStore) {
         self.store = store
+        store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
+    }
+
+    /// A change from the other Mac never rewrites a row under an open date popover or
+    /// notes box: it waits until the popover closes.
+    private func holdRemoteChangesWhilePopoverIsOpen() {
+        store.holdsRemoteChanges = isRowPopoverOpen
+    }
+
+    /// The other Mac deleted rows: if the selected one is among them, the selection moves
+    /// to the row that takes its place, as deleting it here with `Cmd-Delete` would.
+    func moveSelection(awayFrom removed: Set<UUID>) {
+        guard let id = store.selectedTaskID, removed.contains(id) else { return }
+        let ids = store.orderedTaskIDs()
+        let index = ids.firstIndex(of: id) ?? 0
+        let remaining = ids.filter { !removed.contains($0) }
+        store.selectedTaskID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
     }
 
     // MARK: Key entry

@@ -27,7 +27,13 @@ struct AppUpdates {
             try waiter.run()
             relaunchWaiter = exited
         }
-        NSApplication.shared.terminate(nil)
+        // Asked from the run loop, as a Cmd-Q is, never from inside the task that called
+        // this: SwiftUI's quit handling needs the main actor, and a quit asked for from a
+        // main-actor task waits on that task forever. It did on the second Mac's first
+        // update.
+        RunLoop.main.perform {
+            MainActor.assumeIsolated { NSApplication.shared.terminate(nil) }
+        }
     }
 
     /// The pipe the relaunch waiter reads, held open until this process exits. A quit

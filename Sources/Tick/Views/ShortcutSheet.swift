@@ -133,8 +133,16 @@ struct ShortcutSheetCard: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             HStack(spacing: Theme.keyCapSpacing) {
-                ForEach(Array(entry.bindings.enumerated()), id: \.offset) { _, binding in
-                    KeyCap(label: binding.chord.capLabel)
+                if entry.isRange, let first = entry.bindings.first, let last = entry.bindings.last {
+                    KeyCap(label: first.chord.capLabel)
+                    Text("to")
+                        .font(.system(size: Theme.shortcutSheetHintSize))
+                        .foregroundStyle(.secondary)
+                    KeyCap(label: last.chord.capLabel)
+                } else {
+                    ForEach(Array(entry.bindings.enumerated()), id: \.offset) { _, binding in
+                        KeyCap(label: binding.chord.capLabel)
+                    }
                 }
             }
             .fixedSize()

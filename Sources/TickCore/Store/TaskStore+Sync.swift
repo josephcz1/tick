@@ -178,7 +178,7 @@ extension TaskStore {
             guard var shown = record.syncedPage(tag: tag, updatedAt: row?.updatedAt ?? now) else { continue }
             if let row, shown == row { continue }
             shown.updatedAt = now
-            upsertPage(shown)
+            upsertPage(shown, choosingColor: false)
             rowChanges.append(.upsertPage(shown, .local))
         }
         return rowChanges

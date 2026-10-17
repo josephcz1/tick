@@ -105,6 +105,32 @@ final class AppController {
         didSet { store.session?.isSidebarHidden = !isSidebarVisible }
     }
 
+    /// A page name being typed into the sidebar: a new page's, or a page's new name.
+    enum PageNaming: Equatable {
+        case new
+        case rename(String)
+    }
+
+    /// The sidebar's name field, while it shows. It holds the keyboard as the capture
+    /// field does, so the focus machine is ``FocusMode/capturing``.
+    private(set) var pageNaming: PageNaming?
+    var pageNameDraft = ""
+    /// Why the name typed cannot be a page, shown under the field.
+    private(set) var pageNameRefusal: String?
+
+    /// `true` while `Command` is held, when the sidebar shows each numbered page's key.
+    var isCommandHeld = false
+
+    /// The page whose Delete Page is waiting on its confirmation.
+    private(set) var pageToDelete: String?
+
+    /// `true` while the page header's notes box holds the keyboard. Like the notes box, it
+    /// owns the keyboard then: no list command runs.
+    private(set) var isEditingPageNotes = false
+    /// What the page's notes box holds while it is being edited; saved when it lets go.
+    var pageNotesDraft = ""
+    private var pageNotesTag: String?
+
     init(store: TaskStore, flavor: AppFlavor = .standard) {
         self.store = store
         self.flavor = flavor
@@ -156,7 +182,8 @@ final class AppController {
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
-        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts,
+        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil,
+              !isEditingPageNotes || leavesPageNotes(action),
               FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
@@ -166,9 +193,10 @@ final class AppController {
         case .nudge: return selectedTask?.dueAt != nil
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .clearDone: return store.count(in: .done) > 0
-        // Pages open once they have a view of their own.
-        case .show(.page): return false
+        case .clearDone: return !store.isSearching && !store.todayDoneRows().isEmpty
+        case .show(.page(let tag)): return store.takenPageTags.contains(tag)
+        case .showPage(let number): return numberedPages.indices.contains(number - 3)
+        case .renamePage, .deletePage: return store.destination.pageTag != nil
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -178,6 +206,16 @@ final class AppController {
     /// The sheet is read-only, so it does not wait for storage: a user can read the
     /// shortcuts while saved tasks are still loading. It never stacks on a row popover,
     /// which already owns the keyboard.
+    /// What the page's notes box lets through while it holds the keyboard: going to
+    /// another list, the capture field or the search, each of which lets go of the box and
+    /// so saves it, and the sidebar. Every other key is the box's own, `Cmd-Z` included.
+    private func leavesPageNotes(_ action: AppAction) -> Bool {
+        switch action {
+        case .show, .showPage, .newPage, .focusCapture, .beginFilter, .toggleSidebar: true
+        default: false
+        }
+    }
+
     private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
         guard !isRowPopoverOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         switch action {
@@ -200,7 +238,7 @@ final class AppController {
         case .editing: return false
         // An empty capture bar has no text to undo, so the history is the only sensible
         // meaning of the key. A filter field showing at all means the same as typing.
-        case .capturing: return captureText.isEmpty && !isFilterActive
+        case .capturing: return captureText.isEmpty && !isFilterActive && pageNaming == nil
         }
     }
 
@@ -215,6 +253,7 @@ final class AppController {
             TickLog.app.debug("refused \(String(describing: action)) in focus \(String(describing: self.store.focus))")
             return
         }
+        if action != .toggleSidebar { endPageNotes() }
 
         switch action {
         case .focusCapture:
@@ -252,6 +291,20 @@ final class AppController {
 
         case .toggleSidebar:
             isSidebarVisible.toggle()
+
+        case .showPage(let number):
+            show(.page(numberedPages[number - 3]))
+
+        case .newPage:
+            beginNaming(.new)
+
+        case .renamePage:
+            guard let tag = store.destination.pageTag else { return }
+            beginNaming(.rename(tag))
+
+        case .deletePage:
+            guard let tag = store.destination.pageTag else { return }
+            requestDeletePage(tag)
 
         case .moveSelection(let delta):
             moveSelection(by: delta)
@@ -340,13 +393,17 @@ final class AppController {
         return store.parser.parse(captureText, now: store.now)
     }
 
-    /// Where a capture lands: the parsed date, or today when the text named none.
+    /// Where a capture lands: the parsed date, or, when the text named none, today, or no
+    /// date at all inside a page.
     ///
-    /// A thought typed with no date is something to do now, not something to file away.
-    /// Someday is still one `X` away on the new row. `Option-Return` takes this path too,
-    /// since verbatim means "do not parse the title", not "do not schedule it".
-    func captureDestination(for parse: DueDateParse) -> ResolvedDate {
-        parse.resolved ?? ResolvedDate(date: store.calendar.startOfDay(for: store.now), hasTime: false)
+    /// A thought typed with no date into Today or Upcoming is something to do now, not
+    /// something to file away; Someday is still one `X` away on the new row. One typed into
+    /// a page belongs to the page and stays undated there. `Option-Return` takes this path
+    /// too, since verbatim means "do not parse the title", not "do not schedule it".
+    func captureDestination(for parse: DueDateParse) -> ResolvedDate? {
+        if let resolved = parse.resolved { return resolved }
+        if case .page = store.destination { return nil }
+        return ResolvedDate(date: store.calendar.startOfDay(for: store.now), hasTime: false)
     }
 
     /// The date the row opening the popover currently holds.
@@ -449,6 +506,7 @@ final class AppController {
     private func show(_ destination: Destination) {
         closeNotes()
         dismissDatePopover()
+        endPageNotes()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
         if destination != store.destination {
@@ -460,6 +518,117 @@ final class AppController {
         if store.focus != .capturing { transition(.focusList) }
     }
 
+    // MARK: Pages
+
+    /// The pages `Cmd-3` through `Cmd-9` open, in order: the first seven pages in the
+    /// sidebar that have a record of their own, so a new `#tag` never moves a shortcut.
+    var numberedPages: [String] {
+        Array(store.sidebarPages().filter(\.hasRecord).prefix(7).map(\.tag))
+    }
+
+    /// Open the sidebar's name field for a new page or a rename, taking the keyboard.
+    /// Whatever the window was in the middle of settles first.
+    private func beginNaming(_ naming: PageNaming) {
+        closeNotes()
+        dismissDatePopover()
+        endPageNotes()
+        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        touch()
+        isSidebarVisible = true
+        switch naming {
+        case .new: pageNameDraft = ""
+        case .rename(let tag): pageNameDraft = store.page(tag)?.title ?? Page.displayName(title: nil, tag: tag)
+        }
+        pageNameRefusal = nil
+        pageNaming = naming
+        transition(.focusCapture)
+    }
+
+    /// Start renaming a page from its sidebar row's menu.
+    func beginRenamingPage(_ tag: String) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        beginNaming(.rename(tag))
+    }
+
+    /// `Return` in the name field. A new page is made from the name and shown; a name a
+    /// page cannot have keeps the field open and says why. A rename changes the name the
+    /// page shows, never its tag.
+    func commitPageName() {
+        guard let naming = pageNaming else { return }
+        switch naming {
+        case .new:
+            switch store.createPage(named: pageNameDraft) {
+            case .success(let tag):
+                endNaming()
+                show(.page(tag))
+            case .failure(let refusal):
+                pageNameRefusal = refusal.message
+            }
+        case .rename(let tag):
+            store.renamePage(tag, to: pageNameDraft)
+            endNaming()
+        }
+    }
+
+    /// `Esc` in the name field, or the field letting go: nothing is made or renamed.
+    func cancelPageName() {
+        guard pageNaming != nil else { return }
+        endNaming()
+    }
+
+    private func endNaming() {
+        pageNaming = nil
+        pageNameDraft = ""
+        pageNameRefusal = nil
+        transition(.focusList)
+    }
+
+    /// Ask before Delete Page. The question names how many tasks the page holds.
+    func requestDeletePage(_ tag: String) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        closeNotes()
+        dismissDatePopover()
+        endPageNotes()
+        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        pageToDelete = tag
+    }
+
+    /// Delete Page, confirmed: one undo step. See ``TaskStore/deletePage(_:)``.
+    func confirmDeletePage() {
+        guard let tag = pageToDelete else { return }
+        pageToDelete = nil
+        touch()
+        store.deletePage(tag)
+        keepSelectionOnScreen()
+    }
+
+    func cancelDeletePage() {
+        pageToDelete = nil
+    }
+
+    /// The page header's notes box took the keyboard.
+    func beginPageNotes() {
+        guard let tag = store.destination.pageTag, acceptsInput else { return }
+        pageNotesTag = tag
+        pageNotesDraft = store.page(tag)?.notes ?? ""
+        isEditingPageNotes = true
+    }
+
+    /// The notes box let go of the keyboard, or the window moved on: save what it holds as
+    /// one undo step. Nothing is recorded when it did not change.
+    func endPageNotes() {
+        guard isEditingPageNotes, let tag = pageNotesTag else { return }
+        isEditingPageNotes = false
+        pageNotesTag = nil
+        if isPersistenceReady { store.editPageNotes(tag, to: pageNotesDraft) }
+        pageNotesDraft = ""
+    }
+
+    /// The notes the page header shows: the draft while it is being edited.
+    func pageNotesText(for tag: String) -> String {
+        isEditingPageNotes && pageNotesTag == tag ? pageNotesDraft : store.page(tag)?.notes ?? ""
+    }
+
     /// `Return` in the search field: the results take the keyboard with the first one
     /// selected, unless a result already is, so the arrows walk them; the search stays.
     func focusSearchResults() {
@@ -469,17 +638,14 @@ final class AppController {
         transition(.focusList)
     }
 
-    /// A click on a row's `#tag` label: search for that tag, as `Cmd-F #tag` would. `Esc`
-    /// shows the list again.
-    func filter(byTag name: String) {
+    /// A click on a row's `#tag` label: open that tag's page, ending a search. A
+    /// half-typed capture is kept, and the list takes the keyboard so the arrows walk the
+    /// page.
+    func openPage(_ tag: String) {
         guard acceptsInput, !isShowingShortcuts else { return }
-        closeNotes()
-        dismissDatePopover()
-        if store.focus.editingTaskID != nil { commitInlineEdit() }
-        touch()
-        store.filterText = "#\(name)"
-        isFilterActive = true
-        keepSelectionOnScreen()
+        store.filterText = ""
+        isFilterActive = false
+        show(.page(tag))
         transition(.focusList)
     }
 
@@ -549,6 +715,8 @@ final class AppController {
     /// Focus moved by something other than a command - a click in the list picking a row.
     /// It goes through ``write(_:)`` so it cannot strand an open edit.
     func setFocus(_ mode: FocusMode) {
+        // A click on a row or the capture field moves on from the page's notes box.
+        endPageNotes()
         write(mode)
     }
 
@@ -572,16 +740,30 @@ final class AppController {
 
         touch()
         let destination = captureDestination(for: parse)
-        let task = store.add(title: captureTitle(for: parse), dueAt: destination.date, hasTime: destination.hasTime)
+        let task = store.add(title: captureTitle(for: parse), dueAt: destination?.date, hasTime: destination?.hasTime ?? false)
         captureText = ""
         store.selectedTaskID = task.id
         // Return adds and keeps focus, so the next thought can go straight in.
         transition(.captureCommitted)
     }
 
-    /// The title a capture is saved with: the parsed title.
+    /// The title a capture is saved with: the parsed title, plus the page's tag when it is
+    /// typed into a page and does not name it already, so it lands in the page on screen.
     func captureTitle(for parse: DueDateParse) -> String {
-        parse.title
+        guard case .page(let tag) = store.destination, !Tags.names(in: parse.title).contains(tag) else { return parse.title }
+        return "\(parse.title) #\(tag)"
+    }
+
+    /// What the capture chip says: where the text lands. The day for Today and Upcoming
+    /// (`Today`, `Fri`); the page inside one (`School`), with the day when the text names
+    /// one (`School · Fri`).
+    func captureChipText(for parse: DueDateParse) -> String {
+        let day = captureDestination(for: parse).map {
+            InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar)
+        }
+        guard case .page(let tag) = store.destination else { return day ?? "" }
+        let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
+        return day.map { "\(name) · \($0)" } ?? name
     }
 
     private func moveSelection(by delta: Int) {
@@ -654,6 +836,9 @@ final class AppController {
         guard acceptsInput else { return }
         dismissDatePopover()
         closeNotes()
+        endPageNotes()
+        cancelPageName()
+        pageToDelete = nil
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
         // A thought captured from another app lands in Today, never silently in a list
         // chosen days ago, so Today is what the window shows.
@@ -818,6 +1003,7 @@ struct TickCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             item("New Task", .focusCapture, key: "n")
+            item("New Page", .newPage, key: "n", modifiers: [.command, .shift])
             Button("Quick Capture", action: quickCapture)
                 .keyboardShortcut(quickCaptureShortcut)
         }
@@ -838,6 +1024,11 @@ struct TickCommands: Commands {
             Divider()
             item(controller.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar, key: "s", modifiers: [.control, .command])
             Divider()
+        }
+
+        CommandMenu("Page") {
+            item("Rename Page…", .renamePage)
+            item("Delete Page…", .deletePage)
         }
 
         CommandMenu("Task") {

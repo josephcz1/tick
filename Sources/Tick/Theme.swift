@@ -210,6 +210,20 @@ enum Theme {
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
 
+    // MARK: - Page header
+
+    /// A page's header, above its list at a fixed height so rows stay 34 pt: the dot sits
+    /// where a row's checkbox does and the name starts where a row's title does.
+    static let pageHeaderTopPadding: CGFloat = 14
+    static let pageHeaderBottomPadding: CGFloat = 10
+    static let pageHeaderTitleSize: CGFloat = 20
+    static let pageHeaderDotSize: CGFloat = 10
+    static let pageHeaderMetaFontSize: CGFloat = sidebarCountFontSize
+    static let pageHeaderMetaTopPadding: CGFloat = 2
+    static let pageHeaderNotesTopPadding: CGFloat = 8
+    /// Three lines of notes; more scroll inside the box.
+    static let pageHeaderNotesHeight: CGFloat = 50
+
     // MARK: - Shortcut sheet
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:

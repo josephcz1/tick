@@ -235,6 +235,19 @@ enum AppAction: Hashable, Sendable {
     /// `Control-Command-S` or View ▸ Show/Hide Sidebar.
     case toggleSidebar
 
+    /// `Cmd-3` through `Cmd-9`: the page with that number in the sidebar, counting the
+    /// pages with a record of their own from 3.
+    case showPage(number: Int)
+
+    /// `Shift-Cmd-N`, File ▸ New Page or the sidebar's New Page row.
+    case newPage
+
+    /// Page ▸ Rename Page: the page on screen.
+    case renamePage
+
+    /// Page ▸ Delete Page: the page on screen, after asking.
+    case deletePage
+
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
 
@@ -300,7 +313,8 @@ enum AppAction: Hashable, Sendable {
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .show, .toggleSidebar, .commitInlineEdit, .cancelInlineEdit,
+             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
+             .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:
             false
@@ -376,6 +390,8 @@ enum KeyRouter {
         guard !chord.modifiers.contains(.control) else { return nil }
 
         switch chord.key {
+        case .character("n") where chord.modifiers == [.command, .shift]:
+            return .newPage
         case .character("n") where !chord.modifiers.contains(.option):
             return .focusCapture
         case .character("f"):
@@ -385,6 +401,8 @@ enum KeyRouter {
             return .show(.today)
         case .character("2") where chord.modifiers == .command:
             return .show(.upcoming)
+        case .character(let digit) where chord.modifiers == .command && ("3"..."9").contains(digit):
+            return digit.wholeNumberValue.map { .showPage(number: $0) }
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
         default:

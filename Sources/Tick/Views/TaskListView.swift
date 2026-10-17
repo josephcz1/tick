@@ -38,7 +38,7 @@ struct TaskListView: View {
     let onClearDone: () -> Void
 
     /// Groups the user has explicitly opened or closed, overriding the defaults
-    /// (Done starts collapsed; Later collapses past 15 rows).
+    /// (Done starts collapsed; a month collapses past 15 rows).
     @State private var collapseOverrides: [ListGroup: Bool] = [:]
 
     /// The in-flight reorder, or `nil`. Its layout snapshot is taken once, at drag start.
@@ -76,10 +76,14 @@ struct TaskListView: View {
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(blocks) { block in
-                        SwiftUI.Section {
+                        if block.hasHeader {
+                            SwiftUI.Section {
+                                rows(of: block)
+                            } header: {
+                                header(of: block)
+                            }
+                        } else {
                             rows(of: block)
-                        } header: {
-                            header(of: block)
                         }
                     }
                     // Today is always there to say it is empty. Upcoming has no header
@@ -134,7 +138,7 @@ struct TaskListView: View {
         if block.isCollapsed {
             EmptyView()
         } else if block.rows.isEmpty {
-            // Today is always visible, so it is the only section that can be empty.
+            // Today and a page's own list are always there, so only they can be empty.
             emptyPlaceholder
         } else {
             ForEach(Array(block.rows.enumerated()), id: \.element.id) { index, task in
@@ -148,7 +152,8 @@ struct TaskListView: View {
                     isSelected: isSelected,
                     suppressesSeparator: isSelected || nextIsSelected,
                     isLastInSection: index == block.rows.count - 1,
-                    hiddenTag: block.group.pageTag,
+                    // The header above names the page, so its rows leave its tag out.
+                    hiddenTag: block.group.pageTag ?? (isFiltering ? nil : store.destination.pageTag),
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,
@@ -224,7 +229,9 @@ struct TaskListView: View {
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
             onToggleCollapse: { toggleCollapse(block) },
-            onClear: block.section == .done ? onClearDone : nil
+            // Only Today's Done clears: a page's Done is its history, and a search's is
+            // only the matches.
+            onClear: block.section == .done && store.destination == .today && !isFiltering ? onClearDone : nil
         )
     }
 
@@ -242,7 +249,8 @@ struct TaskListView: View {
         switch store.destination {
         case .today: return "Nothing due today"
         case .upcoming: return "Nothing coming up"
-        case .page: return "Nothing here yet"
+        // A page with only done tasks left has had something in it.
+        case .page(let tag): return store.tasks(inPage: tag).isEmpty ? "Nothing here yet" : "Nothing left to do"
         }
     }
 
@@ -282,7 +290,10 @@ struct TaskListView: View {
                 group: group,
                 rows: rows,
                 isCollapsed: isCollapsed(group, count: rows.count),
-                isCollapsible: isCollapsible(group, count: rows.count)
+                // A search opens every group, so none offers to close.
+                isCollapsible: !isFiltering && isCollapsible(group, count: rows.count),
+                // A page's own list sits under the page's header, which already names it.
+                hasHeader: isFiltering || group.pageTag == nil
             )
         }
     }
@@ -290,9 +301,9 @@ struct TaskListView: View {
     /// `true` while `Cmd-F` is narrowing the list.
     private var isFiltering: Bool { store.isNarrowed }
 
-    /// Done starts collapsed; Later collapses past its 15-row threshold. An active
-    /// filter opens everything, because a hidden match is a broken search.
-    /// `count` is an autoclosure because only Later's threshold ever needs it, and
+    /// Done starts collapsed; a month collapses past its 15-row threshold. An active
+    /// search opens everything, because a hidden match is a broken search.
+    /// `count` is an autoclosure because only a month's threshold ever needs it, and
     /// asking the store for a section count is a full pass over every task.
     /// A page's group never collapses: it is the thing the user asked to see.
     private func isCollapsed(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
@@ -330,7 +341,7 @@ struct TaskListView: View {
     /// Scroll a row back into view, opening its section first if it is closed.
     ///
     /// `Up`/`Down` walk `store.orderedTaskIDs()`, which does not know about collapsed
-    /// sections, so selection can land on a row inside a closed Done or Later. Silently
+    /// sections, so selection can land on a row inside a closed Done or month. Silently
     /// selecting something invisible is worse than opening the section.
     private func reveal(_ id: UUID, using proxy: ScrollViewProxy) {
         guard expandSection(containing: id) else {
@@ -528,6 +539,8 @@ struct SectionBlock: Identifiable {
     let rows: [TickCore.Task]
     let isCollapsed: Bool
     let isCollapsible: Bool
+    /// `false` for a page's own list, under the page's header instead of one of its own.
+    var hasHeader = true
 
     var id: String { group.id }
 
@@ -597,12 +610,12 @@ struct ListLayout {
 
         for block in sectionBlocks {
             let headerMinY = cursor
-            cursor += Theme.sectionHeaderHeight
+            if block.hasHeader { cursor += Theme.sectionHeaderHeight }
             let rowsMinY = cursor
 
             if !block.isCollapsed {
                 if block.rows.isEmpty {
-                    cursor += Theme.rowHeight  // the empty-Today placeholder
+                    cursor += Theme.rowHeight  // the empty-Today or empty-page placeholder
                 } else {
                     cursor += Theme.rowHeight * CGFloat(block.rows.count)
                 }

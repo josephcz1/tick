@@ -385,6 +385,17 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
 - 2026-10-17, slice 5: `Return` in the search field hands the results the keyboard with the first selected and keeps the search, rather than ending it as `Return` ended the old filter: a search is something to act on.
   A tag label click is a search for that tag until slice 6 makes it open the page.
   Search results are in no order of the user's, so they neither fold, drag nor move with `Cmd-Up` / `Cmd-Down`.
+- 2026-10-17, slice 6, decisions the plan left open:
+  a page's own list has no group header of its own, since the page header above it names it; its Done keeps the usual header;
+  a page with nothing in it says `Nothing here yet`, or `Nothing left to do` once only done tasks remain, and hides its meta line;
+  the page header's meta line counts every task in the page, `4 open · 2 done`, while its Done group counts only what was ticked off on an earlier day;
+  the notes box takes the keyboard on a click and owns every key, `Cmd-Z` included, except going to another list, the capture field or the search, which save it first;
+  Clear is offered only on Today's Done: a page's Done is its history, and a search's Done is only the matches;
+  the footer counts the open matches during a search;
+  a page gets its tag's colour the moment it is made, by the same rule as a new tag (page tags now count as live for the colour rule);
+  Delete Page's question names both counts: the tasks only the page holds, done ones included, and the tasks that keep their other pages.
+  A tag label click opens the page instead of searching for the tag.
+- 2026-10-17, slice 5 review, folded into slice 6: no group offers to fold or to `Clear` during a search.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

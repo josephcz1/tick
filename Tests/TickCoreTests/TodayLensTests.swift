@@ -223,9 +223,11 @@ final class TodayLensTests: XCTestCase {
             task("a step", due: today, parent: parent.id),
         ])
         XCTAssertEqual(store.openTodayCount, 4)
+        XCTAssertEqual(store.openCountOnScreen, 4, "the footer counts the list on screen")
         store.filterText = "nothing matches this"
         XCTAssertEqual(store.openTodayCount, 4)
-        XCTAssertEqual(store.openCountOnScreen, 4, "the footer counts the list on screen")
+        XCTAssertEqual(store.openCountOnScreen, 0, "a search's footer counts its results")
+        store.filterText = ""
         store.destination = .upcoming
         XCTAssertEqual(store.openCountOnScreen, 1, "tomorrow's")
     }

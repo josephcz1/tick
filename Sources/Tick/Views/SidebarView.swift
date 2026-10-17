@@ -5,12 +5,15 @@ import TickCore
 /// The sidebar: Today with its open count, Upcoming, then every page, a New Page row, and
 /// the sync status line at the bottom.
 ///
-/// It never takes the keyboard: lists are reached with the mouse and `Cmd-1` / `Cmd-2`,
-/// so the list keeps every key the focus machine routes.
+/// It takes the keyboard only for the name field New Page and Rename open: lists are
+/// reached with the mouse and `Cmd-1` through `Cmd-9`, so the list keeps every key the
+/// focus machine routes.
 struct SidebarView: View {
-    let controller: AppController
+    @Bindable var controller: AppController
 
     private var store: TaskStore { controller.store }
+
+    @State private var flagsMonitor: Any?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,6 +41,20 @@ struct SidebarView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background { SidebarMaterial() }
+        .onAppear {
+            flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [controller] event in
+                controller.isCommandHeld = event.modifierFlags.contains(.command)
+                return event
+            }
+        }
+        .onDisappear {
+            if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+            flagsMonitor = nil
+        }
+        // `Cmd-Tab` lets go of Command in another app, where the monitor cannot see it.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            controller.isCommandHeld = false
+        }
     }
 
     // MARK: Pages
@@ -52,34 +69,52 @@ struct SidebarView: View {
             .padding(.top, Theme.sidebarGroupTopPadding)
             .padding(.bottom, Theme.sidebarGroupBottomPadding)
             .accessibilityAddTraits(.isHeader)
+        let numbers = Dictionary(uniqueKeysWithValues: controller.numberedPages.enumerated().map { ($1, $0 + 3) })
         ForEach(listed) { page in
-            pageRow(page)
+            if controller.pageNaming == .rename(page.tag) {
+                nameField(dot: page.tag)
+            } else {
+                pageRow(page, number: numbers[page.tag])
+            }
         }
-        newPageRow
+        if controller.pageNaming == .new {
+            nameField(dot: nil)
+        } else {
+            newPageRow
+        }
     }
 
-    private func pageRow(_ page: SidebarPage) -> some View {
-        SidebarRow(
+    private func pageDot(_ tag: String?) -> some View {
+        Circle()
+            .fill(tag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) } ?? Color.secondary.opacity(0.4))
+            .frame(width: Theme.sidebarDotSize, height: Theme.sidebarDotSize)
+            .frame(width: Theme.sidebarIconSize)
+    }
+
+    private func pageRow(_ page: SidebarPage, number: Int?) -> some View {
+        // While Command is held a numbered page shows its key, so a new #tag never moves one.
+        let count = controller.isCommandHeld ? number.map { "⌘\($0)" } : (page.openCount > 0 ? "\(page.openCount)" : nil)
+        return SidebarRow(
             isSelected: store.destination == .page(page.tag),
             isEnabled: controller.canPerform(.show(.page(page.tag))),
             action: { controller.perform(.show(.page(page.tag))) },
-            leading: {
-                Circle()
-                    .fill(Theme.tagColor(slot: store.tagColors.slot(for: page.tag)))
-                    .frame(width: Theme.sidebarDotSize, height: Theme.sidebarDotSize)
-                    .frame(width: Theme.sidebarIconSize)
-            },
+            leading: { pageDot(page.tag) },
             title: page.displayName,
-            count: page.openCount > 0 ? "\(page.openCount)" : nil
+            count: count
         )
+        .contextMenu {
+            Button("Rename…") { controller.beginRenamingPage(page.tag) }
+            Divider()
+            Button("Delete Page…", role: .destructive) { controller.requestDeletePage(page.tag) }
+        }
     }
 
     private var newPageRow: some View {
         SidebarRow(
             isSelected: false,
-            isEnabled: false,
+            isEnabled: controller.canPerform(.newPage),
             isQuiet: true,
-            action: {},
+            action: { controller.perform(.newPage) },
             leading: {
                 Image(systemName: "plus")
                     .font(.system(size: Theme.sidebarIconSize - 3, weight: .medium))
@@ -88,6 +123,45 @@ struct SidebarView: View {
             title: "New Page",
             count: nil
         )
+    }
+
+    /// The name field, in place of the row it names: a page's, or New Page's. `Return`
+    /// keeps the name, `Esc` or a click away keeps nothing; a name no page can have says why
+    /// under the field.
+    private func nameField(dot tag: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: Theme.sidebarIconGap) {
+                pageDot(tag)
+                CaptureTextField(
+                    text: $controller.pageNameDraft,
+                    placeholder: "Page name",
+                    isFirstResponder: controller.pageNaming != nil && store.focus == .capturing,
+                    fontSize: Theme.rowTitleSize,
+                    onSubmit: { _ in controller.commitPageName() },
+                    onCancel: { controller.cancelPageName() },
+                    onFocus: {}
+                )
+                .frame(height: Theme.sidebarRowHeight - 8)
+                .accessibilityIdentifier("sidebar-page-name")
+            }
+            .padding(.horizontal, Theme.sidebarRowPaddingX)
+            .frame(height: Theme.sidebarRowHeight)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.sidebarRowRadius, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.sidebarRowRadius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: Theme.captureBorderWidth)
+            )
+            if let refusal = controller.pageNameRefusal {
+                Text(refusal)
+                    .font(.system(size: Theme.sidebarCountFontSize))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Theme.sidebarRowPaddingX)
+            }
+        }
     }
 
     // MARK: Today and Upcoming

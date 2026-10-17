@@ -53,10 +53,19 @@ struct NotesPopover: View {
 struct NotesTextView: NSViewRepresentable {
     @Binding var text: String
 
+    /// `true` for the notes box, which takes the keyboard the moment it opens; `false` for
+    /// a box that waits to be clicked, such as a page's.
+    var takesKeyboardOnAppear = true
+
+    /// Called when the box takes the keyboard and when it lets go of it.
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = NotesNSTextView(frame: .zero)
+        textView.takesKeyboardOnAppear = takesKeyboardOnAppear
+        textView.onFirstResponderChange = onEditingChanged
         textView.delegate = context.coordinator
         // Rich, so detected links can carry a link attribute; `paste(_:)` keeps what the
         // user brings in plain.
@@ -92,8 +101,9 @@ struct NotesTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.text = $text
-        guard let textView = scrollView.documentView as? NotesNSTextView,
-              textView.string != text else { return }
+        guard let textView = scrollView.documentView as? NotesNSTextView else { return }
+        textView.onFirstResponderChange = onEditingChanged
+        guard textView.string != text else { return }
         textView.string = text
         textView.setFontAndColor()
         textView.detectLinks()
@@ -137,11 +147,31 @@ final class NotesNSTextView: NSTextView {
         types: NSTextCheckingResult.CheckingType.link.rawValue
     )
 
+    /// Whether the view takes the keyboard when it appears. See ``NotesTextView``.
+    var takesKeyboardOnAppear = true
+
+    /// See ``NotesTextView/onEditingChanged``. Told on the keyboard itself rather than on
+    /// the first change, so the box owns every key, menu equivalents included, from the
+    /// click that puts the caret in it.
+    var onFirstResponderChange: (Bool) -> Void = { _ in }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onFirstResponderChange(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onFirstResponderChange(false)
+        return true
+    }
+
     /// Take the keyboard as soon as the popover shows, with the caret after the last
     /// character, so the user can start typing without clicking.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
+        guard let window, takesKeyboardOnAppear else { return }
         window.makeFirstResponder(self)
         setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
     }
@@ -157,6 +187,12 @@ final class NotesNSTextView: NSTextView {
     func setFontAndColor() {
         guard let storage = textStorage else { return }
         storage.setAttributes(Self.baseAttributes, range: NSRange(location: 0, length: storage.length))
+    }
+
+    /// `Esc` lets go of the keyboard, which is what saves a box that waits to be clicked.
+    override func cancelOperation(_ sender: Any?) {
+        guard !takesKeyboardOnAppear else { return super.cancelOperation(sender) }
+        window?.makeFirstResponder(nil)
     }
 
     /// Whatever is on the clipboard arrives as plain text in the box's own font, so a

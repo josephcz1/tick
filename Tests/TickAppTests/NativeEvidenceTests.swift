@@ -402,20 +402,20 @@ final class NativeEvidenceTests: XCTestCase {
         window.appearance = NSAppearance(named: .aqua)
         host.rootView = EvidenceSurface(controller: controller)
 
-        // A Cmd-F filter narrows what Clear Done removes to what Done shows.
+        // A search shows only the matches, so it offers no Clear: Clear Done is Today's.
         controller.perform(.beginFilter)
         store.filterText = "passport"
         await settle(host)
-        XCTAssertEqual(store.tasks(in: .done).map(\.id), [lastWeek.id])
-        let filtered = output.appendingPathComponent("06-filtered-before-clear.png")
+        let filtered = output.appendingPathComponent("06-search-has-no-clear.png")
         try ContextMenuEvidenceDriver.snapshot(window, to: filtered)
+        let filteredText = try recognizedText(filtered)
+        XCTAssertTrue(filteredText.contains("renewed the passport"), filteredText)
+        XCTAssertFalse(filteredText.contains("Clear"), "no Clear on a search's Done: \(filteredText)")
+        XCTAssertFalse(controller.canPerform(.clearDone))
         controller.perform(.clearDone)
         controller.perform(.clearFilter)
         await settle(host)
-        XCTAssertEqual(store.tasks(in: .done).map(\.id), [yesterday.id], "The filtered-out Done row stays")
-        try await store.flush()
-        XCTAssertNil(try reopened.loadAll().first { $0.id == lastWeek.id })
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("07-filtered-clear-result.png"))
+        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [yesterday.id, lastWeek.id], "nothing was cleared")
         let rows = try reopened.loadAll().map(\.title).sorted()
         try await queue.shutdown()
         let report = """
@@ -424,7 +424,7 @@ final class NativeEvidenceTests: XCTestCase {
         Clicked Clear: deleted both Done rows in the UI and SQLite; walked the dog (completed today),
         book dentist (open), and ancient archived chore (pruned from memory) stayed.
         One Cmd-Z: restored both rows in the UI and SQLite.
-        Filter "passport" then Clear Done: only renewed the passport was deleted.
+        Search "passport": no Clear on its Done, and Clear Done deleted nothing.
         SQLite rows at the end: \(rows.joined(separator: ", ")).
         """
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
@@ -566,9 +566,9 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// Renders rows carrying `#tags`, clicks a real `#pset` label found by OCR, and checks
-    /// the list narrows to that tag with the filter field showing it and its clear
-    /// button. Records light, dark and filtered frames, with a completed and a long row.
-    func testTagLabelsRenderAndClickingOneNarrowsTheListToIt() async throws {
+    /// it opens the pset page. Records light, dark and page frames, with a completed and a
+    /// long row.
+    func testTagLabelsRenderAndClickingOneOpensItsPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -634,21 +634,20 @@ final class NativeEvidenceTests: XCTestCase {
         try await _Concurrency.Task.sleep(for: .milliseconds(400))
         await settle(host)
 
-        XCTAssertEqual(store.filterText, "#pset")
-        XCTAssertTrue(controller.isFilterActive, "the search field shows the tag and its clear button")
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id], "the tag's tasks in every list")
-        let filtered = output.appendingPathComponent("03-filtered.png")
-        try snapshot(host, to: filtered)
-        let filteredText = try recognizedText(filtered)
-        XCTAssertTrue(filteredText.contains("math pset"), filteredText)
-        XCTAssertTrue(filteredText.contains("stats pset"), filteredText)
-        XCTAssertFalse(filteredText.contains("email Dieter"), filteredText)
+        XCTAssertEqual(store.destination, .page("pset"))
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id], "the tag's tasks, whatever their day")
+        let page = output.appendingPathComponent("03-page.png")
+        try snapshot(host, to: page)
+        let pageText = try recognizedText(page)
+        XCTAssertTrue(pageText.contains("math pset"), pageText)
+        XCTAssertTrue(pageText.contains("stats pset"), pageText)
+        XCTAssertFalse(pageText.contains("email Dieter"), pageText)
+        XCTAssertFalse(pageText.contains("#pset"), "a page's rows leave its own tag out: \(pageText)")
 
-        XCTAssertTrue(controller.handle(KeyChord(.escape)))
-        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
         await settle(host)
         XCTAssertEqual(store.orderedTaskIDs().count, 4, "Today's four rows")
-        try snapshot(host, to: output.appendingPathComponent("04-cleared.png"))
+        try snapshot(host, to: output.appendingPathComponent("04-today-again.png"))
     }
 
     /// The Today view with rows carried from earlier days and rows planned for today, a
@@ -668,7 +667,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
         var ticked = AppFixtures.task("water the plants", dueAt: today, sortKey: 5000)
         ticked.completedAt = AppFixtures.date(2026, 9, 22, 9)
-        var yesterday = AppFixtures.task("return library books #reading", dueAt: AppFixtures.date(2026, 9, 21), sortKey: 1000)
+        var yesterday = AppFixtures.task("return library books", dueAt: AppFixtures.date(2026, 9, 21), sortKey: 1000)
         yesterday.completedAt = AppFixtures.date(2026, 9, 21, 18)
         let rows = [
             carried("renew passport #japan-trip", from: 15, sortKey: 1000),
@@ -860,6 +859,308 @@ final class NativeEvidenceTests: XCTestCase {
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
         await settle(host)
         try snapshot(host, to: output.appendingPathComponent("02-upcoming-dark.png"))
+    }
+
+    /// A page with notes, open, dated and ticked-off tasks; a real click into its notes box
+    /// and out of it onto a row; `Esc` out of it; New Page's field with a name and with a
+    /// refused one; the numbers `Command` shows; and Delete Page's question, light and dark.
+    func testAPageItsNotesNewPageAndDeletePage() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("pages")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        var ticked = AppFixtures.task("email TA about regrade #school", dueAt: today, sortKey: 4000)
+        ticked.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        var lastWeek = AppFixtures.task("math pset 4 #school", dueAt: AppFixtures.date(2026, 9, 15), sortKey: 500)
+        lastWeek.completedAt = AppFixtures.date(2026, 9, 15, 20)
+        let rows = [
+            AppFixtures.task("math pset 5 #school", dueAt: today, sortKey: 1000),
+            AppFixtures.task("history essay #school", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 2000),
+            AppFixtures.task("pick a lab partner #school", sortKey: 3000),
+            AppFixtures.task("read the syllabus #school #reading", sortKey: 3500),
+            ticked,
+            lastWeek,
+            AppFixtures.task("read Dune #reading", sortKey: 1000),
+            AppFixtures.task("call mom", dueAt: today, sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.createPage(tag: "school", title: "School")
+        store.editPageNotes("school", to: "Office hours Tue 3 to 5. Syllabus at example.edu/math54")
+        let controller = AppController(store: store)
+        controller.perform(.show(.page("school")))
+        store.focus = .browsing
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        window.makeKey()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+        func click(_ point: NSPoint) throws {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+            target.mouseDown(with: try event(.leftMouseDown))
+            target.mouseUp(with: try event(.leftMouseUp))
+        }
+        func point(of text: String) throws -> NSPoint {
+            let probe = output.appendingPathComponent("probe.png")
+            defer { try? FileManager.default.removeItem(at: probe) }
+            try snapshot(host, to: probe)
+            let box = try XCTUnwrap(try textBox(text, in: probe), "\(text) is on screen")
+            return NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
+        }
+
+        let page = try await frames("01-page")
+        for text in ["School", "4 open", "2 done", "Office hours", "math pset 5", "history essay", "pick a lab partner",
+                     "read the syllabus", "email TA about regrade", "DONE", "Fri"] {
+            XCTAssertTrue(page.contains(text), "\(text) is on screen: \(page)")
+        }
+        XCTAssertFalse(page.contains("call mom"), page)
+        XCTAssertFalse(page.contains("#school"), "a page's rows leave its own tag out: \(page)")
+        XCTAssertTrue(page.contains("#reading"), "and keep their other tags: \(page)")
+
+        // Into the notes box, typing, then a real click on a row. The test process is never
+        // the active app, so its window is never key and AppKit moves no keyboard on a
+        // click: the box is handed it as a click into a key window would.
+        let notes = try XCTUnwrap(descendants(host).compactMap { $0 as? NotesNSTextView }.first)
+        XCTAssertTrue(window.makeFirstResponder(notes))
+        await settle(host)
+        XCTAssertTrue(window.firstResponder === notes, "the click puts the caret in the box")
+        XCTAssertTrue(controller.isEditingPageNotes)
+        notes.setSelectedRange(NSRange(location: (notes.string as NSString).length, length: 0))
+        notes.insertText(" Bring a calculator.", replacementRange: notes.selectedRange())
+        await settle(host)
+        XCTAssertNil(store.page("school")?.notes?.range(of: "calculator"), "nothing is saved while typing")
+        _ = try await frames("02-notes-editing")
+        try click(try point(of: "pick a lab partner"))
+        // A row waits out the double-click interval before a single click selects it.
+        try await _Concurrency.Task.sleep(for: .milliseconds(600))
+        await settle(host)
+        XCTAssertFalse(controller.isEditingPageNotes)
+        XCTAssertEqual(store.page("school")?.notes, "Office hours Tue 3 to 5. Syllabus at example.edu/math54 Bring a calculator.")
+        XCTAssertEqual(store.selectedTaskID, rows[2].id)
+        XCTAssertFalse(window.firstResponder === notes, "the list has the keyboard again")
+        XCTAssertTrue(controller.handle(KeyChord(.downArrow)))
+        XCTAssertEqual(store.selectedTaskID, rows[3].id)
+
+        // `Esc` lets go of the box too, and the list takes the keyboard back.
+        XCTAssertTrue(window.makeFirstResponder(notes))
+        await settle(host)
+        XCTAssertTrue(controller.isEditingPageNotes)
+        notes.cancelOperation(nil)
+        await settle(host)
+        XCTAssertFalse(controller.isEditingPageNotes)
+        XCTAssertFalse(window.firstResponder === notes)
+
+        // New Page's field, holding a name, then refusing one.
+        XCTAssertTrue(controller.handle(.letter("n", [.command, .shift])))
+        controller.pageNameDraft = "Japan Trip"
+        await settle(host)
+        let naming = try await frames("03-new-page")
+        XCTAssertTrue(naming.contains("Japan Trip"), naming)
+        controller.pageNameDraft = "!!!"
+        controller.commitPageName()
+        let refused = try await frames("04-new-page-refused")
+        XCTAssertTrue(refused.contains("needs a letter"), refused)
+        controller.pageNameDraft = "Japan Trip"
+        controller.commitPageName()
+        await settle(host)
+        XCTAssertEqual(store.destination, .page("japan-trip"))
+        let empty = try await frames("05-new-page-empty")
+        XCTAssertTrue(empty.contains("Nothing here yet"), empty)
+        XCTAssertTrue(empty.contains("Add to Japan Trip"), "the capture field says where a task goes: \(empty)")
+
+        // The numbers `Command` shows: the pages with a record, in sidebar order.
+        XCTAssertEqual(controller.numberedPages, ["japan-trip", "school"])
+        // Nothing runs the app's event loop under XCTest, so no `flagsChanged` reaches the
+        // sidebar's monitor; it sets exactly this.
+        controller.isCommandHeld = true
+        let numbers = try await frames("06-command-held")
+        // Vision reads the ⌘ glyph as a letter or not at all; the frame is the receipt.
+        XCTAssertNotNil(numbers.range(of: #"\S3\b"#, options: .regularExpression), numbers)
+        controller.isCommandHeld = false
+        await settle(host)
+
+        // Delete Page asks, naming what goes.
+        controller.perform(.show(.page("school")))
+        controller.perform(.deletePage)
+        try await _Concurrency.Task.sleep(for: .milliseconds(800))
+        await settle(host)
+        let sheet = try XCTUnwrap(window.attachedSheet, "the question is a sheet on the window")
+        let question = output.appendingPathComponent("07-delete-page-light.png")
+        try ContextMenuEvidenceDriver.snapshot(sheet, to: question)
+        let asked = try recognizedText(question)
+        for text in ["Delete", "School", "5 tasks will be deleted", "1 task is also in another page", "undo"] {
+            XCTAssertTrue(asked.contains(text), "\(text) is in the question: \(asked)")
+        }
+        controller.cancelDeletePage()
+        try await _Concurrency.Task.sleep(for: .milliseconds(800))
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+        await settle(host)
+        controller.perform(.deletePage)
+        try await _Concurrency.Task.sleep(for: .milliseconds(800))
+        await settle(host)
+        try ContextMenuEvidenceDriver.snapshot(try XCTUnwrap(window.attachedSheet), to: output.appendingPathComponent("08-delete-page-dark.png"))
+        controller.confirmDeletePage()
+        try await _Concurrency.Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(Set(store.tasks.map(\.title)), ["read the syllabus #reading", "read Dune #reading", "call mom"])
+    }
+
+    /// Resident memory at 5,000 tasks, now that a page keeps its whole history in memory.
+    ///
+    /// Three cases, each to be run in a process of its own so one cannot inherit another's
+    /// heap: the window over no tasks, what SwiftUI and AppKit cost by themselves; 5,000
+    /// tasks whose 4,000 ticked off carry no tag, so the seven-day rule hides all but the
+    /// last week of them, as before pages; and the same 5,000 with every ticked-off task
+    /// tagged, so all are held, the worst case pages allow. Each writes its footprint to
+    /// `memory-<case>.txt`.
+    ///
+    /// Writing 5,000 rows leaves the process's heap grown, so each case is run twice: the
+    /// first run writes its database and skips, and the second, a fresh process, opens it
+    /// as the app does at launch and measures.
+    func testResidentMemoryWithNoTasks() async throws {
+        try await measureResidentMemory(case: "empty", tasks: 0, tagHistory: false)
+    }
+
+    func testResidentMemoryAtFiveThousandTasksWithUntaggedHistory() async throws {
+        try await measureResidentMemory(case: "untagged-history", tasks: 5_000, tagHistory: false)
+    }
+
+    func testResidentMemoryAtFiveThousandTasksWithEveryTaskInMemory() async throws {
+        try await measureResidentMemory(case: "tagged-history", tasks: 5_000, tagHistory: true)
+    }
+
+    private func measureResidentMemory(case name: String, tasks count: Int, tagHistory: Bool) async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("memory-\(name)")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let databaseURL = output.appendingPathComponent("tasks.sqlite")
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else {
+            try seedMemoryDatabase(at: databaseURL, tasks: count, tagHistory: tagHistory)
+            throw XCTSkip("Wrote the \(name) database; run this test again to measure")
+        }
+        _ = NSApplication.shared
+        let baseline = try physicalFootprint()
+
+        let megabytes = { (bytes: UInt64) in String(format: "%.1f MB", Double(bytes) / 1_048_576) }
+        var phases: [String] = []
+        var window: NSWindow?
+        var mostViews = 0
+        func mark(_ phase: String) throws -> UInt64 {
+            let now = try physicalFootprint()
+            let views = window?.contentView.map { descendants($0).count } ?? 0
+            mostViews = max(mostViews, views)
+            phases.append("\(phase): \(megabytes(now)), \(views) views")
+            return now
+        }
+        let database = try TaskDatabase.open(at: databaseURL, now: AppFixtures.now)
+        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: WriteQueue(database: database))
+        try await store.load()
+        let controller = AppController(store: store)
+        _ = try mark("loaded")
+
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let shown = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        shown.isReleasedWhenClosed = false
+        shown.contentView = host
+        shown.orderFrontRegardless()
+        window = shown
+        defer { shown.close() }
+        await settle(host)
+        var peak = try mark("Today drawn")
+        let page: Destination = count > 0 ? .page("page3") : .today
+        for destination in [Destination.upcoming, page, .today, .upcoming, page, .today] {
+            controller.perform(.show(destination))
+            await settle(host)
+            peak = max(peak, try mark("\(destination) drawn"))
+        }
+        controller.perform(.beginFilter)
+        store.filterText = "item"
+        await settle(host)
+        peak = max(peak, try mark("a search matching every task drawn"))
+        controller.perform(.clearFilter)
+        await settle(host)
+
+        let report = """
+        Case: \(name). Tasks on disk: \(count). Tasks in memory: \(store.tasks.count).
+        Physical footprint (task_vm_info.phys_footprint, what Activity Monitor shows as Memory) of the test process.
+        Before anything, with AppKit up: \(megabytes(baseline)).
+        Peak with Today, Upcoming, a page and a search drawn: \(megabytes(peak)).
+        Above the baseline: \(megabytes(peak - baseline)).
+        By phase: \(phases.joined(separator: "; ")).
+        """
+        try report.write(to: output.appendingPathComponent("memory-\(name).txt"), atomically: true, encoding: .utf8)
+        if tagHistory { XCTAssertEqual(store.tasks.count, count, "a page's history is never hidden") }
+        // The footprint is recorded in `docs/performance-contract.md`, not asserted: it is
+        // the test process's, and SwiftUI's share of it is not Tick's to bound. What is
+        // Tick's is that the list draws only what is on screen.
+        XCTAssertLessThan(mostViews, 500, "the list draws only the rows on screen: \(report)")
+    }
+
+    /// A year and a half of use: 1,000 open tasks across twenty pages and the coming weeks,
+    /// and the rest ticked off over 540 days, tagged when `tagHistory` says so.
+    private func seedMemoryDatabase(at url: URL, tasks count: Int, tagHistory: Bool) throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let calendar = AppFixtures.calendar
+        let words = ["read", "email", "draft", "call", "review", "book", "renew", "fix", "plan", "ship"]
+        var seeds: [TickTask] = []
+        for index in 0..<count {
+            let open = index < 1_000
+            let tag = open || tagHistory ? " #page\(index % 20)" : ""
+            let title = "\(words[index % words.count]) the item number \(index) for the week\(tag)"
+            let day = calendar.date(byAdding: .day, value: open ? index % 40 - 5 : -(index % 540) - 1, to: today) ?? today
+            var task = AppFixtures.task(title, dueAt: open && index % 3 == 0 ? nil : day, sortKey: Double(index) * SortKey.gap)
+            if !open { task.completedAt = day }
+            if index % 10 == 0 { task.notes = "https://example.com/reference/\(index) and a sentence or two about what it needs" }
+            seeds.append(task)
+        }
+        let database = try TaskDatabase.open(at: url, now: AppFixtures.now)
+        try database.apply(seeds.map { .upsert($0, .created) })
+        try database.close()
+    }
+
+    private func physicalFootprint() throws -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(task_self_trap(), task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        XCTAssertEqual(result, KERN_SUCCESS)
+        return info.phys_footprint
     }
 
     /// One row per age from 1 to 8 days put off, so the badge's yellow-to-red ramp can be

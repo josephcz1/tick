@@ -27,19 +27,22 @@ final class KeyRouterTests: XCTestCase {
     }
 
     /// `Cmd-1` and `Cmd-2` were the Day and Tag groupings; they are Today and Upcoming
-    /// now, and `Control-Command-S` shows or hides the sidebar, from any focus. No other
-    /// Command-digit means anything yet.
+    /// now, `Cmd-3` through `Cmd-9` the numbered pages, and `Control-Command-S` shows or
+    /// hides the sidebar, from any focus.
     func testTheViewAndSidebarKeysWorkInEveryState() {
         for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
             XCTAssertEqual(action(.letter("1", .command), mode), .show(.today), "\(mode)")
             XCTAssertEqual(action(.letter("2", .command), mode), .show(.upcoming), "\(mode)")
             XCTAssertEqual(action(.letter("s", [.control, .command]), mode), .toggleSidebar, "\(mode)")
             for digit in "3456789" {
-                XCTAssertNil(action(.letter(digit, .command), mode), "\(digit) in \(mode)")
+                XCTAssertEqual(action(.letter(digit, .command), mode), .showPage(number: digit.wholeNumberValue!), "\(digit) in \(mode)")
             }
+            XCTAssertEqual(action(.letter("n", [.command, .shift]), mode), .newPage, "\(mode)")
         }
         XCTAssertNil(action(.letter("s", .command), .browsing), "Command-S alone is not the sidebar")
         XCTAssertNil(action(.letter("1", [.command, .option]), .browsing))
+        XCTAssertNil(action(.letter("0", .command), .browsing), "there is no page 0")
+        XCTAssertNil(action(.letter("3", [.command, .shift]), .browsing))
     }
 
     func testUndoAndRedo() {

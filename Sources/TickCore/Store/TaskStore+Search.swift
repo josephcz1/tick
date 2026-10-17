@@ -3,8 +3,10 @@ import Foundation
 /// `Cmd-F`: search every task, whatever list is on screen.
 ///
 /// While the search holds text, the list shows the matches grouped by where they live:
-/// Today, Upcoming's groups, one group per page for an undated task that lives only in
-/// its pages, then Done. A step that matches is shown as the task it belongs to.
+/// Today, Upcoming's groups, one group per page for what lives only in its pages (an
+/// undated task, or one ticked off on an earlier day), then Today's Done. A task with
+/// several tags shows under its first, so no row is on screen twice. A step that matches
+/// is shown as the task it belongs to.
 extension TaskStore {
     /// `true` while a search narrows the list. See ``filterText``.
     public var isSearching: Bool { isNarrowed }
@@ -44,9 +46,11 @@ extension TaskStore {
         let start = sectionDate
         var done: [Task] = []
         for task in listRows() where matched.contains(task.id) {
+            let tag = tags(of: task).first
             if let completed = task.completedAt, completed < start {
-                done.append(task)
-            } else if task.dueAt == nil, todayGroup(of: task) == nil, let tag = tags(of: task).first {
+                // A page's history is its own; only untagged history is Today's Done.
+                if let tag { pages[tag, default: []].append(task) } else { done.append(task) }
+            } else if task.dueAt == nil, todayGroup(of: task) == nil, let tag {
                 pages[tag, default: []].append(task)
             }
         }

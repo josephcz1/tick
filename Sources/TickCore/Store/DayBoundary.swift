@@ -146,7 +146,9 @@ public enum DayBoundary {
     /// `true` for a task completed more than ``donePruneDays`` calendar days before `now`:
     /// kept on disk, hidden from the list.
     public static func isHidden(_ task: Task, now: Date, calendar: Calendar) -> Bool {
-        guard let completedAt = task.completedAt else { return false }
+        // A page keeps its whole history, so its goal, its Done and Delete Page see every
+        // task ever ticked off in it; a step is shown with its task.
+        guard let completedAt = task.completedAt, task.parentID == nil, task.tags.isEmpty else { return false }
         return Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > donePruneDays
     }
 

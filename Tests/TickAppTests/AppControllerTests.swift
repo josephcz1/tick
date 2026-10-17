@@ -1140,9 +1140,9 @@ final class AppControllerTests: XCTestCase {
 
     // MARK: - Tag labels
 
-    func testClickingATagLabelNarrowsTheListToItAndEscEndsIt() {
+    func testClickingATagLabelOpensItsPage() {
         let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22))
-        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
+        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 1)
         let email = AppFixtures.task("email Dieter #email", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 2)
         let controller = makeController(tasks: [math, stats, email])
         let store = controller.store
@@ -1150,18 +1150,25 @@ final class AppControllerTests: XCTestCase {
         controller.captureText = "half a thought"
         store.selectedTaskID = email.id
 
-        controller.filter(byTag: "pset")
+        controller.openPage("pset")
 
-        XCTAssertEqual(store.filterText, "#pset")
-        XCTAssertTrue(controller.isFilterActive)
-        XCTAssertEqual(store.orderedTaskIDs(), [math.id, stats.id])
-        XCTAssertEqual(store.selectedTaskID, math.id, "Space never acts on a hidden row")
-        XCTAssertEqual(store.focus, .browsing, "the list keeps the keyboard so the arrows walk the tag")
+        XCTAssertEqual(store.destination, .page("pset"))
+        XCTAssertEqual(store.orderedTaskIDs(), [math.id, stats.id], "the page's tasks, whatever their day")
+        XCTAssertEqual(store.selectedTaskID, math.id, "Space never acts on a row off screen")
+        XCTAssertEqual(store.focus, .browsing, "the list keeps the keyboard so the arrows walk the page")
         XCTAssertEqual(controller.captureText, "half a thought", "a half-typed capture is kept")
+    }
 
-        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+    func testClickingATagLabelInSearchResultsEndsTheSearch() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #pset"), AppFixtures.task("call mom")])
+        let store = controller.store
+        controller.perform(.show(.page("pset")))
+        controller.perform(.beginFilter)
+        store.filterText = "pset"
+        controller.openPage("pset")
         XCTAssertEqual(store.filterText, "")
-        XCTAssertEqual(store.orderedTaskIDs().count, 3)
+        XCTAssertFalse(controller.isFilterActive)
+        XCTAssertEqual(store.destination, .page("pset"))
     }
 
     func testClickingATagLabelCommitsAnOpenEditAndSavesAnOpenNotesBox() {
@@ -1171,12 +1178,13 @@ final class AppControllerTests: XCTestCase {
         let store = controller.store
         controller.beginInlineEdit(for: editing.id)
         controller.inlineEditText = "stats pset 4 #pset"
-        controller.filter(byTag: "pset")
+        controller.openPage("pset")
         XCTAssertEqual(store.task(id: editing.id)?.title, "stats pset 4 #pset")
 
         controller.requestNotes(for: noted.id)
         controller.notesDraft = "canvas link"
-        controller.filter(byTag: "pset")
+        controller.perform(.show(.today))
+        controller.openPage("pset")
         XCTAssertNil(controller.notesTaskID)
         XCTAssertEqual(store.task(id: noted.id)?.notes, "canvas link")
     }
@@ -1224,11 +1232,14 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.focus, .browsing)
     }
 
-    func testPagesDoNotOpenYet() {
+    func testAPageOpensOnlyWhenItExists() {
         let controller = makeController(tasks: [AppFixtures.task("math pset #pset")])
-        XCTAssertFalse(controller.canPerform(.show(.page("pset"))))
-        controller.perform(.show(.page("pset")))
+        XCTAssertFalse(controller.canPerform(.show(.page("essay"))))
+        controller.perform(.show(.page("essay")))
         XCTAssertEqual(controller.store.destination, .today)
+        XCTAssertTrue(controller.canPerform(.show(.page("pset"))))
+        controller.perform(.show(.page("pset")))
+        XCTAssertEqual(controller.store.destination, .page("pset"))
     }
 
     func testControlCommandSTogglesTheSidebarFromAnyFocusAndItIsRemembered() {

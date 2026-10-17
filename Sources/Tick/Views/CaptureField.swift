@@ -82,8 +82,10 @@ struct CaptureBar: View {
 
     // MARK: Field
 
+    /// The sidebar's page name field and the search field each take the keyboard in turn
+    /// while the focus machine is capturing; the capture field has it otherwise.
     private var isFocused: Bool {
-        controller.store.focus == .capturing && !controller.isFilterActive
+        controller.store.focus == .capturing && !controller.isFilterActive && controller.pageNaming == nil
     }
 
     private var field: some View {
@@ -112,8 +114,10 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
+    /// Inside a page, the placeholder says where a new task goes.
     private var placeholder: String {
-        "What needs doing?"
+        guard case .page(let tag) = controller.store.destination else { return "What needs doing?" }
+        return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
     }
 
     // MARK: Chip and hint
@@ -148,11 +152,7 @@ struct CaptureBar: View {
     /// Undated text lands in Today, so the chip says so rather than going blank.
     private var chipText: String? {
         guard !controller.captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return InputDateFormatting.resolved(
-            controller.captureDestination(for: controller.capturePreview),
-            now: controller.store.now,
-            calendar: controller.store.calendar
-        )
+        return controller.captureChipText(for: controller.capturePreview)
     }
 
     // MARK: Filter
@@ -170,7 +170,7 @@ struct CaptureBar: View {
             CaptureTextField(
                 text: filterText,
                 placeholder: "Search all tasks",
-                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && controller.pageNaming == nil,
                 fontSize: Theme.captureFontSize - 1,
                 onSubmit: { _ in controller.focusSearchResults() },
                 onCancel: { controller.perform(.clearFilter) },

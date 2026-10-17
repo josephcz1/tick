@@ -278,6 +278,7 @@ public final class TaskStore {
         }
         replaceAll(Array(merged.values))
         pages = mergedPages
+        colorPageTags(Array(mergedPages.keys))
         hydrationChanges = nil
     }
 
@@ -584,12 +585,11 @@ public final class TaskStore {
         perform(DeleteTask(task: task))
     }
 
-    /// Delete every row the Done section shows, as one undo step.
-    ///
-    /// Only what is on screen goes: a `Cmd-F` filter narrows it, and rows the day boundary
+    /// Delete every row the Today view's Done shows, as one undo step: tasks with no tag
+    /// ticked off on an earlier day. A page's history stays, and rows the day boundary
     /// already hid from memory are left alone.
     public func clearDone() {
-        let done = tasks(in: .done)
+        let done = todayDoneRows()
         guard !done.isEmpty else { return }
         if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
             self.selectedTaskID = nil
@@ -1026,7 +1026,28 @@ public final class TaskStore {
         let ordered = changed
             .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             .flatMap(\.tags)
-        let live = Set(tasks.flatMap(\.tags))
+        color(ordered, choosing: choosing)
+    }
+
+    /// Gives a page's tag its colour when no task carries it yet, so a page made with New
+    /// Page has its own colour from the start. The same rule as a task's new tag.
+    func colorPageTags(_ tags: [String], choosing: Bool = true) {
+        guard !tagColors.hasSlots(for: tags) else { return }
+        color(tags.sorted(), choosing: choosing)
+    }
+
+    /// Every tag in use now: on some task, or a page's own. Only these count as using a
+    /// colour.
+    private var liveTags: Set<String> {
+        var live = Set(pages.keys)
+        for task in tasks {
+            live.formUnion(tags(of: task))
+        }
+        return live
+    }
+
+    private func color(_ ordered: [String], choosing: Bool) {
+        let live = liveTags
         let before = tagColors.slots
         guard tagColors.assign(ordered, live: live) else { return }
         session?.tagColorSlots = tagColors.slots
@@ -1044,11 +1065,7 @@ public final class TaskStore {
         guard let syncReplica else { return }
         // From the tag index, not the titles: reading 5,000 titles here would cost more
         // than the import that called it.
-        var live: Set<String> = []
-        for task in tasks {
-            live.formUnion(tags(of: task))
-        }
-        var slots = TagColors.resolving(syncReplica.tagColors, live: live)
+        var slots = TagColors.resolving(syncReplica.tagColors, live: liveTags)
         // A tag seen only in rows from the other Mac, whose choice has not arrived yet,
         // keeps the colour it was lent.
         for (tag, slot) in tagColors.slots where syncReplica.tagColors[tag] == nil {
@@ -1087,9 +1104,11 @@ public final class TaskStore {
     //
     // Page commands change ``pages`` through these, as task commands use the task ones.
 
-    /// Insert or replace a page record in memory.
-    public func upsertPage(_ page: Page) {
+    /// Insert or replace a page record in memory. A page from the other Mac is not this
+    /// Mac's to colour, as for a task's tag: see `colorTags(of:choosing:)`.
+    public func upsertPage(_ page: Page, choosingColor: Bool = true) {
         pages[page.tag] = page
+        colorPageTags([page.tag], choosing: choosingColor)
     }
 
     /// Remove a page record from memory, returning it.

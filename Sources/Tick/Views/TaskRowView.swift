@@ -363,7 +363,7 @@ private struct TagLabel: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
-        .help("Show only #\(tag)")
+        .help("Open the #\(tag) page")
         .accessibilityLabel("Tag \(tag). Show only this group")
     }
 }

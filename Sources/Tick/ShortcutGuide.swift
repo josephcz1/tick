@@ -54,6 +54,9 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
     let group: ShortcutGroup
     let description: String
     let bindings: [ShortcutBinding]
+    /// `true` when the bindings run in order and the sheet draws only the first and the
+    /// last, `⌘3 to ⌘9`. Every one of them is still held to its action.
+    var isRange = false
 
     var id: String { "\(group.rawValue)|\(description)" }
 }
@@ -81,6 +84,7 @@ enum ShortcutGuide {
 
     private static func adding(quickCapture: KeyChord) -> [ShortcutEntry] { [
         entry(.adding, "New task", bind(.letter("n", .command), .focusCapture, in: ShortcutContext.allCases)),
+        entry(.adding, "New page", bind(.letter("n", [.command, .shift]), .newPage, in: ShortcutContext.allCases)),
         entry(.adding, "New task from any app",
               ShortcutBinding(chord: quickCapture, action: .focusCapture, contexts: [], isSystemWide: true)),
         entry(.adding, "Add task", bind(KeyChord(.return), .commitCapture(verbatim: false), in: [.capture])),
@@ -98,6 +102,10 @@ enum ShortcutGuide {
         entry(.movingAround, "Today or Upcoming",
               bind(.letter("1", .command), .show(.today), in: ShortcutContext.allCases),
               bind(.letter("2", .command), .show(.upcoming), in: ShortcutContext.allCases)),
+        ShortcutEntry(
+            group: .movingAround, description: "A numbered page",
+            bindings: (3...9).map { bind(.letter(Character("\($0)"), .command), .showPage(number: $0), in: ShortcutContext.allCases) },
+            isRange: true),
         entry(.movingAround, "Show or hide the sidebar",
               bind(.letter("s", [.control, .command]), .toggleSidebar, in: ShortcutContext.allCases)),
         entry(.movingAround, "Search all tasks", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),

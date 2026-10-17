@@ -61,16 +61,61 @@ extension TaskStore {
         perform(EditPage(tag: tag, previous: page, new: nil, fields: [], undoName: "Delete Page"))
     }
 
+    /// Every tag a new page's name must not take: every page the sidebar lists.
+    public var takenPageTags: Set<String> {
+        Set(sidebarPages().map(\.tag)).union(pages.keys)
+    }
+
+    /// New Page: make a page named `name`, its tag made from the name (``PageSlug``), and
+    /// return its tag.
+    @discardableResult
+    public func createPage(named name: String) -> Result<String, PageSlug.Refusal> {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = PageSlug.tag(for: trimmed, taken: takenPageTags)
+        if case .success(let tag) = result { createPage(tag: tag, title: trimmed) }
+        return result
+    }
+
+    /// The tasks carrying `tag`, open and ticked off: what Delete Page asks about.
+    public func tasks(inPage tag: String) -> [Task] {
+        listRows().filter { tags(of: $0).contains(tag) }
+    }
+
+    /// Delete Page, as one undo step: the page's record; every task whose only tag is
+    /// this one, ticked off or not; and just this tag from tasks that also carry another,
+    /// which stay in their other pages.
+    public func deletePage(_ tag: String) {
+        var commands: [any Command] = []
+        if let page = pages[tag] {
+            commands.append(EditPage(tag: tag, previous: page, new: nil, fields: [], undoName: "Delete Page"))
+        }
+        for task in tasks(inPage: tag) {
+            if tags(of: task).allSatisfy({ $0 == tag }) {
+                commands.append(DeleteTask(task: task))
+            } else {
+                commands.append(EditTitle(
+                    taskID: task.id, previousTitle: task.title, newTitle: Tags.removing(tag, from: task.title),
+                    previousUpdatedAt: task.updatedAt, newUpdatedAt: now))
+            }
+        }
+        guard !commands.isEmpty else { return }
+        if let selectedTaskID, let selected = task(id: selectedTaskID), tags(of: selected) == [tag] {
+            self.selectedTaskID = nil
+        }
+        if destination == .page(tag) { destination = .today }
+        perform(CompositeCommand(undoName: "Delete Page", commands))
+    }
+
     /// Change `fields` of `tag`'s page with `body`. A tag with no record yet gets one,
-    /// as its first edit. Changing nothing records nothing.
+    /// as its first edit. Changing nothing records nothing, and makes no record: clearing
+    /// the notes of a page that has none is no edit.
     private func editPage(_ tag: String, undoName: String, _ fields: Set<PageField>, _ body: (inout Page) -> Void) {
         guard Tags.isName(tag) else { return }
         let previous = pages[tag]
-        var page = previous ?? Page(tag: tag, createdAt: now, updatedAt: now)
+        let base = previous ?? Page(tag: tag, createdAt: now, updatedAt: now)
+        var page = base
         body(&page)
-        if let previous {
-            guard fields.contains(where: { $0.value(of: page) != $0.value(of: previous) }) else { return }
-        }
+        guard fields.contains(where: { $0.value(of: page) != $0.value(of: base) }) else { return }
         page.updatedAt = now
         perform(EditPage(tag: tag, previous: previous, new: page, fields: previous == nil ? fields.union([.createdAt]) : fields, undoName: undoName))
     }

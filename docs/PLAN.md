@@ -133,8 +133,31 @@ A new task gets a `sort_key` placing it chronologically among its peers, and aft
 The window has a sidebar on the left, 200 pt wide: Today with its open count, Upcoming, a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
 The selected list is remembered between launches in `UserDefaults`, and so is whether the sidebar is hidden.
 View ▸ Show/Hide Sidebar and `Control-Command-S` toggle it; with the sidebar hidden the window keeps its 420 x 640 minimum, and with it shown the minimum width grows by the sidebar's width, a narrower window growing to it.
-The sidebar never takes the keyboard.
-Until pages open (see [Today and Pages](plans/2026-10-17-today-and-pages.md)), their rows and New Page are shown disabled.
+The sidebar takes the keyboard only for the name field New Page and Rename open.
+`Cmd-3` through `Cmd-9` open the first seven pages that have a record of their own, in sidebar order, so a new `#tag` never moves a shortcut; while `Command` is held each of them shows its key, `⌘3`, at its trailing edge in place of its count.
+
+### Pages
+
+A page is its tag: every task carrying `#school` is in the School page, and a task with two tags is in both.
+Clicking a page shows it: a header with the page's dot, its name, how many of its tasks are open and done, and its notes box, then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
+Its rows leave out the page's own tag label, since the header names it, and keep any other.
+The header sits above the list at a fixed height, so rows stay 34 pt; the notes box scrolls inside itself.
+The notes box is plain text with links detected as in a task's notes box, and waits to be clicked.
+While it holds the keyboard it owns every key, `Cmd-Z` included, except going to another list, the capture field or the search; letting go of it (`Esc`, a click on a row or the capture field, another list) saves it as one undo step, and leaving it unchanged records nothing.
+A page with nothing in it says `Nothing here yet`, or `Nothing left to do` once it has only done tasks.
+
+New Page (the sidebar's New Page row, File ▸ New Page or `Shift-Cmd-N`) opens a name field in place of the row, which holds the keyboard as the capture field does.
+`Return` makes the page and shows it, `Esc` makes nothing.
+The page's tag is made from the name: lowercased, spaces as `-`, anything a tag cannot hold left out, `p-` in front when it does not start with a letter, and `-2`, `-3` and on when a page has it already; the name as typed is the name it shows.
+A name with nothing a tag can hold is refused under the field: "A page name needs a letter or a number."
+A new page gets its own colour straight away, by the same rule as a new tag.
+
+Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
+Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
+
+Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
+The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.
+Quick Capture always shows Today first.
 
 ### The Today lens
 
@@ -201,8 +224,9 @@ There is no glyph: an arrow such as `↻` reads as "repeats", which a carried ta
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
 Completed work is never automatically deleted.
-The Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row Done shows from the database as one undo step.
-At the boundary, tasks completed on an earlier day move into the collapsed Done section; entries more than 7 calendar days old are hidden from memory while their SQLite records are retained. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
+Today's Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row it shows from the database as one undo step.
+At the boundary, tasks completed on an earlier day move into the collapsed Done section: Today's for a task with no tag, its pages' for a tagged one.
+Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task and a step are never hidden, so a page keeps its whole history. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
 
 ### Boundary mechanics
 
@@ -326,7 +350,7 @@ It must open within 60 ms.
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
-Lists: `Cmd-1` shows Today and `Cmd-2` Upcoming, from any focus; `Control-Command-S` shows or hides the sidebar.
+Lists: `Cmd-1` shows Today and `Cmd-2` Upcoming, `Cmd-3` through `Cmd-9` the numbered pages, from any focus; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 Showing the list already on screen keeps the search.
 
@@ -334,8 +358,9 @@ Showing the list already on screen keeps the search.
 
 `Cmd-F` (Edit ▸ Search) opens the search field under the capture field and searches every task, whatever list is on screen: titles and notes, and the titles of steps, a step showing as the task it belongs to.
 A search that is exactly one tag, such as `#pset`, matches that tag and only that tag, so it does not also find `#psets`.
-While the search holds text, the list shows the matches grouped by where they live: Today, Upcoming's days, months and Someday, one group per page for an undated task that lives only in its pages (under its first tag, so no row is on screen twice), then Done; empty groups are left out, and no match says `No matching tasks`.
-Nothing folds while searching, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
+While the search holds text, the list shows the matches grouped by where they live: Today, Upcoming's days, months and Someday, one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag, so no row is on screen twice), then Today's Done; empty groups are left out, and no match says `No matching tasks`.
+Nothing folds while searching, no group offers to fold or to `Clear`, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
+The footer counts the open matches.
 `Return` hands the results the keyboard, the first one selected, and keeps the search; `Esc` clears the text, which shows the list again, and a second `Esc` closes the field.
 The field's clear button clears the text, as the first `Esc` does.
 
@@ -423,7 +448,7 @@ A tag that disappears keeps its colour in case it comes back, but frees it for t
 The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.
 The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task table; `TagColors` in `TickCore` is the rule.
 
-Clicking a row's tag label searches for that tag, as `Cmd-F #tag` does (see [Search](#search)).
+Clicking a row's tag label opens that tag's page (see [Pages](#pages)), ending a search.
 A click on a label commits an open inline edit and saves an open notes box first, as every row click does, and the list keeps the keyboard.
 Every tag is a page in the sidebar (see [Today, Upcoming and the sidebar](#today-upcoming-and-the-sidebar)).
 
@@ -437,6 +462,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 
 - Window 420 x 640 minimum, restoring its frame; with the sidebar shown, 200 pt wider plus its 1 pt rule.
 - Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures. The selected row is a neutral fill, not the accent, which stays the list's selection.
+- Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, the name in 20 pt bold starting where row titles do, an 11.5 pt secondary meta line (`4 open · 2 done`, hidden while the page is empty), and a 50 pt notes box, three lines, 8 pt below it.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
@@ -451,7 +477,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar). Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.

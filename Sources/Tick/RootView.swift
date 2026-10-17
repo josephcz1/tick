@@ -79,6 +79,43 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
+        // The page's notes box letting go hands the keyboard back to the list.
+        .onChange(of: controller.isEditingPageNotes) { _, editing in
+            if !editing, store.focus == .browsing { listHasKeyboard = true }
+        }
+        .alert(
+            deleteQuestion,
+            isPresented: Binding(get: { controller.pageToDelete != nil }, set: { if !$0 { controller.cancelDeletePage() } }),
+            actions: {
+                Button("Delete Page", role: .destructive) { controller.confirmDeletePage() }
+                Button("Cancel", role: .cancel) { controller.cancelDeletePage() }
+            },
+            message: { Text(deleteMessage) }
+        )
+    }
+
+    // MARK: Delete Page
+
+    private var deleteQuestion: String {
+        guard let tag = controller.pageToDelete else { return "" }
+        return "Delete “\(Page.displayName(title: store.page(tag)?.title, tag: tag))”?"
+    }
+
+    /// Names what goes: the tasks only this page holds, and the tag the others lose.
+    private var deleteMessage: String {
+        guard let tag = controller.pageToDelete else { return "" }
+        let tasks = store.tasks(inPage: tag)
+        let only = tasks.filter { $0.tags.allSatisfy { $0 == tag } }.count
+        let shared = tasks.count - only
+        var lines: [String] = []
+        if only > 0 { lines.append("\(only) \(only == 1 ? "task" : "tasks") will be deleted, done ones included.") }
+        if shared > 0 {
+            lines.append(shared == 1
+                ? "1 task is also in another page; it stays there and loses #\(tag)."
+                : "\(shared) tasks are also in other pages; they stay there and lose #\(tag).")
+        }
+        if lines.isEmpty { lines.append("It holds no tasks.") }
+        return (lines + ["You can undo this."]).joined(separator: " ")
     }
 
     /// The capture bar, the list and the footer.
@@ -96,6 +133,12 @@ struct RootContent: View {
             CaptureBar(controller: controller)
                 .disabled(!controller.acceptsInput)
             hairline
+            // A search shows every list's tasks, so it has no page to head.
+            if let tag = store.destination.pageTag, !store.isSearching {
+                PageHeaderView(controller: controller, tag: tag)
+                    .disabled(!controller.acceptsInput)
+                    .id(tag)
+            }
             list
                 .disabled(!controller.acceptsInput)
             // The sidebar shows how sync is doing; with it hidden, the footer does.
@@ -122,7 +165,7 @@ struct RootContent: View {
             editor: inlineEditor,
             datePopover: datePopover,
             notesPopover: notesPopover,
-            onSelectTag: { controller.filter(byTag: $0) },
+            onSelectTag: { controller.openPage($0) },
             rowMenu: controller.rowMenuPresenter,
             onClearDone: { controller.perform(.clearDone) }
         )

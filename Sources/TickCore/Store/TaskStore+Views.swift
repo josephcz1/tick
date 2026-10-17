@@ -86,15 +86,8 @@ extension TaskStore {
         if case .everything = query {} else { return searchGroups(query) }
         switch destination {
         case .today:
-            var result: [(group: ListGroup, tasks: [Task])] = [
-                (.section(.today), todayRows().filter { matchesFilter($0, query: query) }),
-            ]
-            // Only Done, not every section: sorting all of them to keep one would cost
-            // more than the rest of the read.
-            let start = sectionDate
-            let done = listRows()
-                .filter { ($0.completedAt.map { $0 < start } ?? false) && matchesFilter($0, query: query) }
-                .sorted(by: Sectioning.isOrderedBefore)
+            var result: [(group: ListGroup, tasks: [Task])] = [(.section(.today), todayRows())]
+            let done = todayDoneRows()
             if !done.isEmpty { result.append((.section(.done), done)) }
             return result
         case .upcoming:
@@ -103,7 +96,7 @@ extension TaskStore {
             let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
             var open: [Task] = []
             var done: [Task] = []
-            for task in listRows() where tags(of: task).contains(tag) && matchesFilter(task, query: query) {
+            for task in listRows() where tags(of: task).contains(tag) {
                 if dayWindow.section(for: task) == .done { done.append(task) } else { open.append(task) }
             }
             var result: [(group: ListGroup, tasks: [Task])] = [(.page(tag), open.sorted(by: Sectioning.isOrderedBefore))]
@@ -129,9 +122,23 @@ extension TaskStore {
         }
     }
 
-    /// Open tasks in the list ``destination`` names, ignoring ``filterText``: what the
-    /// footer counts.
+    /// The Today view's Done: tasks with no tag ticked off on an earlier day, in the order
+    /// they were. A task with a tag keeps its history in its pages' Done instead, so
+    /// Clear Done never deletes a page's history.
+    ///
+    /// Only Done, not every section: sorting all of them to keep one would cost more than
+    /// the rest of the Today view's read.
+    public func todayDoneRows() -> [Task] {
+        let start = sectionDate
+        return listRows()
+            .filter { ($0.completedAt.map { $0 < start } ?? false) && tags(of: $0).isEmpty }
+            .sorted(by: Sectioning.isOrderedBefore)
+    }
+
+    /// Open tasks in the list on screen: the destination's, or a search's results while one
+    /// holds text. What the footer counts.
     public var openCountOnScreen: Int {
+        if isSearching { return groupedTasks().reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count } }
         switch destination {
         case .today:
             return openTodayCount

@@ -583,7 +583,7 @@ final class NativeEvidenceTests: XCTestCase {
             AppFixtures.task("email Dieter about the lab position #email", dueAt: today, sortKey: 2000),
             AppFixtures.task("a very long title that has to truncate before its chips do #email #urgent", dueAt: today, sortKey: 3000),
             done,
-            AppFixtures.task("stats pset #pset", dueAt: tomorrow, sortKey: 1000),
+            AppFixtures.task("stats pset #pset", dueAt: tomorrow, sortKey: 1500),
             AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 2000),
             // Enough distinct tags to show all seven palette colours in one frame.
             AppFixtures.task("sign up #club #gym #lab", dueAt: tomorrow, sortKey: 3000),
@@ -949,6 +949,10 @@ final class NativeEvidenceTests: XCTestCase {
         // Into the notes box, typing, then a real click on a row. The test process is never
         // the active app, so its window is never key and AppKit moves no keyboard on a
         // click: the box is handed it as a click into a key window would.
+        // From the launch state, the capture field holding the keyboard: it must stand
+        // aside while the box is typed into, or a re-render hands the keyboard back to it.
+        store.focus = .capturing
+        await settle(host)
         let notes = try XCTUnwrap(descendants(host).compactMap { $0 as? NotesNSTextView }.first)
         XCTAssertTrue(window.makeFirstResponder(notes))
         await settle(host)
@@ -956,7 +960,9 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(controller.isEditingPageNotes)
         notes.setSelectedRange(NSRange(location: (notes.string as NSString).length, length: 0))
         notes.insertText(" Bring a calculator.", replacementRange: notes.selectedRange())
+        controller.captureText = ""
         await settle(host)
+        XCTAssertTrue(window.firstResponder === notes, "the capture field never takes the keyboard back mid-typing")
         XCTAssertNil(store.page("school")?.notes?.range(of: "calculator"), "nothing is saved while typing")
         _ = try await frames("02-notes-editing")
         try click(try point(of: "pick a lab partner"))
@@ -1707,8 +1713,12 @@ final class NativeEvidenceTests: XCTestCase {
                 try await screenshot(window, to: file)
                 let text = try recognizedText(file)
                 let message = update?.message ?? problem?.message ?? ""
-                // OCR reads an ellipsis as three dots, so only the first words are compared.
-                XCTAssertTrue(text.contains(message.prefix(13)), "the footer says \(message): \(text)")
+                // OCR reads an ellipsis as three dots and drops apostrophes and line breaks,
+                // so only the first letters and digits are compared, ignoring case.
+                func letters(_ string: some StringProtocol) -> String {
+                    String(string.lowercased().filter { $0.isLetter || $0.isNumber })
+                }
+                XCTAssertTrue(letters(text).contains(letters(message).prefix(12)), "the footer says \(message): \(text)")
             }
         }
     }

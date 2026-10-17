@@ -193,7 +193,8 @@ final class AppController {
         case .nudge: return selectedTask?.dueAt != nil
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .clearDone: return !store.isSearching && !store.todayDoneRows().isEmpty
+        // Today's Done is the only one Clear Done empties, so it is offered only there.
+        case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
@@ -253,7 +254,12 @@ final class AppController {
             TickLog.app.debug("refused \(String(describing: action)) in focus \(String(describing: self.store.focus))")
             return
         }
-        if action != .toggleSidebar { endPageNotes() }
+        // Anything else the window is asked to do moves on from the page's notes box and
+        // from the sidebar's name field, which keeps nothing.
+        if action != .toggleSidebar {
+            endPageNotes()
+            cancelPageName()
+        }
 
         switch action {
         case .focusCapture:
@@ -504,6 +510,7 @@ final class AppController {
     /// ends it; showing the list already on screen keeps it. The list takes the keyboard,
     /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
+        dropPageNaming()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -570,22 +577,30 @@ final class AppController {
         }
     }
 
-    /// `Esc` in the name field, or the field letting go: nothing is made or renamed.
+    /// `Esc` in the name field, or the window moving on to anything else: nothing is made
+    /// or renamed, and the list takes the keyboard.
     func cancelPageName() {
         guard pageNaming != nil else { return }
         endNaming()
     }
 
     private func endNaming() {
+        dropPageNaming()
+        transition(.focusList)
+    }
+
+    /// Close the name field, if open, leaving the keyboard to whatever takes it next.
+    private func dropPageNaming() {
+        guard pageNaming != nil else { return }
         pageNaming = nil
         pageNameDraft = ""
         pageNameRefusal = nil
-        transition(.focusList)
     }
 
     /// Ask before Delete Page. The question names how many tasks the page holds.
     func requestDeletePage(_ tag: String) {
         guard acceptsInput, !isShowingShortcuts else { return }
+        cancelPageName()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -606,12 +621,17 @@ final class AppController {
         pageToDelete = nil
     }
 
-    /// The page header's notes box took the keyboard.
+    /// The page header's notes box took the keyboard. The capture field and the name
+    /// field stand aside while it holds it (see `CaptureBar`), so neither takes it back.
     func beginPageNotes() {
         guard let tag = store.destination.pageTag, acceptsInput else { return }
+        // First: SwiftUI can re-render on the very next change, inside the box's own
+        // `becomeFirstResponder`, and a capture field that saw the box closed would take
+        // the keyboard straight back.
+        isEditingPageNotes = true
+        dropPageNaming()
         pageNotesTag = tag
         pageNotesDraft = store.page(tag)?.notes ?? ""
-        isEditingPageNotes = true
     }
 
     /// The notes box let go of the keyboard, or the window moved on: save what it holds as
@@ -715,8 +735,10 @@ final class AppController {
     /// Focus moved by something other than a command - a click in the list picking a row.
     /// It goes through ``write(_:)`` so it cannot strand an open edit.
     func setFocus(_ mode: FocusMode) {
-        // A click on a row or the capture field moves on from the page's notes box.
+        // A click on a row or the capture field moves on from the page's notes box and
+        // from the sidebar's name field.
         endPageNotes()
+        dropPageNaming()
         write(mode)
     }
 

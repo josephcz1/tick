@@ -66,6 +66,41 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(controller.captureText, "half a thought")
     }
 
+    func testMovingOnFromTheNameFieldKeepsNothingAndFreesTheCaptureField() {
+        let row = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22))
+        let controller = makeController(tasks: [row, AppFixtures.task("math pset #school")])
+        let store = controller.store
+
+        // A click on a row.
+        controller.perform(.newPage)
+        controller.pageNameDraft = "Japan Trip"
+        controller.setFocus(.browsing)
+        XCTAssertNil(controller.pageNaming)
+        XCTAssertTrue(store.pages.isEmpty)
+
+        // Another list.
+        controller.perform(.newPage)
+        controller.pageNameDraft = "Japan Trip"
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        XCTAssertNil(controller.pageNaming)
+        XCTAssertEqual(store.focus, .browsing)
+
+        // The capture field.
+        controller.perform(.newPage)
+        controller.perform(.focusCapture)
+        XCTAssertNil(controller.pageNaming, "the capture field gets the keyboard back")
+        XCTAssertEqual(store.focus, .capturing)
+
+        // A tag label, and the page's notes box.
+        controller.perform(.newPage)
+        controller.openPage("school")
+        XCTAssertNil(controller.pageNaming)
+        controller.perform(.renamePage)
+        controller.beginPageNotes()
+        XCTAssertNil(controller.pageNaming)
+        XCTAssertTrue(store.pages.isEmpty)
+    }
+
     // MARK: - Rename
 
     func testRenameStartsFromTheNameThePageShowsAndChangesOnlyIt() {
@@ -104,6 +139,32 @@ final class PageControllerTests: XCTestCase {
         XCTAssertNil(controller.pageToDelete)
         XCTAssertEqual(controller.store.tasks.count, 1)
         XCTAssertEqual(controller.store.destination, .page("school"))
+    }
+
+    func testDeletingAPageWhileRenamingItClosesTheField() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
+        controller.perform(.show(.page("school")))
+        controller.perform(.renamePage)
+        controller.requestDeletePage("school")
+        XCTAssertNil(controller.pageNaming)
+        controller.confirmDeletePage()
+        XCTAssertNil(controller.pageNaming)
+        controller.perform(.focusCapture)
+        XCTAssertEqual(controller.store.focus, .capturing)
+    }
+
+    func testClearDoneIsOnlyOfferedOnToday() {
+        var done = AppFixtures.task("filed taxes", dueAt: AppFixtures.date(2026, 9, 21))
+        done.completedAt = AppFixtures.date(2026, 9, 21, 9)
+        let controller = makeController(tasks: [done, AppFixtures.task("math pset #school")])
+        controller.store.focus = .browsing
+        XCTAssertTrue(controller.canPerform(.clearDone))
+        controller.perform(.show(.page("school")))
+        XCTAssertFalse(controller.canPerform(.clearDone), "Today's Done is not on screen")
+        controller.perform(.clearDone)
+        XCTAssertEqual(controller.store.tasks.count, 2)
+        controller.perform(.show(.upcoming))
+        XCTAssertFalse(controller.canPerform(.clearDone))
     }
 
     func testConfirmedDeletePageIsOneUndoStep() {
@@ -165,6 +226,15 @@ final class PageControllerTests: XCTestCase {
         controller.endPageNotes()
         XCTAssertNil(controller.store.page("school"))
         XCTAssertFalse(undo?.canUndo ?? true)
+    }
+
+    func testTheCaptureFieldStandsAsideWhileTheNotesBoxHasTheKeyboard() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
+        controller.perform(.show(.page("school")))
+        controller.store.focus = .capturing
+        controller.beginPageNotes()
+        XCTAssertFalse(controller.canPerform(.commitCapture(verbatim: false)))
+        XCTAssertTrue(controller.isEditingPageNotes)
     }
 
     func testShowingAnotherListOrClickingARowSavesTheNotes() {

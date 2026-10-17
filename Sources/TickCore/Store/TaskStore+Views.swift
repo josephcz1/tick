@@ -135,6 +135,21 @@ extension TaskStore {
             .sorted(by: Sectioning.isOrderedBefore)
     }
 
+    /// `true` when Today's Done has a row: what enables Clear Done, without sorting them.
+    public var hasTodayDoneRows: Bool {
+        let start = sectionDate
+        return listRows().contains { ($0.completedAt.map { $0 < start } ?? false) && tags(of: $0).isEmpty }
+    }
+
+    /// A page on screen that no longer exists - its record and its last task gone, here or
+    /// on the other Mac - gives way to Today, so the window never shows a page the sidebar
+    /// does not list.
+    func leaveVanishedPage() {
+        guard case .page(let tag) = destination, pages[tag] == nil,
+              !listRows().contains(where: { tags(of: $0).contains(tag) }) else { return }
+        destination = .today
+    }
+
     /// Open tasks in the list on screen: the destination's, or a search's results while one
     /// holds text. What the footer counts.
     public var openCountOnScreen: Int {

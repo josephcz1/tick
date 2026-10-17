@@ -115,6 +115,9 @@ extension TaskStore {
         persist(rowChanges, sync: SyncWrite(
             records: records, pages: pageRecords, clock: replica.clock, positions: incoming.positions,
             tagColors: colorsChanged ? replica.tagColors : nil))
+        // A page or a tag that left frees its colour for the next new one.
+        if rowChanges.contains(where: { if case .deletePage = $0 { true } else { false } }) { refreshTagColors() }
+        leaveVanishedPage()
     }
 
     /// Bring the rows of `ids` in line with the merged state, in memory as one change to

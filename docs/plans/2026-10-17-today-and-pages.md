@@ -396,7 +396,28 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   Delete Page's question names both counts: the tasks only the page holds, done ones included, and the tasks that keep their other pages.
   A tag label click opens the page instead of searching for the tag.
 - 2026-10-17, slice 5 review, folded into slice 6: no group offers to fold or to `Clear` during a search.
+- 2026-10-17, slice 6 review:
+  New Page's tag keeps `_` and treats a typed `-` like a space, closing up runs of `-`; letters beyond ASCII are kept, as tags allow them (`Café & Bakery` makes `café-bakery`).
+  In a search, a task with several tags shows under its first, and a tagged task ticked off on an earlier day shows under its page rather than Today's Done, which no longer holds it.
+  A page record keeps its tag's colour in use, like a task carrying it; a page deleted on the other Mac frees its colour.
+  The Page menu (Rename Page, Delete Page) is new menu bar surface for the plan's "a Page menu".
+  A page on screen that stops existing, its record and its last task gone here or on the other Mac, gives way to Today.
+  Clear Done, menu item included, is offered only on Today.
+  The sidebar's name field closes, keeping nothing, on any command, a click on a row, a list, the capture field or the page's notes box.
+- 2026-10-17, slice 6, OPEN for Joseph: resident memory at 5,000 tasks measures about 67 MB in the test process with Today, Upcoming and a page all drawn, over the 60 MB budget, with or without page history (keeping it costs about 1 to 2 MB).
+  Almost all of it is SwiftUI drawing each list the first time (about 14 MB for Upcoming), so it comes from the sidebar's several lists (slices 3 and 4), not from slice 6.
+  Receipts and the method are in `docs/performance-contract.md` under "Resident memory".
+  The budget is left at 60 MB, recorded as missed; Joseph decides whether to raise it or to spend a slice on cutting SwiftUI's per-list cost.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings
 
+
+- Slice 6, keyboard hand-over: AppKit makes a clicked text view the window's first responder before it calls that view's `becomeFirstResponder`, and SwiftUI runs a synchronous update in between.
+  `CaptureTextField` re-asserts the focus machine on every update, so it took the keyboard straight back from the page's notes box and the box was never told; the receipt was a stack trace of `takeKeyboard` inside `makeFirstResponder(notes)`.
+  Any new text view outside the focus machine must either tell the machine before AppKit moves the keyboard or rely on the deferral now in `CaptureTextField.updateNSView`; a test that hands it the keyboard with only the list focused will not catch this, so start from the capture field holding it.
+- Slice 6, evidence harness: the test process is never the active app, so its window is never key and a synthesised click moves no keyboard; `window.makeFirstResponder` stands in for a click into a text view.
+  `NSTextView.mouseDown` tracks the mouse until a mouse-up arrives and hangs the run if called directly.
+  No event loop runs, so posted `flagsChanged` events never reach a local monitor; state a monitor sets belongs on the controller, where a test can set it.
+  Vision drops apostrophes and misreads ⌘ and small grey text; compare letters and digits only.
+- Slice 6, memory: `phys_footprint` of a process that has just written 5,000 rows is inflated by that write; seed in one run and measure in a fresh process.

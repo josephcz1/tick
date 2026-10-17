@@ -280,6 +280,7 @@ public final class TaskStore {
         pages = mergedPages
         colorPageTags(Array(mergedPages.keys))
         hydrationChanges = nil
+        leaveVanishedPage()
     }
 
     /// Write everything pending to disk and wait. Called at termination and by tests
@@ -761,6 +762,7 @@ public final class TaskStore {
         let changes = command.apply(to: self)
         registerUndo(for: command)
         enqueue(changes)
+        leaveVanishedPage()
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
@@ -834,6 +836,7 @@ public final class TaskStore {
             register(command, replaying: .backward)
             enqueue(changes)
         }
+        leaveVanishedPage()
     }
 
     /// Hand row changes to the write queue, with the ops they mean for sync when sync is

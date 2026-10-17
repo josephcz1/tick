@@ -126,8 +126,8 @@ struct SidebarView: View {
     }
 
     /// The name field, in place of the row it names: a page's, or New Page's. `Return`
-    /// keeps the name, `Esc` or a click away keeps nothing; a name no page can have says why
-    /// under the field.
+    /// keeps the name; `Esc`, a click on a row, a list or the capture field, or any
+    /// command keeps nothing; a name no page can have says why under the field.
     private func nameField(dot tag: String?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: Theme.sidebarIconGap) {
@@ -135,7 +135,7 @@ struct SidebarView: View {
                 CaptureTextField(
                     text: $controller.pageNameDraft,
                     placeholder: "Page name",
-                    isFirstResponder: controller.pageNaming != nil && store.focus == .capturing,
+                    isFirstResponder: controller.pageNaming != nil && store.focus == .capturing && !controller.isEditingPageNotes,
                     fontSize: Theme.rowTitleSize,
                     onSubmit: { _ in controller.commitPageName() },
                     onCancel: { controller.cancelPageName() },

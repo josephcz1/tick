@@ -16,6 +16,9 @@ struct PageHeaderView: View {
     private var store: TaskStore { controller.store }
 
     var body: some View {
+        // One read of the page's tasks per render, for the meta line and its visibility.
+        let tasks = store.tasks(inPage: tag)
+        let done = tasks.lazy.filter(\.isCompleted).count
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Circle()
@@ -31,8 +34,8 @@ struct PageHeaderView: View {
                     .accessibilityIdentifier("page-header-name")
             }
             // A page with no tasks says so in its list; the line keeps its place.
-            Text(meta)
-                .opacity(store.tasks(inPage: tag).isEmpty ? 0 : 1)
+            Text(done == 0 ? "\(tasks.count) open" : "\(tasks.count - done) open · \(done) done")
+                .opacity(tasks.isEmpty ? 0 : 1)
                 .font(.system(size: Theme.pageHeaderMetaFontSize))
                 .foregroundStyle(.secondary)
                 .padding(.leading, Theme.separatorInset)
@@ -69,11 +72,4 @@ struct PageHeaderView: View {
         .background(Theme.listBackground)
     }
 
-    /// `4 open · 12 done`, leaving out a zero done.
-    private var meta: String {
-        let tasks = store.tasks(inPage: tag)
-        let done = tasks.lazy.filter(\.isCompleted).count
-        let open = tasks.count - done
-        return done == 0 ? "\(open) open" : "\(open) open · \(done) done"
-    }
 }

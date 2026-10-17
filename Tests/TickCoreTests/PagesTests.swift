@@ -136,6 +136,19 @@ final class PagesTests: XCTestCase {
         XCTAssertEqual(store.tasks.count, 2)
     }
 
+    func testAPageThatVanishesGivesWayToToday() {
+        let only = task("water plants #home")
+        let store = store([only, task("buy milk")])
+        store.destination = .page("home")
+        store.editTitle(only.id, to: "water plants", reparse: false)
+        XCTAssertEqual(store.destination, .today, "its last task left it")
+
+        store.createPage(tag: "essay", title: "Essay")
+        store.destination = .page("essay")
+        store.deletePageRecord("essay")
+        XCTAssertEqual(store.destination, .today, "its record went and no task carries it")
+    }
+
     // MARK: - A page's own list
 
     func testAPageListsItsOpenTasksThenItsDone() {

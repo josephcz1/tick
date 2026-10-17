@@ -83,9 +83,11 @@ struct CaptureBar: View {
     // MARK: Field
 
     /// The sidebar's page name field and the search field each take the keyboard in turn
-    /// while the focus machine is capturing; the capture field has it otherwise.
+    /// while the focus machine is capturing; the capture field has it otherwise. While the
+    /// page's notes box holds the keyboard, none of them reaches for it.
     private var isFocused: Bool {
         controller.store.focus == .capturing && !controller.isFilterActive && controller.pageNaming == nil
+            && !controller.isEditingPageNotes
     }
 
     private var field: some View {
@@ -170,7 +172,8 @@ struct CaptureBar: View {
             CaptureTextField(
                 text: filterText,
                 placeholder: "Search all tasks",
-                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && controller.pageNaming == nil,
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && controller.pageNaming == nil
+                    && !controller.isEditingPageNotes,
                 fontSize: Theme.captureFontSize - 1,
                 onSubmit: { _ in controller.focusSearchResults() },
                 onCancel: { controller.perform(.clearFilter) },
@@ -291,9 +294,21 @@ struct CaptureTextField: NSViewRepresentable {
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
 
         guard let window = field.window else { return }
-        if isFirstResponder, !field.holdsKeyboard(in: window) {
-            field.takeKeyboard(in: window)
+        guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
+        // Another text view mid-hand-over - the page's notes box, clicked - is already the
+        // window's first responder but has not been told yet, so the focus machine has not
+        // heard either, and SwiftUI updates in between. Taking the keyboard now would
+        // undo the click; once the hand-over finishes, look again.
+        if let other = window.firstResponder as? NSTextView, !other.isFieldEditor {
+            let coordinator = context.coordinator
+            _Concurrency.Task { @MainActor [weak field] in
+                guard let field, let window = field.window, coordinator.parent.isFirstResponder,
+                      !field.holdsKeyboard(in: window) else { return }
+                field.takeKeyboard(in: window)
+            }
+            return
         }
+        field.takeKeyboard(in: window)
     }
 
     func makeCoordinator() -> Coordinator {

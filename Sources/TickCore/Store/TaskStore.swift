@@ -45,6 +45,9 @@ public final class TaskStore {
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
     public private(set) var tasks: [Task]
 
+    /// Every page record, by tag. A tag with no record is still a page; see ``Page``.
+    public private(set) var pages: [String: Page] = [:]
+
     /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
     public private(set) var tagColors: TagColors
@@ -64,7 +67,7 @@ public final class TaskStore {
     private var lastBoundaryContext: Sectioning.DayContext
     public private(set) var boundaryRevision = 0
     @ObservationIgnored
-    private var hydrationChanges: [UUID: TaskChange]?
+    private var hydrationChanges: [SyncSubject: TaskChange]?
 
     /// The injected clock. Assign a new value to move time in a test; nothing here
     /// ever reads the wall clock directly.
@@ -246,7 +249,7 @@ public final class TaskStore {
         if let database {
             try await hydrate {
                 try await _Concurrency.Task.detached(priority: .userInitiated) {
-                    try database.loadAll()
+                    (try database.loadAll(), try database.loadPages())
                 }.value
             }
         }
@@ -267,17 +270,21 @@ public final class TaskStore {
     /// cannot wipe them.
     var isHydrating: Bool { hydrationChanges != nil }
 
-    func hydrate(using read: () async throws -> [Task]) async throws {
+    func hydrate(using read: () async throws -> (tasks: [Task], pages: [Page])) async throws {
         if hydrationChanges == nil { hydrationChanges = [:] }
         let loaded = try await read()
-        var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var merged = Dictionary(loaded.tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var mergedPages = Dictionary(loaded.pages.map { ($0.tag, $0) }, uniquingKeysWith: { _, last in last })
         for change in (hydrationChanges ?? [:]).values {
             switch change {
             case .upsert(let task, _): merged[task.id] = task
             case .delete(let id): merged[id] = nil
+            case .upsertPage(let page, _): mergedPages[page.tag] = page
+            case .deletePage(let tag): mergedPages[tag] = nil
             }
         }
         replaceAll(Array(merged.values))
+        pages = mergedPages
         hydrationChanges = nil
     }
 
@@ -1030,13 +1037,13 @@ public final class TaskStore {
     /// not in ``perform(_:)``.
     public func enqueue(_ changes: [TaskChange]) {
         if hydrationChanges != nil {
-            for change in changes { hydrationChanges?[change.id] = change }
+            for change in changes { hydrationChanges?[change.key] = change }
         }
         guard !changes.isEmpty else { return }
         let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
         // An edit that lost to a newer stamp already merged shows the winner instead,
         // saved after the edit it replaces.
-        persist(changes + settle(sync.overruled), sync: sync)
+        persist(changes + settle(sync.overruled) + settlePages(sync.overruledPages), sync: sync)
         if !sync.ops.isEmpty { didQueueSyncWork?() }
     }
 
@@ -1267,6 +1274,21 @@ public final class TaskStore {
     func changes(mutating id: UUID, sync provenance: SyncProvenance, _ body: (inout Task) -> Void) -> [TaskChange] {
         guard let updated = mutate(id: id, body) else { return [] }
         return [.upsert(updated, provenance)]
+    }
+
+    // MARK: - Page primitives
+    //
+    // Page commands change ``pages`` through these, as task commands use the task ones.
+
+    /// Insert or replace a page record in memory.
+    public func upsertPage(_ page: Page) {
+        pages[page.tag] = page
+    }
+
+    /// Remove a page record from memory, returning it.
+    @discardableResult
+    public func removePage(tag: String) -> Page? {
+        pages.removeValue(forKey: tag)
     }
 
     func applySectionContext(_ context: Sectioning.DayContext) {

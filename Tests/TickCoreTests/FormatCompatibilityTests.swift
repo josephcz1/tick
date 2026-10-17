@@ -57,7 +57,7 @@ final class FormatCompatibilityTests: XCTestCase {
             XCTAssertEqual(envelope.device, airDevice)
         }
         var state = SyncState()
-        state.apply(try formatOneOps().map(\.op))
+        state.apply(try formatOneOps().map(\.entry))
 
         let tasks = (1...6).compactMap { state[fixtureID($0)]?.syncedTask(id: fixtureID($0), updatedAt: Fixtures.now) }
         XCTAssertEqual(tasks.map(\.title), ["math pset #school", "call mom about the trip", "read dune #reading", "email Dieter #email", "taxes"],
@@ -75,7 +75,7 @@ final class FormatCompatibilityTests: XCTestCase {
             return XCTFail("a format 1 snapshot did not read")
         }
         var state = SyncState()
-        state.apply(try formatOneOps().map(\.op))
+        state.apply(try formatOneOps().map(\.entry))
         XCTAssertEqual(snapshot.device, airDevice)
         XCTAssertEqual(snapshot.covers, [airGeneration: 54])
         XCTAssertEqual(snapshot.records, state.records)
@@ -170,8 +170,8 @@ final class FormatCompatibilityTests: XCTestCase {
 
     // MARK: - The format 2 fixtures are what this build writes
 
-    /// What this build writes for two tasks, one with a deadline and a step: a log, the
-    /// snapshot of its state and its `device.json`.
+    /// What this build writes for two tasks, one with a deadline and a step, and a page:
+    /// a log, the snapshot of its state and its `device.json`.
     private func formatTwoFiles() throws -> [String: Data] {
         let device = SyncDeviceID(rawValue: "f2f2f2f2f2f2f2f2")
         let generation = "c2c2c2c2c2c2c2c2"
@@ -182,24 +182,32 @@ final class FormatCompatibilityTests: XCTestCase {
                           deadlineAt: Date(timeIntervalSince1970: day + 3 * 86_400 + 15 * 3_600), deadlineHasTime: true)
         let step = Task(id: fixtureID(22), title: "draft", sortKey: 0,
                         createdAt: Date(timeIntervalSince1970: day), updatedAt: Date(timeIntervalSince1970: day), parentID: parent.id)
-        var ops: [SyncOp] = []
+        let page = Page(tag: "school", title: "School", notes: "office hours tue", createdAt: Date(timeIntervalSince1970: day),
+                        updatedAt: Date(timeIntervalSince1970: day))
+        var ops: [SyncEntry] = []
         var n: Int64 = 0
+        func stamp() -> SyncStamp {
+            n += 1
+            return SyncStamp(wall: 1_790_000_000_000 + n * 1_000, counter: 0, device: device)
+        }
         for task in [parent, step] {
-            for field in SyncField.allCases {
-                n += 1
-                ops.append(SyncOp(taskID: task.id, action: .set(field, field.value(of: task)),
-                                  stamp: SyncStamp(wall: 1_790_000_000_000 + n * 1_000, counter: 0, device: device)))
+            for field in SyncField.sendOrder {
+                ops.append(.task(SyncOp(taskID: task.id, action: .set(field, field.value(of: task)), stamp: stamp())))
             }
+        }
+        for field in PageField.sendOrder {
+            ops.append(.page(PageOp(tag: page.tag, action: .set(field, field.value(of: page)), stamp: stamp())))
         }
         var log = Data()
         for (index, op) in ops.enumerated() {
-            log += try SyncWire.encode(SyncEnvelope(op: op, generation: generation, seq: Int64(index + 1)))
+            log += try SyncWire.encode(SyncEnvelope(entry: op, generation: generation, seq: Int64(index + 1)))
         }
         var state = SyncState()
         state.apply(ops)
         return [
             "log.jsonl": log,
-            "snapshot.json": try SyncFiles.encode(SyncSnapshot(device: device, covers: [generation: Int64(ops.count)], records: state.records)),
+            "snapshot.json": try SyncFiles.encode(SyncSnapshot(
+                device: device, covers: [generation: Int64(ops.count)], records: state.records, pages: state.pages)),
             "device.json": try SyncFiles.encode(SyncDeviceInfo(device: device, name: "Mac mini", hardware: "HW-NEW", heartbeat: 1_790_000_999_000)),
         ]
     }
@@ -222,6 +230,7 @@ final class FormatCompatibilityTests: XCTestCase {
         let parent = try XCTUnwrap(snapshot.records[fixtureID(21)]?.syncedTask(id: fixtureID(21), updatedAt: Fixtures.now))
         XCTAssertNotNil(parent.deadlineAt)
         XCTAssertTrue(parent.deadlineHasTime)
+        XCTAssertEqual(snapshot.pages["school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now)?.notes, "office hours tue")
     }
 
     // MARK: - 5: migrating a format 1 database
@@ -251,10 +260,18 @@ final class FormatCompatibilityTests: XCTestCase {
                 }
             }
             let tenColumns = "id, title, notes, due_at, due_has_time, planned_for, completed_at, sort_key, created_at, updated_at"
+            // After v3_pages the sync tables name their subject; every row a format 1
+            // database held is a task's, so only those are read, under the old names.
+            let migrated = taskTable != "task"
+            let recordSQL = migrated
+                ? "SELECT subject_id AS task_id, record FROM sync_record WHERE subject = 'task'"
+                : "SELECT task_id, record FROM sync_record"
+            let outboxColumns = "id, \(migrated ? "subject_id AS task_id" : "task_id"), action, field, value, wall, counter, device"
+            let outboxFilter = migrated ? "WHERE subject = 'task'" : ""
             return RawContents(
                 tasks: try rows("SELECT \(tenColumns) FROM \(taskTable) ORDER BY id"),
-                records: Dictionary(uniqueKeysWithValues: try rows("SELECT task_id, record FROM sync_record").map { ($0["task_id"] ?? "", $0["record"] ?? "") }),
-                outbox: try rows("SELECT * FROM sync_outbox ORDER BY id"),
+                records: Dictionary(uniqueKeysWithValues: try rows(recordSQL).map { ($0["task_id"] ?? "", $0["record"] ?? "") }),
+                outbox: try rows("SELECT \(outboxColumns) FROM sync_outbox \(outboxFilter) ORDER BY id"),
                 positions: try rows("SELECT * FROM sync_position ORDER BY device"),
                 meta: Dictionary(uniqueKeysWithValues: try rows("SELECT key, value FROM sync_meta").map { ($0["key"] ?? "", $0["value"] ?? "") }))
         }
@@ -307,8 +324,11 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(try raw(backup, taskTable: "task"), before)
         XCTAssertEqual(try migrations(DatabaseQueue(path: backup.path)), ["v1_task", "v2_sync"])
 
-        // The migrated database: every task, record, outbox row, position and meta key.
+        // The migrated database: every task, record, outbox row, position and meta key,
+        // and nothing about any other subject.
         XCTAssertEqual(try raw(database), before)
+        XCTAssertEqual(try count("sync_record WHERE subject <> 'task'", in: database), 0)
+        XCTAssertEqual(try count("sync_outbox WHERE subject <> 'task'", in: database), 0)
         XCTAssertEqual(try migrations(database.writer), ["v1_task", "v2_sync", "v3_pages"])
         let tasks = try database.loadAll()
         XCTAssertEqual(tasks.count, 5)

@@ -84,7 +84,7 @@ public final class SyncEngine {
     private var deviceFileUnpublished = false
 
     /// The tail of the chain of publishes, so two never read the same outbox rows.
-    private var publishing: _Concurrency.Task<[SyncOp], any Error>?
+    private var publishing: _Concurrency.Task<[SyncEntry], any Error>?
 
     public init(
         store: TaskStore,
@@ -189,7 +189,7 @@ public final class SyncEngine {
     /// published again first. After enough log, a new snapshot replaces what it covers,
     /// and a tag colour chosen since the last `device.json` is written to a new one.
     @discardableResult
-    public func publish(limit: Int = .max) async throws -> [SyncOp] {
+    public func publish(limit: Int = .max) async throws -> [SyncEntry] {
         do {
             let published = try await publishOutbox(limit: limit)
             await checkHealth()
@@ -200,7 +200,7 @@ public final class SyncEngine {
         }
     }
 
-    private func publishOutbox(limit: Int) async throws -> [SyncOp] {
+    private func publishOutbox(limit: Int) async throws -> [SyncEntry] {
         try await store.flush()
         if !(await folder.hasOwnSnapshot()) {
             try await writeSnapshot()
@@ -208,7 +208,7 @@ public final class SyncEngine {
         let previous = publishing
         let database = database
         let folder = folder
-        let next = _Concurrency.Task<[SyncOp], any Error> {
+        let next = _Concurrency.Task<[SyncEntry], any Error> {
             _ = try? await previous?.value
             let batch = try await _Concurrency.Task.detached(priority: .utility) { try database.loadOutbox(limit: limit) }.value
             guard let last = batch.last else { return [] }
@@ -265,7 +265,7 @@ public final class SyncEngine {
         }
         if current.seq > 0 { covers[current.generation] = current.seq }
         guard let state = store.syncReplica?.state else { return }
-        try await folder.writeSnapshot(SyncSnapshot(device: me, covers: covers, records: state.records))
+        try await folder.writeSnapshot(SyncSnapshot(device: me, covers: covers, records: state.records, pages: state.pages))
     }
 
     /// Write this Mac's `device.json`: its name, hardware, tag colours and a heartbeat.
@@ -371,6 +371,9 @@ public final class SyncEngine {
                 for (id, record) in snapshot.records {
                     incoming.records[id, default: SyncRecord()].merge(record)
                 }
+                for (tag, record) in snapshot.pages {
+                    incoming.pages[tag, default: PageRecord()].merge(record)
+                }
                 for (generation, seq) in snapshot.covers {
                     let position = SyncLogPosition(device: owner, generation: generation)
                     incoming.positions[position] = max(incoming.positions[position] ?? 0, seq)
@@ -385,6 +388,7 @@ public final class SyncEngine {
 
         let read = await folder.read(after: positions, stopped: Set(unreadable.keys))
         incoming.ops = read.ops
+        incoming.pageOps = read.pageOps
         incoming.positions.merge(read.positions) { max($0, $1) }
         for problem in read.problems {
             TickLog.sync.error("skipped in the sync folder: \(problem, privacy: .public)")

@@ -50,7 +50,7 @@ final class MergeConvergenceTests: XCTestCase {
                 continue
             }
             XCTAssertEqual(decoded, envelope)
-            state.apply(decoded.op)
+            state.apply(decoded.entry)
         }
         return state
     }
@@ -102,33 +102,52 @@ final class MergeConvergenceTests: XCTestCase {
 
 /// The rules, as plainly as they can be written, with no shared code with the engine.
 struct ReferenceModel {
-    struct TaskState {
-        var fields: [SyncField: SyncValue] = [:]
+    struct SubjectState<Field: SyncFieldKind> {
+        var fields: [Field: SyncValue] = [:]
         var exists = false
     }
 
-    let tasks: [UUID: TaskState]
+    typealias TaskState = SubjectState<SyncField>
+
+    let tasks: [UUID: SubjectState<SyncField>]
+    let pages: [String: SubjectState<PageField>]
 
     init(_ ops: [SyncOp]) {
-        var tasks: [UUID: TaskState] = [:]
-        for id in Set(ops.map(\.taskID)) {
-            let mine = ops.filter { $0.taskID == id }
-            var state = TaskState()
-            for field in SyncField.allCases {
-                let sets = mine.compactMap { op -> (SyncStamp, SyncValue)? in
-                    guard case .set(field, let value) = op.action else { return nil }
-                    return (op.stamp, value)
-                }
-                state.fields[field] = sets.max { $0.0 < $1.0 }?.1
-            }
-            let hasSet = mine.contains { if case .set = $0.action { true } else { false } }
-            let newestExistence = mine
-                .filter { $0.action == .delete || $0.action == .undelete }
-                .max { $0.stamp < $1.stamp }
-            state.exists = hasSet && newestExistence?.action != .delete
-            tasks[id] = state
+        self.init(ops.map(SyncEntry.task))
+    }
+
+    init(_ entries: [SyncEntry]) {
+        var tasks: [UUID: SubjectState<SyncField>] = [:]
+        let taskOps = entries.compactMap(\.taskOp)
+        for id in Set(taskOps.map(\.taskID)) {
+            tasks[id] = Self.fold(taskOps.filter { $0.taskID == id }.map { ($0.stamp, $0.action) })
+        }
+        var pages: [String: SubjectState<PageField>] = [:]
+        let pageOps = entries.compactMap(\.pageOp)
+        for tag in Set(pageOps.map(\.tag)) {
+            pages[tag] = Self.fold(pageOps.filter { $0.tag == tag }.map { ($0.stamp, $0.action) })
         }
         self.tasks = tasks
+        self.pages = pages
+    }
+
+    /// Per field, the value with the highest stamp; existing if some field was set and the
+    /// newest delete or undelete is not a delete.
+    private static func fold<Field>(_ mine: [(stamp: SyncStamp, action: SyncAction<Field>)]) -> SubjectState<Field> {
+        var state = SubjectState<Field>()
+        for field in Field.allCases {
+            let sets = mine.compactMap { op -> (SyncStamp, SyncValue)? in
+                guard case .set(field, let value) = op.action else { return nil }
+                return (op.stamp, value)
+            }
+            state.fields[field] = sets.max { $0.0 < $1.0 }?.1
+        }
+        let hasSet = mine.contains { if case .set = $0.action { true } else { false } }
+        let newestExistence = mine
+            .filter { $0.action == .delete || $0.action == .undelete }
+            .max { $0.stamp < $1.stamp }
+        state.exists = hasSet && newestExistence?.action != .delete
+        return state
     }
 }
 

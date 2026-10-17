@@ -43,7 +43,7 @@ final class SyncOutboxTests: XCTestCase {
         XCTAssertEqual(stamps, stamps.sorted(), "ops are queued in stamp order", file: file, line: line)
         XCTAssertEqual(Set(stamps).count, stamps.count, "no two ops share a stamp", file: file, line: line)
         try clearOutbox()
-        return ops.map(describe)
+        return ops.map { (entry: SyncEntry) in entry.taskOp.map(describe) ?? "\(entry)" }
     }
 
     private func clearOutbox() throws {
@@ -485,7 +485,7 @@ final class SyncReplicaExportTests: XCTestCase {
     func testAReinsertSendsAnUndeleteWhenThisMacMadeTheNewestDelete() {
         let task = Fixtures.task(title: "x")
         let write = replica(withDeleteBy: macA, of: task).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.map(\.action), [.undelete])
+        XCTAssertEqual(write.ops.taskOps.map(\.action), [.undelete])
     }
 
     func testAReinsertSendsNothingWhenTheOtherMacMadeTheNewestDelete() {
@@ -498,7 +498,7 @@ final class SyncReplicaExportTests: XCTestCase {
     func testAReinsertOfATaskSyncNeverHeardOfSendsEveryField() {
         let task = Fixtures.task(title: "made before sync was on")
         let write = SyncReplica(device: macA).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
     }
 
     func testUndoingTheDeleteOfATaskMadeBeforeSyncSendsItsFieldsThenTheUndelete() {
@@ -507,7 +507,7 @@ final class SyncReplicaExportTests: XCTestCase {
         _ = replica.export([.delete(id: task.id)], now: Fixtures.now)
         let write = replica.export([.upsert(task, .reinsert)], now: Fixtures.now)
         XCTAssertEqual(write.ops.count, SyncField.allCases.count + 1)
-        XCTAssertEqual(write.ops.last?.action, .undelete)
+        XCTAssertEqual(write.ops.taskOps.last?.action, .undelete)
         XCTAssertTrue(replica.state[task.id]?.exists ?? false)
         XCTAssertEqual(replica.state[task.id]?.fields[.title]?.value, .text("made before sync was on"))
     }
@@ -519,15 +519,15 @@ final class SyncReplicaExportTests: XCTestCase {
                              stamp: SyncStamp(wall: 1, counter: 0, device: macA)))
         partial.apply(SyncOp(taskID: task.id, action: .delete, stamp: SyncStamp(wall: 2, counter: 0, device: macA)))
         let write = SyncReplica(device: macA, state: partial).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
-        XCTAssertEqual(write.ops.last?.action, .undelete)
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
+        XCTAssertEqual(write.ops.taskOps.last?.action, .undelete)
     }
 
     func testAUserEditOfATaskMadeBeforeSyncSendsEveryFieldSoTheOtherMacHasAllOfThem() {
         var task = Fixtures.task(title: "made before sync was on", notes: "kept", dueAt: Fixtures.now, sortKey: 3)
         task.title = "renamed"
         let write = SyncReplica(device: macA).export([.upsert(task, .user([.title]))], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder,
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder,
                        "each field once, in order, the touched title included")
 
         var otherMac = SyncState()
@@ -545,7 +545,7 @@ final class SyncReplicaExportTests: XCTestCase {
         let replica = SyncReplica(device: macA)
         let write = replica.export([.upsert(task, .user([.title])), .upsert(task, .user([.notes]))], now: Fixtures.now)
         XCTAssertEqual(write.ops.count, SyncField.allCases.count + 1, "the first edit sent every field, the second only notes")
-        XCTAssertEqual(write.ops.last?.action, .set(.notes, SyncField.notes.value(of: task)))
+        XCTAssertEqual(write.ops.taskOps.last?.action, .set(.notes, SyncField.notes.value(of: task)))
     }
 
     func testAReinsertOfALiveTaskSendsNothing() {

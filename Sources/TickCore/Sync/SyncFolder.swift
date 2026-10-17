@@ -3,9 +3,13 @@ import os
 
 /// What a read of the sync folder found beyond the positions it was given.
 public struct SyncFolderRead: Hashable, Sendable {
-    /// Every op found past the positions, from every device but this Mac's current log.
-    /// Some may already be known: ops are idempotent, so reading one twice is harmless.
+    /// Every task op found past the positions, from every device but this Mac's current
+    /// log. Some may already be known: ops are idempotent, so reading one twice is
+    /// harmless.
     public var ops: [SyncOp] = []
+
+    /// Every page op found past the positions, likewise.
+    public var pageOps: [PageOp] = []
 
     /// How far each log has now been read without a gap.
     public var positions: [SyncLogPosition: Int64] = [:]
@@ -146,13 +150,13 @@ public actor SyncFolder {
     /// A write that fails part way moves on to a new file, so nothing is ever appended
     /// after what may be half a line; the ops it held are written again there, and a
     /// reader that sees them twice changes nothing.
-    public func append(_ ops: [SyncOp]) async throws {
+    public func append(_ ops: [SyncEntry]) async throws {
         guard !ops.isEmpty else { return }
         await beginWriting()
         defer { endWriting() }
         var data = Data()
         for (offset, op) in ops.enumerated() {
-            data += try SyncWire.encode(SyncEnvelope(op: op, generation: generation, seq: nextSeq + Int64(offset)))
+            data += try SyncWire.encode(SyncEnvelope(entry: op, generation: generation, seq: nextSeq + Int64(offset)))
         }
         let (root, device, generation, number, payload) = (root, device, generation, fileNumber, data)
         // The file actually written to comes back whether or not the write failed: after
@@ -421,7 +425,10 @@ public actor SyncFolder {
                             }
                             guard envelope.seq > start else { continue }
                             seen.insert(envelope.seq)
-                            result.ops.append(envelope.op)
+                            switch envelope.entry {
+                            case .task(let op): result.ops.append(op)
+                            case .page(let op): result.pageOps.append(op)
+                            }
                         case .unsupported(let reason):
                             result.stopped[owner] = reason
                             result.positions[position] = Self.contiguous(from: start, seen)
@@ -523,6 +530,9 @@ public actor SyncFolder {
                     }
                     for (id, record) in snapshot.records {
                         into.records[id, default: SyncRecord()].merge(record)
+                    }
+                    for (tag, record) in snapshot.pages {
+                        into.pages[tag, default: PageRecord()].merge(record)
                     }
                     into.covers.merge(snapshot.covers) { max($0, $1) }
                     merged = into

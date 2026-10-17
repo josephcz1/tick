@@ -147,6 +147,24 @@ public enum Migrations {
                     updated_at      REAL    NOT NULL
                 ) STRICT
                 """)
+            // Sync's bookkeeping now says which subject each row is about: a task by id,
+            // or a page by tag. Every row already there is a task's.
+            try db.execute(sql: """
+                CREATE TABLE sync_record_v3 (
+                    subject    TEXT NOT NULL,
+                    subject_id TEXT NOT NULL,
+                    record     TEXT NOT NULL,
+                    PRIMARY KEY (subject, subject_id)
+                ) STRICT
+                """)
+            try db.execute(sql: """
+                INSERT INTO sync_record_v3 (subject, subject_id, record)
+                SELECT '\(Sync.taskSubject)', task_id, record FROM \(Sync.recordTable)
+                """)
+            try db.execute(sql: "DROP TABLE \(Sync.recordTable)")
+            try db.execute(sql: "ALTER TABLE sync_record_v3 RENAME TO \(Sync.recordTable)")
+            try db.execute(sql: "ALTER TABLE \(Sync.outboxTable) RENAME COLUMN task_id TO subject_id")
+            try db.execute(sql: "ALTER TABLE \(Sync.outboxTable) ADD COLUMN subject TEXT NOT NULL DEFAULT '\(Sync.taskSubject)'")
         }
         return migrator
     }
@@ -167,6 +185,13 @@ public enum Migrations {
         /// How far this Mac has read each device's log: the highest seq applied per
         /// device and generation.
         public static let positionTable = "sync_position"
+
+        /// What `subject` says in `sync_record` and `sync_outbox` for a task's row,
+        /// whose `subject_id` is the task's id.
+        public static let taskSubject = "task"
+
+        /// What `subject` says for a page's row, whose `subject_id` is the page's tag.
+        public static let pageSubject = "page"
     }
 
     /// `true` when `writer` holds a database written before `v3_pages`, which opening it

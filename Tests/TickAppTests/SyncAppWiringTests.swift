@@ -295,7 +295,7 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertTrue(quit, "the quit did not wait for the publish")
         XCTAssertEqual(a.environment.syncRunner?.isRunning, false)
         let outbox = try XCTUnwrap(a.store.database).loadOutbox()
-        XCTAssertTrue(outbox.contains { $0.taskID == last.id }, "it waits in the outbox for the next launch")
+        XCTAssertTrue(outbox.contains { $0.taskOp?.taskID == last.id }, "it waits in the outbox for the next launch")
     }
 
     func testAStartThatOutlastsTheQuitIsLeftStopped() async throws {

@@ -35,7 +35,7 @@ extension TaskStore {
         let hidden = onDisk.filter {
             !inMemory.contains($0.id) && DayBoundary.isHidden($0, now: sectionDate, calendar: sectionCalendar)
         }
-        var seed = replica.seed(tasks + hidden, now: now)
+        var seed = replica.seed(tasks + hidden, pages: Array(pages.values), now: now)
         if seedingTagColors {
             let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
             seed.absorb(replica.chooseTagColors(unchosen, now: now))
@@ -103,13 +103,17 @@ extension TaskStore {
         // to this Mac shows the colour the other Mac chose for it.
         let colorsChanged = replica.tagColors != colorsBefore
         if colorsChanged { refreshTagColors() }
-        let rowChanges = settle(changed)
+        let rowChanges = settle(changed.tasks) + settlePages(changed.pages)
         var records: [UUID: SyncRecord] = [:]
-        for id in changed {
+        for id in changed.tasks {
             records[id] = replica.state[id]
         }
+        var pageRecords: [String: PageRecord] = [:]
+        for tag in changed.pages {
+            pageRecords[tag] = replica.state[page: tag]
+        }
         persist(rowChanges, sync: SyncWrite(
-            records: records, clock: replica.clock, positions: incoming.positions,
+            records: records, pages: pageRecords, clock: replica.clock, positions: incoming.positions,
             tagColors: colorsChanged ? replica.tagColors : nil))
     }
 
@@ -157,6 +161,51 @@ extension TaskStore {
             refreshTagColors()
         }
         return rowChanges
+    }
+
+    /// Bring the page records of `tags` in line with the merged state, and return the
+    /// row changes to save. Nothing is sent.
+    func settlePages(_ tags: Set<String>) -> [TaskChange] {
+        guard let replica = syncReplica, !tags.isEmpty else { return [] }
+        var rowChanges: [TaskChange] = []
+        for tag in tags.sorted() {
+            guard let record = replica.state[page: tag] else { continue }
+            let row = pages[tag]
+            if record.isDeleted {
+                if removePage(tag: tag) != nil { rowChanges.append(.deletePage(tag: tag)) }
+                continue
+            }
+            guard var shown = record.syncedPage(tag: tag, updatedAt: row?.updatedAt ?? now) else { continue }
+            if let row, shown == row { continue }
+            shown.updatedAt = now
+            upsertPage(shown)
+            rowChanges.append(.upsertPage(shown, .local))
+        }
+        return rowChanges
+    }
+
+    /// Bring a deleted page back, for undoing its delete or redoing its creation.
+    ///
+    /// With sync on it comes back as the merged state says, so the other Mac's edits made
+    /// after the delete survive; when the other Mac made the newest delete, it stays
+    /// deleted.
+    func changes(reinsertingPage page: Page) -> [TaskChange] {
+        guard let replica = syncReplica, let record = replica.state[page: page.tag], record.isComplete else {
+            upsertPage(page)
+            return [.upsertPage(page, .reinsert)]
+        }
+        if let deletion = record.deletion, deletion.value, deletion.stamp.device != replica.device { return [] }
+        var row = record.page(tag: page.tag, updatedAt: page.updatedAt)
+        row.updatedAt = page.updatedAt
+        upsertPage(row)
+        return [.upsertPage(row, .reinsert)]
+    }
+
+    /// ``removePage(tag:)`` reported as the delete to persist and send. A page the other
+    /// Mac already deleted changes nothing.
+    func changes(deletingPage tag: String) -> [TaskChange] {
+        if removePage(tag: tag) == nil, syncReplica?.state[page: tag]?.isDeleted == true { return [] }
+        return [.deletePage(tag: tag)]
     }
 
     /// A synced task as this Mac's list shows it today: carried forward when it is open

@@ -3,8 +3,9 @@ import XCTest
 @testable import TickCore
 
 /// Done means check 2: two Macs driven through seeded random sequences of real store
-/// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, undo,
-/// redo, clocks running on and rolling past midnight - with deliveries between them at
+/// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
+/// creation, renames, notes, goals and deletes, undo, redo, clocks running on and rolling
+/// past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
 /// hold the same synced state, it equals the reference model of Joseph's rules over
 /// every op either Mac made, and every row on screen and on disk is the carry rule
@@ -67,7 +68,23 @@ final class SyncConvergenceTests: XCTestCase {
             }
         }
 
+        for (tag, page) in reference.pages {
+            XCTAssertEqual(state[page: tag]?.exists ?? false, page.exists, "\(label): existence of page \(tag)")
+            for field in PageField.allCases {
+                XCTAssertEqual(state[page: tag]?.fields[field]?.value, page.fields[field], "\(label): \(field) of page \(tag)")
+            }
+        }
+        XCTAssertEqual(Set(state.pages.keys), Set(reference.pages.keys), "\(label): pages sync heard of")
+        var expectedPages: [String: Page] = [:]
+        for (tag, record) in state.pages {
+            if let page = record.syncedPage(tag: tag, updatedAt: .distantPast) { expectedPages[tag] = page }
+        }
+
         for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.pages.mapValues { ignoringUpdatedAt($0) }, expectedPages, "\(label): \(mac.name) shows other pages")
+            let pagesOnDisk = try mac.database.loadPages()
+            XCTAssertEqual(Dictionary(uniqueKeysWithValues: pagesOnDisk.map { ($0.tag, ignoringUpdatedAt($0)) }), expectedPages,
+                           "\(label): \(mac.name)'s disk holds other pages")
             let expected = expectedRows(state, on: mac)
             let onDisk = try mac.rowsOnDisk().mapValues(ignoringUpdatedAt)
             XCTAssertEqual(Set(onDisk.keys), Set(expected.keys), "\(label): \(mac.name)'s disk holds different tasks")
@@ -116,6 +133,12 @@ final class SyncConvergenceTests: XCTestCase {
         task.updatedAt = .distantPast
         return task
     }
+
+    private func ignoringUpdatedAt(_ page: Page) -> Page {
+        var page = page
+        page.updatedAt = .distantPast
+        return page
+    }
 }
 
 /// Random steps of real intents on two Macs, and deliveries between them.
@@ -135,6 +158,8 @@ struct RandomHistory {
         "email Dieter and Ana #email", "renew passport #travel", "water the fern",
     ]
     private static let notes: [String?] = [nil, "form DS-82", "https://example.com/brief", "ask about the deadline"]
+    private static let pageTags = ["pset", "email", "home", "reading"]
+    private static let pageTitles: [String?] = [nil, "Problem sets", "Inbox zero", "Books to read"]
 
     mutating func step(using random: inout StoreRandom) async throws {
         let mac = Bool.random(using: &random) ? macs.a : macs.b
@@ -149,7 +174,11 @@ struct RandomHistory {
             return store.calendar.date(byAdding: .day, value: offset, to: today)
         }
 
-        let kind = Int.random(in: 0..<20, using: &random)
+        func pickTag() -> String {
+            Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
+        }
+
+        let kind = Int.random(in: 0..<25, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -196,6 +225,17 @@ struct RandomHistory {
             try await macs.deliver(from: mac, to: other, count: count)
         case 18:
             try await macs.redeliverEverything(from: mac, to: other)
+        case 20:
+            store.createPage(tag: pickTag(), title: Self.pageTitles[Int.random(in: 0..<Self.pageTitles.count, using: &random)])
+        case 21:
+            store.renamePage(pickTag(), to: Self.pageTitles[Int.random(in: 0..<Self.pageTitles.count, using: &random)])
+        case 22:
+            store.editPageNotes(pickTag(), to: Self.notes[Int.random(in: 0..<Self.notes.count, using: &random)])
+        case 23:
+            let target = Bool.random(using: &random) ? Int.random(in: 1...12, using: &random) : nil
+            store.setPageGoal(pickTag(), target: target, start: today, end: store.calendar.date(byAdding: .month, value: 3, to: today))
+        case 24:
+            store.deletePageRecord(pickTag())
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

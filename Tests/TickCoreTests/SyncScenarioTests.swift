@@ -313,7 +313,7 @@ final class SyncScenarioTests: XCTestCase {
 
         let first = try await launch(firstSync: true)
         XCTAssertEqual(first.syncReplica?.tagColors["gym"]?.stamp.device, mac, "a colour from before sync is B's first choice")
-        first.receive(SyncIncoming(ops: fromA))
+        first.receive(SyncIncoming(entries: fromA))
         try await first.flush()
         let lent = try XCTUnwrap(first.tagColors.slot(for: "pset"))
         XCTAssertNil(first.syncReplica?.tagColors["pset"])
@@ -551,13 +551,13 @@ final class SyncScenarioTests: XCTestCase {
         let position = SyncLogPosition(device: macs.a.device, generation: "generation-1")
         let read = Int64(macs.a.log.count)
 
-        macs.b.store.receive(SyncIncoming(ops: macs.a.log, positions: [position: read]))
+        macs.b.store.receive(SyncIncoming(entries: macs.a.log, positions: [position: read]))
         try await macs.b.store.flush()
         XCTAssertEqual(try macs.b.database.loadPositions(), [position: read])
         XCTAssertEqual(try macs.b.rowsOnDisk()[task.id]?.title, "buy milk", "saved with the rows it read")
 
         // A file read again from an older copy must not make the next read start over.
-        macs.b.store.receive(SyncIncoming(ops: Array(macs.a.log.prefix(1)), positions: [position: 1]))
+        macs.b.store.receive(SyncIncoming(entries: Array(macs.a.log.prefix(1)), positions: [position: 1]))
         try await macs.b.store.flush()
         XCTAssertEqual(try macs.b.database.loadPositions(), [position: read], "never moves back")
 
@@ -629,7 +629,7 @@ final class SyncScenarioTests: XCTestCase {
         let database = try TaskDatabase.inMemory()
         let b = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
         b.syncReplica = SyncReplica(device: SyncDeviceID(rawValue: "mac-b"))
-        b.receive(SyncIncoming(ops: a.log))
+        b.receive(SyncIncoming(entries: a.log))
         XCTAssertNil(b.task(id: task.id), "held while loading")
 
         try await b.load()

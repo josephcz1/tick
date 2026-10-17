@@ -599,7 +599,7 @@ final class DayBoundaryTests: XCTestCase {
             "undo restores every field of every row, including the pruned one"
         )
         XCTAssertEqual(changes.count, 2)
-        XCTAssertEqual(Set(changes.map(\.id)), Set(original.prefix(2).map(\.id)))
+        XCTAssertEqual(Set(changes.compactMap(\.taskID)), Set(original.prefix(2).map(\.id)))
 
         // Redo puts the day back exactly as the roll left it.
         command.apply(to: store)
@@ -663,16 +663,16 @@ final class DayBoundaryTests: XCTestCase {
         // carried row to the values it already holds and finds nothing left to prune.
         let replayed = command.apply(to: store)
         XCTAssertEqual(store.tasks, settled)
-        XCTAssertEqual(replayed.map(\.id), [carried.id])
+        XCTAssertEqual(replayed.compactMap(\.taskID), [carried.id])
         XCTAssertTrue(replayed.allSatisfy { if case .upsert = $0 { return true } else { return false } })
 
         // Undo and redo change the pruned row's visibility without writing or
         // deleting it. Only the carried row needs a persistence change.
         command.revert(in: store)
         let reapplied = command.apply(to: store)
-        XCTAssertEqual(reapplied.map(\.id), [carried.id])
+        XCTAssertEqual(reapplied.compactMap(\.taskID), [carried.id])
         XCTAssertTrue(reapplied.allSatisfy { if case .upsert = $0 { return true } else { return false } })
-        XCTAssertFalse(reapplied.map(\.id).contains(untouched.id))
+        XCTAssertFalse(reapplied.compactMap(\.taskID).contains(untouched.id))
         XCTAssertNil(store.task(id: pruned.id))
         XCTAssertEqual(store.task(id: untouched.id), untouched)
     }

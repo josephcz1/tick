@@ -1,7 +1,7 @@
 import Foundation
 
-/// A record's JSON form, shared by the database's `sync_record` table and, later, the
-/// snapshot each Mac writes:
+/// A record's JSON form, a task's or a page's, shared by the database's `sync_record`
+/// table and the snapshot each Mac writes:
 ///
 /// ```
 /// {"deletion":{"count":0,"device":"9f2c…","value":true,"wall":1791234567123},
@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Decoding checks every value against its field, exactly as reading a line does, so a
 /// damaged record can never win a field with a value Tick cannot show.
-extension SyncRecord: Codable {
+extension SubjectRecord: Codable {
     private enum CodingKeys: String, CodingKey {
         case fields, deletion
     }
@@ -31,10 +31,10 @@ extension SyncRecord: Codable {
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        var fields: [SyncField: Stamped<SyncValue>] = [:]
+        var fields: [Field: Stamped<SyncValue>] = [:]
         let fieldContainer = try container.nestedContainer(keyedBy: FieldKey.self, forKey: .fields)
         for key in fieldContainer.allKeys {
-            guard let field = SyncField(rawValue: key.stringValue) else {
+            guard let field = Field(rawValue: key.stringValue) else {
                 throw DecodingError.dataCorruptedError(
                     forKey: key, in: fieldContainer, debugDescription: "unknown field \(key.stringValue)")
             }
@@ -52,7 +52,7 @@ extension SyncRecord: Codable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         var fieldContainer = container.nestedContainer(keyedBy: FieldKey.self, forKey: .fields)
-        for field in SyncField.allCases {
+        for field in Field.allCases {
             guard let stamped = fields[field] else { continue }
             try fieldContainer.encode(StampedValue(stamped), forKey: FieldKey(stringValue: field.rawValue))
         }

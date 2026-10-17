@@ -358,6 +358,9 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   The plan's "`task.deadline_at`" and similar names refer to the renamed table.
 - 2026-10-17, slice 1, convergence: `MergeConvergenceTests` covers the new task fields from slice 1, with random values.
   The store-level `SyncConvergenceTests` drives real intents, and there is no intent that sets a deadline or a parent until slices 7 and 9, so each new intent joins its random history in the slice that adds it (pages in slice 2, deadlines in slice 7, steps in slice 9, Turn into Page in slice 10, goals in slice 11).
+- 2026-10-17, slice 2: the sync tables' subject columns and the `sync_record` rebuild live inside `v3_pages` rather than a fourth migration, since nothing on this branch has been installed.
+  A page is whole once it has `createdAt`; its other fields are optional.
+  A page's first record sends only the fields the user set plus `createdAt`, never defaults for the rest, so a first edit on one Mac cannot wipe a concurrent rename on the other (slice 2 review); when the merged state then holds more than the row this Mac wrote, the row is rebuilt from it.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

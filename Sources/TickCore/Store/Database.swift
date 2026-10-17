@@ -9,9 +9,13 @@ enum TaskDatabaseError: Error, CustomStringConvertible {
     /// A stored `id` or `parent_id` is not a UUID string.
     case malformedIdentifier(String)
 
+    /// A stored page's tag is not a tag, or its kind is not one Tick knows.
+    case malformedPage(String)
+
     var description: String {
         switch self {
         case .malformedIdentifier(let raw): "a task id is not a UUID: \(raw)"
+        case .malformedPage(let tag): "page \(tag) cannot be read"
         }
     }
 }
@@ -117,6 +121,13 @@ public struct TaskDatabase: Sendable {
         return tasks
     }
 
+    /// Every page record, in one unordered `SELECT *`.
+    public func loadPages() throws -> [Page] {
+        try writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.pageTableName)").map(Self.page(from:))
+        }
+    }
+
     /// Apply a batch of row changes, and what they mean for sync, in one transaction.
     ///
     /// Safe to call with duplicates for the same id; later entries win. If any part
@@ -135,6 +146,10 @@ public struct TaskDatabase: Sendable {
                         sql: "DELETE FROM \(Migrations.taskTableName) WHERE \(Migrations.Column.id) = ?",
                         arguments: [id.uuidString]
                     )
+                case .upsertPage(let page, _):
+                    try Self.upsert(page, in: db)
+                case .deletePage(let tag):
+                    try db.execute(sql: "DELETE FROM \(Migrations.pageTableName) WHERE tag = ?", arguments: [tag])
                 }
             }
             try Self.write(sync, in: db)
@@ -200,6 +215,44 @@ public struct TaskDatabase: Sendable {
                 task.deadlineAt?.timeIntervalSince1970,
                 task.deadlineHasTime,
                 task.parentID?.uuidString,
+            ]
+        )
+    }
+
+    /// Decode one row of the page table.
+    private static func page(from row: Row) throws -> Page {
+        let tag: String = row["tag"]
+        guard Tags.isName(tag) else { throw TaskDatabaseError.malformedPage(tag) }
+        let rawKind: String = row["kind"]
+        guard let kind = Page.Kind(rawValue: rawKind) else { throw TaskDatabaseError.malformedPage(tag) }
+        return Page(
+            tag: tag,
+            title: row["title"],
+            notes: row["notes"],
+            kind: kind,
+            goalTarget: row["goal_target"],
+            goalStart: date(row["goal_start"]),
+            goalEnd: date(row["goal_end"]),
+            timeframeLabel: row["timeframe_label"],
+            timeframeEnd: date(row["timeframe_end"]),
+            createdAt: date(row["created_at"]) ?? Date(timeIntervalSince1970: 0),
+            updatedAt: date(row["updated_at"]) ?? Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    /// Insert or replace one page row.
+    private static func upsert(_ page: Page, in db: GRDB.Database) throws {
+        try db.execute(
+            sql: """
+                INSERT OR REPLACE INTO \(Migrations.pageTableName)
+                (tag, title, notes, kind, goal_target, goal_start, goal_end, timeframe_label, timeframe_end, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                page.tag, page.title, page.notes, page.kind.rawValue, page.goalTarget,
+                page.goalStart?.timeIntervalSince1970, page.goalEnd?.timeIntervalSince1970,
+                page.timeframeLabel, page.timeframeEnd?.timeIntervalSince1970,
+                page.createdAt.timeIntervalSince1970, page.updatedAt.timeIntervalSince1970,
             ]
         )
     }

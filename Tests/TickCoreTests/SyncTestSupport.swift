@@ -22,7 +22,7 @@ final class SimulatedMac {
     let engine: SyncEngine?
 
     /// Every op this Mac has published, in order.
-    private(set) var log: [SyncOp] = []
+    private(set) var log: [SyncEntry] = []
 
     /// - Parameters:
     ///   - rows: Rows already on this Mac's disk before Tick launches, such as completed
@@ -61,7 +61,7 @@ final class SimulatedMac {
 
     /// Publish up to `limit` ops from the outbox: into the shared folder, or into ``log``.
     @discardableResult
-    func publish(limit: Int = .max) async throws -> [SyncOp] {
+    func publish(limit: Int = .max) async throws -> [SyncEntry] {
         if let engine {
             let ops = try await engine.publish(limit: limit)
             log += ops
@@ -133,7 +133,7 @@ final class TwoMacs {
         let start = received[key, default: 0]
         let end = min(sender.log.count, start + (count ?? sender.log.count))
         guard end > start else { return }
-        receiver.store.receive(SyncIncoming(ops: Array(sender.log[start..<end])))
+        receiver.store.receive(SyncIncoming(entries: Array(sender.log[start..<end])))
         received[key] = end
         try await receiver.store.flush()
     }
@@ -145,7 +145,7 @@ final class TwoMacs {
         if let engine = receiver.engine {
             try await engine.pull(fromTheStart: true)
         } else {
-            receiver.store.receive(SyncIncoming(ops: sender.log))
+            receiver.store.receive(SyncIncoming(entries: sender.log))
         }
         try await receiver.store.flush()
     }
@@ -175,4 +175,17 @@ func makeTemporaryCloudDrive(for test: XCTestCase) throws -> URL {
         try? FileManager.default.removeItem(at: container)
     }
     return container
+}
+
+extension Array where Element == SyncEntry {
+    /// The task ops among these, in order.
+    var taskOps: [SyncOp] { compactMap(\.taskOp) }
+}
+
+extension TaskChange {
+    /// The task this change is about, or `nil` for a page's.
+    var taskID: UUID? {
+        if case .task(let id) = key { return id }
+        return nil
+    }
 }

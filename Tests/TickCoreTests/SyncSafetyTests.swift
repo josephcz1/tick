@@ -735,8 +735,8 @@ final class SyncSafetyTests: XCTestCase {
         let long = String(repeating: "a long note about the task ", count: 60)
         let wall = HybridLogicalClock.milliseconds(Fixtures.now)
         try await crashed.append((0..<800).map { index in
-            SyncOp(taskID: lost.id, action: .set(.notes, .text("\(index) \(long)")),
-                   stamp: SyncStamp(wall: wall, counter: Int64(index), device: device))
+            .task(SyncOp(taskID: lost.id, action: .set(.notes, .text("\(index) \(long)")),
+                         stamp: SyncStamp(wall: wall, counter: Int64(index), device: device)))
         })
         let logged = await crashed.bytesSinceSnapshot
         XCTAssertGreaterThan(logged, SyncEngine.snapshotThreshold)

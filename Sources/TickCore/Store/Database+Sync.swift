@@ -97,14 +97,14 @@ extension TaskDatabase {
     }
 
     /// Every op still waiting in the outbox, oldest first.
-    public func loadOutbox() throws -> [SyncOp] {
+    public func loadOutbox() throws -> [SyncEntry] {
         try writer.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) ORDER BY id").map(Self.op(from:))
         }
     }
 
     /// The oldest `limit` ops in the outbox, each with its row id, for publishing.
-    public func loadOutbox(limit: Int) throws -> [(id: Int64, op: SyncOp)] {
+    public func loadOutbox(limit: Int) throws -> [(id: Int64, op: SyncEntry)] {
         try writer.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) ORDER BY id LIMIT ?", arguments: [limit])
                 .map { row in (id: row["id"], op: try Self.op(from: row)) }
@@ -128,19 +128,29 @@ extension TaskDatabase {
         }
     }
 
-    /// Every task's merged sync record.
+    /// Every task's and every page's merged sync record.
     public func loadSyncState() throws -> SyncState {
         try writer.read { db in
             var records: [UUID: SyncRecord] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT task_id, record FROM \(Migrations.Sync.recordTable)") {
-                let rawID: String = row["task_id"]
-                let json: String = row["record"]
-                guard let id = UUID(uuidString: rawID),
-                      let record = try? SyncJSON.decoder.decode(SyncRecord.self, from: Data(json.utf8))
-                else { throw SyncStorageError.malformedRecord(rawID) }
-                records[id] = record
+            var pages: [String: PageRecord] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT subject, subject_id, record FROM \(Migrations.Sync.recordTable)") {
+                let subject: String = row["subject"]
+                let rawID: String = row["subject_id"]
+                let json = Data((row["record"] as String).utf8)
+                switch subject {
+                case Migrations.Sync.taskSubject:
+                    guard let id = UUID(uuidString: rawID), let record = try? SyncJSON.decoder.decode(SyncRecord.self, from: json)
+                    else { throw SyncStorageError.malformedRecord(rawID) }
+                    records[id] = record
+                case Migrations.Sync.pageSubject:
+                    guard Tags.isName(rawID), let record = try? SyncJSON.decoder.decode(PageRecord.self, from: json)
+                    else { throw SyncStorageError.malformedRecord(rawID) }
+                    pages[rawID] = record
+                default:
+                    throw SyncStorageError.malformedRecord("\(subject) \(rawID)")
+                }
             }
-            return SyncState(records: records)
+            return SyncState(records: records, pages: pages)
         }
     }
 
@@ -177,10 +187,10 @@ extension TaskDatabase {
             try insert(op, in: db)
         }
         for (id, record) in sync.records {
-            let json = String(decoding: try SyncJSON.encoder.encode(record), as: UTF8.self)
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO \(Migrations.Sync.recordTable) (task_id, record) VALUES (?, ?)",
-                arguments: [id.uuidString, json])
+            try saveRecord(record, subject: Migrations.Sync.taskSubject, id: id.uuidString, in: db)
+        }
+        for (tag, record) in sync.pages {
+            try saveRecord(record, subject: Migrations.Sync.pageSubject, id: tag, in: db)
         }
         for (position, seq) in sync.positions {
             // Positions only move forward, whatever order two writes land in.
@@ -210,51 +220,83 @@ extension TaskDatabase {
         }
     }
 
-    private static func insert(_ op: SyncOp, in db: GRDB.Database) throws {
-        var action = ""
-        var field: String?
-        var value: String?
-        switch op.action {
-        case .set(let setField, let setValue):
-            action = "set"
-            field = setField.rawValue
-            value = String(decoding: try SyncJSON.encoder.encode(setValue), as: UTF8.self)
-        case .delete:
-            action = "delete"
-        case .undelete:
-            action = "undelete"
-        }
+    private static func saveRecord<Field>(_ record: SubjectRecord<Field>, subject: String, id: String, in db: GRDB.Database) throws {
+        let json = String(decoding: try SyncJSON.encoder.encode(record), as: UTF8.self)
         try db.execute(
-            sql: """
-                INSERT INTO \(Migrations.Sync.outboxTable) (task_id, action, field, value, wall, counter, device)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [op.taskID.uuidString, action, field, value, op.stamp.wall, op.stamp.counter, op.stamp.device.rawValue])
+            sql: "INSERT OR REPLACE INTO \(Migrations.Sync.recordTable) (subject, subject_id, record) VALUES (?, ?, ?)",
+            arguments: [subject, id, json])
     }
 
-    private static func op(from row: Row) throws -> SyncOp {
+    private static func insert(_ op: SyncEntry, in db: GRDB.Database) throws {
+        let subject: String
+        let id: String
+        let action: (name: String, field: String?, value: String?)
+        switch op {
+        case .task(let task):
+            (subject, id) = (Migrations.Sync.taskSubject, task.taskID.uuidString)
+            action = try columns(of: task.action)
+        case .page(let page):
+            (subject, id) = (Migrations.Sync.pageSubject, page.tag)
+            action = try columns(of: page.action)
+        }
+        let stamp = op.stamp
+        try db.execute(
+            sql: """
+                INSERT INTO \(Migrations.Sync.outboxTable) (subject, subject_id, action, field, value, wall, counter, device)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [subject, id, action.name, action.field, action.value, stamp.wall, stamp.counter, stamp.device.rawValue])
+    }
+
+    private static func columns<Field>(of action: SyncAction<Field>) throws -> (name: String, field: String?, value: String?) {
+        switch action {
+        case .set(let field, let value):
+            ("set", field.rawValue, String(decoding: try SyncJSON.encoder.encode(value), as: UTF8.self))
+        case .delete:
+            ("delete", nil, nil)
+        case .undelete:
+            ("undelete", nil, nil)
+        }
+    }
+
+    private static func op(from row: Row) throws -> SyncEntry {
         let rowID: Int64 = row["id"]
-        let rawID: String = row["task_id"]
-        let rawAction: String = row["action"]
-        let rawField: String? = row["field"]
-        let rawValue: String? = row["value"]
-        guard let taskID = UUID(uuidString: rawID) else { throw SyncStorageError.malformedOutboxRow(rowID) }
-        let action: SyncOp.Action
-        switch rawAction {
-        case "set":
-            guard let rawField, let field = SyncField(rawValue: rawField), let rawValue,
-                  let value = try? SyncJSON.decoder.decode(SyncValue.self, from: Data(rawValue.utf8)),
-                  field.accepts(value)
-            else { throw SyncStorageError.malformedOutboxRow(rowID) }
-            action = .set(field, value)
-        case "delete":
-            action = .delete
-        case "undelete":
-            action = .undelete
+        let subject: String = row["subject"]
+        let rawID: String = row["subject_id"]
+        let stamp = SyncStamp(wall: row["wall"], counter: row["counter"], device: SyncDeviceID(rawValue: row["device"]))
+        switch subject {
+        case Migrations.Sync.taskSubject:
+            guard let taskID = UUID(uuidString: rawID), let action = action(SyncField.self, row) else {
+                throw SyncStorageError.malformedOutboxRow(rowID)
+            }
+            return .task(SyncOp(taskID: taskID, action: action, stamp: stamp))
+        case Migrations.Sync.pageSubject:
+            guard Tags.isName(rawID), let action = action(PageField.self, row) else {
+                throw SyncStorageError.malformedOutboxRow(rowID)
+            }
+            return .page(PageOp(tag: rawID, action: action, stamp: stamp))
         default:
             throw SyncStorageError.malformedOutboxRow(rowID)
         }
-        let stamp = SyncStamp(wall: row["wall"], counter: row["counter"], device: SyncDeviceID(rawValue: row["device"]))
-        return SyncOp(taskID: taskID, action: action, stamp: stamp)
+    }
+
+    private static func action<Field: SyncFieldKind>(_ kind: Field.Type, _ row: Row) -> SyncAction<Field>? {
+        let rawAction: String = row["action"]
+        let rawField: String? = row["field"]
+        let rawValue: String? = row["value"]
+        switch rawAction {
+        case "set":
+            guard let rawField, let field = Field(rawValue: rawField), let rawValue,
+                  let value = try? SyncJSON.decoder.decode(SyncValue.self, from: Data(rawValue.utf8)),
+                  field.accepts(value)
+            else { return nil }
+            return .set(field, value)
+        case "delete":
+            return .delete
+        case "undelete":
+            return .undelete
+        default:
+            return nil
+        }
     }
 }

@@ -4,8 +4,11 @@ import Foundation
 ///
 /// ```
 /// {"v":2,"device":"9f2c…","covers":{"4b1e…":120},
-///  "records":{"6F9A…":{"fields":{…},"deletion":{…}}}}
+///  "records":{"6F9A…":{"fields":{…},"deletion":{…}}},
+///  "pages":{"school":{"fields":{…}}}}
 /// ```
+///
+/// `records` are tasks'; `pages`, which format 1 never wrote, are pages' by tag.
 ///
 /// A new Mac starts from it instead of every op ever written, and once it is written the
 /// log files it covers are deleted, so the folder stays small. Every record is kept,
@@ -17,11 +20,13 @@ public struct SyncSnapshot: Hashable, Sendable {
     public var device: SyncDeviceID
     public var covers: [String: Int64]
     public var records: [UUID: SyncRecord]
+    public var pages: [String: PageRecord]
 
-    public init(device: SyncDeviceID, covers: [String: Int64], records: [UUID: SyncRecord]) {
+    public init(device: SyncDeviceID, covers: [String: Int64], records: [UUID: SyncRecord], pages: [String: PageRecord] = [:]) {
         self.device = device
         self.covers = covers
         self.records = records
+        self.pages = pages
     }
 }
 
@@ -76,7 +81,12 @@ public enum SyncFiles {
         for (id, record) in snapshot.records {
             records[id.uuidString] = record
         }
-        return try SyncJSON.encoder.encode(SnapshotFile(v: SyncWire.version, device: snapshot.device.rawValue, covers: snapshot.covers, records: records))
+        for tag in snapshot.pages.keys where !Tags.isName(tag) {
+            throw SyncWire.EncodingFailure(description: "page \(tag) is not a tag")
+        }
+        return try SyncJSON.encoder.encode(SnapshotFile(
+            v: SyncWire.version, device: snapshot.device.rawValue, covers: snapshot.covers, records: records,
+            pages: snapshot.pages.isEmpty ? nil : snapshot.pages))
     }
 
     public static func decodeSnapshot(_ data: Data) -> Decoded<SyncSnapshot> {
@@ -92,7 +102,10 @@ public enum SyncFiles {
                 records[id] = record
             }
             guard !file.device.isEmpty, file.covers.values.allSatisfy({ $0 >= 0 }) else { return .malformed("device or covers") }
-            return .value(SyncSnapshot(device: SyncDeviceID(rawValue: file.device), covers: file.covers, records: records))
+            let pages = file.pages ?? [:]
+            if let bad = pages.keys.first(where: { !Tags.isName($0) }) { return .malformed("page \(bad)") }
+            if file.v < 2, !pages.isEmpty { return .malformed("pages in a format \(file.v) snapshot") }
+            return .value(SyncSnapshot(device: SyncDeviceID(rawValue: file.device), covers: file.covers, records: records, pages: pages))
         } catch let error as DecodingError {
             // A record with a field this build does not know: a newer Tick wrote it.
             if case .dataCorrupted(let context) = error, context.debugDescription.hasPrefix("unknown field") {
@@ -174,6 +187,8 @@ public enum SyncFiles {
         var device: String
         var covers: [String: Int64]
         var records: [String: SyncRecord]
+        /// Absent when there are none, as format 1 always had.
+        var pages: [String: PageRecord]?
     }
 
     private struct DeviceFile: Codable {

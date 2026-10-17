@@ -37,8 +37,8 @@ final class ShortcutGuideTests: XCTestCase {
         XCTAssertEqual(systemWide.count, 1)
         XCTAssertEqual(binding.chord.capLabel, "⌃⌥T")
         XCTAssertTrue(binding.contexts.isEmpty)
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_ANSI_T))
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.modifiers, UInt32(controlKey | optionKey))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.keyCode, UInt32(kVK_ANSI_T))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.modifiers, UInt32(controlKey | optionKey))
     }
 
     /// Brute force over the keys the router distinguishes: whatever the keyboard can

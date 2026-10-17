@@ -28,6 +28,9 @@ public struct TaskDatabase: Sendable {
     /// The underlying GRDB writer. Exposed for tests and for one-off maintenance queries.
     public let writer: any DatabaseWriter
 
+    /// The file the database lives in, or `:memory:` for an in-memory one.
+    public var path: String { writer.path }
+
     /// Wrap an already-open writer. Migrations are NOT run; call ``Migrations/migrate(_:)``.
     public init(writer: any DatabaseWriter) {
         self.writer = writer
@@ -41,7 +44,12 @@ public struct TaskDatabase: Sendable {
             appropriateFor: nil,
             create: true
         )
-        let directory = support.appendingPathComponent("Tick", isDirectory: true)
+        return try defaultURL(in: support, folder: "Tick")
+    }
+
+    /// `<support>/<folder>/tasks.sqlite`, creating `folder` if needed and nothing else.
+    public static func defaultURL(in support: URL, folder: String) throws -> URL {
+        let directory = support.appendingPathComponent(folder, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("tasks.sqlite", isDirectory: false)
     }

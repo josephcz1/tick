@@ -27,21 +27,6 @@ final class GlobalHotKey {
 
         /// A Carbon modifier mask: `cmdKey`, `optionKey`, `controlKey`, `shiftKey`.
         let modifiers: UInt32
-
-        /// `Control-Option-T`: Tick's Quick Capture. T for Tick, and for task.
-        ///
-        /// `Control-Option-Space` was the first choice and was rejected: macOS ships it,
-        /// enabled by default, as "Select next source in Input menu". Anyone with a second
-        /// input source (Pinyin next to US, say) would find the chord switching keyboards
-        /// instead of summoning Tick, and the system shortcut wins without
-        /// `RegisterEventHotKey` reporting any error.
-        ///
-        /// `kVK_ANSI_T` is a physical key position, so on a non-QWERTY layout the chord
-        /// is the key where QWERTY has T.
-        static let quickCapture = Combo(
-            keyCode: UInt32(kVK_ANSI_T),
-            modifiers: UInt32(controlKey | optionKey)
-        )
     }
 
     /// Live hot keys by id. The callback resolves ids through here, so a key press that

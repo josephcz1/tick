@@ -40,6 +40,22 @@ SwiftUI `@main App` types misbehave when run as a bare SPM executable (activatio
 `Scripts/make-app.sh` therefore builds a universal binary (`swift build -c release` once per architecture, joined with `lipo`) and assembles a real `Tick.app` bundle around it with `Resources/Info.plist`, ad-hoc signs it with `codesign -s -`, and installs to `/Applications/Tick.app`, removing any copy an older version of the script left in `~/Applications`.
 The app icon is drawn in code by `Scripts/make-icon.swift`, which writes `Resources/AppIcon.icns`.
 
+### Tick Preview
+
+`Scripts/make-app.sh --preview` builds `Tick Preview.app`, for trying a branch beside the real Tick on the same Mac.
+It installs to `~/Applications`, never `/Applications`, and is never publishable.
+Its bundle id is `com.josephchen.tick.preview`, its name and executable are "Tick Preview", and its Info.plist carries `TickFlavor = preview`.
+`AppFlavor` reads that key, and everything that could let the two Ticks touch each other comes from it:
+
+- The database lives in `~/Library/Application Support/Tick Preview/`; the preview never creates or opens the standard `Tick` folder.
+- Sync never starts and self-update never runs, so nothing reaches the `Tick Sync` folder or the other Mac.
+- Quick Capture is `Control-Option-Y`, and the File menu and the shortcut sheet show that chord, read from the flavor.
+- The window title says "Tick Preview".
+
+`--seed` (with `--preview`) copies the real database into the preview's folder through SQLite's backup API on a read-only connection, then deletes every row of `sync_record`, `sync_outbox` and `sync_position` and every `sync_meta` key except `tagColors`.
+It copies the `tick.tagColors` and `tick.listGrouping` defaults from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
+`Scripts/seed-preview.swift` does the copying.
+
 ## Data model
 
 Tasks live in one table of ten columns, `task`, which holds exactly what the list shows.

@@ -18,7 +18,7 @@ struct TickApp: App {
     private let environment = AppEnvironment.shared
 
     var body: some Scene {
-        Window("Tick", id: AppEnvironment.mainWindowID) {
+        Window(environment.flavor.displayName, id: AppEnvironment.mainWindowID) {
             RootView(controller: environment.controller)
         }
         .defaultSize(width: 420, height: 640)
@@ -43,15 +43,41 @@ struct TickApp: App {
 @MainActor
 final class AppEnvironment {
     /// The app's environment, and the only one that syncs, through the `Tick Sync`
-    /// folder in iCloud Drive. Every test builds its own, which never does unless the test
-    /// hands it a temporary folder.
-    static let shared = AppEnvironment(sync: (try? TaskDatabase.defaultURL()).flatMap(AppSyncConfiguration.iCloudDrive(databaseURL:)))
+    /// folder in iCloud Drive, and only as the standard flavor. Every test builds its
+    /// own, which never does unless the test hands it a temporary folder.
+    static let shared = launching(.current())
+
+    /// The environment a launch of `flavor` runs: its own database folder under
+    /// `support`, and sync only where the flavor has it. Self-update rides on the sync
+    /// configuration, so a Tick without one never checks for, offers or publishes a
+    /// build. Nothing is resolved outside the flavor's own folder, so a preview never
+    /// creates or opens the standard Tick's data.
+    ///
+    /// `makeSync` builds the sync configuration for the database at a URL; a flavor that
+    /// does not sync never calls it.
+    static func launching(
+        _ flavor: AppFlavor,
+        support: () throws -> URL = AppFlavor.applicationSupport,
+        session: (any SessionState)? = UserDefaultsSessionState(),
+        makeSync: (URL) -> AppSyncConfiguration? = AppSyncConfiguration.iCloudDrive(databaseURL:)
+    ) -> AppEnvironment {
+        let databaseURL = Result { try flavor.databaseURL(in: support()) }
+        let sync = flavor.syncs ? (try? databaseURL.get()).flatMap(makeSync) : nil
+        return AppEnvironment(
+            openDatabase: { try TaskDatabase.open(at: databaseURL.get()) },
+            session: session,
+            sync: sync,
+            flavor: flavor)
+    }
 
     /// The scene id of the one window.
     static let mainWindowID = "tick-main"
 
     let store: TaskStore
     let controller: AppController
+
+    /// Which Tick this is. See ``AppFlavor``.
+    let flavor: AppFlavor
 
     /// The undo manager Cmd-Z drives. Owned here; `store.undoManager` is a weak reference
     /// to exactly this object.
@@ -91,7 +117,7 @@ final class AppEnvironment {
 
     private var hasPaintedFirstFrame = false
 
-    /// The global `Control-Option-T`, held for the life of the process once launch
+    /// The global Quick Capture key, held for the life of the process once launch
     /// finishes. `nil` before that and after termination releases it.
     private var quickCaptureHotKey: GlobalHotKey?
 
@@ -105,8 +131,10 @@ final class AppEnvironment {
     init(
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
         session: (any SessionState)? = UserDefaultsSessionState(),
-        sync: AppSyncConfiguration? = nil
+        sync: AppSyncConfiguration? = nil,
+        flavor: AppFlavor = .standard
     ) {
+        self.flavor = flavor
         self.syncConfiguration = sync
         os_signpost(.begin, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
 
@@ -132,7 +160,7 @@ final class AppEnvironment {
             session: session
         )
         self.store = store
-        self.controller = AppController(store: store)
+        self.controller = AppController(store: store, flavor: flavor)
         self.dockBadge = DockBadge(store: store)
         controller.isPersistenceReady = false
         controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"
@@ -403,13 +431,16 @@ final class AppEnvironment {
 
     // MARK: Quick Capture
 
-    /// Claim `Control-Option-T` system-wide. Idempotent.
+    /// The chord ``registerQuickCaptureHotKey()`` claims: the flavor's.
+    var quickCaptureCombo: GlobalHotKey.Combo { flavor.quickCaptureCombo }
+
+    /// Claim the flavor's Quick Capture chord system-wide. Idempotent.
     ///
     /// A combo another app already owns is logged by ``GlobalHotKey`` and otherwise
     /// ignored: Tick still launches, and File > Quick Capture still works in-app.
     func registerQuickCaptureHotKey() {
         guard quickCaptureHotKey == nil else { return }
-        let hotKey = GlobalHotKey(.quickCapture) { [weak self] in
+        let hotKey = GlobalHotKey(quickCaptureCombo) { [weak self] in
             self?.summonQuickCapture()
         }
         hotKey.register()

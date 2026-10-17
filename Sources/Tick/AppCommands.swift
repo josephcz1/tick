@@ -97,8 +97,12 @@ final class AppController {
     @ObservationIgnored
     private var popoverSignpost: OSSignpostID?
 
-    init(store: TaskStore) {
+    /// Which Tick this is, for the chords the menu and the shortcut sheet show.
+    let flavor: AppFlavor
+
+    init(store: TaskStore, flavor: AppFlavor = .standard) {
         self.store = store
+        self.flavor = flavor
         store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
     }
 
@@ -771,10 +775,11 @@ extension KeyChord {
 ///   arrows are browsing-only; Undo and Redo are disabled mid inline edit and while the
 ///   capture or filter field holds text, and enabled again once it does not.
 ///
-/// Quick Capture is the one item whose key is not Command-based. `Control-Option-T`
-/// is safe as a key equivalent because no text field types anything for it. The global
-/// hot key claims the chord before any menu sees it, so the key equivalent here is for
-/// display, and the item itself is the click path to the same summon.
+/// Quick Capture is the one item whose key is not Command-based. Its `Control-Option`
+/// chord, the flavor's, is safe as a key equivalent because no text field types
+/// anything for it. The global hot key claims the chord before any menu sees it, so the
+/// key equivalent here is for display, and the item itself is the click path to the
+/// same summon.
 struct TickCommands: Commands {
     let controller: AppController
 
@@ -782,11 +787,15 @@ struct TickCommands: Commands {
     /// ``AppEnvironment/summonQuickCapture()``.
     let quickCapture: () -> Void
 
+    /// The chord the File menu shows for Quick Capture, which is the one this flavor
+    /// registers.
+    var quickCaptureShortcut: KeyboardShortcut { controller.flavor.quickCaptureShortcut }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             item("New Task", .focusCapture, key: "n")
             Button("Quick Capture", action: quickCapture)
-                .keyboardShortcut("t", modifiers: [.control, .option])
+                .keyboardShortcut(quickCaptureShortcut)
         }
 
         CommandGroup(replacing: .undoRedo) {

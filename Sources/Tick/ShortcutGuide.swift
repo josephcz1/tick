@@ -30,7 +30,7 @@ enum ShortcutContext: Hashable, Sendable, CaseIterable {
 ///
 /// The one exception is Quick Capture: macOS delivers it from any app through
 /// ``GlobalHotKey``, never through ``KeyRouter``, so it has no contexts and is held to
-/// ``GlobalHotKey/Combo/quickCapture`` instead.
+/// the flavor's ``AppFlavor/quickCaptureCombo`` instead.
 struct ShortcutBinding: Hashable, Sendable {
     let chord: KeyChord
     let action: AppAction
@@ -65,23 +65,28 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
 /// through ``KeyRouter`` in each listed context, so the sheet cannot advertise a key
 /// that does not do what it says.
 enum ShortcutGuide {
-    static let entries: [ShortcutEntry] = adding + movingAround + dates + editing
+    /// The standard Tick's sheet.
+    static var entries: [ShortcutEntry] { entries(for: .standard) }
 
-    static func entries(in group: ShortcutGroup) -> [ShortcutEntry] {
-        entries.filter { $0.group == group }
+    /// The sheet of `flavor`, which differs only in the Quick Capture chord.
+    static func entries(for flavor: AppFlavor) -> [ShortcutEntry] {
+        adding(quickCapture: flavor.quickCaptureChord) + movingAround + dates + editing
+    }
+
+    static func entries(in group: ShortcutGroup, for flavor: AppFlavor = .standard) -> [ShortcutEntry] {
+        entries(for: flavor).filter { $0.group == group }
     }
 
     // MARK: Groups
 
-    private static let adding: [ShortcutEntry] = [
+    private static func adding(quickCapture: KeyChord) -> [ShortcutEntry] { [
         entry(.adding, "New task", bind(.letter("n", .command), .focusCapture, in: ShortcutContext.allCases)),
         entry(.adding, "New task from any app",
-              ShortcutBinding(chord: .letter("t", [.control, .option]), action: .focusCapture,
-                              contexts: [], isSystemWide: true)),
+              ShortcutBinding(chord: quickCapture, action: .focusCapture, contexts: [], isSystemWide: true)),
         entry(.adding, "Add task", bind(KeyChord(.return), .commitCapture(verbatim: false), in: [.capture])),
         entry(.adding, "Add exactly as typed", bind(KeyChord(.return, .option), .commitCapture(verbatim: true), in: [.capture])),
         entry(.adding, "Clear and go to the list", bind(KeyChord(.escape), .clearCaptureAndBrowse, in: [.capture])),
-    ]
+    ] }
 
     private static let movingAround: [ShortcutEntry] = [
         entry(.movingAround, "Select previous or next",

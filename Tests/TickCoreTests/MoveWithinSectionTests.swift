@@ -80,19 +80,29 @@ final class MoveWithinSectionTests: XCTestCase {
         )
     }
 
-    // MARK: - A real edge still re-dates
+    // MARK: - A real edge
 
-    func testMovingDownFromTheRealLastRowCrossesIntoTomorrow() {
+    /// Upcoming starts at tomorrow, so the Today view has nothing below it to step into.
+    func testMovingDownFromTheRealLastRowOfTodayStaysInToday() {
         let (store, ids) = todayStore()
 
         store.moveWithinSection(ids[3], by: 1)
 
-        let moved = store.task(id: ids[3])
-        XCTAssertEqual(moved?.dueAt, Fixtures.date(2026, 9, 23), "crossing an edge re-dates the row")
+        XCTAssertEqual(store.task(id: ids[3])?.dueAt, Fixtures.date(2026, 9, 22))
+        XCTAssertEqual(order(store), ["one", "two", "three", "four"])
+    }
+
+    func testMovingDownFromTheRealLastRowOfAnUpcomingSectionCrossesIntoTheNext() {
+        let store = Fixtures.store()
+        let tomorrow = store.add(title: "tomorrow's last", dueAt: Fixtures.date(2026, 9, 23))
+        store.destination = .upcoming
+
+        store.moveWithinSection(tomorrow.id, by: 1)
+
+        let moved = store.task(id: tomorrow.id)
+        XCTAssertEqual(moved?.dueAt, Fixtures.date(2026, 9, 24), "crossing an edge re-dates the row")
         XCTAssertEqual(moved?.plannedFor, moved?.dueAt, "a crossing is a fresh decision")
         XCTAssertEqual(moved?.dueHasTime, false)
-        XCTAssertEqual(order(store), ["one", "two", "three"])
-        XCTAssertEqual(order(store, .tomorrow), ["four"])
     }
 
     func testMovingUpFromTheFirstRowOfTodayDoesNothing() {

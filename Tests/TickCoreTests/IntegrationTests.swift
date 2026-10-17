@@ -135,8 +135,10 @@ final class IntegrationTests: XCTestCase {
 
     func testTheFilterRunsAcrossSectionsWithoutMovingAnything() {
         let store = Fixtures.store()
-        let deck = store.add(store.parser.parse("ship the deck by friday 3pm", now: store.now))
+        let deck = store.add(store.parser.parse("ship the deck friday 3pm", now: store.now))
         store.add(store.parser.parse("water the plants tonight", now: store.now))
+        store.add(store.parser.parse("call mom tomorrow", now: store.now))
+        store.destination = .upcoming
 
         store.filterText = "deck"
         XCTAssertEqual(store.orderedTaskIDs(), [deck.id])
@@ -369,10 +371,10 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, done.id], "an index past the open rows clamps above the completed ones")
 
         store.moveWithinSection(a.id, by: 1)
-        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: a.id))), .tomorrow, "stepping past the last open row crosses the edge")
+        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: a.id))), .today, "the Today view has nothing below it to step into")
 
         let added = store.add(title: "new", dueAt: Fixtures.date(2026, 9, 22, 23, 0), hasTime: true)
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, added.id, done.id], "a new row lands above the completed ones")
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, added.id, done.id], "a new row lands above the completed ones")
     }
 
     func testARollArrivingDuringADragIsDeferredUntilTheInteractionEnds() {

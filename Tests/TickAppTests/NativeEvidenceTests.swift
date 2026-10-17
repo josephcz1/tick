@@ -102,7 +102,9 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.beginFilter)
         store.filterText = "deck"
         await settle(host)
-        XCTAssertEqual(store.orderedTaskIDs().count, 2)
+        // The filter narrows the list on screen: Today holds the verbatim deck, Friday's
+        // is Upcoming's.
+        XCTAssertEqual(store.orderedTaskIDs().count, 1)
         try snapshot(host, to: output.appendingPathComponent("04-filter.png"))
         controller.perform(.clearFilter)
 
@@ -564,10 +566,10 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
-    /// Renders rows carrying `#tags`, clicks a real `#pset` chip found by OCR, and checks
-    /// the list narrows to that group with the filter field showing it and its clear
+    /// Renders rows carrying `#tags`, clicks a real `#pset` label found by OCR, and checks
+    /// the list narrows to that tag with the filter field showing it and its clear
     /// button. Records light, dark and filtered frames, with a completed and a long row.
-    func testTagChipsRenderAndClickingOneShowsItsGroup() async throws {
+    func testTagLabelsRenderAndClickingOneNarrowsTheListToIt() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -633,53 +635,60 @@ final class NativeEvidenceTests: XCTestCase {
         try await _Concurrency.Task.sleep(for: .milliseconds(400))
         await settle(host)
 
-        XCTAssertEqual(store.shownTag, "pset")
-        XCTAssertFalse(controller.isFilterActive, "the tag bar marks the tag; no search box opens")
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id])
+        XCTAssertEqual(store.filterText, "#pset")
+        XCTAssertTrue(controller.isFilterActive, "the filter field shows the tag and its clear button")
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id])
         let filtered = output.appendingPathComponent("03-filtered.png")
         try snapshot(host, to: filtered)
         let filteredText = try recognizedText(filtered)
-        XCTAssertTrue(filteredText.contains("stats pset"), filteredText)
+        XCTAssertTrue(filteredText.contains("math pset"), filteredText)
         XCTAssertFalse(filteredText.contains("email Dieter"), filteredText)
 
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
         await settle(host)
-        XCTAssertEqual(store.orderedTaskIDs().count, rows.count)
+        XCTAssertEqual(store.orderedTaskIDs().count, 4, "Today's four rows")
         try snapshot(host, to: output.appendingPathComponent("04-cleared.png"))
     }
 
-    /// The tag bar and the By tag layout, driven by real clicks: a pill, then the Day /
-    /// Tag switch, then `All`. Light and dark frames of each.
-    func testTagBarPillsAndGroupingByTag() async throws {
+    /// The Today view with rows carried from earlier days and rows planned for today, a
+    /// row ticked off and a Done section, at the minimum window size with the sidebar
+    /// shown and hidden, light and dark; then a real click on Upcoming in the sidebar.
+    func testTodayViewWithTheSidebarShownAndHidden() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("tag-bar")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("today-sidebar")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
-        let tomorrow = AppFixtures.date(2026, 9, 23)
-        var carried = AppFixtures.task("math pset 4 #pset", dueAt: today, sortKey: 1000)
-        carried.plannedFor = AppFixtures.date(2026, 9, 18)
-        var done = AppFixtures.task("read chapter 3 #reading", dueAt: today, sortKey: 6000)
-        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        func carried(_ title: String, from day: Int, sortKey: Double) -> TickTask {
+            var task = AppFixtures.task(title, dueAt: today, sortKey: sortKey)
+            task.plannedFor = AppFixtures.date(2026, 9, day)
+            return task
+        }
+        var ticked = AppFixtures.task("water the plants", dueAt: today, sortKey: 5000)
+        ticked.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        var yesterday = AppFixtures.task("return library books #reading", dueAt: AppFixtures.date(2026, 9, 21), sortKey: 1000)
+        yesterday.completedAt = AppFixtures.date(2026, 9, 21, 18)
         let rows = [
-            carried,
-            AppFixtures.task("email Dieter about the lab position #email #lab", dueAt: today, sortKey: 2000),
-            AppFixtures.task("stats pset #pset", dueAt: today, sortKey: 3000),
-            AppFixtures.task("call mom", dueAt: today, sortKey: 4000),
-            AppFixtures.task("read chapter 5 #reading", dueAt: today, sortKey: 5000),
-            done,
-            AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 1000),
-            AppFixtures.task("gym #gym", dueAt: tomorrow, sortKey: 2000),
-            AppFixtures.task("chem pset #pset", dueAt: AppFixtures.date(2026, 9, 26), sortKey: 1000),
+            carried("renew passport #japan-trip", from: 15, sortKey: 1000),
+            carried("call mom", from: 21, sortKey: 2000),
+            AppFixtures.task("email TA about regrade #school", dueAt: today, sortKey: 1000),
+            AppFixtures.task("math pset 5 #school", dueAt: today, sortKey: 2000),
+            AppFixtures.task("read Dune #reading", dueAt: today, sortKey: 3000),
+            ticked,
+            yesterday,
+            AppFixtures.task("laundry", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1000),
+            AppFixtures.task("book flights #japan-trip", sortKey: 1000),
         ]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         store.focus = .browsing
+        store.selectedTaskID = rows[2].id
         let controller = AppController(store: store)
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+        let shownWidth = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: shownWidth, height: Theme.windowMinHeight),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -688,79 +697,61 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        func frames(_ name: String) async throws -> String {
+        func frames(_ name: String, sidebar: Bool) async throws -> String {
+            let width = Theme.windowMinWidth(sidebar: sidebar)
+            window.setContentSize(NSSize(width: width, height: Theme.windowMinHeight))
             let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: sidebar)
+            await settle(host)
             try snapshot(host, to: light)
             window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: sidebar)
             await settle(host)
             try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
             window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: sidebar)
             await settle(host)
             return try recognizedText(light)
         }
 
-        /// Click the topmost on-screen `text` inside the top `band` of the window, the
-        /// way a mouse would. An AppKit control such as the segmented switch tracks the
-        /// mouse in its own loop until the button comes up, so for one of those the
-        /// mouse-up is queued first, where that loop will find it.
-        func click(_ text: String, inTopFraction band: CGFloat = 1, tracksMouse: Bool = false) async throws {
-            let probe = output.appendingPathComponent("probe.png")
-            try snapshot(host, to: probe)
-            defer { try? FileManager.default.removeItem(at: probe) }
-            let found = try XCTUnwrap(try textBox(text, in: probe, inTopFraction: band), "\(text) is on screen")
-            let point = NSPoint(x: found.midX * host.bounds.width,
-                                y: (host.isFlipped ? 1 - found.midY : found.midY) * host.bounds.height)
-            func event(_ type: NSEvent.EventType) throws -> NSEvent {
-                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            }
-            window.makeKey()
-            // `hitTest` takes a point in the superview's coordinates, not the view's own.
-            let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
-            if tracksMouse {
-                NSApp.postEvent(try event(.leftMouseUp), atStart: false)
-                target.mouseDown(with: try event(.leftMouseDown))
-            } else {
-                target.mouseDown(with: try event(.leftMouseDown))
-                target.mouseUp(with: try event(.leftMouseUp))
-            }
-            try await _Concurrency.Task.sleep(for: .milliseconds(400))
-            await settle(host)
+        let shown = try await frames("01-today-sidebar", sidebar: true)
+        for text in ["Today", "Upcoming", "Pages", "Japan trip", "Reading", "School", "New Page", "renew passport", "math pset 5"] {
+            XCTAssertTrue(shown.contains(text), "\(text) is on screen: \(shown)")
         }
+        XCTAssertFalse(shown.contains("laundry"), "tomorrow is not Today's: \(shown)")
+        XCTAssertFalse(shown.contains("book flights"), "an undated page task is not Today's: \(shown)")
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[1].id, rows[2].id, rows[3].id, rows[4].id, rows[5].id, rows[6].id],
+                       "carried by the day planned for, then planned by hand, then ticked off, then Done")
 
-        let byDay = try await frames("01-by-day")
-        XCTAssertTrue(byDay.contains("All"), byDay)
-        XCTAssertTrue(byDay.contains("pset"), byDay)
-        XCTAssertTrue(byDay.contains("Tag"), "the Day / Tag switch is on screen: \(byDay)")
+        let hidden = try await frames("02-today-no-sidebar", sidebar: false)
+        XCTAssertFalse(hidden.contains("Upcoming"), hidden)
+        XCTAssertTrue(hidden.contains("renew passport"), hidden)
 
-        // The pills sit in the top fifth of the window, above every row's tag.
-        try await click("pset", inTopFraction: 0.2)
-        XCTAssertEqual(store.shownTag, "pset")
-        XCTAssertEqual(Set(store.orderedTaskIDs()), [rows[0].id, rows[2].id, rows[8].id])
-        let shown = try await frames("02-pset-shown")
-        XCTAssertTrue(shown.contains("What needs doing in #pset?"), shown)
-        XCTAssertFalse(shown.contains("call mom"), shown)
-
-        try await click("All", inTopFraction: 0.2)
-        XCTAssertNil(store.shownTag)
-
-        try await click("Tag", inTopFraction: 0.2, tracksMouse: true)
-        XCTAssertEqual(store.grouping, .tag)
-        let byTag = try await frames("03-by-tag")
-        for header in ["#EMAIL", "#GYM", "#PSET", "#READING", "NO TAG"] {
-            XCTAssertTrue(byTag.contains(header), "\(header) heads a group: \(byTag)")
+        // A real click on Upcoming in the sidebar.
+        window.setContentSize(NSSize(width: shownWidth, height: Theme.windowMinHeight))
+        host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+        await settle(host)
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        let found = try XCTUnwrap(try textBox("Upcoming", in: probe), "Upcoming is on screen")
+        let point = NSPoint(x: found.midX * host.bounds.width, y: (host.isFlipped ? 1 - found.midY : found.midY) * host.bounds.height)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         }
-        XCTAssertEqual(store.orderedTaskIDs().first, rows[1].id, "email Dieter sits under #email, its first tag")
-
-        try await click("lab", inTopFraction: 0.2)
-        XCTAssertEqual(store.groupedTasks().map(\.group), [.tag("lab")])
-        _ = try await frames("04-by-tag-lab-shown")
-
-        try await click("Day", inTopFraction: 0.2, tracksMouse: true)
-        XCTAssertEqual(store.grouping, .day)
+        window.makeKey()
+        let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+        target.mouseDown(with: try event(.leftMouseDown))
+        target.mouseUp(with: try event(.leftMouseUp))
+        try await _Concurrency.Task.sleep(for: .milliseconds(400))
+        await settle(host)
+        XCTAssertEqual(store.destination, .upcoming)
+        let upcoming = try await frames("03-upcoming", sidebar: true)
+        XCTAssertTrue(upcoming.contains("laundry"), upcoming)
+        XCTAssertTrue(upcoming.contains("book flights"), "Someday holds it until pages open: \(upcoming)")
+        XCTAssertFalse(upcoming.contains("math pset 5"), upcoming)
     }
 
     /// One row per age from 1 to 8 days put off, so the badge's yellow-to-red ramp can be
@@ -1093,6 +1084,7 @@ final class NativeEvidenceTests: XCTestCase {
         // Scheduling is unchanged: This Weekend still lands next Saturday, and the list's
         // date column names it the same way.
         controller.perform(.schedule(.thisWeekend), onRow: task.id)
+        controller.perform(.show(.upcoming))
         await settle(host)
         XCTAssertEqual(store.task(id: task.id)?.dueAt, nextSaturday)
         try await store.flush()
@@ -1444,44 +1436,35 @@ private struct WindowContents: View {
 
 /// Production components and bindings, without RootView's global app lifecycle or
 /// frame autosave (both intentionally target the user's real profile).
+/// The production window contents, ``RootContent``, at a fixed size and appearance.
+///
+/// Not a copy of the window's layout: a copy shows a window that does not exist the
+/// moment the real one changes. `sidebar` sets whether the sidebar shows; the window is
+/// its minimum width either way unless `width` says otherwise.
 private struct EvidenceSurface: View {
     let controller: AppController
     var dark = false
     var height: CGFloat = Theme.windowMinHeight
+    var width: CGFloat?
     /// Off by default so still snapshots never catch a frame mid-animation.
     var animates = false
-    private var store: TaskStore { controller.store }
+
+    init(controller: AppController, dark: Bool = false, height: CGFloat = Theme.windowMinHeight,
+         width: CGFloat? = nil, animates: Bool = false, sidebar: Bool = false) {
+        self.controller = controller
+        self.dark = dark
+        self.height = height
+        self.width = width
+        self.animates = animates
+        controller.isSidebarVisible = sidebar
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            CaptureBar(controller: controller)
-            Rectangle().fill(Theme.separatorColor).frame(height: Theme.separatorHeight)
-            TaskListView(store: store,
-                selection: Binding(get: { store.selectedTaskID }, set: { store.selectedTaskID = $0 }),
-                focus: Binding(get: { store.focus }, set: { controller.setFocus($0) }),
-                editor: InlineEditor(
-                    text: Binding(get: { controller.inlineEditText }, set: { controller.inlineEditText = $0 }),
-                    begin: { controller.beginInlineEdit(for: $0) },
-                    commit: { controller.perform(.commitInlineEdit) },
-                    cancel: { controller.perform(.cancelInlineEdit) }),
-                datePopover: RowPopoverPresenter(targetID: controller.datePopoverTaskID,
-                    open: { controller.requestDatePopover(for: $0) },
-                    close: { controller.dismissDatePopover() },
-                    content: { AnyView(DatePopover(controller: controller)) }),
-                notesPopover: RowPopoverPresenter(targetID: controller.notesTaskID,
-                    open: { controller.requestNotes(for: $0) },
-                    close: { controller.closeNotes() },
-                    content: { AnyView(NotesPopover(controller: controller)) }),
-                onSelectTag: { controller.showTag($0) },
-                rowMenu: controller.rowMenuPresenter,
-                onClearDone: { controller.perform(.clearDone) })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            FooterView(store: store)
-        }
-        .shortcutSheet(controller)
-        .frame(width: 420, height: height)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .environment(\.colorScheme, dark ? .dark : .light)
-        .transaction { if !animates { $0.disablesAnimations = true } }
+        RootContent(controller: controller)
+            .frame(width: width ?? Theme.windowMinWidth(sidebar: controller.isSidebarVisible), height: height)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .transaction { if !animates { $0.disablesAnimations = true } }
     }
 }
 

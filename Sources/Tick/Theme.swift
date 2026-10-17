@@ -13,9 +13,40 @@ import TickCore
 enum Theme {
     // MARK: - Window
 
-    /// "Window 420 x 640 minimum, restoring its frame."
+    /// "Window 420 x 640 minimum, restoring its frame." With the sidebar showing, the
+    /// minimum width grows by the sidebar and its rule, so the list never gets narrower.
     static let windowMinWidth: CGFloat = 420
     static let windowMinHeight: CGFloat = 640
+
+    // MARK: - Sidebar
+
+    /// About 200 pt, like Notes' and Mail's: room for a page name and its count.
+    static let sidebarWidth: CGFloat = 200
+    static let sidebarRuleWidth: CGFloat = 1
+    static let sidebarInsetX: CGFloat = 8
+    static let sidebarTopPadding: CGFloat = 6
+    static let sidebarRowHeight: CGFloat = 28
+    static let sidebarRowSpacing: CGFloat = 1
+    static let sidebarRowRadius: CGFloat = 6
+    static let sidebarRowPaddingX: CGFloat = 8
+    static let sidebarIconSize: CGFloat = 15
+    static let sidebarIconGap: CGFloat = 8
+    static let sidebarDotSize: CGFloat = 8
+    static let sidebarCountFontSize: CGFloat = 11.5
+    static let sidebarGroupFontSize: CGFloat = 10.5
+    static let sidebarGroupTopPadding: CGFloat = 14
+    static let sidebarGroupBottomPadding: CGFloat = 4
+    static let sidebarSyncBottomPadding: CGFloat = 10
+    /// The selected row's fill, a neutral like the system's unemphasized selection: the
+    /// accent stays for the list's selection.
+    static let sidebarSelectionOpacity: Double = 0.085
+    static let sidebarHoverOpacity: Double = 0.045
+    static let sidebarDisabledOpacity: Double = 0.45
+
+    /// The window's minimum width with the sidebar showing or hidden.
+    static func windowMinWidth(sidebar: Bool) -> CGFloat {
+        windowMinWidth + (sidebar ? sidebarWidth + sidebarRuleWidth : 0)
+    }
 
     // MARK: - Rows
 
@@ -165,20 +196,6 @@ enum Theme {
     static let tagFillOpacity: Double = 0.13
     static let tagSpacing: CGFloat = 4
     static let tagLeadingGap: CGFloat = 6
-
-    /// The tag bar under the capture field: one pill per tag with its open count, `All`
-    /// first, wrapping onto more lines as needed. A pill is the tag's dot, name and count on
-    /// a faint grey; the shown one takes the tag's colour for its text, a tint of it for its
-    /// fill and a hairline of it for its border.
-    static let tagBarFontSize: CGFloat = 11.5
-    static let tagPillHeight: CGFloat = 20
-    static let tagPillPaddingX: CGFloat = 8
-    static let tagPillSpacing: CGFloat = 5
-    static let tagPillDotSize: CGFloat = 6
-    static let tagPillRestOpacity: Double = 0.06
-    static let tagPillShownFillOpacity: Double = 0.16
-    static let tagPillShownBorderOpacity: Double = 0.35
-    static let tagBarTopGap: CGFloat = 3
 
     // MARK: - Notes
 

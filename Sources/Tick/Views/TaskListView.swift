@@ -4,9 +4,8 @@ import TickCore
 
 /// The list: floating section headers, 34 pt rows, and drag-to-reorder.
 ///
-/// The headers are whatever ``TaskStore/groupedTasks()`` says: the date sections when the
-/// list is grouped by day, the tags when it is grouped by tag. Rows are only dragged by
-/// day, where the order on screen is the order the user made.
+/// The headers are whatever ``TaskStore/groupedTasks()`` says for the list the window
+/// shows: Today with Done below it, Upcoming's sections, or a page.
 ///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every row is exactly
 /// ``Theme/rowHeight`` and every header exactly ``Theme/sectionHeaderHeight``, so the
@@ -83,8 +82,8 @@ struct TaskListView: View {
                             header(of: block)
                         }
                     }
-                    // Grouped by day, Today is always there to say it is empty. Grouped by
-                    // tag nothing is, so a list with nothing to show says so here.
+                    // Today is always there to say it is empty. Upcoming has no header
+                    // when it has nothing, so a list with nothing to show says so here.
                     if blocks.isEmpty {
                         emptyPlaceholder
                             .padding(.top, Theme.sectionHeaderTopPadding)
@@ -110,7 +109,7 @@ struct TaskListView: View {
                 guard let selection, drag == nil else { return }
                 reveal(selection, using: proxy)
             }
-            .onChange(of: store.grouping) { _, _ in
+            .onChange(of: store.destination) { _, _ in
                 guard let selection, drag == nil else { return }
                 _Concurrency.Task { reveal(selection, using: proxy) }
             }
@@ -149,7 +148,7 @@ struct TaskListView: View {
                     isSelected: isSelected,
                     suppressesSeparator: isSelected || nextIsSelected,
                     isLastInSection: index == block.rows.count - 1,
-                    hiddenTag: block.group.tag,
+                    hiddenTag: block.group.pageTag,
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,
@@ -217,11 +216,12 @@ struct TaskListView: View {
     private func header(of block: SectionBlock) -> some View {
         SectionHeaderView(
             title: block.group.title,
-            tint: block.group.tag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) },
+            tint: block.group.pageTag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) },
             resolvedDate: block.section.flatMap {
                 DateColumn.headerText(for: $0, now: store.sectionDate, calendar: store.sectionCalendar)
             },
-            count: block.rows.count,
+            // What is left to do, as the sidebar and the badge count; Done counts its rows.
+            count: block.section == .done ? block.rows.count : block.rows.lazy.filter { !$0.isCompleted }.count,
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
             onToggleCollapse: { toggleCollapse(block) },
@@ -240,7 +240,11 @@ struct TaskListView: View {
 
     private var emptyText: String {
         if isFiltering { return "No matching tasks" }
-        return store.grouping == .day ? "Nothing due today" : "Nothing to do"
+        switch store.destination {
+        case .today: return "Nothing due today"
+        case .upcoming: return "Nothing coming up"
+        case .page: return "Nothing here yet"
+        }
     }
 
     /// The 2 pt bar showing where the dragged row will land. Drawn in content
@@ -284,14 +288,14 @@ struct TaskListView: View {
         }
     }
 
-    /// `true` while `Cmd-F` or the tag bar is narrowing the list.
+    /// `true` while `Cmd-F` is narrowing the list.
     private var isFiltering: Bool { store.isNarrowed }
 
     /// Done starts collapsed; Later collapses past its 15-row threshold. An active
     /// filter opens everything, because a hidden match is a broken search.
     /// `count` is an autoclosure because only Later's threshold ever needs it, and
     /// asking the store for a section count is a full pass over every task.
-    /// A tag group never collapses: it is the thing the user asked to see.
+    /// A page's group never collapses: it is the thing the user asked to see.
     private func isCollapsed(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
         guard !isFiltering, let section = group.section else { return false }
         if let override = collapseOverrides[group] { return override }
@@ -320,8 +324,7 @@ struct TaskListView: View {
         hasher.combine(store.tasks.count)
         hasher.combine(store.boundaryRevision)
         hasher.combine(store.filterText)
-        hasher.combine(store.shownTag)
-        hasher.combine(store.grouping)
+        hasher.combine(store.destination)
         hasher.combine(collapseOverrides)
         // Ticking a row off re-sorts it below the open rows, which is a shape change too.
         hasher.combine(store.tasks.lazy.filter(\.isCompleted).count)
@@ -348,8 +351,7 @@ struct TaskListView: View {
 
     /// - Returns: `true` when a section had to be opened.
     private func expandSection(containing id: UUID) -> Bool {
-        guard let task = store.task(id: id) else { return false }
-        let group = store.group(of: task)
+        guard let task = store.task(id: id), let group = store.group(of: task) else { return false }
         guard let section = group.section, isCollapsed(group, count: store.count(in: section)) else { return false }
         withAnimation(Theme.rollAnimation) { collapseOverrides[group] = false }
         return true
@@ -398,11 +400,14 @@ struct TaskListView: View {
     private func updateDrag(taskID: UUID, value: DragGesture.Value) {
         // A filtered list shows a subset of each section, so a drop index computed from
         // it would not mean what the store's reorder means. Reorder is disabled instead
-        // of being subtly wrong. Grouped by tag there is no hand order to change at all.
-        guard !isFiltering, store.grouping == .day else { return }
-        // Completed rows are ordered by when they were completed, not by hand, so there
-        // is nowhere to drag one to.
-        guard drag != nil || store.task(id: taskID)?.isCompleted == false else { return }
+        // of being subtly wrong.
+        guard !isFiltering else { return }
+        if drag == nil {
+            // Completed rows are ordered by when they were completed, and due-soon
+            // deadlines by their deadline, not by hand, so there is nowhere to drag one to.
+            guard let task = store.task(id: taskID), !task.isCompleted else { return }
+            if store.destination == .today, store.todayGroup(of: task) == .deadline { return }
+        }
 
         var state: DragState
         let isStart: Bool

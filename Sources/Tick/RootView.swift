@@ -26,7 +26,7 @@ struct RootView: View {
         RootContent(controller: controller)
             .background(WindowConfigurator(
                 autosaveName: frameAutosaveName,
-                minSize: CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
+                minSize: CGSize(width: Theme.windowMinWidth(sidebar: controller.isSidebarVisible), height: Theme.windowMinHeight)
             ))
             .task {
                 AppEnvironment.shared.start()
@@ -46,6 +46,7 @@ struct RootView: View {
 ///
 /// Kept apart so a test can mount the production window contents over an environment of
 /// its own, without touching ``AppEnvironment/shared``, which opens the real database.
+/// The UI evidence tests render exactly this view.
 struct RootContent: View {
     let controller: AppController
 
@@ -56,6 +57,32 @@ struct RootContent: View {
     private var store: TaskStore { controller.store }
 
     var body: some View {
+        HStack(spacing: 0) {
+            if controller.isSidebarVisible {
+                SidebarView(controller: controller)
+                    .frame(width: Theme.sidebarWidth)
+                    .disabled(!controller.acceptsInput)
+                Rectangle()
+                    .fill(Theme.footerRuleColor)
+                    .frame(width: Theme.sidebarRuleWidth)
+            }
+            main
+        }
+        .shortcutSheet(controller)
+        .frame(minWidth: Theme.windowMinWidth(sidebar: controller.isSidebarVisible), minHeight: Theme.windowMinHeight)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($listHasKeyboard)
+        .onKeyPress(phases: .down) { press in
+            controller.handle(KeyChord(press)) ? .handled : .ignored
+        }
+        .onChange(of: store.focus, initial: true) { _, mode in
+            listHasKeyboard = (mode == .browsing)
+        }
+    }
+
+    /// The capture bar, the list and the footer.
+    private var main: some View {
         VStack(spacing: 0) {
             if let message = controller.persistenceMessage {
                 Text(message)
@@ -71,21 +98,12 @@ struct RootContent: View {
             hairline
             list
                 .disabled(!controller.acceptsInput)
+            // The sidebar shows how sync is doing; with it hidden, the footer does.
             FooterView(
-                store: store, syncProblem: controller.syncProblem, updateLine: controller.updateLine,
-                onUpdate: { controller.installUpdate?() })
+                store: store, syncProblem: controller.isSidebarVisible ? nil : controller.syncProblem,
+                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() })
         }
-        .shortcutSheet(controller)
-        .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($listHasKeyboard)
-        .onKeyPress(phases: .down) { press in
-            controller.handle(KeyChord(press)) ? .handled : .ignored
-        }
-        .onChange(of: store.focus, initial: true) { _, mode in
-            listHasKeyboard = (mode == .browsing)
-        }
+        .frame(minWidth: Theme.windowMinWidth)
     }
 
     // MARK: List
@@ -104,7 +122,7 @@ struct RootContent: View {
             editor: inlineEditor,
             datePopover: datePopover,
             notesPopover: notesPopover,
-            onSelectTag: { controller.showTag($0) },
+            onSelectTag: { controller.filter(byTag: $0) },
             rowMenu: controller.rowMenuPresenter,
             onClearDone: { controller.perform(.clearDone) }
         )
@@ -169,6 +187,9 @@ struct RootContent: View {
 
 /// Gives the SwiftUI window its minimum size and its frame autosave name, so the window
 /// comes back where the user left it across launches.
+///
+/// Showing the sidebar raises the minimum width; a window narrower than that grows to it,
+/// keeping its left edge and staying on its screen, so the list never gets narrower.
 private struct WindowConfigurator: NSViewRepresentable {
     let autosaveName: String
     let minSize: CGSize
@@ -176,16 +197,30 @@ private struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = ConfiguringView()
         view.configure = { window in
-            window.minSize = minSize
             // AppKit restores the saved frame the moment the name is set.
             if window.frameAutosaveName != autosaveName {
                 window.setFrameAutosaveName(autosaveName)
             }
+            Self.apply(minSize, to: window)
         }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let window = nsView.window else { return }
+        Self.apply(minSize, to: window)
+    }
+
+    private static func apply(_ minSize: CGSize, to window: NSWindow) {
+        window.minSize = minSize
+        guard window.frame.width < minSize.width else { return }
+        var frame = window.frame
+        frame.size.width = minSize.width
+        if let visible = window.screen?.visibleFrame, frame.maxX > visible.maxX {
+            frame.origin.x = max(visible.minX, visible.maxX - frame.width)
+        }
+        window.setFrame(frame, display: true, animate: false)
+    }
 
     /// `viewDidMoveToWindow` is the one hook that fires exactly when the window exists,
     /// which avoids dispatching onto the main queue and the Sendable problem that brings.

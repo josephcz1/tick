@@ -75,7 +75,6 @@ struct CaptureBar: View {
             field
             hintRow
             if controller.isFilterActive { filterField }
-            TagBar(controller: controller)
         }
         .padding(.horizontal, Theme.capturePaddingX)
         .padding(.vertical, Theme.capturePaddingY)
@@ -113,11 +112,8 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
-    /// While the tag bar shows one tag, a new task joins it (see
-    /// ``AppController/captureTitle(for:)``), and the placeholder says so.
     private var placeholder: String {
-        guard let tag = controller.store.shownTag else { return "What needs doing?" }
-        return "What needs doing in #\(tag)?"
+        "What needs doing?"
     }
 
     // MARK: Chip and hint
@@ -143,7 +139,6 @@ struct CaptureBar: View {
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            GroupingSwitch(controller: controller)
         }
         .animation(.snappy(duration: 0.12), value: chipText)
     }
@@ -174,7 +169,7 @@ struct CaptureBar: View {
         HStack(spacing: 4) {
             CaptureTextField(
                 text: filterText,
-                placeholder: "Filter all sections",
+                placeholder: "Filter this list",
                 isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
                 fontSize: Theme.captureFontSize - 1,
                 onSubmit: { _ in controller.perform(.clearFilter) },

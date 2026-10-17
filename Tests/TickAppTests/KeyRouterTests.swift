@@ -26,6 +26,22 @@ final class KeyRouterTests: XCTestCase {
         }
     }
 
+    /// `Cmd-1` and `Cmd-2` were the Day and Tag groupings; they are Today and Upcoming
+    /// now, and `Control-Command-S` shows or hides the sidebar, from any focus. No other
+    /// Command-digit means anything yet.
+    func testTheViewAndSidebarKeysWorkInEveryState() {
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
+            XCTAssertEqual(action(.letter("1", .command), mode), .show(.today), "\(mode)")
+            XCTAssertEqual(action(.letter("2", .command), mode), .show(.upcoming), "\(mode)")
+            XCTAssertEqual(action(.letter("s", [.control, .command]), mode), .toggleSidebar, "\(mode)")
+            for digit in "3456789" {
+                XCTAssertNil(action(.letter(digit, .command), mode), "\(digit) in \(mode)")
+            }
+        }
+        XCTAssertNil(action(.letter("s", .command), .browsing), "Command-S alone is not the sidebar")
+        XCTAssertNil(action(.letter("1", [.command, .option]), .browsing))
+    }
+
     func testUndoAndRedo() {
         XCTAssertEqual(action(.letter("z", .command), .browsing), .undo)
         XCTAssertEqual(action(.letter("z", [.command, .shift]), .browsing), .redo)

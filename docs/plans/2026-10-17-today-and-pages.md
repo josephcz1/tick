@@ -361,6 +361,16 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
 - 2026-10-17, slice 2: the sync tables' subject columns and the `sync_record` rebuild live inside `v3_pages` rather than a fourth migration, since nothing on this branch has been installed.
   A page is whole once it has `createdAt`; its other fields are optional.
   A page's first record sends only the fields the user set plus `createdAt`, never defaults for the rest, so a first edit on one Mac cannot wipe a concurrent rename on the other (slice 2 review); when the merged state then holds more than the row this Mac wrote, the row is rebuilt from it.
+- 2026-10-17, slice 3, interim behaviour until later slices replace it:
+  Today's Done still holds tagged tasks completed on earlier days (slice 6 moves them to their pages);
+  a click on a row's `#tag` label narrows the list on screen as `Cmd-F #tag` does (slice 6 makes it open the page);
+  `Cmd-F` filters the list on screen (slice 5 searches everything);
+  Cmd-3 to Cmd-9 do nothing yet (slice 6).
+- 2026-10-17, slice 3, decisions the plan left open:
+  the header count and the footer count what is left to do in the list on screen, so the Today header, the sidebar and the badge always agree (the footer used to count every open task, which disagreed with Today);
+  the sync status line sits at the sidebar's foot while the sidebar shows, and in the footer while it is hidden, so it is never shown twice or lost;
+  the sidebar's hidden state is remembered between launches, like the selected list;
+  `NativeEvidenceTests.EvidenceSurface` now wraps the production `RootContent` instead of copying its layout, which removes the hazard of the copy drifting from the window.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

@@ -302,11 +302,12 @@ final class AppControllerTests: XCTestCase {
 
     func testUpAndDownWalkTheListSkippingHeaders() {
         let controller = makeController(tasks: [
-            AppFixtures.task("today", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 0),
             AppFixtures.task("tomorrow", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 0),
+            AppFixtures.task("next week", dueAt: AppFixtures.date(2026, 10, 5), sortKey: 0),
             AppFixtures.task("someday", sortKey: 0),
         ])
         let store = controller.store
+        store.destination = .upcoming
         store.focus = .browsing
         let order = store.orderedTaskIDs()
         XCTAssertEqual(order.count, 3)
@@ -343,6 +344,7 @@ final class AppControllerTests: XCTestCase {
     func testCommandDeleteRemovesTheRowAndUndoBringsItBack() {
         let controller = makeController(tasks: [AppFixtures.task("a"), AppFixtures.task("b", sortKey: 1)])
         let store = controller.store
+        store.destination = .upcoming
         guard let first = store.tasks.first else { return XCTFail("missing fixture task") }
         store.selectedTaskID = first.id
         store.focus = .browsing
@@ -432,6 +434,22 @@ final class AppControllerTests: XCTestCase {
 
     func testCommandDownAcrossASectionEdgeRedatesTheRow() {
         let controller = makeController(tasks: [
+            AppFixtures.task("only tomorrow row", dueAt: AppFixtures.date(2026, 9, 23)),
+        ])
+        let store = controller.store
+        store.destination = .upcoming
+        guard let task = store.tasks.first else { return XCTFail("missing fixture task") }
+        store.selectedTaskID = task.id
+        store.focus = .browsing
+
+        XCTAssertTrue(controller.handle(KeyChord(.downArrow, .command)))
+
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 24))
+        XCTAssertEqual(store.section(of: XCTUnwrapped(store.task(id: task.id))), .next7)
+    }
+
+    func testCommandDownAtTheBottomOfTodayStaysInToday() {
+        let controller = makeController(tasks: [
             AppFixtures.task("only today row", dueAt: AppFixtures.date(2026, 9, 22)),
         ])
         let store = controller.store
@@ -439,10 +457,9 @@ final class AppControllerTests: XCTestCase {
         store.selectedTaskID = task.id
         store.focus = .browsing
 
-        XCTAssertTrue(controller.handle(KeyChord(.downArrow, .command)))
+        controller.perform(.moveWithinSection(delta: 1))
 
-        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 23))
-        XCTAssertEqual(store.section(of: XCTUnwrapped(store.task(id: task.id))), .tomorrow)
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 22), "nothing below Today to move into")
     }
 
     // MARK: - Inline edit
@@ -1104,148 +1121,135 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(controller.notesDraft, "saved on the way out")
     }
 
-    // MARK: - Tags
+    // MARK: - Tag labels
 
-    func testClickingATagShowsOnlyThatGroupAndEscEndsIt() {
+    func testClickingATagLabelNarrowsTheListToItAndEscEndsIt() {
         let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22))
-        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1)
+        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
         let email = AppFixtures.task("email Dieter #email", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 2)
         let controller = makeController(tasks: [math, stats, email])
         let store = controller.store
         store.focus = .capturing
         controller.captureText = "half a thought"
+        store.selectedTaskID = email.id
 
-        controller.showTag("pset")
+        controller.filter(byTag: "pset")
 
-        XCTAssertEqual(store.shownTag, "pset")
-        XCTAssertFalse(controller.isFilterActive, "the tag bar marks the tag; no search box opens")
-        XCTAssertEqual(store.filterText, "")
-        XCTAssertEqual(Set(store.orderedTaskIDs()), [math.id, stats.id])
-        XCTAssertEqual(store.focus, .browsing, "the list keeps the keyboard so the arrows walk the group")
+        XCTAssertEqual(store.filterText, "#pset")
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.orderedTaskIDs(), [math.id, stats.id])
+        XCTAssertEqual(store.selectedTaskID, math.id, "Space never acts on a hidden row")
+        XCTAssertEqual(store.focus, .browsing, "the list keeps the keyboard so the arrows walk the tag")
         XCTAssertEqual(controller.captureText, "half a thought", "a half-typed capture is kept")
 
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
-        XCTAssertNil(store.shownTag)
-        XCTAssertEqual(store.orderedTaskIDs().count, 3)
-    }
-
-    func testAllShowsEveryTaskAgain() {
-        let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22))
-        let mom = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [math, mom])
-        controller.showTag("pset")
-
-        controller.showTag(nil)
-
-        XCTAssertNil(controller.store.shownTag)
-        XCTAssertEqual(controller.store.orderedTaskIDs(), [math.id, mom.id])
-    }
-
-    func testEscClearsASearchBeforeTheShownTag() {
-        let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22))
-        let stats = AppFixtures.task("stats pset #pset", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [math, stats])
-        let store = controller.store
-        controller.showTag("pset")
-        controller.perform(.beginFilter)
-        store.filterText = "math"
-        XCTAssertEqual(store.orderedTaskIDs(), [math.id])
-
-        controller.perform(.clearFilter)
         XCTAssertEqual(store.filterText, "")
-        XCTAssertFalse(controller.isFilterActive)
-        XCTAssertEqual(store.shownTag, "pset", "the search goes first; the tag stays")
-
-        XCTAssertTrue(controller.handle(KeyChord(.escape)))
-        XCTAssertNil(store.shownTag)
-    }
-
-    func testShowingATagMovesTheSelectionOntoTheGroup() {
-        let mom = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22))
-        let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [mom, math])
-        controller.store.selectedTaskID = mom.id
-
-        controller.showTag("pset")
-
-        XCTAssertEqual(controller.store.selectedTaskID, math.id, "Space never acts on a hidden row")
-    }
-
-    func testANewTaskJoinsTheShownTag() {
-        let controller = makeController()
-        let store = controller.store
-        controller.showTag("pset")
-        controller.perform(.focusCapture)
-
-        controller.captureText = "chem pset tomorrow"
-        controller.perform(.commitCapture(verbatim: false))
-        controller.captureText = "lab writeup #pset"
-        controller.perform(.commitCapture(verbatim: false))
-        controller.captureText = "lab report #lab"
-        controller.perform(.commitCapture(verbatim: false))
-
-        XCTAssertEqual(Set(store.tasks.map(\.title)), ["chem pset #pset", "lab writeup #pset", "lab report #lab #pset"])
-        XCTAssertEqual(store.task(id: store.selectedTaskID ?? UUID())?.title, "lab report #lab #pset",
-                       "the new row is on screen and selected")
         XCTAssertEqual(store.orderedTaskIDs().count, 3)
     }
 
-    func testANewTaskIsLeftAloneWhenNoTagIsShown() {
-        let controller = makeController()
-        controller.perform(.focusCapture)
-        controller.captureText = "call mom"
-        controller.perform(.commitCapture(verbatim: false))
-
-        XCTAssertEqual(controller.store.tasks.map(\.title), ["call mom"])
-    }
-
-    func testCommandOneAndTwoGroupTheListByDayAndByTag() {
-        let math = AppFixtures.task("math pset #pset", dueAt: AppFixtures.date(2026, 9, 23))
-        let mom = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [math, mom])
-        let store = controller.store
-        store.focus = .browsing
-        XCTAssertFalse(controller.canPerform(.setGrouping(.day)), "already grouped by day")
-
-        XCTAssertTrue(controller.handle(.letter("2", .command)))
-        XCTAssertEqual(store.grouping, .tag)
-        XCTAssertEqual(store.orderedTaskIDs(), [math.id, mom.id])
-        XCTAssertFalse(controller.canPerform(.moveWithinSection(delta: -1)), "no hand order to change by tag")
-
-        // Mid-capture too: Command-digits type nothing in a text field.
-        store.focus = .capturing
-        XCTAssertTrue(controller.handle(.letter("1", .command)))
-        XCTAssertEqual(store.grouping, .day)
-        XCTAssertEqual(store.orderedTaskIDs(), [mom.id, math.id])
-    }
-
-    func testClickingATagCommitsAnOpenEditFirst() {
+    func testClickingATagLabelCommitsAnOpenEditAndSavesAnOpenNotesBox() {
         let editing = AppFixtures.task("stats pset #pset")
-        let controller = makeController(tasks: [editing])
+        let noted = AppFixtures.task("math pset #pset", sortKey: 1)
+        let controller = makeController(tasks: [editing, noted])
         let store = controller.store
         controller.beginInlineEdit(for: editing.id)
         controller.inlineEditText = "stats pset 4 #pset"
-
-        controller.showTag("pset")
-
+        controller.filter(byTag: "pset")
         XCTAssertEqual(store.task(id: editing.id)?.title, "stats pset 4 #pset")
-        XCTAssertEqual(store.focus, .browsing)
-        XCTAssertEqual(store.shownTag, "pset")
+
+        controller.requestNotes(for: noted.id)
+        controller.notesDraft = "canvas link"
+        controller.filter(byTag: "pset")
+        XCTAssertNil(controller.notesTaskID)
+        XCTAssertEqual(store.task(id: noted.id)?.notes, "canvas link")
     }
 
-    func testClickingATagSavesAnOpenNotesBox() {
-        let task = AppFixtures.task("math pset #pset")
-        let controller = makeController(tasks: [task])
+    // MARK: - Today, Upcoming and the sidebar
+
+    func testCommandOneAndTwoShowTodayAndUpcomingFromAnyFocus() {
+        let today = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22))
+        let tomorrow = AppFixtures.task("math pset", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1)
+        let controller = makeController(tasks: [today, tomorrow])
         let store = controller.store
         store.focus = .browsing
-        controller.requestNotes(for: task.id)
-        controller.notesDraft = "canvas link"
+        store.selectedTaskID = today.id
+        XCTAssertEqual(store.orderedTaskIDs(), [today.id])
 
-        controller.showTag("pset")
+        XCTAssertTrue(controller.handle(.letter("2", .command)))
+        XCTAssertEqual(store.destination, .upcoming)
+        XCTAssertEqual(store.orderedTaskIDs(), [tomorrow.id])
+        XCTAssertEqual(store.selectedTaskID, tomorrow.id, "the selection moves onto the list on screen")
 
-        XCTAssertNil(controller.notesTaskID)
-        XCTAssertEqual(store.task(id: task.id)?.notes, "canvas link")
-        XCTAssertEqual(store.shownTag, "pset")
+        // Mid-capture too: Command-digits type nothing in a text field, and the draft stays.
+        store.focus = .capturing
+        controller.captureText = "half"
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        XCTAssertEqual(store.destination, .today)
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(controller.captureText, "half")
+    }
+
+    func testShowingAnotherListEndsAFilterAndCommitsAnOpenEdit() {
+        let task = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22))
+        let controller = makeController(tasks: [task])
+        let store = controller.store
+        controller.perform(.beginFilter)
+        store.filterText = "mom"
+        controller.perform(.show(.upcoming))
+        XCTAssertEqual(store.filterText, "")
+        XCTAssertFalse(controller.isFilterActive)
+
+        controller.perform(.show(.today))
+        controller.beginInlineEdit(for: task.id)
+        controller.inlineEditText = "call mom back"
+        controller.perform(.show(.upcoming))
+        XCTAssertEqual(store.task(id: task.id)?.title, "call mom back")
+        XCTAssertEqual(store.focus, .browsing)
+    }
+
+    func testPagesDoNotOpenYet() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #pset")])
+        XCTAssertFalse(controller.canPerform(.show(.page("pset"))))
+        controller.perform(.show(.page("pset")))
+        XCTAssertEqual(controller.store.destination, .today)
+    }
+
+    func testControlCommandSTogglesTheSidebarFromAnyFocusAndItIsRemembered() {
+        let session = RememberedSession()
+        let store = TaskStore(clock: AppFixtures.clock, session: session)
+        let controller = AppController(store: store)
+        XCTAssertTrue(controller.isSidebarVisible, "the sidebar shows by default")
+
+        store.focus = .capturing
+        XCTAssertTrue(controller.handle(.letter("s", [.control, .command])))
+        XCTAssertFalse(controller.isSidebarVisible)
+        XCTAssertTrue(session.isSidebarHidden)
+        XCTAssertFalse(AppController(store: store).isSidebarVisible, "a relaunch keeps it hidden")
+
+        store.focus = .browsing
+        XCTAssertTrue(controller.handle(.letter("s", [.control, .command])))
+        XCTAssertTrue(controller.isSidebarVisible)
+        XCTAssertFalse(session.isSidebarHidden)
+    }
+
+    func testTheListOnScreenIsRememberedBetweenLaunches() {
+        let session = RememberedSession()
+        let store = TaskStore(clock: AppFixtures.clock, session: session)
+        AppController(store: store).perform(.show(.upcoming))
+        XCTAssertEqual(session.destination, .upcoming)
+        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: session).destination, .upcoming)
+    }
+
+    func testQuickCaptureShowsToday() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset", dueAt: AppFixtures.date(2026, 9, 25))])
+        controller.perform(.show(.upcoming))
+        controller.captureText = "a thought"
+
+        controller.summonCapture()
+
+        XCTAssertEqual(controller.store.destination, .today, "a thought captured from another app lands in Today")
+        XCTAssertEqual(controller.store.focus, .capturing)
+        XCTAssertEqual(controller.captureText, "a thought")
     }
 
     // MARK: - Helpers

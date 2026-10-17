@@ -129,38 +129,67 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 3, "the list's whole read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// The same frame grouped by tag, with the tag bar's counts: every title is read for
-    /// its tags, so this is the heavier of the two layouts, about two and a half sorts.
-    /// Bounded the same way, for the same reason: reading every title on every pass
-    /// instead of the store's tag index costs about eight.
-    func testTheTagLayoutAndTagBarReadAtFiveThousandTasksFitInAFrame() {
+    /// Five thousand tasks over twenty days around today, carried, planned and coming up,
+    /// with deadlines on some and two tags on each.
+    private func lensSeeds() -> [TickTask] {
         var seeds: [TickTask] = []
-        for day in 0..<10 {
-            let due = Fixtures.date(2026, 9, 15 + day)
-            seeds += (0..<500).map { index in
-                Fixtures.task(
+        for day in 0..<20 {
+            let due = Fixtures.date(2026, 9, 12 + day)
+            seeds += (0..<250).map { index in
+                var task = Fixtures.task(
                     title: "task \(index) for the week #course\(index % 20) #term",
                     dueAt: due,
                     plannedFor: due,
                     sortKey: Double(index) * SortKey.gap
                 )
+                if index % 25 == 0 { task.deadlineAt = Fixtures.date(2026, 9, 20 + index % 10) }
+                return task
             }
         }
-        let store = Fixtures.store(tasks: seeds)
-        store.grouping = .tag
+        // The roll has carried everything before today into it.
+        return seeds.map { DayBoundary.carried($0, now: Fixtures.now, calendar: Fixtures.calendar) }
+    }
 
+    /// The Today view's read and its open count: every task classified by the lens, the
+    /// rows it shows sorted into their groups, the carried rows bucketed by the day they
+    /// were planned for, and Done. About 1.6 sorts; bounded under 3, as the day layout is.
+    /// Building Done from every section's sorted rows cost about 2.4.
+    func testTheTodayLensAtFiveThousandTasksFitsInAFrame() {
+        let store = Fixtures.store(tasks: lensSeeds())
+        store.destination = .today
         _ = store.groupedTasks()
         var rows = 0
-        var tags = 0
+        var open = 0
         let cost = costInSorts(of: store) {
             rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
-            tags = store.tagCounts().count
-            _ = store.openCount
+            open = store.openTodayCount
         }
+        XCTAssertEqual(rows, 2_840, "eleven days carried or planned for today, and the ninety later deadlines in range")
+        XCTAssertEqual(open, rows)
+        XCTAssertLessThan(cost.sorts, 3, "the Today view's read took \(cost.elapsed), \(cost.sorts) sorts")
+    }
 
-        XCTAssertEqual(rows, 5_000)
-        XCTAssertEqual(tags, 21)
-        XCTAssertLessThan(cost.sorts, 4, "the tag layout's read took \(cost.elapsed), \(cost.sorts) sorts")
+    /// Upcoming's read: the day sections less what Today shows. About 1.2 sorts; bounded
+    /// under 3.
+    func testUpcomingsGroupingAtFiveThousandTasksFitsInAFrame() {
+        let store = Fixtures.store(tasks: lensSeeds())
+        store.destination = .upcoming
+        _ = store.groupedTasks()
+        var rows = 0
+        let cost = costInSorts(of: store) { rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count } }
+        XCTAssertEqual(rows, 5_000 - 2_840)
+        XCTAssertLessThan(cost.sorts, 3, "Upcoming's read took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
+    /// The sidebar's pages: every task's tags from the store's tag index, counted per tag.
+    /// About half a sort; bounded under 2.
+    func testTheSidebarsPagesAtFiveThousandTasksFitInAFrame() {
+        let store = Fixtures.store(tasks: lensSeeds())
+        _ = store.sidebarPages()
+        var pages = 0
+        let cost = costInSorts(of: store) { pages = store.sidebarPages().count }
+        XCTAssertEqual(pages, 21)
+        XCTAssertLessThan(cost.sorts, 2, "the sidebar's pages took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
     // MARK: - Importing a batch from the other Mac

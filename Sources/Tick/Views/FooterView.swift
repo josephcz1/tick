@@ -75,9 +75,9 @@ struct FooterView: View {
         (store.awaySummary?.days ?? 0) > 0
     }
 
+    /// Open tasks in the list on screen, whatever the filter shows.
     private var openCount: String {
-        let open = store.tasks.filter { !$0.isCompleted }.count
-        return "\(plural(open, "task")) open"
+        "\(plural(store.openCountOnScreen, "task")) open"
     }
 
     private func plural(_ count: Int, _ noun: String) -> String {

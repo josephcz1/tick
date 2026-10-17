@@ -1,0 +1,266 @@
+import Foundation
+
+/// A page as the sidebar lists it.
+public struct SidebarPage: Identifiable, Hashable, Sendable {
+    /// The page's tag.
+    public let tag: String
+    /// What the sidebar shows: the page's own name, or one made from the tag.
+    public let displayName: String
+    /// Open tasks carrying the tag.
+    public let openCount: Int
+    /// `true` when the page has a record of its own, not only tasks carrying its tag.
+    public let hasRecord: Bool
+
+    public var id: String { tag }
+
+    public init(tag: String, displayName: String, openCount: Int, hasRecord: Bool) {
+        self.tag = tag
+        self.displayName = displayName
+        self.openCount = openCount
+        self.hasRecord = hasRecord
+    }
+}
+
+/// What each view shows, and how rows move in the Today view.
+extension TaskStore {
+    // MARK: - Rows
+
+    /// Every task that shows as a row of its own: every task but a step whose parent is
+    /// here. A step whose parent is missing is an orphan, and shows as a task.
+    ///
+    /// The one predicate the views, the counts and the badge leave steps out through.
+    func listRows() -> [Task] {
+        guard tasks.contains(where: { $0.parentID != nil }) else { return tasks }
+        let ids = Set(tasks.map(\.id))
+        return tasks.filter { task in task.parentID.map { !ids.contains($0) } ?? true }
+    }
+
+    /// `true` when `task` shows as a row of its own. See ``listRows()``.
+    public func isListRow(_ task: Task) -> Bool {
+        guard let parent = task.parentID else { return true }
+        return self.task(id: parent) == nil
+    }
+
+    /// The task's group in the Today view, or `nil` when Today does not show it.
+    public func todayGroup(of task: Task) -> TodayGroup? {
+        guard isListRow(task) else { return nil }
+        return Lens.Window(today: sectionDate, calendar: sectionCalendar).group(of: task)
+    }
+
+    /// Every row the Today view shows, grouped and in order, not filtered.
+    func todayGroups() -> [TodayGroup: [Task]] {
+        let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
+        var rows: [(task: Task, group: TodayGroup)] = []
+        for task in listRows() {
+            if let group = window.group(of: task) { rows.append((task, group)) }
+        }
+        return Lens.ordered(rows, calendar: sectionCalendar)
+    }
+
+    /// The Today view's rows top to bottom, not filtered: due-soon and missed deadlines,
+    /// rows carried from earlier days, rows planned for today, then rows ticked off today.
+    public func todayRows() -> [Task] {
+        let groups = todayGroups()
+        return [TodayGroup.deadline, .carried, .planned, .completed].flatMap { groups[$0] ?? [] }
+    }
+
+    /// One group of the Today view, in order, not filtered.
+    func todayRows(in group: TodayGroup) -> [Task] {
+        todayGroups()[group] ?? []
+    }
+
+    // MARK: - Views
+
+    /// Every visible group with its rows, top to bottom: what the list renders for
+    /// ``destination``, narrowed by ``filterText``.
+    ///
+    /// - Today: one group, then Done collapsed at the bottom.
+    /// - Upcoming: Tomorrow, Next 7 Days, Later and Someday, leaving out whatever Today
+    ///   shows. Empty groups are left out.
+    /// - A page: its tasks, then Done.
+    public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
+        let query = filterQuery
+        switch destination {
+        case .today:
+            var result: [(group: ListGroup, tasks: [Task])] = [
+                (.section(.today), todayRows().filter { matchesFilter($0, query: query) }),
+            ]
+            // Only Done, not every section: sorting all of them to keep one would cost
+            // more than the rest of the read.
+            let start = sectionDate
+            let done = listRows()
+                .filter { ($0.completedAt.map { $0 < start } ?? false) && matchesFilter($0, query: query) }
+                .sorted(by: Sectioning.isOrderedBefore)
+            if !done.isEmpty { result.append((.section(.done), done)) }
+            return result
+        case .upcoming:
+            let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
+            let grouped = groupedFilteredTasks()
+            return [Section.tomorrow, .next7, .later, .someday].compactMap { section in
+                let rows = (grouped[section] ?? []).filter { window.group(of: $0) == nil }
+                return rows.isEmpty ? nil : (.section(section), rows)
+            }
+        case .page(let tag):
+            let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+            var open: [Task] = []
+            var done: [Task] = []
+            for task in listRows() where tags(of: task).contains(tag) && matchesFilter(task, query: query) {
+                if dayWindow.section(for: task) == .done { done.append(task) } else { open.append(task) }
+            }
+            var result: [(group: ListGroup, tasks: [Task])] = [(.page(tag), open.sorted(by: Sectioning.isOrderedBefore))]
+            if !done.isEmpty { result.append((.section(.done), done.sorted(by: Sectioning.isOrderedBefore))) }
+            return result
+        }
+    }
+
+    /// The group a task sits under in the current view, or `nil` when the view does not
+    /// show it.
+    public func group(of task: Task) -> ListGroup? {
+        guard isListRow(task) else { return nil }
+        let section = section(of: task)
+        switch destination {
+        case .today:
+            if todayGroup(of: task) != nil { return .section(.today) }
+            return section == .done ? .section(.done) : nil
+        case .upcoming:
+            guard section != .today, section != .done, todayGroup(of: task) == nil else { return nil }
+            return .section(section)
+        case .page(let tag):
+            guard tags(of: task).contains(tag) else { return nil }
+            return section == .done ? .section(.done) : .page(tag)
+        }
+    }
+
+    /// Open tasks in the list ``destination`` names, ignoring ``filterText``: what the
+    /// footer counts.
+    public var openCountOnScreen: Int {
+        switch destination {
+        case .today:
+            return openTodayCount
+        case .upcoming:
+            let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
+            let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+            return listRows().lazy.filter { task in
+                !task.isCompleted && dayWindow.section(for: task) != .today && window.group(of: task) == nil
+            }.count
+        case .page(let tag):
+            return listRows().lazy.filter { !$0.isCompleted && self.tags(of: $0).contains(tag) }.count
+        }
+    }
+
+    /// Every page the sidebar lists: every tag on a task here, and every page with a record
+    /// of its own, alphabetically by the name it shows.
+    public func sidebarPages() -> [SidebarPage] {
+        var open: [String: Int] = [:]
+        for task in listRows() {
+            for tag in tags(of: task) {
+                open[tag, default: 0] += task.isCompleted ? 0 : 1
+            }
+        }
+        for tag in pages.keys where open[tag] == nil { open[tag] = 0 }
+        return open
+            .map { SidebarPage(tag: $0.key, displayName: Page.displayName(title: pages[$0.key]?.title, tag: $0.key),
+                               openCount: $0.value, hasRecord: pages[$0.key] != nil) }
+            .sorted { lhs, rhs in
+                let order = lhs.displayName.localizedStandardCompare(rhs.displayName)
+                return order == .orderedSame ? lhs.tag < rhs.tag : order == .orderedAscending
+            }
+    }
+
+    // MARK: - Moving rows in Today
+
+    /// Drop an open row of the Today view at `index` among its open rows, counted after
+    /// taking it out.
+    ///
+    /// - A due-soon or missed deadline row is ordered by its deadline and never moves.
+    /// - A carried row reorders among the rows carried from the same day, since carried
+    ///   rows are ordered by the day they were planned for first. Dropped among the rows
+    ///   planned for today, it is rescheduled to today, as `T` does, which resets its carry.
+    /// - A row planned for today reorders among those; dropped above them, it lands at the
+    ///   top of its group rather than among the carried rows.
+    func moveInToday(_ id: UUID, toIndex index: Int) {
+        guard let task = task(id: id), let group = todayGroup(of: task) else { return }
+        let groups = todayGroups()
+        let deadlines = groups[.deadline] ?? []
+        let carried = (groups[.carried] ?? []).filter { $0.id != id }
+        let planned = (groups[.planned] ?? []).filter { $0.id != id }
+        let afterDeadlines = index - deadlines.count
+
+        switch group {
+        case .carried where afterDeadlines < carried.count:
+            let position = max(0, afterDeadlines)
+            let sameDay = carried.indices.filter { isSamePlannedDay(carried[$0], task) }
+            guard let first = sameDay.first, let last = sameDay.last else { return }
+            let clamped = min(max(position, first), last + 1)
+            perform(reorder(task, among: Array(carried[first...last]), at: clamped - first))
+        case .carried:
+            moveIntoToday(task, among: planned, at: afterDeadlines - carried.count)
+        case .planned:
+            perform(reorder(task, among: planned, at: min(max(0, afterDeadlines - carried.count), planned.count)))
+        case .deadline, .completed:
+            return
+        }
+    }
+
+    /// `Cmd-Up` / `Cmd-Down` in the Today view: one step within the row's group. A carried
+    /// row stepping down past the rows carried from its day joins the top of today's,
+    /// rescheduled to today; nothing steps up into the carried rows or out of Today.
+    func moveInToday(_ id: UUID, by delta: Int) {
+        guard let task = task(id: id), let group = todayGroup(of: task) else { return }
+        let groups = todayGroups()
+        switch group {
+        case .carried:
+            let sameDay = (groups[.carried] ?? []).filter { isSamePlannedDay($0, task) }
+            guard let index = sameDay.firstIndex(where: { $0.id == id }) else { return }
+            let target = index + delta
+            if sameDay.indices.contains(target) {
+                perform(reorder(task, among: sameDay.filter { $0.id != id }, at: target))
+            } else if delta > 0 {
+                moveIntoToday(task, among: groups[.planned] ?? [], at: 0)
+            }
+        case .planned:
+            let planned = groups[.planned] ?? []
+            guard let index = planned.firstIndex(where: { $0.id == id }) else { return }
+            let target = index + delta
+            guard planned.indices.contains(target) else { return }
+            perform(reorder(task, among: planned.filter { $0.id != id }, at: target))
+        case .deadline, .completed:
+            return
+        }
+    }
+
+    private func isSamePlannedDay(_ lhs: Task, _ rhs: Task) -> Bool {
+        guard let left = lhs.plannedFor, let right = rhs.plannedFor else { return lhs.plannedFor == rhs.plannedFor }
+        return sectionCalendar.isDate(left, inSameDayAs: right)
+    }
+
+    /// A carried row rescheduled to today and placed among the rows planned for today, as
+    /// one undo step.
+    private func moveIntoToday(_ task: Task, among planned: [Task], at position: Int) {
+        let reschedule = Reschedule(
+            taskID: task.id,
+            before: Reschedule.Schedule(of: task),
+            after: .chosen(sectionDate, hasTime: false),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: "Move Task"
+        )
+        let move = reorder(task, among: planned, at: min(max(0, position), planned.count))
+        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
+    }
+
+    /// `task` given the key that puts it at `position` among `peers`, which do not include
+    /// it, renumbering them first when there is no room between neighbours.
+    private func reorder(_ task: Task, among peers: [Task], at position: Int) -> MoveTask {
+        let placed = placement(atIndex: position, among: peers)
+        return MoveTask(
+            taskID: task.id,
+            previousSortKey: task.sortKey,
+            newSortKey: placed.sortKey,
+            rebalance: placed.keys,
+            previousKeys: placed.previousKeys,
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now
+        )
+    }
+}

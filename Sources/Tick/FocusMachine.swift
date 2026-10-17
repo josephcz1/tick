@@ -229,8 +229,11 @@ enum AppAction: Hashable, Sendable {
     /// only one tag.
     case clearFilter
 
-    /// `Cmd-1` / `Cmd-2`, or the switch in the tag bar: group the list by day or by tag.
-    case setGrouping(ListGrouping)
+    /// `Cmd-1` Today, `Cmd-2` Upcoming, or a click in the sidebar: show that list.
+    case show(Destination)
+
+    /// `Control-Command-S` or View ▸ Show/Hide Sidebar.
+    case toggleSidebar
 
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
@@ -297,7 +300,7 @@ enum AppAction: Hashable, Sendable {
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .setGrouping, .commitInlineEdit, .cancelInlineEdit,
+             .beginFilter, .clearFilter, .show, .toggleSidebar, .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:
             false
@@ -368,6 +371,8 @@ enum KeyRouter {
     /// Commands that mean the same thing in all three states.
     private static func global(_ chord: KeyChord) -> AppAction? {
         guard chord.modifiers.contains(.command) else { return nil }
+        // Mail's, Notes' and Finder's sidebar key.
+        if chord.modifiers == [.command, .control], chord.key == .character("s") { return .toggleSidebar }
         guard !chord.modifiers.contains(.control) else { return nil }
 
         switch chord.key {
@@ -375,11 +380,11 @@ enum KeyRouter {
             return .focusCapture
         case .character("f"):
             return .beginFilter
-        // Finder's View menu uses the same keys for its layouts.
+        // The sidebar's first two rows, from any focus.
         case .character("1") where chord.modifiers == .command:
-            return .setGrouping(.day)
+            return .show(.today)
         case .character("2") where chord.modifiers == .command:
-            return .setGrouping(.tag)
+            return .show(.upcoming)
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
         default:

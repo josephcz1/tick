@@ -73,20 +73,13 @@ public final class TaskStore {
     /// ever reads the wall clock directly.
     public var clock: any TickClock
 
-    /// Free-text filter from `Cmd-F`, applied across all sections by ``tasks(in:)``.
+    /// Free-text filter from `Cmd-F`, applied to the rows ``groupedTasks()`` returns.
     /// Empty means no filtering.
     public var filterText: String
 
-    /// The tag the tag bar is showing, or `nil` for every task.
-    ///
-    /// It narrows the list exactly as ``filterText`` does and combines with it, so a
-    /// `Cmd-F` search inside one tag's tasks works. Not remembered between launches: like
-    /// a search, it is about this sitting.
-    public var shownTag: String?
-
-    /// Whether the list is grouped by day or by tag. Remembered in ``session``.
-    public var grouping: ListGrouping {
-        didSet { session?.listGrouping = grouping }
+    /// Which list the window shows. Remembered in ``session``.
+    public var destination: Destination {
+        didSet { session?.destination = destination }
     }
 
     /// Which of the three focus states the window is in.
@@ -229,8 +222,7 @@ public final class TaskStore {
         self.lastBoundaryContext = context
         self.hydrationChanges = database == nil ? nil : [:]
         self.filterText = ""
-        self.shownTag = nil
-        self.grouping = session?.listGrouping ?? .day
+        self.destination = session?.destination ?? .today
         self.focus = .capturing
         self.selectedTaskID = nil
         self.interactionDepth = 0
@@ -339,64 +331,9 @@ public final class TaskStore {
         }
     }
 
-    /// Every visible group with its rows, top to bottom: what the list renders.
-    ///
-    /// Grouped by day it is ``sectionedTasks()``, one group per section. Grouped by tag it
-    /// is one group per tag in alphabetical order, then the untagged rows, then Done. A
-    /// task sits under one group only, its first tag's, so a row is never on screen twice;
-    /// while the tag bar shows a tag, every row is under that one. Inside a tag group the
-    /// rows keep the order the day grouping shows them in, read top to bottom, and a row
-    /// ticked off today sinks below the open ones. No tag group is shown when empty.
-    public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
-        switch grouping {
-        case .day:
-            return sectionedTasks().map { (group: .section($0.section), tasks: $0.tasks) }
-        case .tag:
-            return tagGroupedTasks()
-        }
-    }
-
-    /// The group a task sits under right now, in the current grouping.
-    public func group(of task: Task) -> ListGroup {
-        let section = section(of: task)
-        guard grouping == .tag, section != .done else { return .section(section) }
-        return tagGroup(of: task)
-    }
-
-    /// `true` while the list shows only part of itself: a `Cmd-F` filter, or a tag shown
-    /// from the tag bar.
+    /// `true` while `Cmd-F` narrows the list.
     public var isNarrowed: Bool {
-        shownTag != nil || !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// Every tag on a task outside Done, alphabetically, with how many open tasks carry
-    /// it: what the tag bar offers.
-    ///
-    /// Deliberately ignores ``filterText`` and ``shownTag``, so the bar always offers
-    /// every group rather than only the one on screen. The shown tag is offered even when
-    /// no task carries it any more, so the bar never loses its selection.
-    public func tagCounts() -> [TagCount] {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        var open: [String: Int] = [:]
-        for task in tasks where window.section(for: task) != .done {
-            for tag in tags(of: task) {
-                open[tag, default: 0] += task.isCompleted ? 0 : 1
-            }
-        }
-        if let shownTag, open[shownTag] == nil { open[shownTag] = 0 }
-        return open.keys
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { TagCount(tag: $0, openCount: open[$0] ?? 0) }
-    }
-
-    /// Open tasks outside Done, whatever their tag: the tag bar's `All` count.
-    public var openCount: Int {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        var count = 0
-        for task in tasks where !task.isCompleted && window.section(for: task) != .done {
-            count += 1
-        }
-        return count
+        !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Sections to render, top to bottom.
@@ -411,8 +348,8 @@ public final class TaskStore {
         tasks(in: section).count
     }
 
-    /// Open tasks in ``Section/today``: due today plus everything carried forward.
-    /// This is the number the Dock badge shows.
+    /// Open rows in the Today view: deadlines due soon or missed, rows carried from an
+    /// earlier day and rows planned for today. This is the number the Dock badge shows.
     ///
     /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
     /// Rows completed today stay in Today, dimmed, but do not count.
@@ -422,9 +359,10 @@ public final class TaskStore {
     /// It classifies against the section date rather than ``now``, so it agrees with
     /// what the Today header shows even while a day roll is deferred.
     public var openTodayCount: Int {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
+        let rows = listRows()
         var count = 0
-        for task in tasks where !task.isCompleted && window.section(for: task) == .today {
+        for task in rows where !task.isCompleted && window.group(of: task) != nil {
             count += 1
         }
         return count
@@ -457,7 +395,7 @@ public final class TaskStore {
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        return tasks
+        return listRows()
             .filter { window.section(for: $0) == section }
             .sorted { Sectioning.isOrderedBefore($0, $1) }
     }
@@ -471,50 +409,6 @@ public final class TaskStore {
         rows(in: section).filter { !$0.isCompleted }
     }
 
-    /// ``groupedTasks()`` for ``ListGrouping/tag``.
-    ///
-    /// Built from the day layout's rows rather than sorted afresh: walking the sections
-    /// top to bottom and appending each row to its tag's group leaves every group in the
-    /// day order already. Only the ticked-off rows, which sink below the open ones in the
-    /// order they were completed, need sorting, and there are few of those. Sorting all
-    /// 5,000 rows again cost several times the day layout's whole read.
-    private func tagGroupedTasks() -> [(group: ListGroup, tasks: [Task])] {
-        let bySection = groupedFilteredTasks()
-        var open: [ListGroup: [Task]] = [:]
-        var completed: [ListGroup: [Task]] = [:]
-        for section in Section.displayOrder where section != .done {
-            for task in bySection[section] ?? [] {
-                let group = tagGroup(of: task)
-                if task.isCompleted {
-                    completed[group, default: []].append(task)
-                } else {
-                    open[group, default: []].append(task)
-                }
-            }
-        }
-
-        let tags = Set(open.keys).union(completed.keys).compactMap(\.tag)
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        var result: [(group: ListGroup, tasks: [Task])] = []
-        for group in tags.map(ListGroup.tag) + [.untagged] {
-            let rows = (open[group] ?? []) + (completed[group] ?? []).sorted(by: Sectioning.isOrderedBefore)
-            if !rows.isEmpty { result.append((group: group, tasks: rows)) }
-        }
-        if let done = bySection[.done], !done.isEmpty {
-            result.append((group: .section(.done), tasks: done))
-        }
-        return result
-    }
-
-    /// The tag group an open task belongs under: the shown tag when it carries it, so a
-    /// row with `#email #lab` sits under `#lab` while `#lab` is shown, and otherwise its
-    /// first tag.
-    private func tagGroup(of task: Task) -> ListGroup {
-        let tags = tags(of: task)
-        if let shownTag, tags.contains(shownTag) { return .tag(shownTag) }
-        return tags.first.map(ListGroup.tag) ?? .untagged
-    }
-
     /// ``Task/tags``, from ``tagIndex``.
     func tags(of task: Task) -> [String] {
         tagIndex[task.id]?.tags ?? task.tags
@@ -523,11 +417,11 @@ public final class TaskStore {
     /// Every task that passes the filter, grouped by section and sorted within it.
     ///
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
-    private func groupedFilteredTasks() -> [Section: [Task]] {
+    func groupedFilteredTasks() -> [Section: [Task]] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         let query = filterQuery
         var grouped: [Section: [Task]] = [:]
-        for task in tasks where matchesFilter(task, query: query) {
+        for task in listRows() where matchesFilter(task, query: query) {
             grouped[window.section(for: task), default: []].append(task)
         }
         return grouped.mapValues { $0.sorted { Sectioning.isOrderedBefore($0, $1) } }
@@ -536,7 +430,7 @@ public final class TaskStore {
     /// What ``filterText`` asks for, resolved once per read rather than once per task:
     /// trimming and recognising a tag inside the predicate would allocate for every row
     /// in the list on every pass.
-    private enum FilterQuery {
+    enum FilterQuery {
         /// No filter: everything shows.
         case everything
         /// The filter is exactly one tag, such as `#pset`: tasks with that tag, and only
@@ -546,24 +440,23 @@ public final class TaskStore {
         case text(String)
     }
 
-    private var filterQuery: FilterQuery {
+    var filterQuery: FilterQuery {
         let needle = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
         if needle.isEmpty { return .everything }
         if let tag = Tags.query(needle) { return .tag(tag) }
         return .text(needle)
     }
 
-    /// `true` when the task carries ``shownTag`` (or none is shown) and ``filterText`` is
-    /// empty, is a single tag the task carries, or otherwise is in its title or notes.
+    /// `true` when ``filterText`` is empty, is a single tag the task carries, or
+    /// otherwise is in its title or notes.
     ///
-    /// The single definition of what `Cmd-F` and the tag bar show. Views must not reimplement it:
-    /// a second copy is a second answer the moment either one changes.
+    /// The single definition of what `Cmd-F` shows. Views must not reimplement it: a
+    /// second copy is a second answer the moment either one changes.
     public func matchesFilter(_ task: Task) -> Bool {
         matchesFilter(task, query: filterQuery)
     }
 
-    private func matchesFilter(_ task: Task, query: FilterQuery) -> Bool {
-        if let shownTag, !tags(of: task).contains(shownTag) { return false }
+    func matchesFilter(_ task: Task, query: FilterQuery) -> Bool {
         switch query {
         case .everything:
             return true
@@ -605,7 +498,8 @@ public final class TaskStore {
             updatedAt: now
         )
 
-        let peers = openRows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
+        let section = Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
+        let peers = section == .today ? todayRows(in: .planned) : openRows(in: section)
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -688,10 +582,12 @@ public final class TaskStore {
     /// ordered by when they were completed, so there is nothing to reorder and moving
     /// one is a no-op.
     public func move(_ id: UUID, toIndex index: Int, in section: Section) {
-        // Grouped by tag, rows run by due date: there is no hand-made order on screen to
-        // change, and a section index would mean nothing there.
-        guard grouping == .day else { return }
         guard let task = task(id: id), !task.isCompleted else { return }
+        // The Today view orders its rows by the lens, not by one section's keys.
+        if section == .today, destination == .today {
+            moveInToday(id, toIndex: index)
+            return
+        }
         let origin = self.section(of: task)
         guard section == origin || section.acceptsDrop else { return }
 
@@ -739,6 +635,10 @@ public final class TaskStore {
     /// ordered by completion time, so stepping past the last open row crosses the edge.
     public func moveWithinSection(_ id: UUID, by delta: Int) {
         guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
+        if destination == .today, todayGroup(of: task) != nil {
+            moveInToday(id, by: delta)
+            return
+        }
         let section = self.section(of: task)
         let peers = openRows(in: section)
         guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
@@ -1304,7 +1204,7 @@ public final class TaskStore {
     // MARK: - Placement
 
     /// Where a row is about to land, and the renumbering that had to happen first.
-    private struct Placement {
+    struct Placement {
         /// The key to give the row.
         var sortKey: Double
 
@@ -1322,7 +1222,7 @@ public final class TaskStore {
 
     /// The key that puts a row at `index` among `rows`, renumbering the section first if
     /// the neighbours have run out of room to bisect.
-    private func placement(atIndex index: Int, among rows: [Task]) -> Placement {
+    func placement(atIndex index: Int, among rows: [Task]) -> Placement {
         if let key = SortKey.key(forInserting: index, into: rows, jitter: sortJitter) {
             return Placement(sortKey: key)
         }

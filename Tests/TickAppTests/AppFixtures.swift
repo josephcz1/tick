@@ -80,3 +80,13 @@ enum AppFixtures {
         )
     }
 }
+
+/// A ``SessionState`` that remembers in memory, so what the window remembers between
+/// launches can be tested without touching the user's defaults.
+@MainActor
+final class RememberedSession: SessionState {
+    var lastSeenAt: Date?
+    var tagColorSlots: [String: Int] = [:]
+    var destination: Destination?
+    var isSidebarHidden = false
+}

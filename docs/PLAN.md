@@ -5,7 +5,8 @@ Where this file and any other document disagree, this file wins.
 The reviewable design rationale lives in `.lavish/todo-mac-app-plan-20260922.html`, but no agent needs to read it.
 
 Tick is a native macOS todo list.
-One window, one list, grouped by when things are due, or by `#tag` at the flip of a switch.
+One window with a sidebar: Today, Upcoming, then pages.
+Today is a lens, not a box: it shows only what needs you today, wherever the task lives.
 You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a due date on it.
 
 ## Non-goals
@@ -114,7 +115,7 @@ Nothing about section membership is ever stored.
 
 | Section | Rule |
 |---|---|
-| Today | Due today, plus everything carried forward from any earlier day. Always shown even when empty. |
+| Today | Due today, plus everything carried forward from any earlier day. |
 | Tomorrow | Due tomorrow. |
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
@@ -126,6 +127,43 @@ This is the design, not an omission.
 
 Within a section, open tasks sort by `sort_key` only, and completed tasks follow them in the order they were completed.
 A new task gets a `sort_key` placing it chronologically among its peers, and after that any manual drag is authoritative forever.
+
+## Today, Upcoming and the sidebar
+
+The window has a sidebar on the left, 200 pt wide: Today with its open count, Upcoming, a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
+The selected list is remembered between launches in `UserDefaults`, and so is whether the sidebar is hidden.
+View ▸ Show/Hide Sidebar and `Control-Command-S` toggle it; with the sidebar hidden the window keeps its 420 x 640 minimum, and with it shown the minimum width grows by the sidebar's width, a narrower window growing to it.
+The sidebar never takes the keyboard.
+Until pages open (see [Today and Pages](plans/2026-10-17-today-and-pages.md)), their rows and New Page are shown disabled.
+
+### The Today lens
+
+The Today view shows what needs you today, classified against the store's section date, not the wall clock, so it agrees with the Dock badge while a day roll is deferred (`Lens` in `TickCore`):
+
+- Open tasks with a deadline within `Lens.deadlineLeadDays` (3) days, or missed.
+- Open tasks planned for today, and tasks carried from an earlier day.
+- Tasks ticked off today that would otherwise be there.
+- Never a step, and never an undated task with no deadline.
+
+Below them sits Done, collapsed, as before.
+Its header reads `TODAY` with the date and how many rows are left to do.
+
+Top to bottom, Today orders:
+
+1. Due-soon and missed deadline rows, by deadline then creation. They are never dragged.
+2. Rows carried from earlier days, by the day they were planned for, then by `sort_key`. A carried row's key was set among the rows planned for its own day, so a day coming round never interleaves keys from different days.
+3. Rows planned for today, by `sort_key`.
+4. Rows ticked off today, in the order they were ticked off.
+
+A drag reorders within the carried rows, among those planned for the same day, or within today's rows.
+A carried row dropped among today's rows is rescheduled to today, as `T` does, which resets its carry, as one undo step with the move.
+A row planned for today dropped above today's rows lands at the top of its own group.
+`Cmd-Up` / `Cmd-Down` step within the group; a carried row stepping down past its day's rows joins the top of today's, rescheduled; nothing steps up into the carried rows or out of Today.
+The midnight carry is `.local` and changes no `sort_key`, so both Macs order carried rows the same way.
+
+### Upcoming
+
+Upcoming shows Tomorrow, Next 7 Days, Later and Someday, leaving out whatever Today shows, and says `Nothing coming up` when empty.
 
 ## Carry-forward
 
@@ -260,7 +298,7 @@ Five paths, all funnelling into one `Reschedule` command so all five share one u
 4. Dragging a row under a different section header applies that section's date. Dropping within a section is a pure reorder and never touches the date.
 5. Editing a title inline re-runs the parser on commit.
 
-The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim `—` that is just as clickable.
+The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim dash (`Theme.dateEmptyGlyph`) that is just as clickable.
 
 ### The date popover
 
@@ -275,11 +313,13 @@ It must open within 60 ms.
 
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
-Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters across all sections.
-Grouping: `Cmd-1` groups the list by day and `Cmd-2` by tag, from any focus, as Finder's View menu does for its layouts.
+Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters the list on screen.
+Lists: `Cmd-1` shows Today and `Cmd-2` Upcoming, from any focus; `Control-Command-S` shows or hides the sidebar.
+Showing another list commits an open inline edit, saves an open notes box, ends a `Cmd-F` filter and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 
 Quick Capture: `Control-Option-T` works from any app on the Mac.
-It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), and focuses the capture field with any half-typed draft intact.
+It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), shows Today, and focuses the capture field with any half-typed draft intact.
+A thought captured from another app lands in Today, never silently in a list chosen days ago.
 An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; an open notes box is closed and saved; a `Cmd-F` filter is closed.
 An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
 Pressing it again with capture already focused changes nothing.
@@ -361,35 +401,10 @@ A tag that disappears keeps its colour in case it comes back, but frees it for t
 The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.
 The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task table; `TagColors` in `TickCore` is the rule.
 
-### The tag bar
-
-Once any task has a tag, a row of pills sits under the capture field's hint line: `All` first, then every tag on a task outside Done, alphabetically.
-Each pill is the tag's colour dot, its name and how many open tasks carry it; a tag whose tasks were all ticked off today still has a pill, with no number.
-The pills wrap onto another line rather than scrolling, so no tag is ever hidden off the edge.
-
-Clicking a pill shows only that tag's tasks, across every section, and the pill takes the tag's colour; clicking it again, `All` or `Esc` shows everything.
-Clicking a row's tag label does the same as clicking its pill.
-A shown tag matches that tag and only that tag, so `#pset` does not also show `#psets`.
-It combines with a `Cmd-F` search, and `Esc` clears the search first and the shown tag after.
-The list keeps the keyboard, and when the selected row is not part of the tag the selection moves to the first row that is.
-A click on a pill or a label commits an open inline edit and saves an open notes box first, as every row click does.
-While a tag is shown, the capture placeholder reads `What needs doing in #pset?` and a new task that does not name the tag gets it added, so it lands in the group on screen instead of vanishing.
-The shown tag is not remembered between launches; like a search, it is about this sitting.
-
-`Cmd-F` still filters by any text, and a filter that is exactly one tag matches only that tag, as a pill does.
-The filter field has a clear button while it holds text; `Esc` and `Return` end the filter as before.
-
-### Grouping by tag
-
-A `Day | Tag` switch at the right end of the hint line, `Cmd-1` / `Cmd-2`, and View ▸ Group by Day / Group by Tag lay the list out by day, as everywhere else in this spec, or by tag.
-The choice is remembered between launches in `UserDefaults`, beside the tag colours.
-
-By tag, each tag is a group headed by the tag in its own colour, alphabetically, then `No Tag`, then Done, collapsed at the bottom as always.
-A task sits under its first tag only, so a row is never on screen twice, and its other tags still show as labels; the group's own tag is not repeated on its rows.
-While a tag is shown, every row is under that tag, even where it is not the row's first.
-Inside a group the rows keep the order the day layout shows them in, read top to bottom, each with its date in the date column, and a row ticked off today sinks below the open ones.
-There is no empty Today by tag: a list with nothing to show says `Nothing to do`, or `No matching tasks` while narrowed.
-Rows cannot be dragged or moved with `Cmd-Up` / `Cmd-Down` while grouped by tag, since there is no hand-made order on screen to change; the menu items are disabled.
+Clicking a row's tag label narrows the list on screen to that tag, as `Cmd-F #tag` does: a filter that is exactly one tag matches only that tag, so `#pset` does not also show `#psets`.
+A click on a label commits an open inline edit and saves an open notes box first, as every row click does, and the list keeps the keyboard.
+The filter field has a clear button while it holds text; `Esc` and `Return` end the filter.
+Every tag is a page in the sidebar (see [Today, Upcoming and the sidebar](#today-upcoming-and-the-sidebar)).
 
 The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
 A tag is never read as a date: `call mom #tomorrow` stays exactly that.
@@ -399,21 +414,23 @@ A tag is never read as a date: `call mom #tomorrow` stays exactly that.
 Native macOS, light and dark, following the system accent colour.
 Soft geometry with one deliberate exception: the date is a fixed-width right-aligned column so the eye finds it in the same place on every row.
 
-- Window 420 x 640 minimum, restoring its frame.
+- Window 420 x 640 minimum, restoring its frame; with the sidebar shown, 200 pt wider plus its 1 pt rule.
+- Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures. The selected row is a neutral fill, not the accent, which stays the list's selection.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
-- Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and a count.
+- Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
   Its left side is empty while all is well.
   After a long absence it shows `Away N days · M carried` until the first interaction.
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
-  Otherwise, while sync is in trouble, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed.
-- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, tag-bar pills and tag group headers). Nothing else is ever coloured.
+  Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
+  Its right side counts the open tasks in the list on screen.
+- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar). Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.
@@ -423,14 +440,14 @@ Only open rows can be dragged or moved with `Cmd-Up`/`Cmd-Down`, and a drop neve
 
 ## Dock badge
 
-The Dock icon badge shows how many open tasks are left in Today: due today plus everything carried forward.
+The Dock icon badge shows how many open rows are left in the Today view: due-soon and missed deadlines, everything carried forward, and everything planned for today.
 Rows completed today stay in Today, dimmed, but do not count.
 There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
 The badge is the system's own; it is not a notification and has no setting.
 Its red is system chrome drawn by the Dock, not one of the app's colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
-It ignores the `Cmd-F` filter and a shown tag, because the badge is about the day, not the search.
+It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
 It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
 `DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
 Writing an unchanged label is a no-op.

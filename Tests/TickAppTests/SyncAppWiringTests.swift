@@ -431,6 +431,8 @@ final class SyncAppWiringTests: XCTestCase {
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
         let a = try await makeMac("mac-a", root: root, container: container)
         let b = try await makeMac("mac-b", root: root, container: container)
+        // Undated, so B shows them in Upcoming's Someday.
+        b.store.destination = .upcoming
         let first = a.store.add(title: "first")
         let second = a.store.add(title: "second")
         await a.publish()

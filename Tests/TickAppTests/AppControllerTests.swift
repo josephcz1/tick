@@ -546,7 +546,7 @@ final class AppControllerTests: XCTestCase {
 
     // MARK: - Filter and undo
 
-    func testCommandFOpensTheFilterAndEscapeClearsIt() {
+    func testCommandFOpensTheSearchAndEscapeClearsItThenClosesIt() {
         let controller = makeController(tasks: [AppFixtures.task("alpha"), AppFixtures.task("beta", sortKey: 1)])
         let store = controller.store
         store.focus = .browsing
@@ -556,13 +556,35 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.focus, .capturing)
 
         store.filterText = "alp"
-        XCTAssertEqual(store.tasks(in: .someday).map(\.title), ["alpha"])
+        XCTAssertEqual(store.orderedTaskIDs().count, 1)
 
         store.focus = .browsing
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
-        XCTAssertFalse(controller.isFilterActive)
+        XCTAssertTrue(controller.isFilterActive, "the first Esc clears the text")
         XCTAssertEqual(store.filterText, "")
-        XCTAssertEqual(store.tasks(in: .someday).count, 2)
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        XCTAssertFalse(controller.isFilterActive, "the second closes the search")
+    }
+
+    /// `Return` in the search field hands the results the keyboard, so the arrows walk
+    /// them, and keeps the search; it searches every list, whatever is on screen.
+    func testReturnInTheSearchHandsTheResultsTheKeyboard() {
+        let today = AppFixtures.task("essay outline", dueAt: AppFixtures.date(2026, 9, 22))
+        let later = AppFixtures.task("history essay", dueAt: AppFixtures.date(2026, 10, 9))
+        let controller = makeController(tasks: [today, later])
+        let store = controller.store
+        controller.perform(.show(.upcoming))
+        controller.perform(.beginFilter)
+        store.filterText = "essay"
+
+        controller.focusSearchResults()
+
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertTrue(controller.isFilterActive)
+        XCTAssertEqual(store.orderedTaskIDs(), [today.id, later.id], "Today's match is found from Upcoming")
+        XCTAssertEqual(store.selectedTaskID, today.id)
+        XCTAssertTrue(controller.handle(KeyChord(.downArrow)))
+        XCTAssertEqual(store.selectedTaskID, later.id)
     }
 
     func testUndoAndRedoAreGatedOnTheUndoManager() {
@@ -600,10 +622,10 @@ final class AppControllerTests: XCTestCase {
 
     // MARK: - Cmd-Up and Cmd-Down under a filter
 
-    /// `Cmd-Down` on the only row a filter leaves visible must not read that row as the
-    /// last row of its section. It is the filter's last row, not the section's, and the
-    /// edge branch of this command is a `Reschedule` - a date change nobody asked for.
-    func testCommandDownWithAFilterAppliedNeverRedatesTheRow() {
+    /// Search results come from every list in an order nobody made by hand, so `Cmd-Up` and
+    /// `Cmd-Down` do nothing there: the edge branch of the command is a `Reschedule`, a
+    /// date change nobody asked for.
+    func testCommandDownWhileSearchingNeitherMovesNorRedatesTheRow() {
         let today = AppFixtures.date(2026, 9, 22)
         let rows = ["one", "two", "three", "four"].enumerated().map { index, title in
             AppFixtures.task(title, dueAt: today, sortKey: Double(index) * 1024)
@@ -618,16 +640,11 @@ final class AppControllerTests: XCTestCase {
         controller.setFocus(.browsing)
         XCTAssertEqual(store.tasks(in: .today).map(\.title), ["two"])
 
-        XCTAssertTrue(controller.handle(KeyChord(.downArrow, .command)))
+        XCTAssertFalse(controller.handle(KeyChord(.downArrow, .command)))
 
         let moved = XCTUnwrapped(store.task(id: rows[1].id))
-        XCTAssertEqual(moved.dueAt, today, "a filter artifact rescheduled the row")
-        XCTAssertEqual(store.section(of: moved), .today)
-        XCTAssertEqual(
-            store.rows(in: .today).map(\.title),
-            ["one", "three", "two", "four"],
-            "the move is placed among the real rows, not the visible ones"
-        )
+        XCTAssertEqual(moved.dueAt, today, "a search artifact rescheduled the row")
+        XCTAssertEqual(store.rows(in: .today).map(\.title), ["one", "two", "three", "four"])
     }
 
     // MARK: - Undo belongs to whatever is being typed

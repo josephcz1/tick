@@ -78,8 +78,12 @@ extension TaskStore {
     /// - Upcoming: a group per day through seven days out, a group per month, then
     ///   Someday, leaving out whatever Today shows. Empty groups are left out.
     /// - A page: its tasks, then Done.
+    ///
+    /// While a search holds text it replaces all of these with the matches from every list:
+    /// see ``searchGroups(_:)``.
     public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
         let query = filterQuery
+        if case .everything = query {} else { return searchGroups(query) }
         switch destination {
         case .today:
             var result: [(group: ListGroup, tasks: [Task])] = [

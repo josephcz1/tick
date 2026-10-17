@@ -87,6 +87,14 @@ public enum ListGroup: Hashable, Sendable, Identifiable {
     /// `true` for Done, which starts collapsed.
     public var isCollapsedByDefault: Bool { self == .section(.done) }
 
+    /// `true` when the group can fold to its header with `rowCount` rows: Done always, a
+    /// month past ``collapseThreshold``. Such a group starts folded.
+    public func isCollapsible(rowCount: Int) -> Bool {
+        if isCollapsedByDefault { return true }
+        guard let threshold = collapseThreshold else { return false }
+        return rowCount > threshold
+    }
+
     /// `true` when a row can be dropped under this header. Done is not a drop target.
     public var acceptsDrop: Bool { self != .section(.done) }
 

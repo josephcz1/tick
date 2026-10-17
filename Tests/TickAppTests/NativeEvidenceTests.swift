@@ -102,9 +102,8 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.beginFilter)
         store.filterText = "deck"
         await settle(host)
-        // The filter narrows the list on screen: Today holds the verbatim deck, Friday's
-        // is Upcoming's.
-        XCTAssertEqual(store.orderedTaskIDs().count, 1)
+        // The search finds both decks, Today's verbatim one and Friday's in Upcoming.
+        XCTAssertEqual(store.orderedTaskIDs().count, 2)
         try snapshot(host, to: output.appendingPathComponent("04-filter.png"))
         controller.perform(.clearFilter)
 
@@ -636,14 +635,16 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
 
         XCTAssertEqual(store.filterText, "#pset")
-        XCTAssertTrue(controller.isFilterActive, "the filter field shows the tag and its clear button")
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id])
+        XCTAssertTrue(controller.isFilterActive, "the search field shows the tag and its clear button")
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[4].id], "the tag's tasks in every list")
         let filtered = output.appendingPathComponent("03-filtered.png")
         try snapshot(host, to: filtered)
         let filteredText = try recognizedText(filtered)
         XCTAssertTrue(filteredText.contains("math pset"), filteredText)
+        XCTAssertTrue(filteredText.contains("stats pset"), filteredText)
         XCTAssertFalse(filteredText.contains("email Dieter"), filteredText)
 
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
         XCTAssertTrue(controller.handle(KeyChord(.escape)))
         await settle(host)
         XCTAssertEqual(store.orderedTaskIDs().count, 4, "Today's four rows")
@@ -752,6 +753,60 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(upcoming.contains("laundry"), upcoming)
         XCTAssertFalse(upcoming.contains("book flights"), "an undated task with a tag lives in its page: \(upcoming)")
         XCTAssertFalse(upcoming.contains("math pset 5"), upcoming)
+    }
+
+    /// A search from Upcoming whose matches live in Today, Upcoming, a page and Done, and
+    /// a step that matches shown as its task, light and dark.
+    func testSearchResultsSpanTodayUpcomingAndAPage() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("search")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let essay = AppFixtures.task("history essay #school", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 1000)
+        var step = AppFixtures.task("draft the essay intro")
+        step.parentID = essay.id
+        var old = AppFixtures.task("old essay", dueAt: AppFixtures.date(2026, 9, 1), sortKey: 1000)
+        old.completedAt = AppFixtures.date(2026, 9, 1)
+        let rows = [
+            AppFixtures.task("essay outline", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+            essay, step,
+            AppFixtures.task("essays by Montaigne #reading", sortKey: 1000),
+            AppFixtures.task("college essay", dueAt: AppFixtures.date(2026, 11, 2), sortKey: 1000),
+            old,
+            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 2000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        let controller = AppController(store: store)
+        controller.perform(.show(.upcoming))
+        controller.perform(.beginFilter)
+        store.filterText = "essay"
+        controller.focusSearchResults()
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        let light = output.appendingPathComponent("01-search-light.png")
+        try snapshot(host, to: light)
+        let text = try recognizedText(light)
+        for expected in ["TODAY", "FRI 25", "NOVEMBER", "READING", "DONE", "essay outline", "history essay", "essays by Montaigne", "college essay"] {
+            XCTAssertTrue(text.contains(expected), "\(expected) is on screen: \(text)")
+        }
+        XCTAssertFalse(text.contains("call mom"), text)
+        XCTAssertFalse(text.contains("draft the essay intro"), "a step shows as its task: \(text)")
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("02-search-dark.png"))
     }
 
     /// Upcoming with several days of the week, months after it and Someday, light and

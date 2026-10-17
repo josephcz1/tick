@@ -325,14 +325,24 @@ It must open within 60 ms.
 
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
-Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` filters the list on screen.
+Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
 Lists: `Cmd-1` shows Today and `Cmd-2` Upcoming, from any focus; `Control-Command-S` shows or hides the sidebar.
-Showing another list commits an open inline edit, saves an open notes box, ends a `Cmd-F` filter and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
+Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
+Showing the list already on screen keeps the search.
+
+### Search
+
+`Cmd-F` (Edit ▸ Search) opens the search field under the capture field and searches every task, whatever list is on screen: titles and notes, and the titles of steps, a step showing as the task it belongs to.
+A search that is exactly one tag, such as `#pset`, matches that tag and only that tag, so it does not also find `#psets`.
+While the search holds text, the list shows the matches grouped by where they live: Today, Upcoming's days, months and Someday, one group per page for an undated task that lives only in its pages (under its first tag, so no row is on screen twice), then Done; empty groups are left out, and no match says `No matching tasks`.
+Nothing folds while searching, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
+`Return` hands the results the keyboard, the first one selected, and keeps the search; `Esc` clears the text, which shows the list again, and a second `Esc` closes the field.
+The field's clear button clears the text, as the first `Esc` does.
 
 Quick Capture: `Control-Option-T` works from any app on the Mac.
 It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), shows Today, and focuses the capture field with any half-typed draft intact.
 A thought captured from another app lands in Today, never silently in a list chosen days ago.
-An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; an open notes box is closed and saved; a `Cmd-F` filter is closed.
+An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; an open notes box is closed and saved; a search is closed.
 An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
 Pressing it again with capture already focused changes nothing.
 The key is a Carbon hot key (`RegisterEventHotKey`), so it needs no Accessibility permission and the frontmost app never sees the press.
@@ -413,9 +423,8 @@ A tag that disappears keeps its colour in case it comes back, but frees it for t
 The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.
 The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task table; `TagColors` in `TickCore` is the rule.
 
-Clicking a row's tag label narrows the list on screen to that tag, as `Cmd-F #tag` does: a filter that is exactly one tag matches only that tag, so `#pset` does not also show `#psets`.
+Clicking a row's tag label searches for that tag, as `Cmd-F #tag` does (see [Search](#search)).
 A click on a label commits an open inline edit and saves an open notes box first, as every row click does, and the list keeps the keyboard.
-The filter field has a clear button while it holds text; `Esc` and `Return` end the filter.
 Every tag is a page in the sidebar (see [Today, Upcoming and the sidebar](#today-upcoming-and-the-sidebar)).
 
 The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
@@ -459,7 +468,7 @@ The badge is the system's own; it is not a notification and has no setting.
 Its red is system chrome drawn by the Dock, not one of the app's colours above.
 
 The count is `TaskStore.openTodayCount`, a pure rule in `TickCore`.
-It ignores the `Cmd-F` filter, because the badge is about the day, not the search.
+It ignores a search, because the badge is about the day, not the search.
 It classifies against the store's section date, not the wall clock, so it agrees with the Today header even while a day roll is deferred.
 `DockBadge` in the app target observes that one property with `withObservationTracking`, so it recounts only when the tasks or the section context change, never on a keystroke.
 Writing an unchanged label is a no-op.

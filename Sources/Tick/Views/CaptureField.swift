@@ -169,10 +169,10 @@ struct CaptureBar: View {
         HStack(spacing: 4) {
             CaptureTextField(
                 text: filterText,
-                placeholder: "Filter this list",
+                placeholder: "Search all tasks",
                 isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
                 fontSize: Theme.captureFontSize - 1,
-                onSubmit: { _ in controller.perform(.clearFilter) },
+                onSubmit: { _ in controller.focusSearchResults() },
                 onCancel: { controller.perform(.clearFilter) },
                 onFocus: { controller.perform(.beginFilter) }
             )
@@ -186,8 +186,8 @@ struct CaptureBar: View {
         )
     }
 
-    /// Ends the filter, as `Esc` does. Shown only while there is something to clear, which
-    /// is how a click on a `#tag` chip is undone with the mouse.
+    /// Clears the search's text, as the first `Esc` does. Shown only while there is text
+    /// to clear, which is how a click on a `#tag` label is undone with the mouse.
     @ViewBuilder
     private var clearFilterButton: some View {
         if !controller.store.filterText.isEmpty {
@@ -200,8 +200,8 @@ struct CaptureBar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Clear the filter")
-            .accessibilityLabel("Clear the filter")
+            .help("Clear the search")
+            .accessibilityLabel("Clear the search")
         }
     }
 }

@@ -265,8 +265,8 @@ struct TaskListView: View {
 
     /// The rendered sections. Empty sections are dropped, except Today.
     ///
-    /// One `store.sectionedTasks()` rather than six `store.tasks(in:)` calls, and one
-    /// definition of what `Cmd-F` shows rather than a copy of the store's predicate here.
+    /// One `store.groupedTasks()` rather than a call per group, and one definition of what
+    /// `Cmd-F` shows rather than a copy of the store's predicate here.
     /// Measured at 5,000 tasks, release: 232 ms the naive way, 1.03 ms this way. See
     /// `docs/renderer-notes.md`.
     ///
@@ -302,9 +302,7 @@ struct TaskListView: View {
     }
 
     private func isCollapsible(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
-        if group.isCollapsedByDefault { return true }
-        guard let threshold = group.collapseThreshold else { return false }
-        return count() > threshold
+        group.isCollapsible(rowCount: group.isCollapsedByDefault || group.collapseThreshold == nil ? 0 : count())
     }
 
     private func toggleCollapse(_ block: SectionBlock) {

@@ -100,8 +100,8 @@ enum ShortcutGuide {
               bind(.letter("2", .command), .show(.upcoming), in: ShortcutContext.allCases)),
         entry(.movingAround, "Show or hide the sidebar",
               bind(.letter("s", [.control, .command]), .toggleSidebar, in: ShortcutContext.allCases)),
-        entry(.movingAround, "Filter this list", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
-        entry(.movingAround, "Clear the filter", bind(KeyChord(.escape), .clearFilter)),
+        entry(.movingAround, "Search all tasks", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
+        entry(.movingAround, "Clear the search, then close it", bind(KeyChord(.escape), .clearFilter)),
         entry(.movingAround, "Show or hide these shortcuts",
               bind(KeyChord(.character(KeyRouter.shortcutSheetKey), .shift), .toggleShortcutSheet)),
     ]

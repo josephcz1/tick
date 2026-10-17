@@ -23,6 +23,40 @@ final class ListLayoutTests: XCTestCase {
         )
     }
 
+    private func block(_ group: ListGroup, _ count: Int, collapsed: Bool = false) -> SectionBlock {
+        SectionBlock(
+            group: group,
+            rows: (0..<count).map { AppFixtures.task("g\($0)", sortKey: Double($0)) },
+            isCollapsed: collapsed,
+            isCollapsible: group.isCollapsible(rowCount: count)
+        )
+    }
+
+    // MARK: - Upcoming's groups
+
+    /// A drop under a day or a month of Upcoming names that group, so the store gives the
+    /// row that group's date; a folded month takes the drop at its top.
+    func testDropsUnderUpcomingsDaysAndMonthsNameTheirGroup() {
+        let tomorrow = ListGroup.day(AppFixtures.date(2026, 9, 23))
+        let october = ListGroup.month(AppFixtures.date(2026, 10, 1))
+        let november = ListGroup.month(AppFixtures.date(2026, 11, 1))
+        let layout = ListLayout(blocks: [block(tomorrow, 2), block(october, 16, collapsed: true), block(november, 1)])
+
+        let underTomorrow = layout.dropPlan(pointerY: headerHeight + rowHeight * 1.6, dragging: UUID())
+        XCTAssertEqual(underTomorrow?.group, tomorrow)
+        XCTAssertEqual(underTomorrow?.index, 2)
+
+        let octoberTop = headerHeight + rowHeight * 2
+        let underOctober = layout.dropPlan(pointerY: octoberTop + 2, dragging: UUID())
+        XCTAssertEqual(underOctober?.group, october, "a folded month still takes a drop")
+        XCTAssertEqual(underOctober?.index, 0)
+        XCTAssertEqual(layout.blocks[2].headerMinY, octoberTop + headerHeight, "a folded month is its header alone")
+
+        let underNovember = layout.dropPlan(pointerY: octoberTop + headerHeight * 2 + rowHeight * 0.6, dragging: UUID())
+        XCTAssertEqual(underNovember?.group, november)
+        XCTAssertEqual(underNovember?.index, 1)
+    }
+
     // MARK: - Geometry
 
     func testContentHeightIsHeadersPlusRows() {

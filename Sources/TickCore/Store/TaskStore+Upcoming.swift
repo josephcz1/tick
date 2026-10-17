@@ -135,9 +135,12 @@ extension TaskStore {
         func month(of date: Date) -> Date { calendar.dateInterval(of: .month, for: date)?.start ?? date }
         switch group {
         case .day(let day):
-            let next = calendar.date(byAdding: .day, value: delta < 0 ? -1 : 1, to: day) ?? day
-            if next < window.tomorrow { return nil }
-            return next >= window.monthsStart ? .month(month(of: window.monthsStart)) : .day(next)
+            // By position in the week's own day starts, so the next day is exactly the
+            // group the window makes, whatever a daylight saving change does to midnight.
+            guard let index = window.dayStarts.firstIndex(of: day) else { return nil }
+            let next = index + (delta < 0 ? -1 : 1)
+            guard next >= 0 else { return nil }
+            return next >= window.dayStarts.count - 1 ? .month(month(of: window.monthsStart)) : .day(window.dayStarts[next])
         case .month(let start):
             let next = calendar.date(byAdding: .month, value: delta < 0 ? -1 : 1, to: start) ?? start
             if delta > 0 { return .month(next) }
@@ -193,8 +196,9 @@ extension TaskStore {
     }
 
     /// `task` given `date`, all-day, and placed at `index` among the open rows of the group
-    /// it lands in, as one undo step. A month's drop date can land it in another group, such
-    /// as tomorrow's for this month: it then goes below that group's rows.
+    /// it lands in, as one undo step. Every drop date lands in its own group; should one
+    /// ever land elsewhere, the row goes below that group's rows rather than at an index
+    /// meant for another.
     private func moveAcross(_ task: Task, to date: Date?, index: Int, intended: ListGroup) {
         var moved = task
         moved.dueAt = date

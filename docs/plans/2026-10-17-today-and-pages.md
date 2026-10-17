@@ -380,6 +380,11 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   A drag places the row where it was dropped, with its key sent with the dates; the other reschedule paths put it one gap below the day's last row.
   A reschedule to a day the task is already planned for, or to Someday, keeps its key.
   From this slice until slice 6 opens pages, an undated task that carries a tag is on no list (the Someday rule); nothing is installed in between.
+  A month orders its rows by the day they are due, then by hand, with rows ticked off today sinking below the open ones; a drop or a `Cmd` arrow inside a month reorders only among the rows due the same day, so a month's edge is crossed from its first or last row; up from Someday is the last dated group on screen.
+  The six date sections' reads (`sectionedTasks`, `visibleSections`, `tasks(in:)`) stay: Done and Clear Done read them, and the tests use them to check how tasks classify.
+- 2026-10-17, slice 5: `Return` in the search field hands the results the keyboard with the first selected and keeps the search, rather than ending it as `Return` ended the old filter: a search is something to act on.
+  A tag label click is a search for that tag until slice 6 makes it open the page.
+  Search results are in no order of the user's, so they neither fold, drag nor move with `Cmd-Up` / `Cmd-Down`.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

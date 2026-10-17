@@ -99,8 +99,12 @@ final class UpcomingTests: XCTestCase {
             task("5th, key 2", due: Fixtures.date(2026, 10, 5, 18), sortKey: 2),
         ])
         XCTAssertEqual(layout(store), ["month 2026-10-01: 5th, key 2, 5th, key 9, 20th"])
-        XCTAssertEqual(ListGroup.month(Fixtures.date(2026, 10, 1)).collapseThreshold, 15)
-        XCTAssertNil(ListGroup.day(Fixtures.date(2026, 9, 23)).collapseThreshold)
+        let october = ListGroup.month(Fixtures.date(2026, 10, 1))
+        XCTAssertFalse(october.isCollapsible(rowCount: 15))
+        XCTAssertTrue(october.isCollapsible(rowCount: 16), "a month folds past fifteen rows, as Later did")
+        XCTAssertFalse(ListGroup.day(Fixtures.date(2026, 9, 23)).isCollapsible(rowCount: 100), "a day never folds")
+        XCTAssertFalse(ListGroup.section(.someday).isCollapsible(rowCount: 100))
+        XCTAssertTrue(ListGroup.section(.done).isCollapsible(rowCount: 1), "Done always starts folded")
     }
 
     /// An undated task that carries a tag lives only in its pages, so a reading list never
@@ -123,7 +127,7 @@ final class UpcomingTests: XCTestCase {
                        "this month's group holds the days past the week, so a drop lands on the first of them")
         XCTAssertEqual(store.dropDate(for: .section(.someday)), .some(nil))
         XCTAssertEqual(store.dropDate(for: .section(.today)), .some(Fixtures.date(2026, 9, 22)))
-        XCTAssertNil(store.dropDate(for: .section(.done)))
+        XCTAssertTrue(store.dropDate(for: .section(.done)) == .none, "Done sets no date")
         XCTAssertFalse(ListGroup.section(.done).acceptsDrop)
     }
 

@@ -169,6 +169,8 @@ final class AppController {
         case .clearDone: return store.count(in: .done) > 0
         // Pages open once they have a view of their own.
         case .show(.page): return false
+        // Search results come from every list, in no order of the user's to change.
+        case .moveWithinSection: return !store.isSearching
         default: return true
         }
     }
@@ -236,9 +238,14 @@ final class AppController {
             transition(.focusCapture)
 
         case .clearFilter:
-            store.filterText = ""
-            isFilterActive = false
-            transition(.focusList)
+            // One thing at a time: the search's text, then the search itself.
+            if !store.filterText.isEmpty {
+                store.filterText = ""
+                keepSelectionOnScreen()
+            } else {
+                isFilterActive = false
+                transition(.focusList)
+            }
 
         case .show(let destination):
             show(destination)
@@ -453,8 +460,17 @@ final class AppController {
         if store.focus != .capturing { transition(.focusList) }
     }
 
-    /// A click on a row's `#tag` label: narrow this list to that tag, as `Cmd-F #tag`
-    /// would. `Esc` shows everything again.
+    /// `Return` in the search field: the results take the keyboard with the first one
+    /// selected, unless a result already is, so the arrows walk them; the search stays.
+    func focusSearchResults() {
+        guard isFilterActive else { return }
+        if store.selectedTaskID == nil { store.selectedTaskID = store.orderedTaskIDs().first }
+        keepSelectionOnScreen()
+        transition(.focusList)
+    }
+
+    /// A click on a row's `#tag` label: search for that tag, as `Cmd-F #tag` would. `Esc`
+    /// shows the list again.
     func filter(byTag name: String) {
         guard acceptsInput, !isShowingShortcuts else { return }
         closeNotes()
@@ -813,7 +829,7 @@ struct TickCommands: Commands {
 
         CommandGroup(after: .pasteboard) {
             Divider()
-            item("Filter Tasks", .beginFilter, key: "f")
+            item("Search", .beginFilter, key: "f")
         }
 
         CommandGroup(before: .toolbar) {

@@ -80,12 +80,20 @@ extension TaskDatabase {
     }
 
     /// Copy the whole database to `url` with `VACUUM INTO`: the backup taken before the
-    /// first sync ever runs. Does nothing if `url` exists.
+    /// first sync ever runs, and before a migration an older Tick cannot follow. Does
+    /// nothing if `url` exists.
+    ///
+    /// The copy is written under a temporary name and moved into place once whole, so a
+    /// crash part way never leaves a partial file that a later launch would keep.
     public func backUp(to url: URL) throws {
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        let fileManager = FileManager.default
+        guard !fileManager.fileExists(atPath: url.path) else { return }
+        let partial = URL(fileURLWithPath: url.path + ".partial")
+        if fileManager.fileExists(atPath: partial.path) { try fileManager.removeItem(at: partial) }
         try writer.writeWithoutTransaction { db in
-            try db.execute(sql: "VACUUM INTO ?", arguments: [url.path])
+            try db.execute(sql: "VACUUM INTO ?", arguments: [partial.path])
         }
+        try fileManager.moveItem(at: partial, to: url)
     }
 
     /// Every op still waiting in the outbox, oldest first.

@@ -56,14 +56,17 @@ public struct SyncIncoming: Hashable, Sendable {
 }
 
 extension SyncRecord {
-    /// `true` when every synced field has a value.
+    /// `true` when every format 1 field has a value. The fields format 2 added are
+    /// optional, so a task made on a Mac still writing format 1 is whole without them,
+    /// and they keep ``Task``'s defaults: no deadline, not a step.
     public var isComplete: Bool {
-        fields.count == SyncField.allCases.count
+        SyncField.formatOne.allSatisfy { fields[$0] != nil }
     }
 
     /// The task with every field at its merged value, as synced: before this Mac's carry.
     ///
-    /// `nil` while the task does not exist, and while sync has not heard every field yet,
+    /// `nil` while the task does not exist, and while sync has not heard every format 1
+    /// field yet,
     /// which a log read halfway through a batch can leave for a moment. `updatedAt` is
     /// this Mac's own and is never synced, so the caller supplies it.
     public func syncedTask(id: UUID, updatedAt: Date) -> Task? {

@@ -143,7 +143,7 @@ public final class SyncReplica {
             ops.append(op)
         }
         func sendEveryField(of task: Task) {
-            for field in SyncField.allCases {
+            for field in SyncField.sendOrder {
                 send(task.id, .set(field, field.value(of: task)))
             }
         }

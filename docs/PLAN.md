@@ -58,14 +58,20 @@ It copies the `tick.tagColors` and `tick.listGrouping` defaults from the real Ti
 
 ## Data model
 
-Tasks live in one table of ten columns, `task`, which holds exactly what the list shows.
+Tasks live in one table of thirteen columns, `tasks`, which holds exactly what the list shows.
+Beside the ten columns every task had before, `deadline_at` and `deadline_has_time` hold a deadline separate from the day the task is planned for, and `parent_id` is set on a step to the task it belongs to (see [Today and Pages](plans/2026-10-17-today-and-pages.md)).
+The `page` table holds what a page has of its own beyond the tasks its tag files into it: a display name, notes, its kind, a goal and a timeframe.
+
+The `v3_pages` migration added those columns and that table, and renamed the table from `task` to `tasks`.
+The rename is what makes a Tick from before it refuse the migrated database: its first read, `SELECT * FROM task`, fails, so it loads nothing, disables editing and writes nothing, rather than rewriting rows without the new columns.
+Before `v3_pages` runs on an existing database, `VACUUM INTO` copies it whole to `tasks-backup-pre-v3-<yyyy-MM-dd>.sqlite` beside it, unless that file already exists; that copy is the way back to an older Tick.
 
 Four more tables hold sync's bookkeeping, and stay empty on a Mac that does not sync (see [the sync plan](plans/2026-10-08-mac-sync.md)):
 `sync_record` keeps each task's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted tasks included;
 `sync_outbox` queues the changes this Mac made that the other Mac has not been sent yet;
 `sync_meta` keeps this Mac's sync device id, the hardware UUID it was made on, its clock, and every tag colour choice either Mac has made, with its stamp;
 `sync_position` keeps how far this Mac has read each other device's changes.
-Every change to `task` is written in the same transaction as its sync bookkeeping, so one is never saved without the other.
+Every change to `tasks` is written in the same transaction as its sync bookkeeping, so one is never saved without the other.
 `updated_at` is never synced: undo moves it backwards, so it stays each Mac's own.
 
 The schema and indexes are owned by [Migrations.swift](../Sources/TickCore/Store/Migrations.swift); storage encoding and connection pragmas are owned by [Database.swift](../Sources/TickCore/Store/Database.swift).

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// ```
 /// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","seq":17,
-///  "task":"6F9A…","v":1,"value":"buy milk","wall":1791234567123}
+///  "task":"6F9A…","v":2,"value":"buy milk","wall":1791234567123}
 /// ```
 ///
 /// Every line carries the format version `v`. A reader that meets a version, an op or a
@@ -13,7 +13,12 @@ import Foundation
 /// line no Tick could have written is ``Line/malformed(_:)``, and is skipped.
 public enum SyncWire {
     /// The format this build writes, and the newest it reads.
-    public static let version = 1
+    ///
+    /// - 1: tasks.
+    /// - 2: deadlines and steps (`deadlineAt`, `deadlineHasTime`, `parent`). Every
+    ///   file this build writes says 2, so a Tick that reads only 1 stops reading this
+    ///   Mac rather than half understanding it; format 1 input still reads as before.
+    public static let version = 2
 
     /// What one line turned out to be.
     public enum Line: Hashable, Sendable {
@@ -116,6 +121,8 @@ public enum SyncWire {
             }
             guard let value = wire.value else { return .malformed("set of \(rawField) without a value") }
             guard field.accepts(value) else { return .malformed("\(rawField) cannot hold \(value)") }
+            // No Tick wrote a field into a line of a format older than the field.
+            guard field.format <= wire.v else { return .malformed("\(rawField) in a format \(wire.v) line") }
             action = .set(field, value)
         case "delete":
             action = .delete

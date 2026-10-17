@@ -1,17 +1,17 @@
 import Foundation
 import GRDB
 
-/// Something in the `task` table that cannot be turned back into a ``Task``.
+/// Something in the `tasks` table that cannot be turned back into a ``Task``.
 ///
 /// Only reachable if the file was edited outside Tick, since every write goes through
 /// ``TaskDatabase/apply(_:)``.
 enum TaskDatabaseError: Error, CustomStringConvertible {
-    /// A stored `id` is not a UUID string.
+    /// A stored `id` or `parent_id` is not a UUID string.
     case malformedIdentifier(String)
 
     var description: String {
         switch self {
-        case .malformedIdentifier(let raw): "task.id is not a UUID: \(raw)"
+        case .malformedIdentifier(let raw): "a task id is not a UUID: \(raw)"
         }
     }
 }
@@ -68,7 +68,12 @@ public struct TaskDatabase: Sendable {
     }
 
     /// Open (creating if absent) the database at `url` and run every migration.
-    public static func open(at url: URL) throws -> TaskDatabase {
+    ///
+    /// A database written before `v3_pages` is first copied whole, with `VACUUM INTO`,
+    /// to `tasks-backup-pre-v3-<day>.sqlite` beside it, `day` being `now`'s date here:
+    /// once migrated, an older Tick refuses it, so that copy is the way back. The copy
+    /// is skipped when that file already exists.
+    public static func open(at url: URL, now: Date = Date()) throws -> TaskDatabase {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
@@ -76,9 +81,20 @@ public struct TaskDatabase: Sendable {
         try pool.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode = WAL")
         }
+        if try Migrations.needsPagesMigration(pool) {
+            let backup = pagesBackupURL(beside: url, now: now)
+            try TaskDatabase(writer: pool).backUp(to: backup)
+            TickLog.database.notice("backed up the database to \(backup.path, privacy: .public) before v3_pages")
+        }
         try Migrations.migrate(pool)
         TickLog.database.info("opened database at \(url.path, privacy: .public)")
         return TaskDatabase(writer: pool)
+    }
+
+    /// Where ``open(at:now:)`` copies a database before `v3_pages` migrates it.
+    public static func pagesBackupURL(beside url: URL, now: Date) -> URL {
+        let day = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
+        return url.deletingLastPathComponent().appendingPathComponent("tasks-backup-pre-v3-\(day).sqlite")
     }
 
     /// An empty, migrated, in-memory database. For tests and previews only.
@@ -136,11 +152,16 @@ public struct TaskDatabase: Sendable {
 
     // MARK: - Row coding
 
-    /// Decode one row of the ten-column table.
+    /// Decode one row of the task table.
     private static func task(from row: Row) throws -> Task {
         let rawID: String = row[Migrations.Column.id]
         guard let id = UUID(uuidString: rawID) else {
             throw TaskDatabaseError.malformedIdentifier(rawID)
+        }
+        let rawParent: String? = row[Migrations.Column.parentID]
+        let parentID = try rawParent.map { raw in
+            guard let parent = UUID(uuidString: raw) else { throw TaskDatabaseError.malformedIdentifier(raw) }
+            return parent
         }
         return Task(
             id: id,
@@ -152,11 +173,14 @@ public struct TaskDatabase: Sendable {
             completedAt: date(row[Migrations.Column.completedAt]),
             sortKey: row[Migrations.Column.sortKey],
             createdAt: date(row[Migrations.Column.createdAt]) ?? Date(timeIntervalSince1970: 0),
-            updatedAt: date(row[Migrations.Column.updatedAt]) ?? Date(timeIntervalSince1970: 0)
+            updatedAt: date(row[Migrations.Column.updatedAt]) ?? Date(timeIntervalSince1970: 0),
+            deadlineAt: date(row[Migrations.Column.deadlineAt]),
+            deadlineHasTime: row[Migrations.Column.deadlineHasTime],
+            parentID: parentID
         )
     }
 
-    /// Insert or replace one row. The ten values are bound positionally, in schema order.
+    /// Insert or replace one row. The values are bound positionally, in schema order.
     private static func upsert(_ task: Task, in db: GRDB.Database) throws {
         let columns = Migrations.allColumns.joined(separator: ", ")
         let placeholders = Array(repeating: "?", count: Migrations.allColumns.count).joined(separator: ", ")
@@ -173,6 +197,9 @@ public struct TaskDatabase: Sendable {
                 task.sortKey,
                 task.createdAt.timeIntervalSince1970,
                 task.updatedAt.timeIntervalSince1970,
+                task.deadlineAt?.timeIntervalSince1970,
+                task.deadlineHasTime,
+                task.parentID?.uuidString,
             ]
         )
     }

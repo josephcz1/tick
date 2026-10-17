@@ -3,7 +3,7 @@ import Foundation
 /// One device's whole merged state, as `devices/<id>/snapshot.json`.
 ///
 /// ```
-/// {"v":1,"device":"9f2c…","covers":{"4b1e…":120},
+/// {"v":2,"device":"9f2c…","covers":{"4b1e…":120},
 ///  "records":{"6F9A…":{"fields":{…},"deletion":{…}}}}
 /// ```
 ///
@@ -28,9 +28,9 @@ public struct SyncSnapshot: Hashable, Sendable {
 /// `devices/<id>/device.json`: who a device is, and the tag colours it holds.
 ///
 /// ```
-/// {"v":1,"device":"9f2c…","name":"Joseph's MacBook Air","hardware":"FEB554…",
+/// {"v":2,"device":"9f2c…","name":"Joseph's MacBook Air","hardware":"FEB554…",
 ///  "tagColors":{"pset":{"value":3,"wall":1791234567123,"count":0,"device":"9f2c…"}},
-///  "heartbeat":1791234567123,"reads":1}
+///  "heartbeat":1791234567123,"reads":2}
 /// ```
 public struct SyncDeviceInfo: Hashable, Sendable {
     public var device: SyncDeviceID

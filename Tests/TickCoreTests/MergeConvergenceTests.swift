@@ -220,10 +220,13 @@ struct MergeHistory {
             return .text(titles[Int.random(in: 0..<titles.count, using: &random)])
         case .notes:
             return Bool.random(using: &random) ? .null : .text(titles[Int.random(in: 0..<titles.count, using: &random)])
-        case .dueAt, .plannedFor, .completedAt:
+        case .dueAt, .plannedFor, .completedAt, .deadlineAt:
             return Bool.random(using: &random) ? .null : someDate()
-        case .dueHasTime:
+        case .dueHasTime, .deadlineHasTime:
             return .flag(Bool.random(using: &random))
+        case .parent:
+            let parents = ["6F9A2C4E-0000-4000-8000-000000000001", "6F9A2C4E-0000-4000-8000-000000000002"]
+            return Bool.random(using: &random) ? .null : .text(parents[Int.random(in: 0..<parents.count, using: &random)])
         case .sortKey:
             return .number(Double(Int.random(in: -4_096...4_096, using: &random)) / 3)
         case .createdAt:

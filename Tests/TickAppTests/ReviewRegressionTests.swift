@@ -41,7 +41,7 @@ final class ReviewRegressionTests: XCTestCase {
         await environment.load()
         environment.undoManager.groupsByEvent = false
         try await database.writer.write { db in
-            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         environment.controller.captureText = "saved on retry"
         environment.controller.perform(.commitCapture(verbatim: true))

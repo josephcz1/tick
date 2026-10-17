@@ -165,7 +165,7 @@ final class SyncStatusTests: XCTestCase {
         let b = try await startMac("Mac B", hardware: "HW-B")
         try await a.pull()
         let newer = ownFolder(of: b).appendingPathComponent("ops-ffffffffffffffff-1.jsonl")
-        let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        let line = #"{"v":3,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: newer)
 
         try await a.pull()
@@ -192,7 +192,7 @@ final class SyncStatusTests: XCTestCase {
         let b = try await startMac("Mac B", hardware: "HW-B")
         try await a.pull()
         let newer = ownFolder(of: b).appendingPathComponent("ops-ffffffffffffffff-1.jsonl")
-        let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        let line = #"{"v":3,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: newer)
         try await a.pull()
         XCTAssertEqual(a.problem, .updateThisMac)
@@ -239,7 +239,7 @@ final class SyncStatusTests: XCTestCase {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let other = root.appendingPathComponent("devices/0123456789abcdef", isDirectory: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        try Data(#"{"v":2,"device":"0123456789abcdef"}"#.utf8).write(to: other.appendingPathComponent("device.json"))
+        try Data(#"{"v":3,"device":"0123456789abcdef"}"#.utf8).write(to: other.appendingPathComponent("device.json"))
 
         try await a.pull()
         XCTAssertEqual(a.problem, .updateThisMac)
@@ -293,7 +293,7 @@ final class SyncStatusTests: XCTestCase {
     func testAnUpdateRequestForAMacWhoseFolderIsGoneLeaves() async throws {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let b = try await startMac("Mac B", hardware: "HW-B")
-        let line = #"{"v":2,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        let line = #"{"v":3,"device":"\#(b.folder.device.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: ownFolder(of: b).appendingPathComponent("ops-ffffffffffffffff-1.jsonl"))
         try await a.pull()
         XCTAssertEqual(a.problem, .updateThisMac)
@@ -308,7 +308,7 @@ final class SyncStatusTests: XCTestCase {
         let past = SyncFolder(root: root, device: SyncDeviceID(rawValue: "00000000000000aa"))
         let longAgo = HybridLogicalClock.milliseconds(Fixtures.clock.now.addingTimeInterval(-60 * 24 * 60 * 60))
         try await past.writeDevice(SyncDeviceInfo(device: past.device, name: "Mac A", hardware: "HW-A", heartbeat: longAgo))
-        let line = #"{"v":2,"device":"00000000000000aa","gen":"aaaaaaaaaaaaaaaa","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        let line = #"{"v":3,"device":"00000000000000aa","gen":"aaaaaaaaaaaaaaaa","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: root.appendingPathComponent("devices/00000000000000aa/ops-aaaaaaaaaaaaaaaa-1.jsonl"))
 
         try await a.pull()
@@ -319,7 +319,7 @@ final class SyncStatusTests: XCTestCase {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let past = root.appendingPathComponent("devices/00000000000000aa", isDirectory: true)
         try FileManager.default.createDirectory(at: past, withIntermediateDirectories: true)
-        let deviceFile = #"{"v":2,"device":"00000000000000aa","name":"Mac A","hardware":"HW-A","heartbeat":0}"#
+        let deviceFile = #"{"v":3,"device":"00000000000000aa","name":"Mac A","hardware":"HW-A","heartbeat":0}"#
         try Data(deviceFile.utf8).write(to: past.appendingPathComponent("device.json"))
 
         try await a.pull()
@@ -331,11 +331,11 @@ final class SyncStatusTests: XCTestCase {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let own = a.folder.device
         let earlier = ownFolder(of: a).appendingPathComponent("ops-ffffffffffffffff-1.jsonl")
-        let line = #"{"v":2,"device":"\#(own.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
+        let line = #"{"v":3,"device":"\#(own.rawValue)","gen":"ffffffffffffffff","seq":1,"op":"set","field":"colour","value":"teal"}"#
         try Data((line + "\n").utf8).write(to: earlier)
 
         try await a.pull()
-        XCTAssertEqual(a.stopped[own], "format version 2", "reading this Mac's own past still stops there")
+        XCTAssertEqual(a.stopped[own], "format version 3", "reading this Mac's own past still stops there")
         XCTAssertNil(a.problem)
 
         try FileManager.default.removeItem(at: earlier)
@@ -348,10 +348,10 @@ final class SyncStatusTests: XCTestCase {
         let a = try await startMac("Mac A", hardware: "HW-A")
         let own = a.folder.device
         let snapshot = ownFolder(of: a).appendingPathComponent("snapshot.json")
-        try Data(#"{"v":2,"device":"\#(own.rawValue)","covers":{},"records":{}}"#.utf8).write(to: snapshot)
+        try Data(#"{"v":3,"device":"\#(own.rawValue)","covers":{},"records":{}}"#.utf8).write(to: snapshot)
 
         try await a.pull()
-        XCTAssertEqual(a.stopped[own], "format version 2", "reading this Mac's own snapshot still stops there")
+        XCTAssertEqual(a.stopped[own], "format version 3", "reading this Mac's own snapshot still stops there")
         XCTAssertNil(a.problem)
 
         try FileManager.default.removeItem(at: snapshot)

@@ -2,9 +2,12 @@ import Foundation
 
 /// A single todo.
 ///
-/// Mirrors the ten columns of the `task` table one-for-one, in Swift-native types.
+/// Mirrors the thirteen columns of the `tasks` table one-for-one, in Swift-native types.
 /// The SQLite representation (unix seconds for dates, `INTEGER` for `due_has_time`,
 /// a UUID string for `id`) is an encoding detail owned by `TaskDatabase`.
+///
+/// A task whose ``parentID`` is set is a step: a checklist line inside its parent's
+/// notes box, never a row of its own.
 ///
 /// - Note: This type shadows `_Concurrency.Task` inside this module and inside any
 ///   file that imports `TickCore`. Write `_Concurrency.Task { ... }` when you mean
@@ -49,6 +52,18 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// `task.updated_at`.
     public var updatedAt: Date
 
+    /// `task.deadline_at` - the day (and optionally the time) the task must be done by,
+    /// separate from the day it is planned for. `nil` when it has none.
+    ///
+    /// The day boundary never moves it.
+    public var deadlineAt: Date?
+
+    /// `task.deadline_has_time` - `true` when the deadline names a time of day.
+    public var deadlineHasTime: Bool
+
+    /// `task.parent_id` - the task this one is a step of, or `nil` for a task of its own.
+    public var parentID: UUID?
+
     public init(
         id: UUID = UUID(),
         title: String,
@@ -59,7 +74,10 @@ public struct Task: Identifiable, Hashable, Sendable {
         completedAt: Date? = nil,
         sortKey: Double = 0,
         createdAt: Date,
-        updatedAt: Date
+        updatedAt: Date,
+        deadlineAt: Date? = nil,
+        deadlineHasTime: Bool = false,
+        parentID: UUID? = nil
     ) {
         self.id = id
         self.title = title
@@ -71,6 +89,9 @@ public struct Task: Identifiable, Hashable, Sendable {
         self.sortKey = sortKey
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.deadlineAt = deadlineAt
+        self.deadlineHasTime = deadlineHasTime
+        self.parentID = parentID
     }
 
     /// `true` once ``completedAt`` is set. Completing sorts the row below the open rows of
@@ -79,6 +100,9 @@ public struct Task: Identifiable, Hashable, Sendable {
 
     /// `true` when ``dueAt`` is `nil`, i.e. the task belongs to Someday.
     public var isSomeday: Bool { dueAt == nil }
+
+    /// `true` when this is a step inside another task.
+    public var isStep: Bool { parentID != nil }
 
     /// How many calendar days this task has been carried past the day the user chose.
     ///

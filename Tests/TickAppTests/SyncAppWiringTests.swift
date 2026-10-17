@@ -324,7 +324,7 @@ final class SyncAppWiringTests: XCTestCase {
         let b = try await makeMac("mac-b", root: root, container: container)
         let database = try XCTUnwrap(a.store.database)
         try await database.writer.write { db in
-            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         a.store.add(title: "cannot be saved")
         let quit = await a.environment.shutdown()

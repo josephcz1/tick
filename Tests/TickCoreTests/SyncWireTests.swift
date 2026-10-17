@@ -98,8 +98,15 @@ final class SyncWireTests: XCTestCase {
     // MARK: - Lines from a newer Tick
 
     func testANewerFormatVersionStopsTheReader() {
-        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1,"field":"title","value":"x"}"#
-        XCTAssertEqual(decode(line), .unsupported("format version 2"))
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":3,"wall":1,"field":"title","value":"x"}"#
+        XCTAssertEqual(decode(line), .unsupported("format version 3"))
+    }
+
+    func testAFormatOneLineCarryingAFormatTwoFieldIsNoLineAnyTickWrote() {
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":1,"field":"deadlineAt","value":5}"#
+        XCTAssertEqual(decode(line), .malformed("deadlineAt in a format 1 line"))
+        let current = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1,"field":"deadlineAt","value":5}"#
+        guard case .op = decode(current) else { return XCTFail("a format 2 line with a format 2 field did not read") }
     }
 
     func testANewerFormatVersionStopsTheReaderEvenWhenEverythingElseIsUnreadable() {

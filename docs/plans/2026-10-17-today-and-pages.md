@@ -349,5 +349,16 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
 - Run every gate named in Project gate facts. If a gate auto-fixes code, review its fixes with fresh context. Check what each gate actually runs; a passing gate only proves what it executed.
 - The builder never declares done. A fresh-context `verifier` agent judges the "Done means" checks and shows receipts.
 
+## Amendments
+
+- 2026-10-17, slice 1, the downgrade marker: GRDB's migrator opens a database holding migrations it does not know without complaint, and today's Tick checks no `user_version`, so no guard the old build honours existed.
+  `v3_pages` therefore renames the task table from `task` to `tasks`, which today's Tick does honour: its `TaskStore.load` runs `SELECT * FROM task`, fails, and shows "Saved tasks could not be loaded. Editing is disabled.", so it writes nothing.
+  Receipt: a test run in a worktree of main at c65e0ef, against a fixture database migrated by this branch, printed `today's TaskStore.load on a migrated database threw: SQLite error 1: no such table: task`.
+  The pre-migration backup still runs, as the way back.
+  The plan's "`task.deadline_at`" and similar names refer to the renamed table.
+- 2026-10-17, slice 1, convergence: `MergeConvergenceTests` covers the new task fields from slice 1, with random values.
+  The store-level `SyncConvergenceTests` drives real intents, and there is no intent that sets a deadline or a parent until slices 7 and 9, so each new intent joins its random history in the slice that adds it (pages in slice 2, deadlines in slice 7, steps in slice 9, Turn into Page in slice 10, goals in slice 11).
+- 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
+
 ## Learnings
 

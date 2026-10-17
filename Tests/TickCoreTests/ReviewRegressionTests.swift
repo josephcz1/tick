@@ -9,7 +9,7 @@ final class ReviewRegressionTests: XCTestCase {
         let database = try TaskDatabase.inMemory()
         let queue = WriteQueue(database: database, debounce: .seconds(60))
         try await database.writer.write { db in
-            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         let task = Fixtures.task(title: "original")
         await queue.enqueue([.upsert(task, .created)])

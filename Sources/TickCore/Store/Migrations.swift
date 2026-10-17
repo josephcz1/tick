@@ -6,7 +6,19 @@ import GRDB
 /// Floating-point columns use `REAL`: SQLite STRICT tables reject `DOUBLE`.
 public enum Migrations {
     /// The table name.
-    public static let taskTableName = "task"
+    ///
+    /// `v1_task` named it `task`; `v3_pages` renamed it, which is what makes a Tick from
+    /// before `v3_pages` refuse the database instead of rewriting its rows without the
+    /// new columns: its `SELECT * FROM task` fails, so it loads nothing, disables
+    /// editing and writes nothing. GRDB's migrator itself opens a database holding
+    /// migrations it does not know without complaint.
+    public static let taskTableName = "tasks"
+
+    /// The table's name before `v3_pages`.
+    static let formatOneTaskTableName = "task"
+
+    /// The page table: what a page holds beyond the tasks its tag files into it.
+    public static let pageTableName = "page"
 
     /// Column names shared by migrations and row encoding.
     public enum Column {
@@ -20,7 +32,13 @@ public enum Migrations {
         public static let sortKey = "sort_key"
         public static let createdAt = "created_at"
         public static let updatedAt = "updated_at"
+        public static let deadlineAt = "deadline_at"
+        public static let deadlineHasTime = "deadline_has_time"
+        public static let parentID = "parent_id"
     }
+
+    /// The migration that adds deadlines, steps and pages, and renames the task table.
+    public static let pagesMigration = "v3_pages"
 
     /// The index over open tasks by due date.
     static let openByDueIndexName = "task_open_by_due"
@@ -40,6 +58,9 @@ public enum Migrations {
         Column.sortKey,
         Column.createdAt,
         Column.updatedAt,
+        Column.deadlineAt,
+        Column.deadlineHasTime,
+        Column.parentID,
     ]
 
     /// The migrator holding every registered migration, oldest first.
@@ -47,7 +68,7 @@ public enum Migrations {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1_task") { db in
             try db.execute(sql: """
-                CREATE TABLE \(taskTableName) (
+                CREATE TABLE \(formatOneTaskTableName) (
                     \(Column.id)           TEXT    PRIMARY KEY NOT NULL,
                     \(Column.title)        TEXT    NOT NULL,
                     \(Column.notes)        TEXT,
@@ -62,10 +83,10 @@ public enum Migrations {
                 """)
             try db.execute(sql: """
                 CREATE INDEX \(openByDueIndexName) \
-                ON \(taskTableName)(\(Column.completedAt), \(Column.dueAt))
+                ON \(formatOneTaskTableName)(\(Column.completedAt), \(Column.dueAt))
                 """)
             try db.execute(sql: """
-                CREATE INDEX \(bySortIndexName) ON \(taskTableName)(\(Column.sortKey))
+                CREATE INDEX \(bySortIndexName) ON \(formatOneTaskTableName)(\(Column.sortKey))
                 """)
         }
         migrator.registerMigration("v2_sync") { db in
@@ -105,6 +126,28 @@ public enum Migrations {
                 ) STRICT
                 """)
         }
+        migrator.registerMigration(pagesMigration) { db in
+            // Renamed first: see `taskTableName`. Its indexes follow it.
+            try db.execute(sql: "ALTER TABLE \(formatOneTaskTableName) RENAME TO \(taskTableName)")
+            try db.execute(sql: "ALTER TABLE \(taskTableName) ADD COLUMN \(Column.deadlineAt) REAL")
+            try db.execute(sql: "ALTER TABLE \(taskTableName) ADD COLUMN \(Column.deadlineHasTime) INTEGER NOT NULL DEFAULT 0")
+            try db.execute(sql: "ALTER TABLE \(taskTableName) ADD COLUMN \(Column.parentID) TEXT")
+            try db.execute(sql: """
+                CREATE TABLE \(pageTableName) (
+                    tag             TEXT    PRIMARY KEY NOT NULL,
+                    title           TEXT,
+                    notes           TEXT,
+                    kind            TEXT    NOT NULL DEFAULT 'list',
+                    goal_target     INTEGER,
+                    goal_start      REAL,
+                    goal_end        REAL,
+                    timeframe_label TEXT,
+                    timeframe_end   REAL,
+                    created_at      REAL    NOT NULL,
+                    updated_at      REAL    NOT NULL
+                ) STRICT
+                """)
+        }
         return migrator
     }
 
@@ -124,6 +167,17 @@ public enum Migrations {
         /// How far this Mac has read each device's log: the highest seq applied per
         /// device and generation.
         public static let positionTable = "sync_position"
+    }
+
+    /// `true` when `writer` holds a database written before `v3_pages`, which opening it
+    /// will migrate: the case that takes a backup first. A new, empty database has
+    /// nothing to back up.
+    static func needsPagesMigration(_ writer: any DatabaseWriter) throws -> Bool {
+        try writer.read { db in
+            guard try db.tableExists("grdb_migrations") else { return false }
+            let applied = try migrator.appliedIdentifiers(db)
+            return applied.contains("v1_task") && !applied.contains(pagesMigration)
+        }
     }
 
     /// Run every pending migration against `writer`.

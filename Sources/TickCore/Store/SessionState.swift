@@ -4,7 +4,7 @@ import Foundation
 /// it was last running, which colour each `#tag` wears, and whether the list is grouped
 /// by day or by tag.
 ///
-/// None belongs in the task table, whose ten columns are the task and nothing else. They
+/// None belongs in the task table, whose columns are the task and nothing else. They
 /// are small values the window remembers between launches, which is what `UserDefaults`
 /// is for.
 ///

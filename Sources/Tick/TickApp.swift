@@ -150,7 +150,7 @@ final class AppEnvironment {
             TickLog.database.error("could not open the database: \(error, privacy: .public)")
         }
 
-        // `lastSeenAt` lives in `UserDefaults`, not in the task table, whose ten columns are
+        // `lastSeenAt` lives in `UserDefaults`, not in the task table, whose columns are
         // the task and nothing else. Without persisting it every launch looks like the
         // first one, so `Away N days · M carried` could never appear after a quit.
         let store = TaskStore(

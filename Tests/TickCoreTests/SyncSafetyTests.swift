@@ -35,12 +35,17 @@ final class SyncSafetyTests: XCTestCase {
         return try SyncWire.encode(SyncEnvelope(op: SyncOp(taskID: task, action: action, stamp: stamp), generation: generation, seq: seq))
     }
 
-    /// Every line a new task needs, numbered from `seq`.
+    /// How many lines ``newTask(_:title:device:generation:from:)`` writes.
+    private let linesPerTask = Int64(SyncField.allCases.count)
+
+    /// Every line a new task needs, numbered from `seq`: the optional format 2 fields
+    /// first, so the last line is one a task cannot exist without.
     private func newTask(_ id: UUID, title: String, device: String, generation: String = "aaaa", from seq: Int64 = 1) throws -> Data {
         var task = Fixtures.task(id: id, title: title)
         task.sortKey = 1
         var data = Data()
-        for (offset, field) in SyncField.allCases.enumerated() {
+        let fields = SyncField.allCases.filter { !SyncField.formatOne.contains($0) } + SyncField.allCases.filter(SyncField.formatOne.contains)
+        for (offset, field) in fields.enumerated() {
             data += try line(.set(field, field.value(of: task)), task: id, device: device, generation: generation, seq: seq + Int64(offset))
         }
         return data
@@ -61,7 +66,7 @@ final class SyncSafetyTests: XCTestCase {
         try write(whole.dropLast(20), toLog: "ops-aaaa-1.jsonl", of: "mac-b")
 
         try await a.engine?.pull()
-        XCTAssertNil(a.store.task(id: id), "seven of its eight fields are not a task yet")
+        XCTAssertNil(a.store.task(id: id), "a task missing one of its format 1 fields is not a task yet")
 
         try write(whole, toLog: "ops-aaaa-1.jsonl", of: "mac-b")
         try await a.engine?.pull()
@@ -156,20 +161,20 @@ final class SyncSafetyTests: XCTestCase {
     func testALineFromANewerTickStopsThatDeviceWithoutSkippingAndIsAppliedOnceReadable() async throws {
         let a = try await mac("mac-a")
         let id = UUID()
-        let newer = Data(#"{"v":2,"device":"mac-b","gen":"aaaa","seq":9,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
-        let rename = try line(.set(.title, .text("renamed after the newer line")), task: id, device: "mac-b", seq: 10, wall: 1_790_000_009_000)
+        let newer = Data(#"{"v":3,"device":"mac-b","gen":"aaaa","seq":\#(linesPerTask + 1),"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
+        let rename = try line(.set(.title, .text("renamed after the newer line")), task: id, device: "mac-b", seq: linesPerTask + 2, wall: 1_790_000_009_000)
         try write(try newTask(id, title: "buy milk", device: "mac-b") + newer + rename, toLog: "ops-aaaa-1.jsonl", of: "mac-b")
 
         let read = try await XCTUnwrap(a.engine).pull()
-        XCTAssertEqual(read.stopped[SyncDeviceID(rawValue: "mac-b")], "format version 2")
+        XCTAssertEqual(read.stopped[SyncDeviceID(rawValue: "mac-b")], "format version 3")
         XCTAssertEqual(a.store.task(id: id)?.title, "buy milk", "everything before the newer line is applied")
         try await a.store.flush()
-        XCTAssertEqual(try a.database.loadPositions()[SyncLogPosition(device: SyncDeviceID(rawValue: "mac-b"), generation: "aaaa")], 8,
+        XCTAssertEqual(try a.database.loadPositions()[SyncLogPosition(device: SyncDeviceID(rawValue: "mac-b"), generation: "aaaa")], linesPerTask,
                        "and the position stops before it")
 
         // The Mac that wrote it later writes what this Tick can read in its place, as an
         // update of this Mac's Tick would make it readable: reading resumes there.
-        let readable = try line(.set(.notes, .text("now readable")), task: id, device: "mac-b", seq: 9, wall: 1_790_000_008_500)
+        let readable = try line(.set(.notes, .text("now readable")), task: id, device: "mac-b", seq: linesPerTask + 1, wall: 1_790_000_008_500)
         try write(try newTask(id, title: "buy milk", device: "mac-b") + readable + rename, toLog: "ops-aaaa-1.jsonl", of: "mac-b")
         let resumed = try await XCTUnwrap(a.engine).pull()
         XCTAssertTrue(resumed.stopped.isEmpty)
@@ -198,13 +203,13 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(Set(b.replica.tagColors.keys), ["gym", "home"], line: line)
         let url = root.appendingPathComponent("devices/mac-b/\(file)")
         let readable = try Data(contentsOf: url)
-        try Data(#"{"v":2,"device":"mac-b"}"#.utf8).write(to: url)
+        try Data(#"{"v":3,"device":"mac-b"}"#.utf8).write(to: url)
 
         let a = try await mac("mac-a")
         let engine = try XCTUnwrap(a.engine)
         try await engine.pull()
         try await a.store.flush()
-        XCTAssertEqual(engine.stopped[b.device], "format version 2", line: line)
+        XCTAssertEqual(engine.stopped[b.device], "format version 3", line: line)
         XCTAssertNil(a.store.task(id: inSnapshot.id), "nothing from B's snapshot", line: line)
         XCTAssertNil(a.store.task(id: inLog.id), "nor from its log", line: line)
         XCTAssertTrue(a.replica.tagColors.isEmpty, "nor its tag colours", line: line)
@@ -223,7 +228,7 @@ final class SyncSafetyTests: XCTestCase {
     /// contents, versions included, are handed to the reader directly.
     func testConflictVersionsStayUnresolvedWhenALineFromANewerTickStopsTheirDevice() throws {
         let owner = SyncDeviceID(rawValue: "mac-b")
-        let newer = Data(#"{"v":2,"device":"mac-b","gen":"aaaa","seq":99,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
+        let newer = Data(#"{"v":3,"device":"mac-b","gen":"aaaa","seq":99,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
         let folder = root.appendingPathComponent("devices/mac-b", isDirectory: true)
         let files = (1...3).map { (number: $0, copy: 0, url: folder.appendingPathComponent("ops-aaaa-\($0).jsonl")) }
         let versions = files.map { Set([container.appendingPathComponent("versions/\($0.number)")]) }
@@ -241,12 +246,12 @@ final class SyncSafetyTests: XCTestCase {
         }
 
         let stoppedInFile = read([clean(0), SyncLogContents(data: [newer, lines[1]], versions: versions[1]), clean(2)])
-        XCTAssertEqual(stoppedInFile.stopped[owner], "format version 2")
+        XCTAssertEqual(stoppedInFile.stopped[owner], "format version 3")
         XCTAssertEqual(stoppedInFile.resolvable, [files[0].url: versions[0]],
                        "a stop in the file itself leaves its versions, and every later file's, unresolved")
 
         let stoppedInVersion = read([clean(0), SyncLogContents(data: [lines[1], newer + lines[1]], versions: versions[1]), clean(2)])
-        XCTAssertEqual(stoppedInVersion.stopped[owner], "format version 2")
+        XCTAssertEqual(stoppedInVersion.stopped[owner], "format version 3")
         XCTAssertEqual(stoppedInVersion.resolvable, [files[0].url: versions[0]],
                        "so does a stop in one of its conflict versions")
 
@@ -265,7 +270,7 @@ final class SyncSafetyTests: XCTestCase {
         let early = UUID()
         let late = UUID()
         // File 2 arrives before file 1.
-        try write(try newTask(late, title: "in file two", device: "mac-b", from: 9), toLog: "ops-aaaa-2.jsonl", of: "mac-b")
+        try write(try newTask(late, title: "in file two", device: "mac-b", from: linesPerTask + 1), toLog: "ops-aaaa-2.jsonl", of: "mac-b")
         try await a.engine?.pull()
         XCTAssertEqual(a.store.task(id: late)?.title, "in file two")
         try await a.store.flush()
@@ -276,7 +281,7 @@ final class SyncSafetyTests: XCTestCase {
         try await a.engine?.pull()
         XCTAssertEqual(a.store.task(id: early)?.title, "in file one")
         try await a.store.flush()
-        XCTAssertEqual(try a.database.loadPositions()[SyncLogPosition(device: SyncDeviceID(rawValue: "mac-b"), generation: "aaaa")], 16)
+        XCTAssertEqual(try a.database.loadPositions()[SyncLogPosition(device: SyncDeviceID(rawValue: "mac-b"), generation: "aaaa")], linesPerTask * 2)
     }
 
     func testARestoredDatabaseNeitherReusesFileNamesNorCorruptsTheOtherMacsReads() async throws {

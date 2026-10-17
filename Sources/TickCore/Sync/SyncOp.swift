@@ -14,20 +14,47 @@ public enum SyncField: String, CaseIterable, Hashable, Sendable {
     case completedAt
     case sortKey
     case createdAt
+    // Format 2.
+    case deadlineAt
+    case deadlineHasTime
+    case parent
+
+    /// The fields format 1 has. A record is whole once it holds these: a task made on a
+    /// Mac still writing format 1 never sends the newer ones, which default to none.
+    public static let formatOne: Set<SyncField> = [
+        .title, .notes, .dueAt, .dueHasTime, .plannedFor, .completedAt, .sortKey, .createdAt,
+    ]
+
+    /// Every field in the order a whole task is sent: the optional ones first.
+    ///
+    /// A task becomes whole on the other Mac with its last format 1 field, so a Mac that
+    /// reads part of the batch shows it only once its deadline and parent have arrived
+    /// too, and a step never shows for a moment as a loose row of its own.
+    public static let sendOrder: [SyncField] =
+        allCases.filter { !formatOne.contains($0) } + allCases.filter { formatOne.contains($0) }
+
+    /// The oldest sync format that has this field.
+    public var format: Int { Self.formatOne.contains(self) ? 1 : 2 }
 
     /// `true` when `value` has the shape this field stores: a title is text, notes are
-    /// text or nothing, a date is a number of seconds or nothing, and so on.
+    /// text or nothing, a date is a number of seconds or nothing, a parent is a task id
+    /// or nothing, and so on.
     public func accepts(_ value: SyncValue) -> Bool {
         switch (self, value) {
         case (.title, .text):
+            return true
+        case (.parent, .text(let id)):
+            return UUID(uuidString: id) != nil
+        case (.parent, .null):
             return true
         case (.notes, .text), (.notes, .null):
             return true
         case (.dueAt, .number), (.dueAt, .null),
              (.plannedFor, .number), (.plannedFor, .null),
-             (.completedAt, .number), (.completedAt, .null):
+             (.completedAt, .number), (.completedAt, .null),
+             (.deadlineAt, .number), (.deadlineAt, .null):
             return true
-        case (.dueHasTime, .flag):
+        case (.dueHasTime, .flag), (.deadlineHasTime, .flag):
             return true
         case (.sortKey, .number), (.createdAt, .number):
             return true
@@ -47,6 +74,9 @@ public enum SyncField: String, CaseIterable, Hashable, Sendable {
         case .completedAt: SyncValue(date: task.completedAt)
         case .sortKey: .number(task.sortKey)
         case .createdAt: .number(task.createdAt.timeIntervalSince1970)
+        case .deadlineAt: SyncValue(date: task.deadlineAt)
+        case .deadlineHasTime: .flag(task.deadlineHasTime)
+        case .parent: task.parentID.map { .text($0.uuidString) } ?? .null
         }
     }
 
@@ -62,6 +92,9 @@ public enum SyncField: String, CaseIterable, Hashable, Sendable {
         case .completedAt: task.completedAt = value.date
         case .sortKey: task.sortKey = value.number ?? task.sortKey
         case .createdAt: task.createdAt = value.date ?? task.createdAt
+        case .deadlineAt: task.deadlineAt = value.date
+        case .deadlineHasTime: task.deadlineHasTime = value.flag ?? false
+        case .parent: task.parentID = value.text.flatMap(UUID.init(uuidString:))
         }
     }
 }

@@ -75,8 +75,8 @@ extension TaskStore {
     /// ``destination``, narrowed by ``filterText``.
     ///
     /// - Today: one group, then Done collapsed at the bottom.
-    /// - Upcoming: Tomorrow, Next 7 Days, Later and Someday, leaving out whatever Today
-    ///   shows. Empty groups are left out.
+    /// - Upcoming: a group per day through seven days out, a group per month, then
+    ///   Someday, leaving out whatever Today shows. Empty groups are left out.
     /// - A page: its tasks, then Done.
     public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
         let query = filterQuery
@@ -94,12 +94,7 @@ extension TaskStore {
             if !done.isEmpty { result.append((.section(.done), done)) }
             return result
         case .upcoming:
-            let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
-            let grouped = groupedFilteredTasks()
-            return [Section.tomorrow, .next7, .later, .someday].compactMap { section in
-                let rows = (grouped[section] ?? []).filter { window.group(of: $0) == nil }
-                return rows.isEmpty ? nil : (.section(section), rows)
-            }
+            return upcomingGroups(query: query)
         case .page(let tag):
             let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
             var open: [Task] = []
@@ -123,8 +118,7 @@ extension TaskStore {
             if todayGroup(of: task) != nil { return .section(.today) }
             return section == .done ? .section(.done) : nil
         case .upcoming:
-            guard section != .today, section != .done, todayGroup(of: task) == nil else { return nil }
-            return .section(section)
+            return upcomingGroup(of: task)
         case .page(let tag):
             guard tags(of: task).contains(tag) else { return nil }
             return section == .done ? .section(.done) : .page(tag)
@@ -138,11 +132,7 @@ extension TaskStore {
         case .today:
             return openTodayCount
         case .upcoming:
-            let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
-            let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-            return listRows().lazy.filter { task in
-                !task.isCompleted && dayWindow.section(for: task) != .today && window.group(of: task) == nil
-            }.count
+            return upcomingGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
         case .page(let tag):
             return listRows().lazy.filter { !$0.isCompleted && self.tags(of: $0).contains(tag) }.count
         }
@@ -165,6 +155,44 @@ extension TaskStore {
                 let order = lhs.displayName.localizedStandardCompare(rhs.displayName)
                 return order == .orderedSame ? lhs.tag < rhs.tag : order == .orderedAscending
             }
+    }
+
+    // MARK: - Moving rows
+
+    /// Move a task to `index` among `group`'s open rows, counted after taking it out.
+    ///
+    /// Within its own group a drop only reorders and never touches the date. Under another
+    /// group it also takes that group's drop date (``dropDate(for:)``) as one undo step.
+    /// Completed rows are ordered by when they were completed, so moving one does nothing.
+    /// See ``moveInToday(_:toIndex:)`` for the Today view's own rules.
+    public func move(_ id: UUID, toIndex index: Int, in group: ListGroup) {
+        guard let task = task(id: id), !task.isCompleted else { return }
+        switch group {
+        case .section(.today):
+            moveInToday(id, toIndex: index)
+        case .page(let tag):
+            guard tags(of: task).contains(tag) else { return }
+            let peers = groupedTasks().first { $0.group == group }?.tasks.filter { !$0.isCompleted && $0.id != id } ?? []
+            perform(reorder(task, among: peers, at: min(max(0, index), peers.count)))
+        case .day, .month, .section(.someday):
+            moveInUpcoming(id, toIndex: index, in: group)
+        case .section:
+            return
+        }
+    }
+
+    /// `Cmd-Up` / `Cmd-Down`: move a row one step within its group in the list on screen,
+    /// re-dating it when it crosses into the group next to it. Only open rows move.
+    public func moveWithinSection(_ id: UUID, by delta: Int) {
+        guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
+        switch destination {
+        case .today: moveInToday(id, by: delta)
+        case .upcoming: moveInUpcoming(id, by: delta)
+        case .page(let tag):
+            let rows = groupedTasks().first { $0.group == .page(tag) }?.tasks.filter { !$0.isCompleted } ?? []
+            guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + delta) else { return }
+            perform(reorder(task, among: rows.filter { $0.id != id }, at: index + delta))
+        }
     }
 
     // MARK: - Moving rows in Today
@@ -202,9 +230,10 @@ extension TaskStore {
         }
     }
 
-    /// `Cmd-Up` / `Cmd-Down` in the Today view: one step within the row's group. A carried
-    /// row stepping down past the rows carried from its day joins the top of today's,
-    /// rescheduled to today; nothing steps up into the carried rows or out of Today.
+    /// `Cmd-Up` / `Cmd-Down` in the Today view: one step within the row's group. A row
+    /// carried from the latest carried day stepping down past it joins the top of today's,
+    /// rescheduled to today, as it crosses into them; rows carried from an earlier day stay
+    /// among their own. Nothing steps up into the carried rows or out of Today.
     func moveInToday(_ id: UUID, by delta: Int) {
         guard let task = task(id: id), let group = todayGroup(of: task) else { return }
         let groups = todayGroups()
@@ -215,7 +244,7 @@ extension TaskStore {
             let target = index + delta
             if sameDay.indices.contains(target) {
                 perform(reorder(task, among: sameDay.filter { $0.id != id }, at: target))
-            } else if delta > 0 {
+            } else if delta > 0, groups[.carried]?.last.map({ isSamePlannedDay($0, task) }) == true {
                 moveIntoToday(task, among: groups[.planned] ?? [], at: 0)
             }
         case .planned:

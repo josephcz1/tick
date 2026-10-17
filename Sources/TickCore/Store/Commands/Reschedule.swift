@@ -38,9 +38,25 @@ public struct Reschedule: Command {
         }
     }
 
+    /// A `sortKey` the reschedule gives the task with its new day, and the one it had.
+    public struct KeyChange: Hashable, Sendable {
+        public var before: Double
+        public var after: Double
+
+        public init(before: Double, after: Double) {
+            self.before = before
+            self.after = after
+        }
+    }
+
     public let taskID: UUID
     public let before: Schedule
     public let after: Schedule
+
+    /// The key that places the task in its new day's rows, or `nil` to keep its key. Set
+    /// on the Mac making the change and sent with the dates, so both Macs store it.
+    public let sortKey: KeyChange?
+
     public let previousUpdatedAt: Date
     public let newUpdatedAt: Date
     public let undoName: String
@@ -49,6 +65,7 @@ public struct Reschedule: Command {
         taskID: UUID,
         before: Schedule,
         after: Schedule,
+        sortKey: KeyChange? = nil,
         previousUpdatedAt: Date,
         newUpdatedAt: Date,
         undoName: String = "Reschedule"
@@ -56,21 +73,26 @@ public struct Reschedule: Command {
         self.taskID = taskID
         self.before = before
         self.after = after
+        self.sortKey = sortKey
         self.previousUpdatedAt = previousUpdatedAt
         self.newUpdatedAt = newUpdatedAt
         self.undoName = undoName
     }
 
-    /// The three date columns move together, so sync sends all three, and only these.
-    static let touched = SyncProvenance.user([.dueAt, .dueHasTime, .plannedFor])
+    /// The three date columns move together, so sync sends all three, and the key when
+    /// the reschedule placed the task among its new day's rows.
+    var touched: SyncProvenance {
+        sortKey == nil ? .user([.dueAt, .dueHasTime, .plannedFor]) : .user([.dueAt, .dueHasTime, .plannedFor, .sortKey])
+    }
 
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID, sync: Self.touched) { task in
+        store.changes(mutating: taskID, sync: touched) { task in
             task.dueAt = after.dueAt
             task.dueHasTime = after.dueHasTime
             task.plannedFor = after.plannedFor
+            if let sortKey { task.sortKey = sortKey.after }
             task.updatedAt = newUpdatedAt
         }
     }
@@ -78,10 +100,11 @@ public struct Reschedule: Command {
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: taskID, sync: Self.touched) { task in
+        store.changes(mutating: taskID, sync: touched) { task in
             task.dueAt = before.dueAt
             task.dueHasTime = before.dueHasTime
             task.plannedFor = before.plannedFor
+            if let sortKey { task.sortKey = sortKey.before }
             task.updatedAt = previousUpdatedAt
         }
     }

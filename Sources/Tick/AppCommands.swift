@@ -436,15 +436,18 @@ final class AppController {
     ///
     /// Whatever the window was in the middle of settles first, as a row click does: an
     /// open inline edit is committed and a popover closed, saving the notes box. A
-    /// `Cmd-F` filter belongs to the list it was typed over, so it ends. The list takes
-    /// the keyboard, and a selection the new list does not show moves to its first row.
+    /// `Cmd-F` filter belongs to the list it was typed over, so moving to another list
+    /// ends it; showing the list already on screen keeps it. The list takes the keyboard,
+    /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
         closeNotes()
         dismissDatePopover()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
-        store.filterText = ""
-        isFilterActive = false
+        if destination != store.destination {
+            store.filterText = ""
+            isFilterActive = false
+        }
         store.destination = destination
         keepSelectionOnScreen()
         if store.focus != .capturing { transition(.focusList) }

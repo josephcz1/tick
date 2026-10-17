@@ -163,7 +163,7 @@ final class IntegrationTests: XCTestCase {
         store.undoManager = manager
         let task = store.add(store.parser.parse("water the plants tonight", now: store.now))
 
-        store.move(task.id, toIndex: 0, in: .tomorrow)
+        store.move(task.id, toIndex: 0, in: .day(Fixtures.date(2026, 9, 23)))
 
         let moved = store.task(id: task.id)
         XCTAssertEqual(moved?.dueAt, Fixtures.date(2026, 9, 23))
@@ -185,7 +185,7 @@ final class IntegrationTests: XCTestCase {
         let second = store.add(store.parser.parse("water the plants tonight", now: store.now))
         XCTAssertEqual(store.tasks(in: .today).map(\.id), [first.id, second.id])
 
-        store.move(second.id, toIndex: 0, in: .today)
+        store.move(second.id, toIndex: 0, in: .section(.today))
 
         XCTAssertEqual(store.tasks(in: .today).map(\.id), [second.id, first.id])
         XCTAssertEqual(store.task(id: second.id)?.dueAt, second.dueAt)
@@ -197,7 +197,7 @@ final class IntegrationTests: XCTestCase {
         let store = Fixtures.store()
         let task = store.add(store.parser.parse("review at noon", now: store.now))
 
-        store.move(task.id, toIndex: 0, in: .done)
+        store.move(task.id, toIndex: 0, in: .section(.done))
 
         XCTAssertEqual(store.task(id: task.id), task, "a drop on Done changes nothing at all")
     }
@@ -364,10 +364,10 @@ final class IntegrationTests: XCTestCase {
         let doneKey = store.task(id: done.id)?.sortKey
 
         store.moveWithinSection(done.id, by: -1)
-        store.move(done.id, toIndex: 0, in: .today)
+        store.move(done.id, toIndex: 0, in: .section(.today))
         XCTAssertEqual(store.task(id: done.id)?.sortKey, doneKey, "a completed row has nothing to reorder")
 
-        store.move(a.id, toIndex: 5, in: .today)
+        store.move(a.id, toIndex: 5, in: .section(.today))
         XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, done.id], "an index past the open rows clamps above the completed ones")
 
         store.moveWithinSection(a.id, by: 1)

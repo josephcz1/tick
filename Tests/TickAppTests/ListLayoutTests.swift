@@ -70,7 +70,7 @@ final class ListLayoutTests: XCTestCase {
         let layout = ListLayout(blocks: [block(.today, 3)])
         let plan = layout.dropPlan(pointerY: headerHeight + 1, dragging: UUID())
         XCTAssertEqual(plan?.index, 0)
-        XCTAssertEqual(plan?.section, .today)
+        XCTAssertEqual(plan?.group, .section(.today))
         XCTAssertEqual(plan?.indicatorY, headerHeight)
     }
 
@@ -99,7 +99,7 @@ final class ListLayoutTests: XCTestCase {
         let layout = ListLayout(blocks: [block(.today, 2), block(.tomorrow, 2)])
         let secondHeader = headerHeight + rowHeight * 2
         let plan = layout.dropPlan(pointerY: secondHeader + headerHeight + 1, dragging: UUID())
-        XCTAssertEqual(plan?.section, .tomorrow)
+        XCTAssertEqual(plan?.group, .section(.tomorrow))
         XCTAssertEqual(plan?.index, 0)
     }
 
@@ -108,7 +108,7 @@ final class ListLayoutTests: XCTestCase {
     func testPointerOverAHeaderBelongsToThatSection() {
         let layout = ListLayout(blocks: [block(.today, 1), block(.tomorrow, 1)])
         let plan = layout.dropPlan(pointerY: headerHeight + rowHeight + 1, dragging: UUID())
-        XCTAssertEqual(plan?.section, .tomorrow)
+        XCTAssertEqual(plan?.group, .section(.tomorrow))
     }
 
     // MARK: - Refusals
@@ -125,7 +125,7 @@ final class ListLayoutTests: XCTestCase {
     func testBelowTheContentClampsToTheLastSection() {
         let layout = ListLayout(blocks: [block(.today, 2), block(.someday, 2)])
         let plan = layout.dropPlan(pointerY: layout.contentHeight + 500, dragging: UUID())
-        XCTAssertEqual(plan?.section, .someday)
+        XCTAssertEqual(plan?.group, .section(.someday))
         XCTAssertEqual(plan?.index, 2)
     }
 

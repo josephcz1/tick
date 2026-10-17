@@ -444,7 +444,7 @@ final class AppControllerTests: XCTestCase {
 
         XCTAssertTrue(controller.handle(KeyChord(.downArrow, .command)))
 
-        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 24))
+        XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 24), "into the next day, empty or not")
         XCTAssertEqual(store.section(of: XCTUnwrapped(store.task(id: task.id))), .next7)
     }
 

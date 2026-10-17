@@ -47,14 +47,7 @@ public enum Section: String, CaseIterable, Identifiable, Hashable, Sendable {
     /// `true` for the one section that is shown even when it holds no rows.
     public var isAlwaysVisible: Bool { self == .today }
 
-    /// `true` for sections that render collapsed by default.
-    public var isCollapsedByDefault: Bool { self == .done }
-
     /// Row count past which the section collapses to a single header.
     /// `nil` means the section never collapses on size.
     public var collapseThreshold: Int? { self == .later ? 15 : nil }
-
-    /// `true` when dropping a row under this header assigns a date.
-    /// `false` for ``done``, which is not a drop target.
-    public var acceptsDrop: Bool { self != .done }
 }

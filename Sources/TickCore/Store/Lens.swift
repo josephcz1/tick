@@ -99,14 +99,20 @@ public enum Lens {
 
     /// The carried rows by the day each was planned for, then by hand.
     static func byPlannedDay(_ rows: [Task], calendar: Calendar) -> [Task] {
-        let chronological = rows.sorted { ($0.plannedFor ?? .distantPast) < ($1.plannedFor ?? .distantPast) }
+        byDay(rows, of: \.plannedFor, calendar: calendar)
+    }
+
+    /// `rows` by the day of `date`, then by hand: sorted by the date first and bucketed as
+    /// the walk crosses a day boundary, so `Calendar` is asked once per distinct day.
+    static func byDay(_ rows: [Task], of date: KeyPath<Task, Date?>, calendar: Calendar) -> [Task] {
+        let chronological = rows.sorted { ($0[keyPath: date] ?? .distantPast) < ($1[keyPath: date] ?? .distantPast) }
         var buckets: [[Task]] = []
         var dayEnd = Date.distantPast
         for task in chronological {
-            let planned = task.plannedFor ?? .distantPast
-            if buckets.isEmpty || planned >= dayEnd {
-                let dayStart = calendar.startOfDay(for: planned)
-                dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? planned
+            let day = task[keyPath: date] ?? .distantPast
+            if buckets.isEmpty || day >= dayEnd {
+                let dayStart = calendar.startOfDay(for: day)
+                dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? day
                 buckets.append([])
             }
             buckets[buckets.count - 1].append(task)

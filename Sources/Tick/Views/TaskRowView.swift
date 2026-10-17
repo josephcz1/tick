@@ -14,8 +14,8 @@ struct TaskRowView: View {
     let suppressesSeparator: Bool
     let isLastInSection: Bool
 
-    /// The tag of the group this row sits under when the list is grouped by tag. The
-    /// header already names it, so the row does not repeat it.
+    /// The tag of the page this row sits in. The header already names it, so the row does
+    /// not repeat it.
     let hiddenTag: String?
 
     @Binding var focus: FocusMode
@@ -179,8 +179,8 @@ struct TaskRowView: View {
     // MARK: - Tag labels
 
     /// One `#tag` label per tag, after the title, in the tag's own colour so groups can be
-    /// told apart at a glance (see ``TagColors``). Clicking one shows only that tag's
-    /// tasks, as its pill in the tag bar does. The labels keep their size and the title
+    /// told apart at a glance (see ``TagColors``). Clicking one narrows the list to that
+    /// tag. The labels keep their size and the title
     /// truncates first. While the title is being edited its tags are in the text field,
     /// so the labels step aside. A title made only of tags already shows them as its
     /// text, so it gets no labels either.
@@ -339,8 +339,7 @@ struct TaskRowView: View {
 // MARK: - Tag label
 
 /// A row's `#tag`: the tag in its colour, with no box, so a row with tags stays as quiet
-/// as one without. The pills in the tag bar are the boxed form. Hovering tints a box in
-/// behind it, which says it can be clicked.
+/// as one without. Hovering tints a box in behind it, which says it can be clicked.
 private struct TagLabel: View {
     let tag: String
     let color: Color

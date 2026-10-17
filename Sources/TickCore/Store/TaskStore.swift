@@ -54,8 +54,9 @@ public final class TaskStore {
 
     /// Every task's tags by id, with the title they were read from.
     ///
-    /// The tag bar and the tag layout ask every row for its tags on every pass, and
-    /// reading 5,000 titles character by character each time costs more than a frame.
+    /// The sidebar's pages and every narrowing by tag ask every row for its tags on every
+    /// pass, and reading 5,000 titles character by character each time costs more than a
+    /// frame.
     /// The storage primitives are the only writers of ``tasks`` and keep this up to date
     /// as they do ``tagColors``, so a title is read once per change instead.
     @ObservationIgnored
@@ -498,8 +499,7 @@ public final class TaskStore {
             updatedAt: now
         )
 
-        let section = Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar)
-        let peers = section == .today ? todayRows(in: .planned) : openRows(in: section)
+        let peers = dayPeers(of: task)
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -544,15 +544,21 @@ public final class TaskStore {
     ///   sharing one command, one counter reset and one test.
     public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
         guard let task = task(id: id) else { return }
-        perform(
-            Reschedule(
-                taskID: id,
-                before: Reschedule.Schedule(of: task),
-                after: .chosen(date, hasTime: hasTime),
-                previousUpdatedAt: task.updatedAt,
-                newUpdatedAt: now,
-                undoName: undoName
-            )
+        perform(rescheduling(task, to: .chosen(date, hasTime: hasTime), undoName: undoName))
+    }
+
+    /// The ``Reschedule`` that moves `task` to `schedule`, placing it one gap below the
+    /// last open row of the day it lands in when that is a day it was not already planned
+    /// for. See ``keyChange(for:to:)``.
+    func rescheduling(_ task: Task, to schedule: Reschedule.Schedule, undoName: String) -> Reschedule {
+        Reschedule(
+            taskID: task.id,
+            before: Reschedule.Schedule(of: task),
+            after: schedule,
+            sortKey: keyChange(for: task, to: schedule),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: undoName
         )
     }
 
@@ -569,98 +575,6 @@ public final class TaskStore {
         guard let task = task(id: id), let dueAt = task.dueAt else { return }
         guard let moved = calendar.date(byAdding: .day, value: days, to: dueAt) else { return }
         reschedule(id, to: moved, hasTime: task.dueHasTime, undoName: "Change Date")
-    }
-
-    /// Move a task to `index` within `section`.
-    ///
-    /// Dropping within the task's current section is a pure reorder and never touches
-    /// the date. Dropping into a different section also applies that section's date
-    /// (``Sectioning/dropDate(for:now:calendar:)``) as one composite undo entry.
-    ///
-    /// `index` is the destination position among that section's open rows, after
-    /// removal; an index past them clamps to the last open slot. Completed rows are
-    /// ordered by when they were completed, so there is nothing to reorder and moving
-    /// one is a no-op.
-    public func move(_ id: UUID, toIndex index: Int, in section: Section) {
-        guard let task = task(id: id), !task.isCompleted else { return }
-        // The Today view orders its rows by the lens, not by one section's keys.
-        if section == .today, destination == .today {
-            moveInToday(id, toIndex: index)
-            return
-        }
-        let origin = self.section(of: task)
-        guard section == origin || section.acceptsDrop else { return }
-
-        let destination = openRows(in: section).filter { $0.id != id }
-        let placed = placement(atIndex: index, among: destination)
-        let move = MoveTask(
-            taskID: id,
-            previousSortKey: task.sortKey,
-            newSortKey: placed.sortKey,
-            rebalance: placed.keys,
-            previousKeys: placed.previousKeys,
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now
-        )
-
-        guard section != origin else {
-            perform(move)
-            return
-        }
-
-        // Dropping under a different header applies that section's date. The date always
-        // lands all-day, because `dropDate` returns a start of day.
-        let reschedule = Reschedule(
-            taskID: id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(Sectioning.dropDate(for: section, now: now, calendar: calendar), hasTime: false),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: move.undoName
-        )
-        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
-    }
-
-    /// `Cmd-Up` / `Cmd-Down`: move a row within its section, re-dating it when it crosses
-    /// a section edge.
-    ///
-    /// The index arithmetic runs on ``rows(in:)`` and never on ``tasks(in:)``, for the
-    /// same reason a drop index does: a `Cmd-F` filter changes what is on screen, not
-    /// where the row actually sits. Computing the move from the filtered list would place
-    /// it against the wrong neighbours, and - worse - would read the last *visible* row as
-    /// the last row of the section and re-date it into the next one. An edge the filter
-    /// invented is not an edge.
-    ///
-    /// Only open rows move, and only among each other: the completed rows below them are
-    /// ordered by completion time, so stepping past the last open row crosses the edge.
-    public func moveWithinSection(_ id: UUID, by delta: Int) {
-        guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
-        if destination == .today, todayGroup(of: task) != nil {
-            moveInToday(id, by: delta)
-            return
-        }
-        let section = self.section(of: task)
-        let peers = openRows(in: section)
-        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
-
-        let target = index + delta
-        if peers.indices.contains(target) {
-            // A pure reorder: it never touches the date.
-            move(id, toIndex: target, in: section)
-            return
-        }
-
-        // Crossing a real section edge re-dates the row to the neighbouring section's date.
-        guard let position = Section.displayOrder.firstIndex(of: section) else { return }
-        let neighbourPosition = position + (delta < 0 ? -1 : 1)
-        guard Section.displayOrder.indices.contains(neighbourPosition) else { return }
-        let neighbour = Section.displayOrder[neighbourPosition]
-        guard neighbour.acceptsDrop else { return }
-
-        // Up lands below the last open row of the section above; down lands at the top of
-        // the one below.
-        let destination = delta < 0 ? openRows(in: neighbour).count : 0
-        move(id, toIndex: destination, in: neighbour)
     }
 
     /// Delete recoverably. `Cmd-Delete`. One Cmd-Z restores the row exactly.
@@ -709,14 +623,7 @@ public final class TaskStore {
             return
         }
 
-        let reschedule = Reschedule(
-            taskID: id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(resolved.date, hasTime: resolved.hasTime),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: edit.undoName
-        )
+        let reschedule = rescheduling(task, to: .chosen(resolved.date, hasTime: resolved.hasTime), undoName: edit.undoName)
         perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
     }
 

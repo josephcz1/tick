@@ -202,8 +202,10 @@ struct RandomHistory {
             store.nudge(task.id, byDays: [-7, -1, 1, 7][Int.random(in: 0..<4, using: &random)])
         case 9:
             guard let task = pickTask() else { return }
-            let sections: [Section] = [.today, .tomorrow, .next7, .later, .someday]
-            store.move(task.id, toIndex: Int.random(in: 0...3, using: &random), in: sections[Int.random(in: 0..<sections.count, using: &random)])
+            func day(_ offset: Int) -> Date { store.calendar.date(byAdding: .day, value: offset, to: today) ?? today }
+            let nextMonth = store.calendar.dateInterval(of: .month, for: day(40))?.start ?? today
+            let groups: [ListGroup] = [.section(.today), .day(day(1)), .day(day(3)), .month(nextMonth), .section(.someday)]
+            store.move(task.id, toIndex: Int.random(in: 0...3, using: &random), in: groups[Int.random(in: 0..<groups.count, using: &random)])
         case 10:
             guard let task = pickTask() else { return }
             store.moveWithinSection(task.id, by: Bool.random(using: &random) ? 1 : -1)

@@ -12,8 +12,8 @@
 // device identity, keeping only the tag colour choices. The preview never syncs, and a
 // copy carrying the real Mac's device id must never be able to speak for it.
 //
-// Only the tag colours and the list grouping are copied from the real Tick's defaults;
-// window frames and `lastSeenAt` stay the preview's own.
+// Only the tag colours are copied from the real Tick's defaults; window frames, the list
+// on screen and `lastSeenAt` stay the preview's own.
 //
 // Refuses to replace an existing preview database unless `--fresh` is given.
 
@@ -122,7 +122,7 @@ do {
 guard let sourceDefaults = UserDefaults(suiteName: sourceDomain),
       let destinationDefaults = UserDefaults(suiteName: destinationDomain)
 else { fail("could not open the defaults domains") }
-for key in ["tick.tagColors", "tick.listGrouping"] {
+for key in ["tick.tagColors"] {
     if let value = sourceDefaults.object(forKey: key) {
         destinationDefaults.set(value, forKey: key)
     } else {

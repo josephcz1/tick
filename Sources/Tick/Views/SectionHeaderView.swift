@@ -4,8 +4,8 @@ import TickCore
 /// A floating section header: 16 pt of air above, 6 pt below, 11 pt bold uppercase at
 /// 0.1 em tracking in the secondary colour, with the resolved date and a count.
 ///
-/// Grouped by tag, a tag's header is the tag in its own colour instead, so the group
-/// reads as the same thing as the tag's pill and its row labels.
+/// A page's header is the page in its tag's colour instead, so it reads as the same thing
+/// as its sidebar dot and its tasks' labels.
 ///
 /// Its height is fixed at ``Theme/sectionHeaderHeight`` so the list's geometry stays
 /// computable without measuring anything - which is what lets a drag snapshot the whole

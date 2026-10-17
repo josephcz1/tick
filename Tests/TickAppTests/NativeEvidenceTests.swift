@@ -750,8 +750,61 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.destination, .upcoming)
         let upcoming = try await frames("03-upcoming", sidebar: true)
         XCTAssertTrue(upcoming.contains("laundry"), upcoming)
-        XCTAssertTrue(upcoming.contains("book flights"), "Someday holds it until pages open: \(upcoming)")
+        XCTAssertFalse(upcoming.contains("book flights"), "an undated task with a tag lives in its page: \(upcoming)")
         XCTAssertFalse(upcoming.contains("math pset 5"), upcoming)
+    }
+
+    /// Upcoming with several days of the week, months after it and Someday, light and
+    /// dark, at the minimum window size with the sidebar shown.
+    func testUpcomingDaysMonthsAndSomeday() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("upcoming")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        var ticked = AppFixtures.task("pick up the dry cleaning", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 9000)
+        ticked.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        let rows = [
+            AppFixtures.task("today's", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+            AppFixtures.task("laundry", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1000),
+            AppFixtures.task("math pset 6 #school", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 2000),
+            AppFixtures.task("dentist", dueAt: AppFixtures.date(2026, 9, 25, 15), hasTime: true, sortKey: 1000),
+            ticked,
+            AppFixtures.task("renew passport #japan-trip", dueAt: AppFixtures.date(2026, 9, 28), sortKey: 1000),
+            AppFixtures.task("rent", dueAt: AppFixtures.date(2026, 10, 1), sortKey: 1000),
+            AppFixtures.task("taxes", dueAt: AppFixtures.date(2026, 10, 15), sortKey: 1000),
+            AppFixtures.task("book flights home", dueAt: AppFixtures.date(2026, 12, 12), sortKey: 1000),
+            AppFixtures.task("call the bank"),
+            AppFixtures.task("read Dune #reading"),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.destination = .upcoming
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        let light = output.appendingPathComponent("01-upcoming-light.png")
+        try snapshot(host, to: light)
+        let text = try recognizedText(light)
+        for header in ["TOMORROW", "FRI 25", "MON 28", "OCTOBER", "DECEMBER", "SOMEDAY"] {
+            XCTAssertTrue(text.contains(header), "\(header) heads a group: \(text)")
+        }
+        XCTAssertFalse(text.contains("today's"), "Today's rows are Today's: \(text)")
+        XCTAssertFalse(text.contains("read Dune"), "an undated task with a tag lives in its page: \(text)")
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("02-upcoming-dark.png"))
     }
 
     /// One row per age from 1 to 8 days put off, so the badge's yellow-to-red ramp can be
@@ -1434,13 +1487,14 @@ private struct WindowContents: View {
     }
 }
 
-/// Production components and bindings, without RootView's global app lifecycle or
-/// frame autosave (both intentionally target the user's real profile).
-/// The production window contents, ``RootContent``, at a fixed size and appearance.
+/// The production window contents, ``RootContent``, at a fixed size and appearance,
+/// without `RootView`'s app lifecycle or frame autosave, both of which reach the user's
+/// real profile.
 ///
 /// Not a copy of the window's layout: a copy shows a window that does not exist the
-/// moment the real one changes. `sidebar` sets whether the sidebar shows; the window is
-/// its minimum width either way unless `width` says otherwise.
+/// moment the real one changes. `sidebar` sets whether the sidebar shows (on the test's
+/// own controller, whose session is in memory); the window is its minimum width either
+/// way unless `width` says otherwise.
 private struct EvidenceSurface: View {
     let controller: AppController
     var dark = false

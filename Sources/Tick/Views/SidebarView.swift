@@ -148,6 +148,8 @@ private struct SidebarRow<Leading: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Never a key view, even with Full Keyboard Access: the list keeps every key.
+        .focusable(false)
         .focusEffectDisabled()
         .disabled(!isEnabled)
         .opacity(isEnabled || isSelected || isQuiet ? 1 : Theme.sidebarDisabledOpacity)

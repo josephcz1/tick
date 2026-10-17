@@ -336,7 +336,7 @@ enum Theme {
     }
 
     /// The colours a `#tag` can wear, indexed by ``TagColors`` slot: on its row labels, its
-    /// pill in the tag bar and its group header.
+    /// page's dot in the sidebar and its page's header.
     ///
     /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
     /// blue, which already mean past due, carried and the default accent. Hand-tuned per
@@ -439,6 +439,28 @@ enum DateColumn {
             return nil
         }
         return formatter(template: "EEEdMMM", calendar: calendar).string(from: date)
+    }
+
+    /// A group's header: its title, and the date beside it when the title does not say it.
+    ///
+    /// Upcoming's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
+    /// read `October`, with the year when it is not this one.
+    static func header(for group: ListGroup, now: Date, calendar: Calendar) -> (title: String, date: String?) {
+        switch group {
+        case .section(let section):
+            return (section.title, headerText(for: section, now: now, calendar: calendar))
+        case .day(let day):
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            if calendar.isDate(day, inSameDayAs: tomorrow) {
+                return ("Tomorrow", formatter(template: "EEEdMMM", calendar: calendar).string(from: day))
+            }
+            return (formatter(template: "EEEd", calendar: calendar).string(from: day), nil)
+        case .month(let month):
+            let sameYear = calendar.isDate(month, equalTo: now, toGranularity: .year)
+            return (formatter(template: sameYear ? "LLLL" : "LLLLyyyy", calendar: calendar).string(from: month), nil)
+        case .page:
+            return (group.title, nil)
+        }
     }
 
     /// The carry badge's text: just the number of days. The caller decides whether to

@@ -54,7 +54,7 @@ Its bundle id is `com.josephchen.tick.preview`, its name and executable are "Tic
 - The window title says "Tick Preview".
 
 `--seed` (with `--preview`) copies the real database into the preview's folder through SQLite's backup API on a read-only connection, then deletes every row of `sync_record`, `sync_outbox` and `sync_position` and every `sync_meta` key except `tagColors`.
-It copies the `tick.tagColors` and `tick.listGrouping` defaults from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
+It copies the `tick.tagColors` default from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
 `Scripts/seed-preview.swift` does the copying.
 
 ## Data model
@@ -163,7 +163,15 @@ The midnight carry is `.local` and changes no `sort_key`, so both Macs order car
 
 ### Upcoming
 
-Upcoming shows Tomorrow, Next 7 Days, Later and Someday, leaving out whatever Today shows, and says `Nothing coming up` when empty.
+Upcoming has one header per day from tomorrow through seven days out (`Tomorrow` with its date, then `Mon 28` style), one header per month after that (`October`, with the year when it is not this one), then Someday; empty groups are left out, and it says `Nothing coming up` when it has nothing.
+It leaves out whatever Today shows.
+A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`; Someday's by `sort_key`; and rows ticked off today sink below the open ones.
+A month collapses to its header past 15 rows, as Later did.
+An undated task that carries a tag lives only in its pages, never in Someday, so a reading list never fills Someday; an undated task with no tag is Someday's.
+
+A row dropped under another group takes that group's date, all-day, as one undo step with the move: a day's day; a month's first day, or, for the month the week's days reach into, its first day past them, so the row stays in the group it was dropped on; no date under Someday.
+Within its own group a drop only reorders, and a month's rows reorder only among the rows due the same day.
+`Cmd-Up` / `Cmd-Down` step within the group, and past its edge into the next day or month, whether or not it has rows yet, with the same dates: stepping up lands below that group's rows, stepping down above them; nothing is above tomorrow or below Someday, and up from Someday is the last dated group on screen.
 
 ## Carry-forward
 
@@ -228,7 +236,7 @@ between(nil, nil)= 0              // first task in an empty list
 between(a, b)    = (b - a) > minimumGap ? a + (b - a)/2 : nil   // nil means rebalance
 ```
 
-Rebalance renumbers a section at `index * gap`.
+Rebalance renumbers the rows a key is placed among at `index * gap`.
 It is expected to run approximately never.
 
 ## The parser
@@ -295,8 +303,12 @@ Five paths, all funnelling into one `Reschedule` command so all five share one u
 1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` clear the date.
 2. `Cmd-Right` / `Cmd-Left` nudge one day, `Cmd-Shift-Right` / `Cmd-Shift-Left` nudge one week.
 3. `D` or a click on the date cell opens the date popover.
-4. Dragging a row under a different section header applies that section's date. Dropping within a section is a pure reorder and never touches the date.
+4. Dragging a row under a different group's header applies that group's date (see [Upcoming](#upcoming)). Dropping within a group is a pure reorder and never touches the date.
 5. Editing a title inline re-runs the parser on commit.
+
+A reschedule into a day the task was not already planned for, by any path but a drag, gives it a `sort_key` one gap below the last open row planned for that day, so it lands at the bottom of the day's rows; a drag places it where it was dropped.
+The key is worked out on the Mac that made the change and sent with the dates, so the other Mac stores the same key.
+A reschedule to a day the task is already planned for, or to Someday, keeps its key, and a day coming round by itself (tomorrow becoming today, a carry) changes no key.
 
 The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim dash (`Theme.dateEmptyGlyph`) that is just as clickable.
 

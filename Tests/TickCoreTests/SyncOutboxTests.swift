@@ -300,7 +300,7 @@ final class SyncOutboxTests: XCTestCase {
         let second = add("second", dueAt: today)
         _ = try await drain()
 
-        store.move(second.id, toIndex: 0, in: .today)
+        store.move(second.id, toIndex: 0, in: .section(.today))
         let moved = try XCTUnwrap(store.task(id: second.id))
         XCTAssertLessThan(moved.sortKey, first.sortKey)
         sent = try await drain()
@@ -321,7 +321,7 @@ final class SyncOutboxTests: XCTestCase {
         let task = add("ship the deck", dueAt: today)
         _ = try await drain()
 
-        store.move(task.id, toIndex: 0, in: .tomorrow)
+        store.move(task.id, toIndex: 0, in: .day(Fixtures.date(2026, 9, 23)))
         let sent = try await drain().map { $0.components(separatedBy: " set ")[1].components(separatedBy: "=")[0] }
         XCTAssertEqual(sent, ["dueAt", "dueHasTime", "plannedFor", "sortKey"])
     }
@@ -337,7 +337,7 @@ final class SyncOutboxTests: XCTestCase {
         }
         _ = try await drain()
 
-        store.move(rows[2].id, toIndex: 1, in: .today)
+        store.move(rows[2].id, toIndex: 1, in: .section(.today))
         let sent = try await drain()
         XCTAssertEqual(sent.count, 3, "the two other rows renumbered, then the moved row: \(sent)")
         XCTAssertTrue(sent.allSatisfy { $0.contains(" set sortKey=") })

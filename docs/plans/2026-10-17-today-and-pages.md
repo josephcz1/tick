@@ -371,6 +371,15 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   the sync status line sits at the sidebar's foot while the sidebar shows, and in the footer while it is hidden, so it is never shown twice or lost;
   the sidebar's hidden state is remembered between launches, like the selected list;
   `NativeEvidenceTests.EvidenceSurface` now wraps the production `RootContent` instead of copying its layout, which removes the hazard of the copy drifting from the window.
+- 2026-10-17, slice 3 review: the sidebar's Today and Upcoming icons are the system accent, as Notes' and Mail's are; the colour rule already allows the accent, so this adds no colour use.
+  The preview seed no longer copies `tick.listGrouping`, which slice 3 removed.
+  A carried row steps down into today's rows with `Cmd-Down` only from the latest carried day, so it never jumps over another day's carried rows.
+  Showing the list already on screen keeps a `Cmd-F` filter.
+- 2026-10-17, slice 4: a month group drops a row on the month's first day, or, for the month the week's days reach into, on its first day past them, not on tomorrow as the plan said: tomorrow would move the row out of the group it was dropped on, and `Cmd-Down` from the week's last day would send it back to tomorrow.
+  `Cmd-Up` / `Cmd-Down` step into the next day or month whether or not it has rows, as stepping across a section edge always did.
+  A drag places the row where it was dropped, with its key sent with the dates; the other reschedule paths put it one gap below the day's last row.
+  A reschedule to a day the task is already planned for, or to Someday, keeps its key.
+  From this slice until slice 6 opens pages, an undated task that carries a tag is on no list (the Someday rule); nothing is installed in between.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

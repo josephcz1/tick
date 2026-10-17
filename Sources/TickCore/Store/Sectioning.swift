@@ -99,30 +99,6 @@ public enum Sectioning {
         }
     }
 
-    /// The date a row takes on when it is dragged under this section's header.
-    ///
-    /// ``Section/today`` is today, ``Section/tomorrow`` is tomorrow, ``Section/next7`` is
-    /// two days out (the first day in the window), ``Section/later`` is eight days out
-    /// (the first day past it). `nil` for ``Section/someday`` (clears the date) and for
-    /// ``Section/done`` (not a drop target - check ``Section/acceptsDrop`` first).
-    ///
-    /// All returned dates are start-of-day, so dropping always produces an all-day task.
-    public static func dropDate(for section: Section, now: Date, calendar: Calendar) -> Date? {
-        let today = calendar.startOfDay(for: now)
-        switch section {
-        case .today:
-            return today
-        case .tomorrow:
-            return calendar.date(byAdding: .day, value: 1, to: today)
-        case .next7:
-            return calendar.date(byAdding: .day, value: 2, to: today)
-        case .later:
-            return calendar.date(byAdding: .day, value: rollingWindowDays + 1, to: today)
-        case .someday, .done:
-            return nil
-        }
-    }
-
     /// The date shown next to the section header, or `nil` for headers that show none.
     ///
     /// Only the two single-day sections resolve to a date; ``Section/next7`` and

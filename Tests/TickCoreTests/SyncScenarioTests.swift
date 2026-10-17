@@ -229,8 +229,8 @@ final class SyncScenarioTests: XCTestCase {
 
         let fromA = macs.a.store.add(title: "between, from A", dueAt: tuesday)
         let fromB = macs.b.store.add(title: "between, from B", dueAt: tuesday)
-        macs.a.store.move(fromA.id, toIndex: 1, in: .today)
-        macs.b.store.move(fromB.id, toIndex: 1, in: .today)
+        macs.a.store.move(fromA.id, toIndex: 1, in: .section(.today))
+        macs.b.store.move(fromB.id, toIndex: 1, in: .section(.today))
         try await macs.sync()
         let keyA = try XCTUnwrap(macs.a.store.task(id: fromA.id)?.sortKey)
         let keyB = try XCTUnwrap(macs.a.store.task(id: fromB.id)?.sortKey)
@@ -245,7 +245,7 @@ final class SyncScenarioTests: XCTestCase {
         for mac in [macs.a, macs.b] {
             for _ in 0..<80 {
                 guard let row = mac.store.openRows(in: .today).last else { break }
-                mac.store.move(row.id, toIndex: 1, in: .today)
+                mac.store.move(row.id, toIndex: 1, in: .section(.today))
             }
             let keys = mac.store.openRows(in: .today).map(\.sortKey)
             XCTAssertTrue(zip(keys, keys.dropFirst()).allSatisfy { $1 - $0 > SortKey.minimumGap },

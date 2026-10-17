@@ -40,7 +40,7 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(Section.displayOrder.first, .today)
         XCTAssertEqual(Section.displayOrder.last, .done)
         XCTAssertTrue(Section.today.isAlwaysVisible)
-        XCTAssertFalse(Section.done.acceptsDrop)
+        XCTAssertFalse(ListGroup.section(.done).acceptsDrop)
         XCTAssertEqual(Section.later.collapseThreshold, 15)
     }
 

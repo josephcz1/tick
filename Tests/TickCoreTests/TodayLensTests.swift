@@ -119,11 +119,11 @@ final class TodayLensTests: XCTestCase {
     func testACarriedRowReordersOnlyAmongTheRowsCarriedFromItsDay() {
         let (store, _, friday, _, _) = dragStore()
         // Open rows: deadline, friday 1, friday 2, monday, today 1, today 2.
-        store.move(friday[1].id, toIndex: 1, in: .today)
+        store.move(friday[1].id, toIndex: 1, in: .section(.today))
         XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 2", "friday 1", "monday", "today 1", "today 2"])
 
         // Dropped among Monday's rows, Friday's row stays at the end of Friday's.
-        store.move(friday[1].id, toIndex: 2, in: .today)
+        store.move(friday[1].id, toIndex: 2, in: .section(.today))
         XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 1", "friday 2", "monday", "today 1", "today 2"])
         XCTAssertEqual(store.task(id: friday[1].id)?.plannedFor, Fixtures.date(2026, 9, 18), "a reorder never touches the dates")
     }
@@ -131,7 +131,7 @@ final class TodayLensTests: XCTestCase {
     func testACarriedRowDroppedAmongTodaysIsRescheduledToTodayAsOneUndoStep() throws {
         let (store, _, _, monday, _) = dragStore()
         // After taking Monday's row out: deadline, friday 1, friday 2, today 1, today 2.
-        store.move(monday.id, toIndex: 4, in: .today)
+        store.move(monday.id, toIndex: 4, in: .section(.today))
 
         let moved = try XCTUnwrap(store.task(id: monday.id))
         XCTAssertEqual(moved.plannedFor, today, "rescheduled to today, as T does")
@@ -146,7 +146,7 @@ final class TodayLensTests: XCTestCase {
 
     func testARowPlannedForTodayNeverJoinsTheCarriedRows() {
         let (store, _, _, _, planned) = dragStore()
-        store.move(planned[1].id, toIndex: 1, in: .today)
+        store.move(planned[1].id, toIndex: 1, in: .section(.today))
         XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 1", "friday 2", "monday", "today 2", "today 1"],
                        "it lands at the top of its own group")
         XCTAssertEqual(store.task(id: planned[1].id)?.plannedFor, today)
@@ -155,25 +155,31 @@ final class TodayLensTests: XCTestCase {
     func testADeadlineRowIsNeverMovedByHand() {
         let (store, deadline, _, _, _) = dragStore()
         let before = store.todayRows()
-        store.move(deadline.id, toIndex: 4, in: .today)
+        store.move(deadline.id, toIndex: 4, in: .section(.today))
         store.moveWithinSection(deadline.id, by: 1)
         XCTAssertEqual(store.todayRows(), before)
     }
 
-    func testCommandArrowsStepWithinTheirGroupAndACarriedRowStepsDownIntoToday() throws {
+    func testCommandArrowsStepWithinTheirGroupAndOnlyTheLastCarriedDayStepsDownIntoToday() throws {
         let (store, _, friday, monday, planned) = dragStore()
         store.moveWithinSection(friday[0].id, by: 1)
         XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 2", "friday 1", "monday", "today 1", "today 2"])
 
         store.moveWithinSection(friday[0].id, by: 1)
-        XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 2", "monday", "friday 1", "today 1", "today 2"],
-                       "past its day's rows it joins the top of today's")
-        XCTAssertEqual(store.task(id: friday[0].id)?.plannedFor, today)
+        XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 2", "friday 1", "monday", "today 1", "today 2"],
+                       "below Friday's rows are Monday's: a carried row never jumps over another day's")
+        XCTAssertEqual(store.task(id: friday[0].id)?.plannedFor, Fixtures.date(2026, 9, 18))
 
-        store.moveWithinSection(friday[0].id, by: -1)
-        XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: friday[0].id))), .planned, "nothing steps up into the carried rows")
+        store.moveWithinSection(monday.id, by: 1)
+        XCTAssertEqual(titles(store.todayRows()), ["deadline", "friday 2", "friday 1", "monday", "today 1", "today 2"],
+                       "past the last carried day's rows it joins the top of today's")
+        XCTAssertEqual(store.task(id: monday.id)?.plannedFor, today)
+        XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: monday.id))), .planned)
+
         store.moveWithinSection(monday.id, by: -1)
-        XCTAssertEqual(store.task(id: monday.id)?.plannedFor, Fixtures.date(2026, 9, 21))
+        XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: monday.id))), .planned, "nothing steps up into the carried rows")
+        store.moveWithinSection(friday[1].id, by: -1)
+        XCTAssertEqual(store.task(id: friday[1].id)?.plannedFor, Fixtures.date(2026, 9, 18))
         store.moveWithinSection(planned[1].id, by: 1)
         XCTAssertEqual(store.task(id: planned[1].id)?.dueAt, today, "nothing below Today to step into")
     }
@@ -190,7 +196,7 @@ final class TodayLensTests: XCTestCase {
         _ = macs.a.store.add(title: "tomorrow's b", dueAt: Fixtures.date(2026, 9, 23))
         macs.b.advance(by: 60)
         try await macs.sync()
-        macs.b.store.move(tomorrow.id, toIndex: 1, in: .tomorrow)
+        macs.b.store.move(tomorrow.id, toIndex: 1, in: .day(Fixtures.date(2026, 9, 23)))
         _ = monday
         try await macs.sync()
 
@@ -235,7 +241,8 @@ final class TodayLensTests: XCTestCase {
             task("someday"),
         ])
         store.destination = .upcoming
-        XCTAssertEqual(store.groupedTasks().map(\.group), [.section(.tomorrow), .section(.later), .section(.someday)])
+        XCTAssertEqual(store.groupedTasks().map(\.group),
+                       [.day(Fixtures.date(2026, 9, 23)), .month(Fixtures.date(2026, 10, 1)), .section(.someday)])
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.title), ["tomorrow", "next month", "someday"])
     }
 

@@ -223,44 +223,6 @@ final class SectioningTests: XCTestCase {
         XCTAssertTrue(Sectioning.group([], now: now, calendar: calendar).isEmpty)
     }
 
-    // MARK: - Drop dates
-
-    func testDropDatesAreStartOfDayAndMatchTheSectionTheyLandIn() {
-        let expected: [Section: Date?] = [
-            .today: Fixtures.date(2026, 9, 22),
-            .tomorrow: Fixtures.date(2026, 9, 23),
-            .next7: Fixtures.date(2026, 9, 24),
-            .later: Fixtures.date(2026, 9, 30),
-            .someday: nil,
-            .done: nil,
-        ]
-
-        for section in Section.allCases {
-            let dropped = Sectioning.dropDate(for: section, now: now, calendar: calendar)
-            XCTAssertEqual(dropped, expected[section] ?? nil, "drop date for \(section.rawValue)")
-
-            guard let dropped else { continue }
-            XCTAssertEqual(dropped, calendar.startOfDay(for: dropped), "\(section.rawValue) must drop to an all-day date")
-            XCTAssertEqual(
-                Sectioning.section(for: Fixtures.task(dueAt: dropped), now: now, calendar: calendar),
-                section,
-                "a row dropped under \(section.rawValue) must stay there"
-            )
-        }
-    }
-
-    func testDoneIsNotADropTarget() {
-        XCTAssertFalse(Section.done.acceptsDrop)
-        XCTAssertNil(Sectioning.dropDate(for: .done, now: now, calendar: calendar))
-    }
-
-    func testDropDatesSurviveSpringForward() {
-        let dayBefore = Fixtures.date(2026, 3, 7, 23, 30)
-        XCTAssertEqual(Sectioning.dropDate(for: .tomorrow, now: dayBefore, calendar: calendar), Fixtures.date(2026, 3, 8))
-        XCTAssertEqual(Sectioning.dropDate(for: .next7, now: dayBefore, calendar: calendar), Fixtures.date(2026, 3, 9))
-        XCTAssertEqual(Sectioning.dropDate(for: .later, now: dayBefore, calendar: calendar), Fixtures.date(2026, 3, 15))
-    }
-
     // MARK: - Header dates
 
     func testHeaderDates() {

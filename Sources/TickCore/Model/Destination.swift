@@ -45,26 +45,50 @@ public enum Destination: Hashable, Sendable {
 
 /// One header in the list and the rows under it.
 ///
-/// Today and Upcoming group their rows under ``Section``s; a page is one group of its
-/// own. Finished work keeps its own collapsed Done group at the bottom.
+/// Today is one group with Done below it. Upcoming has a group per day for a week, then
+/// one per month, then Someday. A page is one group of its own, with Done below it.
 public enum ListGroup: Hashable, Sendable, Identifiable {
     case section(Section)
+    /// One day of Upcoming, by its start.
+    case day(Date)
+    /// One month of Upcoming, by the start of its first day.
+    case month(Date)
     case page(String)
 
     public var id: String {
         switch self {
         case .section(let section): "section-\(section.id)"
+        case .day(let start): "day-\(start.timeIntervalSince1970)"
+        case .month(let start): "month-\(start.timeIntervalSince1970)"
         case .page(let tag): "page-\(tag)"
         }
     }
 
-    /// The header text, before the view uppercases it.
+    /// The header text for the groups that need no calendar to name, before the view
+    /// uppercases it. A day's and a month's are the view's to format.
     public var title: String {
         switch self {
         case .section(let section): section.title
+        case .day, .month: ""
         case .page(let tag): Page.displayName(title: nil, tag: tag)
         }
     }
+
+    /// Rows past which the group collapses to its header, or `nil` for never: Later's
+    /// rule, kept by each month of Upcoming.
+    public var collapseThreshold: Int? {
+        switch self {
+        case .month: 15
+        case .section(let section): section.collapseThreshold
+        case .day, .page: nil
+        }
+    }
+
+    /// `true` for Done, which starts collapsed.
+    public var isCollapsedByDefault: Bool { self == .section(.done) }
+
+    /// `true` when a row can be dropped under this header. Done is not a drop target.
+    public var acceptsDrop: Bool { self != .section(.done) }
 
     /// The date section, when this group is one.
     public var section: Section? {

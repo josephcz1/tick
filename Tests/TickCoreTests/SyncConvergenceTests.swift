@@ -5,7 +5,8 @@ import XCTest
 /// Done means check 2: two Macs driven through seeded random sequences of real store
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
 /// creation by tag and by name, renames, notes, goals, record deletes and Delete Page,
-/// setting and clearing deadlines, undo,
+/// setting and clearing deadlines, adding, editing, moving, ticking and deleting steps
+/// (and deleting tasks that have them), undo,
 /// redo, clocks running on and rolling
 /// past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
@@ -161,6 +162,7 @@ struct RandomHistory {
     ]
     private static let notes: [String?] = [nil, "form DS-82", "https://example.com/brief", "ask about the deadline"]
     private static let pageTags = ["pset", "email", "home", "reading"]
+    private static let stepTitles = ["outline", "draft", "edit", "find sources"]
     private static let pageTitles: [String?] = [nil, "Problem sets", "Inbox zero", "Books to read"]
 
     mutating func step(using random: inout StoreRandom) async throws {
@@ -180,7 +182,7 @@ struct RandomHistory {
             Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
         }
 
-        let kind = Int.random(in: 0..<29, using: &random)
+        let kind = Int.random(in: 0..<34, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -250,6 +252,24 @@ struct RandomHistory {
         case 28:
             guard let task = pickTask() else { return }
             store.setDeadline(task.id, to: nil)
+        case 29, 30:
+            // A step on a task, never on a step.
+            guard let task = pickTask(), !task.isStep else { return }
+            store.addStep(to: task.id, title: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)],
+                          at: Int.random(in: 0...3, using: &random))
+        case 31:
+            guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
+            store.toggleStep(step.id)
+        case 32:
+            guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
+            if Bool.random(using: &random) {
+                store.editStep(step.id, to: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)] + " again")
+            } else {
+                store.moveStep(step.id, toIndex: Int.random(in: 0...3, using: &random))
+            }
+        case 33:
+            guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
+            store.deleteStep(step.id)
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

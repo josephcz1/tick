@@ -61,6 +61,12 @@ It copies the `tick.tagColors` default from the real Tick's domain, and refuses 
 
 Tasks live in one table of thirteen columns, `tasks`, which holds exactly what the list shows.
 Beside the ten columns every task had before, `deadline_at` and `deadline_has_time` hold a deadline separate from the day the task is planned for, and `parent_id` is set on a step to the task it belongs to (see [Today and Pages](plans/2026-10-17-today-and-pages.md)).
+
+A step is a checklist line inside a task, stored as a task row with `parent_id` set, so it reuses completion, ordering (`sort_key` among its siblings), undo and sync.
+It has no day, deadline or notes, is never a row of its own or in any count, tag index, search result (a matching step shows its task) or badge, and the parser never runs on its title.
+Every path that deletes a task deletes its steps in the same undo step: Delete, Clear Done, Delete Page, and a delete from the other Mac, whose cascade this Mac sends back as its own deletes, so a step added on one Mac while the other deleted its task is deleted on both.
+Ticking off a task's last open step ticks off the task in the same undo step; reopening a step leaves the task as it is.
+A step whose task is missing is an orphan and shows as a loose task.
 The `page` table holds what a page has of its own beyond the tasks its tag files into it: a display name, notes, its kind, a goal and a timeframe.
 A page is its tag, so its row is keyed by the tag, lowercased; a tag with no row is still a page.
 A page row exists once the page has something of its own or was made with New Page, and its first edit (a rename, notes) makes one.
@@ -227,7 +233,7 @@ The counter resets to zero whenever the user makes a fresh decision, because eve
 Completed work is never automatically deleted.
 Today's Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row it shows from the database as one undo step.
 At the boundary, tasks completed on an earlier day move into the collapsed Done section: Today's for a task with no tag, its pages' for a tagged one.
-Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task and a step are never hidden, so a page keeps its whole history. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
+Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task is never hidden, so a page keeps its whole history, and a step is hidden exactly while its task is. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
 
 ### Boundary mechanics
 

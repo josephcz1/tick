@@ -74,10 +74,11 @@ public enum DayBoundary {
     public static func plan(tasks: [Task], now: Date, calendar: Calendar) -> RollPlan {
         var carries: [RollPlan.Carry] = []
         var pruned: [Task] = []
+        let hidden = hiddenIDs(in: tasks, now: now, calendar: calendar)
 
         for task in tasks {
             // Trim the visible history without deleting completed work on disk.
-            if isHidden(task, now: now, calendar: calendar) {
+            if hidden.contains(task.id) {
                 pruned.append(task)
                 continue
             }
@@ -143,8 +144,19 @@ public enum DayBoundary {
         return carried
     }
 
+    /// The tasks of `tasks` hidden from memory: those ``isHidden(_:now:calendar:)`` hides,
+    /// and the steps of those, which go and come back with their task.
+    public static func hiddenIDs(in tasks: [Task], now: Date, calendar: Calendar) -> Set<UUID> {
+        var hidden: Set<UUID> = []
+        for task in tasks where isHidden(task, now: now, calendar: calendar) { hidden.insert(task.id) }
+        guard !hidden.isEmpty else { return hidden }
+        for task in tasks where task.parentID.map(hidden.contains) ?? false { hidden.insert(task.id) }
+        return hidden
+    }
+
     /// `true` for a task completed more than ``donePruneDays`` calendar days before `now`:
-    /// kept on disk, hidden from the list.
+    /// kept on disk, hidden from the list. A step is never hidden on its own account; see
+    /// ``hiddenIDs(in:now:calendar:)``.
     public static func isHidden(_ task: Task, now: Date, calendar: Calendar) -> Bool {
         // A page keeps its whole history, so its goal, its Done and Delete Page see every
         // task ever ticked off in it; a step is shown with its task.

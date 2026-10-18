@@ -525,18 +525,9 @@ public final class TaskStore {
     /// Reopening it puts it back where it was, because its `sortKey` never changed.
     public func toggleComplete(_ id: UUID) {
         guard let task = task(id: id) else { return }
-        perform(
-            ToggleComplete(
-                taskID: id,
-                previousCompletedAt: task.completedAt,
-                newCompletedAt: task.isCompleted ? nil : now,
-                previousDueAt: task.dueAt,
-                previousDueHasTime: task.dueHasTime,
-                syncedDueAtStamp: syncStamp(of: id, .dueAt),
-                previousUpdatedAt: task.updatedAt,
-                newUpdatedAt: now
-            )
-        )
+        // A step's tick can complete its task too.
+        if task.isStep, self.task(id: task.parentID ?? id) != nil { return toggleStep(id) }
+        perform(toggling(task))
     }
 
     /// The one funnel every reschedule path goes through: the `T`/`M`/`W`/`N` keys, the
@@ -587,7 +578,7 @@ public final class TaskStore {
     public func delete(_ id: UUID) {
         guard let task = task(id: id) else { return }
         if selectedTaskID == id { selectedTaskID = nil }
-        perform(DeleteTask(task: task))
+        perform(CompositeCommand(undoName: "Delete Task", deleting(task)))
     }
 
     /// Delete every row the Today view's Done shows, as one undo step: tasks with no tag
@@ -599,7 +590,7 @@ public final class TaskStore {
         if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
             self.selectedTaskID = nil
         }
-        perform(CompositeCommand(undoName: "Clear Done", done.map { DeleteTask(task: $0) }))
+        perform(CompositeCommand(undoName: "Clear Done", done.flatMap { deleting($0) }))
     }
 
     /// Commit an inline title edit.

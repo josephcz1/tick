@@ -32,9 +32,8 @@ extension TaskStore {
         // history. A row on disk but neither in memory nor hidden was deleted while the
         // read ran, and must not come back.
         let inMemory = Set(tasks.map(\.id))
-        let hidden = onDisk.filter {
-            !inMemory.contains($0.id) && DayBoundary.isHidden($0, now: sectionDate, calendar: sectionCalendar)
-        }
+        let hiddenIDs = DayBoundary.hiddenIDs(in: onDisk, now: sectionDate, calendar: sectionCalendar)
+        let hidden = onDisk.filter { !inMemory.contains($0.id) && hiddenIDs.contains($0.id) }
         var seed = replica.seed(tasks + hidden, pages: Array(pages.values), now: now)
         if seedingTagColors {
             let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
@@ -115,6 +114,7 @@ extension TaskStore {
         persist(rowChanges, sync: SyncWrite(
             records: records, pages: pageRecords, clock: replica.clock, positions: incoming.positions,
             tagColors: colorsChanged ? replica.tagColors : nil))
+        deleteStepsOfDeletedParents()
         // A page or a tag that left frees its colour for the next new one.
         if rowChanges.contains(where: { if case .deletePage = $0 { true } else { false } }) { refreshTagColors() }
         leaveVanishedPage()
@@ -146,8 +146,10 @@ extension TaskStore {
             if let row, shown == row { continue }
             shown.updatedAt = now
             rowChanges.append(.upsert(shown, .local))
-            // Completed long ago and not on screen: it stays hidden, kept on disk only.
-            if row == nil, DayBoundary.isHidden(shown, now: sectionDate, calendar: sectionCalendar) { continue }
+            // Completed long ago and not on screen, or a step of a task that is: it stays
+            // hidden, kept on disk only.
+            if row == nil, DayBoundary.isHidden(shown, now: sectionDate, calendar: sectionCalendar)
+                || shown.parentID.map(isHiddenFromMemory) == true { continue }
             upserts.append(shown)
         }
 

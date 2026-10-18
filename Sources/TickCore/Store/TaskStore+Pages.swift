@@ -91,7 +91,7 @@ extension TaskStore {
         }
         for task in tasks(inPage: tag) {
             if tags(of: task).allSatisfy({ $0 == tag }) {
-                commands.append(DeleteTask(task: task))
+                commands.append(contentsOf: deleting(task))
             } else {
                 commands.append(EditTitle(
                     taskID: task.id, previousTitle: task.title, newTitle: Tags.removing(tag, from: task.title),

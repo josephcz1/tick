@@ -9,12 +9,15 @@ struct FooterView: View {
     let syncProblem: SyncProblem?
     let updateLine: UpdateLine?
     let onUpdate: () -> Void
+    let onOpenPage: (String) -> Void
 
-    init(store: TaskStore, syncProblem: SyncProblem? = nil, updateLine: UpdateLine? = nil, onUpdate: @escaping () -> Void = {}) {
+    init(store: TaskStore, syncProblem: SyncProblem? = nil, updateLine: UpdateLine? = nil, onUpdate: @escaping () -> Void = {},
+         onOpenPage: @escaping (String) -> Void = { _ in }) {
         self.store = store
         self.syncProblem = syncProblem
         self.updateLine = updateLine
         self.onUpdate = onUpdate
+        self.onOpenPage = onOpenPage
     }
 
     var body: some View {
@@ -31,6 +34,15 @@ struct FooterView: View {
                         .focusEffectDisabled()
                         .help("Install the new Tick and relaunch")
                         .accessibilityIdentifier("update-tick")
+                } else if status.isEmpty, let goal = goalLine {
+                    // The same quiet line, made clickable: it opens the page.
+                    Button { onOpenPage(goal.tag) } label: {
+                        Text(goal.text).lineLimit(1).truncationMode(.tail)
+                    }
+                    .buttonStyle(.plain)
+                    .focusEffectDisabled()
+                    .help("Open the page")
+                    .accessibilityIdentifier("footer-goal")
                 } else {
                     statusText
                 }
@@ -64,6 +76,15 @@ struct FooterView: View {
             return "Away \(plural(away.days, "day")) · \(away.carried) carried"
         }
         return updateLine?.message ?? syncProblem?.message ?? ""
+    }
+
+    /// In the Today view, with nothing else to say: the goal furthest behind pace, as
+    /// `Reading 7/12 · 2 behind`. Nothing when no goal is behind.
+    var goalLine: (tag: String, text: String)? {
+        guard store.destination == .today, !store.isSearching, let behind = store.goalFurthestBehind() else { return nil }
+        let name = Page.displayName(title: store.page(behind.tag)?.title, tag: behind.tag)
+        let progress = behind.progress
+        return (behind.tag, "\(name) \(progress.done)/\(progress.goal.target) · \(progress.behind) behind")
     }
 
     /// Whether the line on show is an update the user can click to install.

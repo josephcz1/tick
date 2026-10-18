@@ -86,7 +86,7 @@ struct CaptureBar: View {
     /// while the focus machine is capturing; the capture field has it otherwise. While the
     /// page's notes box holds the keyboard, none of them reaches for it.
     private var isFocused: Bool {
-        controller.store.focus == .capturing && !controller.isFilterActive && controller.pageNaming == nil
+        controller.store.focus == .capturing && !controller.isFilterActive && !controller.isSideFieldActive
             && !controller.isEditingPageNotes
     }
 
@@ -172,7 +172,7 @@ struct CaptureBar: View {
             CaptureTextField(
                 text: filterText,
                 placeholder: "Search all tasks",
-                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && controller.pageNaming == nil
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && !controller.isSideFieldActive
                     && !controller.isEditingPageNotes,
                 fontSize: Theme.captureFontSize - 1,
                 onSubmit: { _ in controller.focusSearchResults() },

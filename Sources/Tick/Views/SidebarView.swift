@@ -70,11 +70,12 @@ struct SidebarView: View {
             .padding(.bottom, Theme.sidebarGroupBottomPadding)
             .accessibilityAddTraits(.isHeader)
         let numbers = Dictionary(uniqueKeysWithValues: controller.numberedPages.enumerated().map { ($1, $0 + 3) })
+        let goals = store.goalProgress()
         ForEach(listed) { page in
             if controller.pageNaming == .rename(page.tag) {
                 nameField(dot: page.tag)
             } else {
-                pageRow(page, number: numbers[page.tag])
+                pageRow(page, number: numbers[page.tag], goal: goals[page.tag])
             }
         }
         if controller.pageNaming == .new {
@@ -91,9 +92,11 @@ struct SidebarView: View {
             .frame(width: Theme.sidebarIconSize)
     }
 
-    private func pageRow(_ page: SidebarPage, number: Int?) -> some View {
+    private func pageRow(_ page: SidebarPage, number: Int?, goal: GoalProgress?) -> some View {
         // While Command is held a numbered page shows its key, so a new #tag never moves one.
-        let count = controller.isCommandHeld ? number.map { "⌘\($0)" } : (page.openCount > 0 ? "\(page.openCount)" : nil)
+        // A page with a goal counts toward it, `7/12`, rather than what is open.
+        let count = controller.isCommandHeld ? number.map { "⌘\($0)" }
+            : goal.map { "\($0.done)/\($0.goal.target)" } ?? (page.openCount > 0 ? "\(page.openCount)" : nil)
         return SidebarRow(
             isSelected: store.destination == .page(page.tag),
             isEnabled: controller.canPerform(.show(.page(page.tag))),
@@ -135,7 +138,8 @@ struct SidebarView: View {
                 CaptureTextField(
                     text: $controller.pageNameDraft,
                     placeholder: "Page name",
-                    isFirstResponder: controller.pageNaming != nil && store.focus == .capturing && !controller.isEditingPageNotes,
+                    isFirstResponder: controller.pageNaming != nil && controller.goalEditingTag == nil && store.focus == .capturing
+                        && !controller.isEditingPageNotes,
                     fontSize: Theme.rowTitleSize,
                     onSubmit: { _ in controller.commitPageName() },
                     onCancel: { controller.cancelPageName() },

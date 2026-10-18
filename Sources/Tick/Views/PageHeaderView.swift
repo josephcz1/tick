@@ -2,7 +2,7 @@ import SwiftUI
 import TickCore
 
 /// A page's header, above its list: the page's dot and name, how many of its tasks are
-/// open and done, and its notes box.
+/// open and done, its goal, and its notes box.
 ///
 /// It sits outside the list's scroll view at a fixed height, so rows stay 34 pt and the
 /// notes scroll inside their own box. The box waits to be clicked; while it holds the
@@ -19,6 +19,8 @@ struct PageHeaderView: View {
         // One read of the page's tasks per render, for the meta line and its visibility.
         let tasks = store.tasks(inPage: tag)
         let done = tasks.lazy.filter(\.isCompleted).count
+        let goal = store.goalProgress()[tag]
+        let isEditingGoal = controller.goalEditingTag == tag
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Circle()
@@ -33,14 +35,27 @@ struct PageHeaderView: View {
                     .truncationMode(.tail)
                     .accessibilityIdentifier("page-header-name")
             }
-            // A page with no tasks says so in its list; the line keeps its place.
-            Text(done == 0 ? "\(tasks.count) open" : "\(tasks.count - done) open · \(done) done")
-                .opacity(tasks.isEmpty ? 0 : 1)
-                .font(.system(size: Theme.pageHeaderMetaFontSize))
-                .foregroundStyle(.secondary)
-                .padding(.leading, Theme.separatorInset)
-                .padding(.top, Theme.pageHeaderMetaTopPadding)
-                .accessibilityIdentifier("page-header-meta")
+            HStack(spacing: Theme.pageHeaderMetaGap) {
+                // A page with no tasks says so in its list; the line keeps its place.
+                Text(done == 0 ? "\(tasks.count) open" : "\(tasks.count - done) open · \(done) done")
+                    .opacity(tasks.isEmpty ? 0 : 1)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("page-header-meta")
+                if goal == nil, !isEditingGoal {
+                    Button("Add goal") { controller.beginGoal(for: tag) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityIdentifier("page-header-add-goal")
+                }
+            }
+            .font(.system(size: Theme.pageHeaderMetaFontSize))
+            .padding(.leading, Theme.separatorInset)
+            .padding(.top, Theme.pageHeaderMetaTopPadding)
+            if isEditingGoal {
+                goalField
+            } else if let goal {
+                goalLine(goal)
+            }
             ZStack(alignment: .topLeading) {
                 NotesTextView(
                     text: Binding(
@@ -70,6 +85,85 @@ struct PageHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // One surface with the list it heads.
         .background(Theme.listBackground)
+    }
+
+    // MARK: Goal
+
+    /// The bar, with its pace mark, then `7 of 12` and `on pace` or `2 behind`. Right-click
+    /// to change or remove it.
+    private func goalLine(_ progress: GoalProgress) -> some View {
+        HStack(spacing: Theme.pageHeaderMetaGap) {
+            GoalBar(progress: progress)
+            Text("\(progress.done) of \(progress.goal.target) · " + (progress.behind == 0 ? "on pace" : "\(progress.behind) behind"))
+                .font(.system(size: Theme.pageHeaderMetaFontSize))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("page-header-goal")
+        }
+        .padding(.leading, Theme.separatorInset)
+        .padding(.top, Theme.pageHeaderGoalTopPadding)
+        .frame(height: Theme.pageHeaderGoalHeight + Theme.pageHeaderGoalTopPadding, alignment: .bottom)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Change Goal…") { controller.beginGoal(for: tag) }
+            Button("Remove Goal") { controller.removeGoal(of: tag) }
+        }
+    }
+
+    /// The goal field, holding the keyboard: a phrase such as `12 this year`. `Return`
+    /// sets it, `Esc` keeps what was there; a phrase that names no goal says what would.
+    private var goalField: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            CaptureTextField(
+                text: $controller.goalDraft,
+                placeholder: "12 this year, or 10 by Nov 15",
+                isFirstResponder: controller.goalEditingTag == tag && store.focus == .capturing && !controller.isEditingPageNotes,
+                fontSize: Theme.pageHeaderMetaFontSize + 1,
+                onSubmit: { _ in controller.commitGoal() },
+                onCancel: { controller.cancelGoal() },
+                onFocus: {}
+            )
+            .frame(width: Theme.pageHeaderGoalFieldWidth, height: Theme.pageHeaderGoalHeight)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: Theme.captureBorderWidth)
+            )
+            .accessibilityIdentifier("page-header-goal-field")
+            if let refusal = controller.goalRefusal {
+                Text(refusal)
+                    .font(.system(size: Theme.pageHeaderMetaFontSize))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, Theme.separatorInset)
+        .padding(.top, Theme.pageHeaderGoalTopPadding)
+    }
+}
+
+/// A goal's progress: the accent fill as far as the page has got, and a mark where the
+/// pace says it should be by now.
+private struct GoalBar: View {
+    let progress: GoalProgress
+
+    var body: some View {
+        let width = Theme.pageHeaderGoalBarWidth
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.primary.opacity(Theme.pageHeaderGoalTrackOpacity))
+            Capsule().fill(Theme.accent).frame(width: width * progress.fraction)
+            Rectangle()
+                .fill(Color.primary.opacity(Theme.pageHeaderGoalPaceOpacity))
+                .frame(width: Theme.pageHeaderGoalPaceWidth, height: Theme.pageHeaderGoalPaceHeight)
+                .offset(x: max(0, width * progress.paceFraction - Theme.pageHeaderGoalPaceWidth / 2))
+        }
+        .frame(width: width, height: Theme.pageHeaderGoalBarHeight)
+        .frame(height: Theme.pageHeaderGoalPaceHeight)
+        .accessibilityElement()
+        .accessibilityLabel("\(progress.done) of \(progress.goal.target)")
     }
 
 }

@@ -1698,6 +1698,96 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
+    /// A goal page behind pace and one on pace, the Today footer naming the goal furthest
+    /// behind, and the sidebar counting toward goals; light and dark.
+    func testGoalsInThePageHeaderTheSidebarAndTheTodayFooter() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("goals")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        func done(_ title: String, month: Int) -> TickTask {
+            var task = AppFixtures.task(title, sortKey: Double(month) * 1000)
+            task.completedAt = AppFixtures.date(2026, month, 10, 20)
+            return task
+        }
+        let rows = [
+            done("Dune #reading", month: 1), done("Piranesi #reading", month: 3), done("Circe #reading", month: 5),
+            done("The Overstory #reading", month: 6), done("Klara and the Sun #reading", month: 8),
+            AppFixtures.task("Middlemarch #reading", sortKey: 9000),
+            done("sourdough #cooking", month: 2), done("ramen #cooking", month: 4), done("tamales #cooking", month: 9),
+            AppFixtures.task("croissants #cooking", sortKey: 9000),
+            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.renamePage("reading", to: "Reading")
+        store.renamePage("cooking", to: "Cooking")
+        store.setPageGoal("reading", phrase: "12 this year")   // 5 of 12, about 8.6 expected: 3 behind
+        store.setPageGoal("cooking", phrase: "4 this year")    // 3 of 4, about 2.9 expected: on pace
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+        func letters(_ string: some StringProtocol) -> String {
+            String(string.lowercased().filter { $0.isLetter || $0.isNumber })
+        }
+
+        let today = try await frames("01-today-footer")
+        XCTAssertTrue(letters(today).contains("reading512"), "the footer names Reading 5/12: \(today)")
+        XCTAssertTrue(today.contains("behind"), today)
+        XCTAssertNotNil(today.range(of: #"(?m)^3[/1l|]4$"#, options: .regularExpression),
+                        "the sidebar counts toward Cooking's goal, 3/4: \(today)")
+
+        controller.perform(.show(.page("reading")))
+        let behind = try await frames("02-goal-behind")
+        XCTAssertTrue(letters(behind).contains("5of12"), behind)
+        XCTAssertTrue(behind.contains("3 behind"), behind)
+        XCTAssertFalse(letters(behind).contains("reading512"), "the footer line is Today's only: \(behind)")
+
+        controller.perform(.show(.page("cooking")))
+        let onPace = try await frames("03-goal-on-pace")
+        XCTAssertTrue(letters(onPace).contains("3of4"), onPace)
+        XCTAssertTrue(onPace.contains("on pace"), onPace)
+
+        // The goal field, with what it refuses.
+        store.createPage(tag: "running", title: "Running")
+        controller.perform(.show(.page("running")))
+        controller.beginGoal(for: "running")
+        controller.goalDraft = "lots"
+        controller.commitGoal()
+        let field = try await frames("04-goal-field-refused")
+        XCTAssertTrue(field.contains("Try a count"), field)
+        controller.goalDraft = "40 this year"
+        controller.commitGoal()
+        await settle(host)
+        XCTAssertEqual(store.page("running")?.goal?.target, 40)
+    }
+
     /// On a Saturday, the row menu, capture chip and date popover must name next Saturday
     /// by its date, not by today's weekday, while scheduling still lands a week out.
     func testSaturdayWeekOutPresetIsNamedByDate() async throws {

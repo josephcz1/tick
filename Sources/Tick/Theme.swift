@@ -229,6 +229,17 @@ enum Theme {
     static let pageHeaderNotesTopPadding: CGFloat = 8
     /// Three lines of notes; more scroll inside the box.
     static let pageHeaderNotesHeight: CGFloat = 50
+    static let pageHeaderMetaGap: CGFloat = 10
+    /// The goal line: a 4 pt bar with a taller pace mark, then its count.
+    static let pageHeaderGoalTopPadding: CGFloat = 6
+    static let pageHeaderGoalHeight: CGFloat = 20
+    static let pageHeaderGoalBarWidth: CGFloat = 140
+    static let pageHeaderGoalBarHeight: CGFloat = 4
+    static let pageHeaderGoalTrackOpacity: Double = 0.1
+    static let pageHeaderGoalPaceWidth: CGFloat = 1.5
+    static let pageHeaderGoalPaceHeight: CGFloat = 10
+    static let pageHeaderGoalPaceOpacity: Double = 0.55
+    static let pageHeaderGoalFieldWidth: CGFloat = 220
 
     // MARK: - Shortcut sheet
 

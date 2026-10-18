@@ -144,7 +144,8 @@ struct RootContent: View {
             // The sidebar shows how sync is doing; with it hidden, the footer does.
             FooterView(
                 store: store, syncProblem: controller.isSidebarVisible ? nil : controller.syncProblem,
-                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() })
+                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() },
+                onOpenPage: { controller.openPage($0) })
         }
         .frame(minWidth: Theme.windowMinWidth)
     }

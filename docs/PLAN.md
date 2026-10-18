@@ -161,6 +161,14 @@ A new page gets its own colour straight away, by the same rule as a new tag.
 Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
 
+A page can have a goal: a count of its tasks to tick off within a period, typed into the header after "Add goal" as `12`, `12 this year`, `4 this month`, `3 this week`, `6 next month` or `10 by Nov 15`; a bare count means this calendar year, and a `by` date runs from today to the end of that day (`GoalParser`).
+Anything else is refused under the field with examples.
+Progress is the page's tasks ticked off within the period, counted from the tasks in memory, which keep every page's history, so it is right after any change, here or from the other Mac.
+The header shows a bar in the accent with a mark where the pace says it should be, then `7 of 12 · on pace` or `7 of 12 · 2 behind`: behind is the whole tasks short of the target times the elapsed share of the period, rounded down, so being part of a task behind is on pace.
+Right-click the goal to change or remove it.
+The sidebar counts a goal page toward its goal, `7/12`, rather than what is open.
+In the Today view only, when the footer's left side has nothing else to say, it names the goal furthest behind, `Reading 7/12 · 2 behind`, ties going to the name that sorts first; clicking it opens the page.
+
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
 The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.
 Quick Capture always shows Today first.
@@ -514,7 +522,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
+- A goal's bar is 140 by 4 pt, the accent filling as far as the page has got on a faint track, with a 10 pt secondary mark where the pace says it should be.
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and fills a goal's bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.

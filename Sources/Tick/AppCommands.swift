@@ -159,6 +159,17 @@ final class AppController {
     /// `true` while `Command` is held, when the sidebar shows each numbered page's key.
     var isCommandHeld = false
 
+    /// The page whose header's goal field shows, while it shows. Like the sidebar's name
+    /// field it holds the keyboard as the capture field does.
+    private(set) var goalEditingTag: String?
+    var goalDraft = ""
+    /// Why the phrase typed names no goal, shown under the field.
+    private(set) var goalRefusal: String?
+
+    /// `true` while a field other than the capture and search fields holds the keyboard
+    /// in the capturing state: the sidebar's name field or a page's goal field.
+    var isSideFieldActive: Bool { pageNaming != nil || goalEditingTag != nil }
+
     /// The page whose Delete Page is waiting on its confirmation.
     private(set) var pageToDelete: String?
 
@@ -279,7 +290,7 @@ final class AppController {
         case .editing: return false
         // An empty capture bar has no text to undo, so the history is the only sensible
         // meaning of the key. A filter field showing at all means the same as typing.
-        case .capturing: return captureText.isEmpty && !isFilterActive && pageNaming == nil
+        case .capturing: return captureText.isEmpty && !isFilterActive && !isSideFieldActive
         }
     }
 
@@ -299,6 +310,7 @@ final class AppController {
         if action != .toggleSidebar {
             endPageNotes()
             cancelPageName()
+            cancelGoal()
         }
 
         switch action {
@@ -681,6 +693,7 @@ final class AppController {
     /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
         dropPageNaming()
+        dropGoal()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -706,6 +719,7 @@ final class AppController {
     /// Open the sidebar's name field for a new page or a rename, taking the keyboard.
     /// Whatever the window was in the middle of settles first.
     private func beginNaming(_ naming: PageNaming) {
+        dropGoal()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -757,6 +771,57 @@ final class AppController {
     private func endNaming() {
         dropPageNaming()
         transition(.focusList)
+    }
+
+    // MARK: Goals
+
+    /// "Add goal" or Change Goal in a page's header: the goal field, holding the keyboard,
+    /// empty for a new goal.
+    func beginGoal(for tag: String) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        closeNotes()
+        dismissDatePopover()
+        endPageNotes()
+        dropPageNaming()
+        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        touch()
+        goalDraft = ""
+        goalRefusal = nil
+        goalEditingTag = tag
+        transition(.focusCapture)
+    }
+
+    /// `Return` in the goal field: a phrase that names a goal sets it as one undo step;
+    /// one that names none keeps the field open and says what would.
+    func commitGoal() {
+        guard let tag = goalEditingTag else { return }
+        guard store.setPageGoal(tag, phrase: goalDraft) else {
+            goalRefusal = "Try a count and a time: 12 this year, 4 this month, 10 by Nov 15."
+            return
+        }
+        cancelGoal()
+    }
+
+    /// `Esc` in the goal field, or the window moving on: nothing changes, and the list takes
+    /// the keyboard.
+    func cancelGoal() {
+        guard goalEditingTag != nil else { return }
+        dropGoal()
+        transition(.focusList)
+    }
+
+    private func dropGoal() {
+        guard goalEditingTag != nil else { return }
+        goalEditingTag = nil
+        goalDraft = ""
+        goalRefusal = nil
+    }
+
+    /// Remove Goal in a page's header menu: one undo step.
+    func removeGoal(of tag: String) {
+        guard acceptsInput, store.page(tag)?.goal != nil else { return }
+        touch()
+        store.setPageGoal(tag, target: nil, start: nil, end: nil)
     }
 
     /// Close the name field, if open, leaving the keyboard to whatever takes it next.
@@ -930,9 +995,10 @@ final class AppController {
     /// It goes through ``write(_:)`` so it cannot strand an open edit.
     func setFocus(_ mode: FocusMode) {
         // A click on a row or the capture field moves on from the page's notes box and
-        // from the sidebar's name field.
+        // from the sidebar's name field and a page's goal field.
         endPageNotes()
         dropPageNaming()
+        dropGoal()
         write(mode)
     }
 

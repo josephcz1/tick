@@ -445,6 +445,12 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
 - 2026-10-17, slice 10 review: closing the box deletes only steps it opened with, so a step the other Mac added while it was open stays, and one the other Mac deleted is not brought back; Turn into Page sets, sends and undoes only the fields it changes; it is offered only for a title that names a page; Add a step stays in sight below a capped list, which scrolls to the line with the keyboard; `Up` on the notes' first line goes to Add a step, and `Backspace` in an empty Add a step goes to the last step.
   The notes box's open is measured by a `notes.open` signpost and held to the 60 ms popover budget by the evidence, with eight steps (about 30 ms in a debug build).
   Turn into Page and the box's close join the convergence history.
+- 2026-10-17, slice 11, decisions the plan left open:
+  progress is counted from the tasks in memory on every read rather than kept as a running count, which is right after any write path by construction, since a page's history is never hidden; it is bounded at 5,000 tasks like the other reads;
+  the goal phrases are a count, then nothing (this year), `this year`, `this month`, `this week`, `next month`, `next year`, `by <date>` or `by end of year` and `by end of month`; anything else is refused with examples;
+  the goal field holds the keyboard as the sidebar's name field does, and closes keeping nothing on any command, list or click;
+  the bar is 140 pt with a pace mark; right-click the goal to change or remove it;
+  footer ties go to the page name that sorts first.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

@@ -248,6 +248,12 @@ enum AppAction: Hashable, Sendable {
     /// Page ▸ Delete Page: the page on screen, after asking.
     case deletePage
 
+    /// Page ▸ Set Goal, "Add goal" or Change Goal: the page on screen's goal field.
+    case editGoal
+
+    /// Page ▸ Remove Goal or the goal's menu.
+    case removeGoal
+
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
 
@@ -322,7 +328,7 @@ enum AppAction: Hashable, Sendable {
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
+             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage, .editGoal, .removeGoal,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:

@@ -97,13 +97,15 @@ struct SidebarView: View {
         // A page with a goal counts toward it, `7/12`, rather than what is open.
         let count = controller.isCommandHeld ? number.map { "⌘\($0)" }
             : goal.map { "\($0.done)/\($0.goal.target)" } ?? (page.openCount > 0 ? "\(page.openCount)" : nil)
+        let countLabel = goal.map { "\($0.done) of \($0.goal.target) toward the goal" }
         return SidebarRow(
             isSelected: store.destination == .page(page.tag),
             isEnabled: controller.canPerform(.show(.page(page.tag))),
             action: { controller.perform(.show(.page(page.tag))) },
             leading: { pageDot(page.tag) },
             title: page.displayName,
-            count: count
+            count: count,
+            countLabel: countLabel
         )
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
@@ -196,6 +198,8 @@ private struct SidebarRow<Leading: View>: View {
     @ViewBuilder let leading: () -> Leading
     let title: String
     let count: String?
+    /// What VoiceOver reads for the count, when the digits alone would not say it.
+    var countLabel: String?
 
     @State private var isHovered = false
 
@@ -214,6 +218,7 @@ private struct SidebarRow<Leading: View>: View {
                         .font(.system(size: Theme.sidebarCountFontSize))
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)
+                        .accessibilityLabel(countLabel ?? count)
                 }
             }
             .padding(.horizontal, Theme.sidebarRowPaddingX)

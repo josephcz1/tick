@@ -4,8 +4,9 @@ import TickCore
 /// A page's header, above its list: the page's dot and name, how many of its tasks are
 /// open and done, its goal, and its notes box.
 ///
-/// It sits outside the list's scroll view at a fixed height, so rows stay 34 pt and the
-/// notes scroll inside their own box. The box waits to be clicked; while it holds the
+/// It sits outside the list's scroll view, so rows stay 34 pt and the notes scroll inside
+/// their own box; it is as tall as what it holds, so a goal added or removed moves the
+/// list by its line. The box waits to be clicked; while it holds the
 /// keyboard it owns every key (``AppController/isEditingPageNotes``), and letting go of
 /// it - `Esc`, a click on a row or the capture field, another list - saves it as one undo
 /// step.
@@ -19,7 +20,7 @@ struct PageHeaderView: View {
         // One read of the page's tasks per render, for the meta line and its visibility.
         let tasks = store.tasks(inPage: tag)
         let done = tasks.lazy.filter(\.isCompleted).count
-        let goal = store.goalProgress()[tag]
+        let goal = store.goalProgress(of: tag)
         let isEditingGoal = controller.goalEditingTag == tag
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
@@ -94,7 +95,7 @@ struct PageHeaderView: View {
     private func goalLine(_ progress: GoalProgress) -> some View {
         HStack(spacing: Theme.pageHeaderMetaGap) {
             GoalBar(progress: progress)
-            Text("\(progress.done) of \(progress.goal.target) · " + (progress.behind == 0 ? "on pace" : "\(progress.behind) behind"))
+            Text("\(progress.done) of \(progress.goal.target) · " + goalStanding(progress))
                 .font(.system(size: Theme.pageHeaderMetaFontSize))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -108,6 +109,12 @@ struct PageHeaderView: View {
             Button("Change Goal…") { controller.beginGoal(for: tag) }
             Button("Remove Goal") { controller.removeGoal(of: tag) }
         }
+    }
+
+    /// `on pace`, `2 behind`, or once the period is over `ended`, or `done` when it was met.
+    private func goalStanding(_ progress: GoalProgress) -> String {
+        if progress.isOver { return progress.done >= progress.goal.target ? "done" : "ended" }
+        return progress.behind == 0 ? "on pace" : "\(progress.behind) behind"
     }
 
     /// The goal field, holding the keyboard: a phrase such as `12 this year`. `Return`
@@ -155,15 +162,18 @@ private struct GoalBar: View {
         ZStack(alignment: .leading) {
             Capsule().fill(Color.primary.opacity(Theme.pageHeaderGoalTrackOpacity))
             Capsule().fill(Theme.accent).frame(width: width * progress.fraction)
-            Rectangle()
-                .fill(Color.primary.opacity(Theme.pageHeaderGoalPaceOpacity))
-                .frame(width: Theme.pageHeaderGoalPaceWidth, height: Theme.pageHeaderGoalPaceHeight)
-                .offset(x: max(0, width * progress.paceFraction - Theme.pageHeaderGoalPaceWidth / 2))
+            // Once the period is over there is no pace to keep.
+            if !progress.isOver {
+                Rectangle()
+                    .fill(Color.primary.opacity(Theme.pageHeaderGoalPaceOpacity))
+                    .frame(width: Theme.pageHeaderGoalPaceWidth, height: Theme.pageHeaderGoalPaceHeight)
+                    .offset(x: max(0, width * progress.paceFraction - Theme.pageHeaderGoalPaceWidth / 2))
+            }
         }
         .frame(width: width, height: Theme.pageHeaderGoalBarHeight)
         .frame(height: Theme.pageHeaderGoalPaceHeight)
-        .accessibilityElement()
-        .accessibilityLabel("\(progress.done) of \(progress.goal.target)")
+        // The count beside it says the same.
+        .accessibilityHidden(true)
     }
 
 }

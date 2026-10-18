@@ -30,9 +30,25 @@ final class GoalTests: XCTestCase {
     }
 
     func testAnythingElseIsNoGoal() {
-        for phrase in ["", "twelve", "0", "-3", "12 sometime", "by nov 15", "12 books", "1.5", "10 by tomorrowish"] {
+        for phrase in ["", "twelve", "0", "-3", "+5", "12 sometime", "by nov 15", "12 books", "1.5", "10 by tomorrowish", "١٢"] {
             XCTAssertNil(goal(phrase), phrase)
         }
+    }
+
+    func testTabsAndOtherSpacesAreSpaces() {
+        XCTAssertEqual(goal("12\tthis year"), goal("12"))
+        XCTAssertEqual(goal("12\u{00A0}this\u{00A0}month"), goal("12 this month"))
+    }
+
+    func testAByGoalEndingTodayRunsToTheEndOfToday() {
+        XCTAssertEqual(goal("3 by today"), Goal(target: 3, start: Fixtures.date(2026, 9, 22), end: Fixtures.date(2026, 9, 23)))
+    }
+
+    func testThisWeekFollowsTheCalendarsFirstWeekday() {
+        var sundayFirst = Fixtures.calendar
+        sundayFirst.firstWeekday = 1
+        XCTAssertEqual(GoalParser(calendar: sundayFirst).parse("3 this week", now: Fixtures.now),
+                       Goal(target: 3, start: Fixtures.date(2026, 9, 20), end: Fixtures.date(2026, 9, 27)))
     }
 
     func testPeriodsAcrossAYearEnd() {
@@ -60,7 +76,13 @@ final class GoalTests: XCTestCase {
         XCTAssertEqual(GoalProgress(goal: year, done: 5, now: justBefore).behind, 0,
                        "a little under six expected and five done is part of a task behind: on pace")
         XCTAssertEqual(GoalProgress(goal: year, done: 0, now: Fixtures.date(2025, 12, 1)).expected, 0, "before the period")
-        XCTAssertEqual(GoalProgress(goal: year, done: 3, now: Fixtures.date(2027, 3, 1)).behind, 9, "after it, the whole target")
+        let over = GoalProgress(goal: year, done: 3, now: Fixtures.date(2027, 3, 1))
+        XCTAssertTrue(over.isOver)
+        XCTAssertEqual(over.behind, 0, "once the period is over it is behind no longer: it ended")
+        XCTAssertFalse(GoalProgress(goal: year, done: 3, now: midYear).isOver)
+        // A shortfall that is exactly whole is not read as one less.
+        let thirds = Goal(target: 3, start: Fixtures.date(2026, 1, 1), end: Fixtures.date(2026, 1, 4))
+        XCTAssertEqual(GoalProgress(goal: thirds, done: 0, now: Fixtures.date(2026, 1, 3)).behind, 2)
         XCTAssertEqual(GoalProgress(goal: year, done: 3, now: midYear).fraction, 0.25)
         XCTAssertEqual(GoalProgress(goal: year, done: 30, now: midYear).fraction, 1)
     }
@@ -138,6 +160,10 @@ final class GoalTests: XCTestCase {
         tied.setPageGoal("zebra", phrase: "12")
         tied.setPageGoal("apple", phrase: "12")
         XCTAssertEqual(tied.goalFurthestBehind()?.tag, "apple", "a tie goes to the name that sorts first")
+
+        let ended = self.store([])
+        ended.setPageGoal("running", target: 40, start: Fixtures.date(2026, 1, 1), end: Fixtures.date(2026, 9, 1))
+        XCTAssertNil(ended.goalFurthestBehind(), "a goal whose period is over nags no more")
 
         let onPace = self.store([done("one #cooking", Fixtures.date(2026, 2, 1, 9))])
         onPace.setPageGoal("cooking", phrase: "1 this year")

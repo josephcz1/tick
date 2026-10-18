@@ -451,6 +451,7 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   the goal field holds the keyboard as the sidebar's name field does, and closes keeping nothing on any command, list or click;
   the bar is 140 pt with a pace mark; right-click the goal to change or remove it;
   footer ties go to the page name that sorts first.
+- 2026-10-17, slice 11 review: a goal whose period is over is behind no longer: the header reads `ended`, or `done` when it was met, with no pace mark, and the footer passes it over; a whole shortfall is not read as one less after floating point; Page ▸ Set Goal… and Remove Goal reach the goal from the menu bar; the goal field closes when the page's notes box takes the keyboard, and counts only while its page is on screen.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

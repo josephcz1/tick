@@ -168,7 +168,11 @@ final class AppController {
 
     /// `true` while a field other than the capture and search fields holds the keyboard
     /// in the capturing state: the sidebar's name field or a page's goal field.
-    var isSideFieldActive: Bool { pageNaming != nil || goalEditingTag != nil }
+    /// A goal field counts only while its page is on screen: a page that vanished took the
+    /// field with it.
+    var isSideFieldActive: Bool {
+        pageNaming != nil || (goalEditingTag != nil && goalEditingTag == store.destination.pageTag)
+    }
 
     /// The page whose Delete Page is waiting on its confirmation.
     private(set) var pageToDelete: String?
@@ -248,7 +252,8 @@ final class AppController {
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
-        case .renamePage, .deletePage: return store.destination.pageTag != nil
+        case .renamePage, .deletePage, .editGoal: return store.destination.pageTag != nil
+        case .removeGoal: return store.destination.pageTag.flatMap { store.page($0)?.goal } != nil
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -359,6 +364,14 @@ final class AppController {
         case .renamePage:
             guard let tag = store.destination.pageTag else { return }
             beginNaming(.rename(tag))
+
+        case .editGoal:
+            guard let tag = store.destination.pageTag else { return }
+            beginGoal(for: tag)
+
+        case .removeGoal:
+            guard let tag = store.destination.pageTag else { return }
+            removeGoal(of: tag)
 
         case .deletePage:
             guard let tag = store.destination.pageTag else { return }
@@ -865,6 +878,7 @@ final class AppController {
         // the keyboard straight back.
         isEditingPageNotes = true
         dropPageNaming()
+        dropGoal()
         pageNotesTag = tag
         pageNotesDraft = store.page(tag)?.notes ?? ""
     }
@@ -1313,6 +1327,9 @@ struct TickCommands: Commands {
         CommandMenu("Page") {
             item("Rename Page…", .renamePage)
             item("Delete Page…", .deletePage)
+            Divider()
+            item("Set Goal…", .editGoal)
+            item("Remove Goal", .removeGoal)
         }
 
         CommandMenu("Task") {

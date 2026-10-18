@@ -32,8 +32,15 @@ extension TaskStore {
         }
     }
 
-    /// The goal furthest behind pace, by whole tasks, or `nil` when none is behind. Ties go
-    /// to the page whose name sorts first, so the choice is the same on every render.
+    /// One page's goal progress, or `nil` when it has no goal.
+    public func goalProgress(of tag: String) -> GoalProgress? {
+        guard pages[tag]?.goal != nil else { return nil }
+        return goalProgress()[tag]
+    }
+
+    /// The goal furthest behind pace, by whole tasks, or `nil` when none is behind; a goal
+    /// whose period is over is behind no longer. Ties go to the page whose name sorts
+    /// first, so the choice is the same on every render.
     public func goalFurthestBehind() -> (tag: String, progress: GoalProgress)? {
         goalProgress()
             .filter { $0.value.behind >= 1 }

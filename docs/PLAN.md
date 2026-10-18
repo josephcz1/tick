@@ -165,9 +165,10 @@ A page can have a goal: a count of its tasks to tick off within a period, typed 
 Anything else is refused under the field with examples.
 Progress is the page's tasks ticked off within the period, counted from the tasks in memory, which keep every page's history, so it is right after any change, here or from the other Mac.
 The header shows a bar in the accent with a mark where the pace says it should be, then `7 of 12 · on pace` or `7 of 12 · 2 behind`: behind is the whole tasks short of the target times the elapsed share of the period, rounded down, so being part of a task behind is on pace.
-Right-click the goal to change or remove it.
+Once the period is over the pace mark goes and the line reads `7 of 12 · ended`, or `done` when the target was met.
+Right-click the goal, or use Page ▸ Set Goal… and Remove Goal, to change or remove it.
 The sidebar counts a goal page toward its goal, `7/12`, rather than what is open.
-In the Today view only, when the footer's left side has nothing else to say, it names the goal furthest behind, `Reading 7/12 · 2 behind`, ties going to the name that sorts first; clicking it opens the page.
+In the Today view only, when the footer's left side has nothing else to say, it names the goal furthest behind among those whose period is not over, `Reading 7/12 · 2 behind`, ties going to the name that sorts first; clicking it opens the page.
 
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
 The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.

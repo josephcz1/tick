@@ -63,6 +63,40 @@ final class GoalControllerTests: XCTestCase {
         XCTAssertEqual(controller.pageNaming, .new)
     }
 
+    func testClickingIntoThePagesNotesClosesTheGoalField() {
+        let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
+        controller.perform(.show(.page("reading")))
+        controller.beginGoal(for: "reading")
+        controller.goalDraft = "12"
+        controller.beginPageNotes()
+        XCTAssertNil(controller.goalEditingTag)
+        XCTAssertFalse(controller.isSideFieldActive)
+        controller.endPageNotes()
+        XCTAssertNil(controller.goalEditingTag, "it does not come back when the notes let go")
+    }
+
+    func testThePageMenuSetsAndRemovesTheGoal() {
+        let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
+        XCTAssertFalse(controller.canPerform(.editGoal), "only on a page")
+        controller.perform(.show(.page("reading")))
+        XCTAssertFalse(controller.canPerform(.removeGoal), "no goal to remove")
+        controller.perform(.editGoal)
+        XCTAssertEqual(controller.goalEditingTag, "reading")
+        controller.goalDraft = "12"
+        controller.commitGoal()
+        XCTAssertTrue(controller.canPerform(.removeGoal))
+        controller.perform(.removeGoal)
+        XCTAssertNil(controller.store.page("reading")?.goal)
+    }
+
+    func testTheFooterYieldsToWhatElseItHasToSay() {
+        let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
+        controller.store.setPageGoal("reading", phrase: "12")
+        let footer = FooterView(store: controller.store, syncProblem: .iCloudDriveOff)
+        XCTAssertFalse(footer.status.isEmpty, "a sync problem comes first; the goal line shows only when the status is empty")
+        XCTAssertNotNil(footer.goalLine)
+    }
+
     func testRemoveGoalIsOneUndoStep() {
         let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
         controller.store.setPageGoal("reading", phrase: "12")

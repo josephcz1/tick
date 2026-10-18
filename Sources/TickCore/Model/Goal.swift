@@ -23,10 +23,16 @@ public struct GoalProgress: Hashable, Sendable {
     /// How many the pace expects by now: the target times the elapsed share of the period.
     public var expected: Double
 
-    /// Whole tasks behind pace, or 0 when on pace or ahead: the floor of expected minus
-    /// done, so being part of a task behind is still on pace.
+    /// `true` once the period is over: the goal says how it ended rather than how far
+    /// behind it is.
+    public let isOver: Bool
+
+    /// Whole tasks behind pace, or 0 when on pace, ahead or over: the floor of expected
+    /// minus done, so being part of a task behind is still on pace. A hair of slack keeps a
+    /// shortfall that is exactly whole from reading one less after floating point.
     public var behind: Int {
-        max(0, Int((expected - Double(done)).rounded(.down)))
+        guard !isOver else { return 0 }
+        return max(0, Int((expected - Double(done) + 1e-9).rounded(.down)))
     }
 
     /// How far along the target the page is, 0 to 1, for the bar.
@@ -45,6 +51,7 @@ public struct GoalProgress: Hashable, Sendable {
         let span = goal.end.timeIntervalSince(goal.start)
         let elapsed = span > 0 ? min(1, max(0, now.timeIntervalSince(goal.start) / span)) : 1
         self.expected = Double(goal.target) * elapsed
+        self.isOver = now >= goal.end
     }
 }
 
@@ -62,9 +69,9 @@ public struct GoalParser: Sendable {
     }
 
     public func parse(_ input: String, now: Date) -> Goal? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let words = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-        guard let first = words.first, let target = Int(first), target > 0, target <= 10_000 else { return nil }
+        let words = input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = words.first, first.allSatisfy(\.isASCII), first.allSatisfy(\.isNumber),
+              let target = Int(first), target > 0, target <= 10_000 else { return nil }
         let rest = words.dropFirst().joined(separator: " ")
         let today = calendar.startOfDay(for: now)
 

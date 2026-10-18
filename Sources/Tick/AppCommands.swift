@@ -53,6 +53,15 @@ final class AppController {
         didSet { holdRemoteChangesWhilePopoverIsOpen() }
     }
 
+    /// What the date popover sets: the day to do the task, or its deadline. `Tab` in the
+    /// popover switches.
+    enum DateMode: Hashable {
+        case doDay
+        case deadline
+    }
+
+    private(set) var datePopoverMode: DateMode = .doDay
+
     /// The row whose notes box is open, or `nil`.
     ///
     /// Opened by ``requestNotes(for:)`` and `Cmd-I`, closed by ``closeNotes()``, which
@@ -194,6 +203,7 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // Today's Done is the only one Clear Done empties, so it is offered only there.
+        case .clearDeadline: return selectedTask?.deadlineAt != nil
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
@@ -350,6 +360,15 @@ final class AppController {
             guard let id = store.selectedTaskID else { return }
             openDatePopover(for: id)
 
+        case .setDeadline:
+            guard let id = store.selectedTaskID else { return }
+            openDatePopover(for: id, mode: .deadline)
+
+        case .clearDeadline:
+            guard let id = store.selectedTaskID else { return }
+            touch()
+            store.setDeadline(id, to: nil)
+
         case .openNotes:
             guard let id = store.selectedTaskID else { return }
             openNotes(for: id)
@@ -400,22 +419,34 @@ final class AppController {
     }
 
     /// Where a capture lands: the parsed date, or, when the text named none, today, or no
-    /// date at all inside a page.
+    /// date at all inside a page or when it named only a deadline.
     ///
     /// A thought typed with no date into Today or Upcoming is something to do now, not
     /// something to file away; Someday is still one `X` away on the new row. One typed into
-    /// a page belongs to the page and stays undated there. `Option-Return` takes this path
-    /// too, since verbatim means "do not parse the title", not "do not schedule it".
+    /// a page belongs to the page and stays undated there. One with a deadline
+    /// (`by friday`) shows up as the deadline nears, so it needs no day of its own.
+    /// `Option-Return` takes this path too, since verbatim means "do not parse the title",
+    /// not "do not schedule it".
     func captureDestination(for parse: DueDateParse) -> ResolvedDate? {
         if let resolved = parse.resolved { return resolved }
+        if parse.deadline != nil { return nil }
         if case .page = store.destination { return nil }
         return ResolvedDate(date: store.calendar.startOfDay(for: store.now), hasTime: false)
     }
 
-    /// The date the row opening the popover currently holds.
+    /// The date the row opening the popover currently holds, in the popover's mode.
     var datePopoverValue: ResolvedDate? {
-        guard let id = datePopoverTaskID, let task = store.task(id: id), let dueAt = task.dueAt else { return nil }
-        return ResolvedDate(date: dueAt, hasTime: task.dueHasTime)
+        guard let id = datePopoverTaskID, let task = store.task(id: id) else { return nil }
+        switch datePopoverMode {
+        case .doDay: return task.dueAt.map { ResolvedDate(date: $0, hasTime: task.dueHasTime) }
+        case .deadline: return task.deadline
+        }
+    }
+
+    /// `Tab` in the date popover, or a click on its Do | Due switch.
+    func setDatePopoverMode(_ mode: DateMode) {
+        guard datePopoverTaskID != nil else { return }
+        datePopoverMode = mode
     }
 
     /// Resolve one of the four presets against the store's clock, so the popover can
@@ -431,16 +462,30 @@ final class AppController {
         }
     }
 
-    /// Apply a date chosen in the popover to the row the popover belongs to.
+    /// Apply a date chosen in the popover to the row the popover belongs to: its day to do
+    /// it in Do mode, its deadline in Due mode.
     func applyPopoverDate(_ resolved: ResolvedDate?) {
         guard acceptsInput, let id = datePopoverTaskID else { return }
         touch()
-        if let resolved {
-            store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
-        } else {
-            store.clearDate(id)
+        switch datePopoverMode {
+        case .doDay:
+            if let resolved {
+                store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
+            } else {
+                store.clearDate(id)
+            }
+        case .deadline:
+            store.setDeadline(id, to: resolved)
         }
         dismissDatePopover()
+    }
+
+    /// `Return` in the popover's text field. A phrase that says `by`, `due` or `before`
+    /// sets the deadline whichever mode the popover is in; any other sets what the mode
+    /// says.
+    func applyPopoverPhrase(_ phrase: DatePhrase) {
+        if phrase.isDeadline { datePopoverMode = .deadline }
+        applyPopoverDate(phrase.date)
     }
 
     /// Close the date popover without choosing anything: `Esc`, a click outside, or
@@ -700,8 +745,9 @@ final class AppController {
         }
     }
 
-    private func openDatePopover(for id: UUID) {
+    private func openDatePopover(for id: UUID, mode: DateMode = .doDay) {
         endPopoverSignpost(abandoned: true)
+        datePopoverMode = mode
         let signpost = OSSignpostID(log: TickLog.signposts)
         popoverSignpost = signpost
         os_signpost(.begin, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
@@ -762,7 +808,8 @@ final class AppController {
 
         touch()
         let destination = captureDestination(for: parse)
-        let task = store.add(title: captureTitle(for: parse), dueAt: destination?.date, hasTime: destination?.hasTime ?? false)
+        let task = store.add(title: captureTitle(for: parse), dueAt: destination?.date, hasTime: destination?.hasTime ?? false,
+                             deadline: parse.deadline)
         captureText = ""
         store.selectedTaskID = task.id
         // Return adds and keeps focus, so the next thought can go straight in.
@@ -777,12 +824,13 @@ final class AppController {
     }
 
     /// What the capture chip says: where the text lands. The day for Today and Upcoming
-    /// (`Today`, `Fri`); the page inside one (`School`), with the day when the text names
-    /// one (`School · Fri`).
+    /// (`Today`, `Fri`), or the deadline (`due Fri`); the page inside one (`School`), with
+    /// the day or deadline when the text names one (`School · Fri`, `School · due Fri`).
     func captureChipText(for parse: DueDateParse) -> String {
-        let day = captureDestination(for: parse).map {
-            InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar)
-        }
+        let day = parse.deadline.map { "due " + InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
+            ?? captureDestination(for: parse).map {
+                InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar)
+            }
         guard case .page(let tag) = store.destination else { return day ?? "" }
         let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
         return day.map { "\(name) · \($0)" } ?? name
@@ -1073,6 +1121,8 @@ struct TickCommands: Commands {
             }
             Divider()
             item("Choose Date…  (D)", .openDatePopover)
+            item("Set Deadline…", .setDeadline)
+            item("Clear Deadline", .clearDeadline)
             Divider()
             item("Later by a Day", .nudge(days: 1), key: .rightArrow)
             item("Earlier by a Day", .nudge(days: -1), key: .leftArrow)

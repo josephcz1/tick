@@ -278,6 +278,12 @@ enum AppAction: Hashable, Sendable {
     /// `D`, or a click on the date cell.
     case openDatePopover
 
+    /// Date ▸ Set Deadline or the row menu: the date popover, in Due mode.
+    case setDeadline
+
+    /// Date ▸ Clear Deadline or the row menu.
+    case clearDeadline
+
     /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
     /// notes box, where links, emails and anything else the task needs are kept.
     case openNotes
@@ -308,7 +314,7 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
@@ -333,7 +339,7 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:

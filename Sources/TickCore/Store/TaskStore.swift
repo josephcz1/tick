@@ -483,13 +483,15 @@ public final class TaskStore {
     /// - Returns: the task as it was inserted.
     @discardableResult
     public func add(_ parse: DueDateParse) -> Task {
-        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime)
+        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime, deadline: parse.deadline)
     }
 
     /// Add a task from explicit values. Capture callers resolve their destination
     /// in `AppController.captureDestination(for:)` before calling this overload.
     @discardableResult
-    public func add(title: String, dueAt: Date? = nil, hasTime: Bool = false, notes: String? = nil) -> Task {
+    public func add(
+        title: String, dueAt: Date? = nil, hasTime: Bool = false, deadline: ResolvedDate? = nil, notes: String? = nil
+    ) -> Task {
         var task = Task(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             notes: notes,
@@ -498,7 +500,9 @@ public final class TaskStore {
             // The user just chose this date, so the carry counter starts at zero.
             plannedFor: dueAt,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            deadlineAt: deadline?.date,
+            deadlineHasTime: deadline?.hasTime ?? false
         )
 
         let peers = dayPeers(of: task)
@@ -601,8 +605,10 @@ public final class TaskStore {
     /// Commit an inline title edit.
     ///
     /// - Parameter reparse: When `true` (the default, matching `Return` on an inline edit)
-    ///   the parser re-runs on the new text and any date it finds is applied through
-    ///   ``reschedule(_:to:hasTime:undoName:)`` inside one composite undo entry.
+    ///   the parser re-runs on the new text and any date it finds is applied inside one
+    ///   composite undo entry: a day to do it through ``reschedule(_:to:hasTime:undoName:)``,
+    ///   a deadline (`by friday`) through ``setDeadline(_:to:undoName:)``, leaving the day
+    ///   to do it as it was.
     public func editTitle(_ id: UUID, to newTitle: String, reparse: Bool = true) {
         guard let task = task(id: id) else { return }
         let verbatim = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -618,6 +624,10 @@ public final class TaskStore {
             newUpdatedAt: now
         )
 
+        if let deadline = parse.deadline {
+            perform(CompositeCommand(undoName: edit.undoName, [edit, settingDeadline(task, to: deadline, undoName: edit.undoName)]))
+            return
+        }
         guard let resolved = parse.resolved else {
             guard title != task.title else { return }
             perform(edit)
@@ -626,6 +636,18 @@ public final class TaskStore {
 
         let reschedule = rescheduling(task, to: .chosen(resolved.date, hasTime: resolved.hasTime), undoName: edit.undoName)
         perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
+    }
+
+    /// Set the task's deadline, or clear it with `nil`. The day to do it stays as it is.
+    /// Setting the deadline it already has records nothing.
+    public func setDeadline(_ id: UUID, to deadline: ResolvedDate?, undoName: String? = nil) {
+        guard let task = task(id: id), task.deadline != deadline else { return }
+        perform(settingDeadline(task, to: deadline, undoName: undoName))
+    }
+
+    func settingDeadline(_ task: Task, to deadline: ResolvedDate?, undoName: String?) -> SetDeadline {
+        SetDeadline(taskID: task.id, before: task.deadline, after: deadline,
+                    previousUpdatedAt: task.updatedAt, newUpdatedAt: now, undoName: undoName)
     }
 
     /// Set or clear a task's notes.

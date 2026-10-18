@@ -94,6 +94,8 @@ extension AppController {
             dates + [
                 RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),
             ],
+            [RowMenuItem(title: "Set Deadline…", action: .setDeadline, symbol: "flag")]
+                + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")]),
             [
                 RowMenuItem(
                     title: "Delete",

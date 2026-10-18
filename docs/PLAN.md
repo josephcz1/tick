@@ -271,6 +271,10 @@ It runs on every keystroke and must parse a 300-character worst case in under 4 
 
 Used in three places: the capture bar, the date popover's text field, and inline title editing.
 
+A phrase introduced by `by`, `due` or `before` names a deadline and leaves the day to do it unset; any other phrase names the day to do it.
+A capture that names only a deadline has no day of its own, and the chip says `due Fri` (`School · due Fri` inside a page).
+An inline edit that names a deadline sets it and leaves the day to do it as it was.
+
 ```
 PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) PREP? TIME?
           | PREP? TIME
@@ -305,7 +309,7 @@ With `now` pinned to Tuesday 22 September 2026, 10:00 local:
 
 | Input | Title | Due | hasTime |
 |---|---|---|---|
-| `ship the deck by friday 3pm` | ship the deck | Fri 25 Sep 15:00 | true |
+| `ship the deck by friday 3pm` | ship the deck | none; deadline Fri 25 Sep 15:00 | true (the deadline's) |
 | `call mom tomorrow at 6` | call mom | Wed 23 Sep 18:00 | true |
 | `taxes oct 15` | taxes | 15 Oct | false |
 | `standup in 2 days` | standup | Thu 24 Sep | false |
@@ -336,12 +340,23 @@ A reschedule to a day the task is already planned for, or to Someday, keeps its 
 
 The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim dash (`Theme.dateEmptyGlyph`) that is just as clickable.
 
+### Deadlines
+
+A task can have a deadline as well as a day to do it.
+The two are separate: the date keys, nudges, `X` and every reschedule path above change only the day to do it, and the day boundary never moves a deadline.
+A task with only a deadline has no day of its own, so it is never carried and never gets a carry badge.
+A deadline enters Today three days ahead (see [The Today lens](#the-today-lens)) and stays once missed.
+An all-day deadline is missed once its day is over, a timed one once its time is, counted in calendar days as the carry rule counts (`DeadlineState`).
+Deadlines are set and cleared with the date popover's Due mode, the row menu's Set Deadline… and Clear Deadline, Date ▸ Set Deadline… and Clear Deadline, and by typing `by`, `due` or `before` (see [The parser](#the-parser)); each is one undo step and syncs only the deadline.
+
 ### The date popover
 
+A Do | Due switch on top, which `Tab` flips: Do sets the day to do the task, Due its deadline.
+`D` and a click on the date cell open it in Do mode; Set Deadline… opens it in Due mode.
 Four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week.
-A text field running the full parser.
-A mini month grid with today outlined and the current value filled.
-`No date` at the bottom.
+A text field running the full parser: a phrase that says `by`, `due` or `before` sets the deadline in either mode, and any other sets what the mode says.
+A mini month grid with today outlined and the current value filled, the current value being the mode's.
+`No date` at the bottom, or `No deadline` in Due mode.
 Arrow keys and Return drive all of it.
 It must open within 60 ms.
 
@@ -379,7 +394,7 @@ A capture without a parsed date lands in Today, all-day, with `plannedFor` set t
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), Set Deadline… and Clear Deadline (hidden on a row that has none), and Delete last after a divider.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.

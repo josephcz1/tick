@@ -15,9 +15,11 @@ private enum PopoverFocus: Hashable {
 
 /// The date popover.
 ///
-/// Four presets, each showing its **resolved** date so "next week" is never a guess; a
-/// text field running the same parser as the capture bar; a mini month grid with today
-/// outlined and the current value filled; and `No date` at the bottom.
+/// A Do | Due switch on top, which `Tab` flips: Do sets the day to do the task, Due its
+/// deadline. Then four presets, each showing its **resolved** date so "next week" is
+/// never a guess; a text field running the same parser as the capture bar; a mini month
+/// grid with today outlined and the current value filled; and `No date` or
+/// `No deadline` at the bottom.
 ///
 /// The grid is 42 cells built once per displayed month rather than a lazy container, so
 /// the whole popover is laid out in one pass and opens inside its 60 ms budget.
@@ -47,8 +49,11 @@ struct DatePopover: View {
     private var store: TaskStore { controller.store }
     private var calendar: Calendar { store.calendar }
 
+    private var mode: AppController.DateMode { controller.datePopoverMode }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            modeSwitch
             presets
             Divider()
             field
@@ -73,6 +78,33 @@ struct DatePopover: View {
             // The text field owns the keyboard only while it is the focused row.
             hasKeyboard = (next != .field)
         }
+    }
+
+    // MARK: Do | Due
+
+    private var modeSwitch: some View {
+        Picker("Sets", selection: Binding(get: { mode }, set: { switchMode(to: $0) })) {
+            Text("Do").tag(AppController.DateMode.doDay)
+            Text("Due").tag(AppController.DateMode.deadline)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityIdentifier("date-popover-mode")
+    }
+
+    /// The other mode shows the other date, so the grid moves to it and the keyboard with it.
+    private func switchMode(to next: AppController.DateMode) {
+        controller.setDatePopoverMode(next)
+        if let value = controller.datePopoverValue {
+            monthStart = MonthGrid.start(ofMonthContaining: value.date, calendar: calendar)
+            cells = MonthGrid.cells(forMonthStarting: monthStart, calendar: calendar)
+        }
+        if focus != .field { focus = .preset(0) }
+        focusCurrentValue()
+    }
+
+    private func toggleMode() {
+        switchMode(to: mode == .doDay ? .deadline : .doDay)
     }
 
     // MARK: Presets
@@ -114,6 +146,10 @@ struct DatePopover: View {
                 onVerticalMove: { delta in
                     focus = delta < 0 ? .preset(Self.presetOrder.count - 1) : .grid(firstSelectableCell)
                     return true
+                },
+                onTab: {
+                    toggleMode()
+                    return true
                 }
             )
             .frame(height: 22)
@@ -127,7 +163,10 @@ struct DatePopover: View {
                     .strokeBorder(focus == .field ? Color.accentColor : .clear, lineWidth: 1)
             )
 
-            Text(phraseResult.map { InputDateFormatting.resolved($0, now: store.now, calendar: calendar) }
+            Text(phraseResult.map { result in
+                     let day = InputDateFormatting.resolved(result.date, now: store.now, calendar: calendar)
+                     return result.isDeadline || mode == .deadline ? "due \(day)" : day
+                 }
                  ?? (phrase.isEmpty ? " " : "No date in that"))
                 .font(.system(size: Theme.popoverHeaderFontSize))
                 .foregroundStyle(
@@ -139,7 +178,7 @@ struct DatePopover: View {
     }
 
     /// The same parser the capture bar runs, on the popover's own field.
-    private var phraseResult: ResolvedDate? {
+    private var phraseResult: DatePhrase? {
         store.parser.parsePhrase(phrase, now: store.now)
     }
 
@@ -224,7 +263,7 @@ struct DatePopover: View {
     // MARK: No date
 
     private var noDateRow: some View {
-        row(title: "No date", trailing: "", isFocused: focus == .noDate) {
+        row(title: mode == .deadline ? "No deadline" : "No date", trailing: "", isFocused: focus == .noDate) {
             commit(nil)
         }
     }
@@ -273,8 +312,8 @@ struct DatePopover: View {
     }
 
     private func commitPhrase() {
-        guard let resolved = phraseResult else { return }
-        commit(resolved)
+        guard let result = phraseResult else { return }
+        controller.applyPopoverPhrase(result)
     }
 
     // MARK: Navigation
@@ -305,6 +344,7 @@ struct DatePopover: View {
         case .leftArrow: move(-1, vertical: false)
         case .rightArrow: move(1, vertical: false)
         case .return: activate()
+        case .tab: toggleMode()
         case .escape: controller.dismissDatePopover()
         default: return .ignored
         }

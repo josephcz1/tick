@@ -408,6 +408,13 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   Almost all of it is SwiftUI drawing each list the first time (about 14 MB for Upcoming), so it comes from the sidebar's several lists (slices 3 and 4), not from slice 6.
   Receipts and the method are in `docs/performance-contract.md` under "Resident memory".
   The budget is left at 60 MB, recorded as missed; Joseph decides whether to raise it or to spend a slice on cutting SwiftUI's per-list cost.
+- 2026-10-17, slice 7, decisions the plan left open:
+  in the popover's text field a phrase with `by`, `due` or `before` sets the deadline in either mode, and any other phrase sets what the mode says, so `fri` typed in Due mode is a deadline rather than a do-day;
+  `D` and the date cell always open the popover in Do mode, Set Deadline… in Due mode;
+  the capture chip names a deadline (`due Fri`, `School · due Fri`) from this slice rather than slice 8, since a deadline capture would otherwise preview as nothing;
+  the `NSDataDetector` fallback takes the preposition before a detected date into the phrase, so `pay rent by 2026-10-01` names a deadline and `file the paperwork on 2026-10-15` no longer keeps `on` in its title;
+  `DeadlineState` (ahead, due today, missed) is the one definition of missed for the rows slice 8 draws, counted in calendar days like the carry rule;
+  Set Deadline… and Clear Deadline have no key, so no single letter changes meaning.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

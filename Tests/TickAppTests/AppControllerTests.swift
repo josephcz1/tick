@@ -150,15 +150,18 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.section(of: task), .today)
     }
 
-    func testTheParsePreviewResolvesBeforeTheUserCommits() {
+    func testTheParsePreviewResolvesBeforeTheUserCommits() throws {
         let controller = makeController()
         controller.captureText = "ship the deck by friday 3pm"
 
         let preview = controller.capturePreview
         XCTAssertEqual(preview.title, "ship the deck")
-        XCTAssertEqual(preview.dueAt, AppFixtures.date(2026, 9, 25, 15, 0))
-        XCTAssertTrue(preview.hasTime)
+        XCTAssertEqual(preview.deadline, ResolvedDate(date: AppFixtures.date(2026, 9, 25, 15, 0), hasTime: true))
+        XCTAssertNil(preview.dueAt, "a deadline is not the day to do it")
         XCTAssertNotNil(preview.matchedRange)
+        let day = InputDateFormatting.resolved(try XCTUnwrap(preview.deadline), now: controller.store.now,
+                                               calendar: controller.store.calendar)
+        XCTAssertEqual(controller.captureChipText(for: preview), "due \(day)")
         // Nothing was committed by previewing.
         XCTAssertTrue(controller.store.tasks.isEmpty)
     }
@@ -518,7 +521,7 @@ final class AppControllerTests: XCTestCase {
         store.focus = .browsing
         controller.perform(.beginInlineEdit)
 
-        controller.inlineEditText = "write the memo by friday 3pm"
+        controller.inlineEditText = "write the memo on friday 3pm"
         XCTAssertTrue(controller.handle(KeyChord(.return)))
 
         XCTAssertEqual(store.task(id: task.id)?.title, "write the memo")
@@ -957,6 +960,7 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(menu.map { $0.map(\.title) }, [
             ["Complete", "Edit Title", "Notes…"],
             ["Today", "Tomorrow", "This Weekend", "Next Week", "No Date", "Choose Date…"],
+            ["Set Deadline…"],
             ["Delete"],
         ])
         // The day goes in the quiet subtitle, and only where it adds something.
@@ -964,7 +968,7 @@ final class AppControllerTests: XCTestCase {
             nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
         ])
         XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", "⌘⌫",
+            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", nil, "⌘⌫",
         ])
         // Every key the menu shows is the key the list answers to for that same action.
         for item in menu.flatMap({ $0 }) {
@@ -979,6 +983,7 @@ final class AppControllerTests: XCTestCase {
             [.toggleComplete, .beginInlineEdit, .openNotes],
             [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
              .schedule(.clear), .openDatePopover],
+            [.setDeadline],
             [.deleteSelection],
         ])
         XCTAssertEqual(menu.flatMap { $0 }.filter(\.isDestructive).map(\.action), [.deleteSelection])

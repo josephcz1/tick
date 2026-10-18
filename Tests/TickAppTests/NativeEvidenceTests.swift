@@ -47,7 +47,7 @@ final class NativeEvidenceTests: XCTestCase {
             editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             XCTAssertEqual(controller.captureText, text)
             await settle(host)
-            if text == "ship the deck by friday 3pm" && !verbatim {
+            if text == "ship the deck friday 3pm" && !verbatim {
                 XCTAssertEqual(controller.capturePreview.resolved?.date, AppFixtures.date(2026, 9, 25, 15))
                 try snapshot(host, to: output.appendingPathComponent("01-capture-preview.png"))
             }
@@ -58,7 +58,7 @@ final class NativeEvidenceTests: XCTestCase {
             XCTAssertEqual(controller.captureText, "")
         }
 
-        try await capture("ship the deck by friday 3pm")
+        try await capture("ship the deck friday 3pm")
         try await capture("read chapter 5")
         try await capture("buy 2 tickets")
         try await capture("pay invoice 5")
@@ -66,10 +66,10 @@ final class NativeEvidenceTests: XCTestCase {
         try await capture("water the plants tonight")
         try await capture("taxes oct 15")
         try await capture("call mom tomorrow at 6")
-        try await capture("ship the deck by friday 3pm", verbatim: true)
+        try await capture("ship the deck friday 3pm", verbatim: true)
         XCTAssertEqual(store.tasks.count, 9)
         // No date phrase, or no parsing at all, lands all-day in Today.
-        for title in ["read chapter 5", "buy 2 tickets", "pay invoice 5", "ship the deck by friday 3pm"] {
+        for title in ["read chapter 5", "buy 2 tickets", "pay invoice 5", "ship the deck friday 3pm"] {
             let task = try XCTUnwrap(store.tasks.first { $0.title == title })
             XCTAssertEqual(task.dueAt, AppFixtures.date(2026, 9, 22))
             XCTAssertFalse(task.dueHasTime)

@@ -29,14 +29,8 @@ final class IntegrationTests: XCTestCase {
             let section: Section
         }
 
+        // `by friday 3pm` names a deadline, not a day: see the deadline test below.
         let rows: [Row] = [
-            Row(
-                input: "ship the deck by friday 3pm",
-                title: "ship the deck",
-                dueAt: Fixtures.date(2026, 9, 25, 15, 0),
-                hasTime: true,
-                section: .next7
-            ),
             Row(
                 input: "call mom tomorrow at 6",
                 title: "call mom",
@@ -212,7 +206,7 @@ final class IntegrationTests: XCTestCase {
         let task = store.add(title: "ship the deck")
         XCTAssertEqual(store.section(of: task), .someday)
 
-        store.editTitle(task.id, to: "ship the deck by friday 3pm")
+        store.editTitle(task.id, to: "ship the deck friday 3pm")
 
         let edited = store.task(id: task.id)
         XCTAssertEqual(edited?.title, "ship the deck")

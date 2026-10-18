@@ -61,6 +61,11 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// `task.deadline_has_time` - `true` when the deadline names a time of day.
     public var deadlineHasTime: Bool
 
+    /// The deadline with its time-flag, or `nil` when the task has none.
+    public var deadline: ResolvedDate? {
+        deadlineAt.map { ResolvedDate(date: $0, hasTime: deadlineHasTime) }
+    }
+
     /// `task.parent_id` - the task this one is a step of, or `nil` for a task of its own.
     public var parentID: UUID?
 

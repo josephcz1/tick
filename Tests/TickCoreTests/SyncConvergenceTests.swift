@@ -4,7 +4,8 @@ import XCTest
 
 /// Done means check 2: two Macs driven through seeded random sequences of real store
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
-/// creation by tag and by name, renames, notes, goals, record deletes and Delete Page, undo,
+/// creation by tag and by name, renames, notes, goals, record deletes and Delete Page,
+/// setting and clearing deadlines, undo,
 /// redo, clocks running on and rolling
 /// past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
@@ -179,7 +180,7 @@ struct RandomHistory {
             Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
         }
 
-        let kind = Int.random(in: 0..<27, using: &random)
+        let kind = Int.random(in: 0..<29, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -243,6 +244,12 @@ struct RandomHistory {
             store.deletePage(pickTag())
         case 26:
             store.createPage(named: Self.pageTitles[Int.random(in: 0..<Self.pageTitles.count, using: &random)] ?? "Reading")
+        case 27:
+            guard let task = pickTask(), let day = someDate() else { return }
+            store.setDeadline(task.id, to: ResolvedDate(date: day, hasTime: Bool.random(using: &random)))
+        case 28:
+            guard let task = pickTask() else { return }
+            store.setDeadline(task.id, to: nil)
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

@@ -11,7 +11,10 @@ You type a sentence like `ship the deck by friday 3pm` and it becomes a task wit
 
 ## Non-goals
 
-No calendar view, no projects, no subtasks, no recurrence, no notifications, no iPhone app, no settings window.
+No calendar view, no recurrence, no notifications, no iPhone app, no settings window.
+Pages are a tag's list with notes, a goal and a timeframe, not documents: no headings, tables, images or blocks to drag around, no reordering pages by hand, and no changing a page's tag once it exists.
+Steps are one level deep and have no dates or notes of their own.
+A timeframe is a label with an end; it moves nothing.
 No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md)): the `Tick Sync` folder in iCloud Drive, one folder per Mac, merged field by field.
 No network code is linked into the binary at all: Tick only reads and writes files, and macOS's own iCloud daemon moves them.
 

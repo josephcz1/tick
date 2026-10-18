@@ -86,7 +86,7 @@ struct TaskRowView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
-            carryBadge
+            badge
 
             dateCell
         }
@@ -227,14 +227,50 @@ struct TaskRowView: View {
         }
     }
 
-    // MARK: - Carry badge
+    // MARK: - Badge
+
+    /// Immediately left of the date column: a deadline's countdown or missed count, which
+    /// takes the carry's place, else the carry. See ``DateColumn/badge(for:carriedDays:now:calendar:)``.
+    @ViewBuilder
+    private var badge: some View {
+        switch DateColumn.badge(for: task, carriedDays: store.carriedDays(for: task), now: store.now, calendar: store.calendar) {
+        case .carry(let days): carryBadge(days: days)
+        case .countdown(let days): deadlineBadge(days: days, missed: false)
+        case .missed(let days): deadlineBadge(days: days, missed: true)
+        case nil: EmptyView()
+        }
+    }
+
+    /// Days left before the deadline in an accent outline, or days since a missed one on
+    /// past-due red. Sized exactly as the carry badge, so the date column never moves.
+    private func deadlineBadge(days: Int, missed: Bool) -> some View {
+        let description = missed
+            ? (days == 1 ? "Deadline missed 1 day ago" : "Deadline missed \(days) days ago")
+            : (days == 1 ? "1 day left" : "\(days) days left")
+        let box = RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
+        return Text("\(days)")
+            .font(.system(size: Theme.carryFontSize, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(missed ? Color.white : Theme.accent)
+            .padding(.horizontal, Theme.carryPaddingX)
+            .padding(.vertical, Theme.carryPaddingY)
+            .frame(minWidth: Theme.carryMinWidth)
+            .background {
+                if missed { box.fill(Theme.pastDue) }
+            }
+            .overlay {
+                if !missed { box.strokeBorder(Theme.accent, lineWidth: Theme.deadlineOutlineWidth) }
+            }
+            .padding(.trailing, Theme.carryTrailingGap)
+            .help(description)
+            .accessibilityLabel(description)
+    }
 
     /// Nothing at 0. Otherwise the number of days the task has been put off, in a box
     /// that is pale yellow at 1 and warms a step every day until it is red at
     /// ``Theme/carryRedDays``. Sits immediately left of the date column.
     @ViewBuilder
-    private var carryBadge: some View {
-        let days = store.carriedDays(for: task)
+    private func carryBadge(days: Int) -> some View {
         if days > 0 {
             let colors = Theme.carryColors(days: days)
             let description = days == 1 ? "Put off 1 day" : "Put off \(days) days"
@@ -306,9 +342,12 @@ struct TaskRowView: View {
 
     /// The date's colour while the task is open. A completed row's date is always tertiary.
     private var openDateStyle: AnyShapeStyle {
-        if store.isPastDue(task) { return AnyShapeStyle(Theme.pastDue) }
-        if task.isSomeday { return AnyShapeStyle(.tertiary) }
-        return AnyShapeStyle(.secondary)
+        switch DateColumn.emphasis(of: task, now: store.now, calendar: store.calendar) {
+        case .pastDue: AnyShapeStyle(Theme.pastDue)
+        case .primary: AnyShapeStyle(.primary)
+        case .secondary: AnyShapeStyle(.secondary)
+        case .tertiary: AnyShapeStyle(.tertiary)
+        }
     }
 
     // MARK: - Chrome

@@ -1398,6 +1398,131 @@ final class NativeEvidenceTests: XCTestCase {
 
     /// On a Saturday, the row menu, capture chip and date popover must name next Saturday
     /// by its date, not by today's weekday, while scheduling still lands a week out.
+    /// Today with a countdown row, a due-today row, a timed one, a missed row and a carried
+    /// row together; the date popover in Due mode, with `Tab` typed in its field; Upcoming
+    /// with a deadline's day; light and dark.
+    func testDeadlineRowsThePopoversDueModeAndUpcoming() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("deadlines")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        func deadline(_ title: String, _ date: Date, timed: Bool = false, due: Date? = nil, sortKey: Double = 0) -> TickTask {
+            var task = AppFixtures.task(title, dueAt: due, sortKey: sortKey)
+            task.deadlineAt = date
+            task.deadlineHasTime = timed
+            return task
+        }
+        var carried = AppFixtures.task("call the landlord", dueAt: today, sortKey: 1000)
+        carried.plannedFor = AppFixtures.date(2026, 9, 19)
+        let rows = [
+            deadline("history essay #school", AppFixtures.date(2026, 9, 25)),
+            deadline("lab report #school", today),
+            deadline("submit the form", AppFixtures.date(2026, 9, 22, 17), timed: true),
+            deadline("pay the parking ticket", AppFixtures.date(2026, 9, 19)),
+            carried,
+            AppFixtures.task("buy milk", dueAt: today, sortKey: 2000),
+            deadline("grant application", AppFixtures.date(2026, 9, 28)),
+            deadline("renew the lease", AppFixtures.date(2026, 11, 2)),
+            AppFixtures.task("dentist", dueAt: AppFixtures.date(2026, 9, 28), sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        let todayText = try await frames("01-today")
+        XCTAssertEqual(store.todayRows().map(\.title).prefix(4),
+                       ["pay the parking ticket", "lab report #school", "submit the form", "history essay #school"],
+                       "the block: missed, then by deadline")
+        for text in ["was due Sat", "due today", "due 5", "due Fri", "call the landlord", "buy milk"] {
+            XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
+        }
+        XCTAssertFalse(todayText.contains("grant application"), "six days out is Upcoming's")
+
+        // The popover in Due mode, on the essay, with Tab typed in its field.
+        let essay = rows[0]
+        store.selectedTaskID = essay.id
+        controller.perform(.setDeadline)
+        XCTAssertEqual(controller.datePopoverMode, .deadline)
+        func popoverFrame(_ name: String, dark: Bool = false) async throws -> (NSHostingView<AnyView>, NSWindow, String) {
+            let popoverHost = NSHostingView(rootView: AnyView(DatePopover(controller: controller)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, dark ? .dark : .light)))
+            let popoverWindow = NSWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
+            popoverWindow.isReleasedWhenClosed = false
+            popoverWindow.contentView = popoverHost
+            popoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            popoverWindow.orderFrontRegardless()
+            await settle(popoverHost)
+            let file = output.appendingPathComponent("\(name).png")
+            try snapshot(popoverHost, to: file)
+            return (popoverHost, popoverWindow, try recognizedText(file))
+        }
+        let (popoverHost, popoverWindow, dueText) = try await popoverFrame("02-popover-due-light")
+        XCTAssertTrue(dueText.contains("No deadline"), dueText)
+        let (_, darkWindow, _) = try await popoverFrame("03-popover-due-dark", dark: true)
+        darkWindow.close()
+
+        let field = try XCTUnwrap(descendants(popoverHost).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "or type a date" })
+        XCTAssertTrue(popoverWindow.makeFirstResponder(field))
+        await settle(popoverHost)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("mon", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(popoverHost)
+        // The first keystroke hands the field the popover's keyboard, which starts a fresh
+        // editing session: keys go to the live field editor, as a user's would.
+        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertTab(_:)))
+        await settle(popoverHost)
+        XCTAssertEqual(controller.datePopoverMode, .doDay, "Tab flips Due to Do")
+        XCTAssertTrue(popoverWindow.firstResponder === field.currentEditor(), "and the keyboard stays in the field")
+        XCTAssertEqual(field.stringValue, "mon")
+        try snapshot(popoverHost, to: output.appendingPathComponent("04-popover-tabbed-to-do.png"))
+        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(controller.datePopoverMode, .deadline, "Shift-Tab flips it back")
+        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(popoverHost)
+        popoverWindow.close()
+        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "Return set the typed deadline")
+        XCTAssertNil(store.task(id: essay.id)?.dueAt)
+
+        // Upcoming: the essay now under Monday beside the dentist, and the lease in November.
+        controller.perform(.show(.upcoming))
+        let upcomingText = try await frames("05-upcoming")
+        for text in ["MON 28", "grant application", "history essay", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
+            XCTAssertTrue(upcomingText.contains(text), "\(text) is on screen: \(upcomingText)")
+        }
+    }
+
     func testSaturdayWeekOutPresetIsNamedByDate() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")

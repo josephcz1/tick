@@ -66,6 +66,12 @@ public struct Task: Identifiable, Hashable, Sendable {
         deadlineAt.map { ResolvedDate(date: $0, hasTime: deadlineHasTime) }
     }
 
+    /// The date Upcoming files the task under: the day to do it, else its deadline. A
+    /// task with only a deadline sits under the deadline's day until it enters Today.
+    public var upcomingDate: Date? {
+        dueAt ?? deadlineAt
+    }
+
     /// `task.parent_id` - the task this one is a step of, or `nil` for a task of its own.
     public var parentID: UUID?
 

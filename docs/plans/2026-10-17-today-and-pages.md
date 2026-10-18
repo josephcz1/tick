@@ -416,6 +416,14 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   `DeadlineState` (ahead, due today, missed) is the one definition of missed for the rows slice 8 draws, counted in calendar days like the carry rule;
   Set Deadline… and Clear Deadline have no key, so no single letter changes meaning; besides the row menu they are in the Date menu, beside Choose Date…, so every row command is reachable from the menu bar as the others are.
 - 2026-10-17, slice 7 review: `Tab` typed in the popover's field flips the mode and keeps the keyboard in the field; `Shift-Tab` flips it too; an inline edit naming the deadline a task already has records no deadline change.
+- 2026-10-17, slice 8, decisions the plan left open:
+  a row speaks of its deadline (box and `due` text) when it has no day to do it, or the deadline is within three days or missed; a task with a day and a far deadline shows its day and its carry, so Upcoming's day groups stay about days;
+  the countdown box shows only inside the three lead days, so a deadline-only row further out reads `due Oct 30` with no box;
+  a timed deadline missed earlier today shows no box (zero days since) and reads `was due 9 AM` in red;
+  a ticked-off row shows no deadline box and no red;
+  `due today` and `due 3 PM` are drawn in primary text, the loudest a date gets short of red, which adds no colour;
+  a deadline-only row reordered within its own Upcoming day stays deadline-only; dropped under another day it takes that day to do it, as any drop does.
+- 2026-10-17, slice 8: the date popover never sets its own focus to `false` when its field becomes active; SwiftUI carried that out after the field had taken the keyboard and resigned the field after its first keystroke. Found by the slice 8 evidence typing into the field, which no test had done before.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

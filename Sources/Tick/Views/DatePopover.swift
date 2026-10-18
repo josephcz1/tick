@@ -75,8 +75,12 @@ struct DatePopover: View {
             controller.didPresentDatePopover()
         }
         .onChange(of: focus) { _, next in
-            // The text field owns the keyboard only while it is the focused row.
-            hasKeyboard = (next != .field)
+            // The text field owns the keyboard only while it is the focused row: it takes
+            // it itself, and the popover takes it back when the user leaves the field.
+            // Never set to `false` here: SwiftUI carries that out after the field has
+            // already taken the keyboard, and would resign the field in the middle of
+            // typing.
+            if next != .field { hasKeyboard = true }
         }
     }
 

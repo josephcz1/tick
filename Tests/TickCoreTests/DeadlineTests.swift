@@ -223,6 +223,66 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(store.openTodayCount, 3, "a ticked-off deadline is done")
     }
 
+    // MARK: - Where deadline rows sit
+
+    func testTodaysBlockIsMissedAndDueSoonByDeadlineThenCreatedAboveEverythingElse() {
+        func made(_ title: String, _ deadline: ResolvedDate, _ minutes: Double) -> TickTask {
+            var row = task(title, deadline: deadline)
+            row.createdAt = Fixtures.now.addingTimeInterval(minutes * 60)
+            return row
+        }
+        let store = store([
+            task("planned", due: Fixtures.date(2026, 9, 22)),
+            made("friday, made later", allDay(2026, 9, 25), 10),
+            made("friday, made first", allDay(2026, 9, 25), 1),
+            made("missed", allDay(2026, 9, 20), 5),
+            made("today at three", timed(2026, 9, 22, 15), 2),
+        ])
+        XCTAssertEqual(store.todayRows().map(\.title),
+                       ["missed", "today at three", "friday, made first", "friday, made later", "planned"])
+    }
+
+    func testRowsEnterTheBlockAtMidnightAndATickedOffOneLeavesIt() {
+        let saturday = task("essay", deadline: allDay(2026, 9, 26))
+        var done = task("quiz", deadline: allDay(2026, 9, 23))
+        done.completedAt = Fixtures.date(2026, 9, 22, 9)
+        let store = store([saturday, done])
+        store.lastSeenAt = Fixtures.now
+        XCTAssertNil(store.todayGroup(of: saturday), "four days out")
+        XCTAssertEqual(store.todayGroup(of: done), .completed, "ticked off today, still in Today")
+
+        store.clock = FixedClock(now: Fixtures.date(2026, 9, 23, 0, 1), calendar: Fixtures.calendar)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: saturday.id))), .deadline, "three days out after midnight")
+        XCTAssertNil(store.todayGroup(of: try XCTUnwrap(store.task(id: done.id))), "yesterday's ticked-off row has left Today")
+        XCTAssertEqual(store.todayDoneRows().map(\.id), [done.id])
+    }
+
+    func testUpcomingFilesADeadlineOnlyRowUnderItsDeadlinesDay() {
+        let saturday = task("essay #school", deadline: allDay(2026, 9, 26))
+        let november = task("application", deadline: allDay(2026, 11, 2))
+        let both = task("draft", due: Fixtures.date(2026, 9, 24), deadline: allDay(2026, 10, 20))
+        let store = store([saturday, november, both])
+        store.destination = .upcoming
+        let groups = store.groupedTasks()
+        XCTAssertEqual(groups.map(\.group), [
+            .day(Fixtures.date(2026, 9, 24)), .day(Fixtures.date(2026, 9, 26)), .month(Fixtures.date(2026, 11, 1)),
+        ])
+        XCTAssertEqual(groups.map { $0.tasks.map(\.title) }, [["draft"], ["essay #school"], ["application"]],
+                       "a tag does not send a dated row to its page only; a row with a day sits under its day")
+    }
+
+    func testReorderingADeadlineRowInItsDayGivesItNoDay() {
+        let first = task("essay", deadline: allDay(2026, 9, 26))
+        var second = task("reading", due: Fixtures.date(2026, 9, 26))
+        second.sortKey = 1
+        let store = store([first, second])
+        store.destination = .upcoming
+        store.move(first.id, toIndex: 1, in: .day(Fixtures.date(2026, 9, 26)))
+        XCTAssertNil(store.task(id: first.id)?.dueAt, "a reorder within its own day is only a reorder")
+        XCTAssertEqual(store.groupedTasks().first?.tasks.map(\.title), ["reading", "essay"])
+    }
+
     // MARK: - Setting and clearing
 
     func testSetDeadlineTouchesOnlyTheDeadlineAndIsOneUndoStep() {

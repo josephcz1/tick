@@ -191,6 +191,7 @@ It leaves out whatever Today shows.
 A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`; Someday's by `sort_key`; and rows ticked off today sink below the open ones.
 A month collapses to its header past 15 rows, as Later did.
 An undated task that carries a tag lives only in its pages, never in Someday, so a reading list never fills Someday; an undated task with no tag is Someday's.
+A task with only a deadline sits under the deadline's day or month until it enters Today, whatever its tags; a task with both sits under its day to do it.
 
 A row dropped under another group takes that group's date, all-day, as one undo step with the move: a day's day; a month's first day, or, for the month the week's days reach into, its first day past them, so the row stays in the group it was dropped on; no date under Someday.
 Within its own group a drop only reorders, and a month's rows reorder only among the rows due the same day.
@@ -484,6 +485,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
+- A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself, nor on a ticked-off row.
+- A row speaks of its deadline when it has no day to do it, or the deadline is within three days or missed: the date column reads `due Fri`, `due today` or `due 3 PM` on the day (in primary text, the loudest a date gets short of red), and `was due Sat` in red once missed. Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
@@ -492,7 +495,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent, red for a time that has already passed today, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.

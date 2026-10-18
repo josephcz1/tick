@@ -288,15 +288,20 @@ enum Theme {
 
     // MARK: - Colour
     //
-    // Colour is used for exactly four things: the system accent, red for a time that has
-    // already passed today, the yellow-to-red carry badge, and the tag palette, which
-    // keeps clear of all three so a tag never reads as a warning or a selection.
+    // Colour is used for exactly four things: the system accent (which also outlines a
+    // deadline's countdown), red for a time that has already passed today or a missed
+    // deadline, the yellow-to-red carry badge, and the tag palette, which keeps clear of
+    // all three so a tag never reads as a warning or a selection.
 
     /// The system accent, whatever the user picked in System Settings.
     static let accent = Color.accentColor
 
-    /// A time that has already passed today, and only that.
+    /// A time that has already passed today or a missed deadline, and only those.
     static let pastDue = Color(nsColor: .systemRed)
+
+    /// The countdown box's accent outline, a hair heavier than a hairline so it holds its
+    /// own beside the filled carry badges.
+    static let deadlineOutlineWidth: CGFloat = 1
 
     /// The carry badge warms from pale yellow at one day to red at this many days or more.
     static let carryRedDays = 7
@@ -431,8 +436,79 @@ enum Theme {
 /// and dropping it is what keeps `3:00 PM` inside 76 pt.
 @MainActor
 enum DateColumn {
+    /// What sits immediately left of the date column, if anything.
+    enum Badge: Equatable {
+        /// Days the task has been put off, warming from yellow to red.
+        case carry(Int)
+        /// Whole days left before a deadline within ``Lens/deadlineLeadDays``: an accent
+        /// outline with accent text.
+        case countdown(Int)
+        /// Whole days since a missed deadline: past-due red fill.
+        case missed(Int)
+    }
+
+    /// `true` when the row speaks of its deadline rather than its day: it has only a
+    /// deadline, or the deadline is near enough to be in Today, or missed.
+    static func showsDeadline(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
+        guard let state = DeadlineState(of: task, now: now, calendar: calendar) else { return false }
+        guard task.dueAt != nil else { return true }
+        if case .ahead(let days) = state { return days <= Lens.deadlineLeadDays }
+        return true
+    }
+
+    /// The badge for an open row: the countdown or the missed count when the row speaks
+    /// of its deadline, which takes the carry's place; otherwise the carry, from 1 day.
+    /// A ticked-off row's deadline no longer counts down. A deadline due today, or one
+    /// missed earlier today, shows no box: the date says it.
+    static func badge(for task: TickCore.Task, carriedDays: Int, now: Date, calendar: Calendar) -> Badge? {
+        if showsDeadline(task, now: now, calendar: calendar) {
+            guard !task.isCompleted, let state = DeadlineState(of: task, now: now, calendar: calendar) else { return nil }
+            switch state {
+            case .ahead(let days): return days <= Lens.deadlineLeadDays ? .countdown(days) : nil
+            case .dueToday: return nil
+            case .missed(let days): return days > 0 ? .missed(days) : nil
+            }
+        }
+        return carriedDays > 0 ? .carry(carriedDays) : nil
+    }
+
+    /// How loudly an open row's date speaks.
+    enum Emphasis: Equatable {
+        /// Past-due red: a time already passed today, or a missed deadline.
+        case pastDue
+        /// Primary text: a deadline due today, the most urgent thing short of a miss.
+        case primary
+        /// Secondary text: any other date.
+        case secondary
+        /// Tertiary: Someday's dash, a row with neither a day nor a deadline.
+        case tertiary
+    }
+
+    static func emphasis(of task: TickCore.Task, now: Date, calendar: Calendar) -> Emphasis {
+        if isPastDue(task, now: now, calendar: calendar) { return .pastDue }
+        if showsDeadline(task, now: now, calendar: calendar),
+           DeadlineState(of: task, now: now, calendar: calendar) == .dueToday { return .primary }
+        return task.isSomeday && task.deadlineAt == nil ? .tertiary : .secondary
+    }
+
+    /// `true` when the date is past-due red: a time already passed today, or a missed
+    /// deadline on an open row.
+    static func isPastDue(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
+        guard !task.isCompleted else { return false }
+        if showsDeadline(task, now: now, calendar: calendar) {
+            return DeadlineState(of: task, now: now, calendar: calendar)?.isMissed ?? false
+        }
+        return Sectioning.isPastDue(task, now: now, calendar: calendar)
+    }
+
     /// The column's text for one task, or ``Theme/dateEmptyGlyph`` when it has no date.
+    ///
+    /// A row that speaks of its deadline (``showsDeadline(_:now:calendar:)``) reads `due
+    /// Fri`, `due today` or `due 3 PM` on the day, and `was due Fri` once missed.
     static func text(for task: TickCore.Task, now: Date, calendar: Calendar) -> String {
+        if showsDeadline(task, now: now, calendar: calendar), let deadline = task.deadline {
+            return deadlineText(deadline, now: now, calendar: calendar)
+        }
         guard let dueAt = task.dueAt else { return Theme.dateEmptyGlyph }
         let days = dayDelta(from: now, to: dueAt, calendar: calendar)
 
@@ -481,6 +557,23 @@ enum DateColumn {
     /// draw it at all.
     static func carryText(days: Int) -> String {
         "\(days)"
+    }
+
+    /// `due Fri`, `due today`, `due 3 PM`, `was due Fri`.
+    static func deadlineText(_ deadline: ResolvedDate, now: Date, calendar: Calendar) -> String {
+        switch DeadlineState(deadline: deadline, now: now, calendar: calendar) {
+        case .ahead(let days):
+            return "due " + dayText(deadline.date, days: days, now: now, calendar: calendar, abbreviated: true)
+        case .dueToday:
+            return deadline.hasTime ? "due " + timeText(deadline.date, calendar: calendar) : "due today"
+        case .missed(0):
+            return "was due " + timeText(deadline.date, calendar: calendar)
+        case .missed(let days):
+            // A weekday reads as this past one only inside the last six days.
+            let day = days < 7 ? weekday(deadline.date, calendar: calendar)
+                : dayText(deadline.date, days: -days, now: now, calendar: calendar, abbreviated: true)
+            return "was due " + day
+        }
     }
 
     // MARK: - Internals

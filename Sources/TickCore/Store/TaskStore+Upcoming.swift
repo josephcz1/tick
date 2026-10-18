@@ -3,9 +3,10 @@ import Foundation
 /// Upcoming's groups, how rows move among them, and where a reschedule puts a row.
 ///
 /// Upcoming has one group per day from tomorrow through seven days out, one per month
-/// after that, then Someday. A dated row sits under its day or month; an undated row
-/// with no tag sits in Someday, and an undated row that carries a tag lives only in its
-/// pages. Whatever Today shows, Upcoming leaves out.
+/// after that, then Someday. A dated row sits under its day or month, a row with only a
+/// deadline under the deadline's (``Task/upcomingDate``); an undated row with no tag sits
+/// in Someday, and an undated row that carries a tag lives only in its pages. Whatever
+/// Today shows, Upcoming leaves out.
 extension TaskStore {
     /// The day boundaries Upcoming groups against, resolved once per pass.
     struct UpcomingWindow {
@@ -44,7 +45,7 @@ extension TaskStore {
         for task in listRows() where matchesFilter(task, query: query) {
             if let completed = task.completedAt, completed < start { continue }
             if lens.group(of: task) != nil { continue }
-            guard let due = task.dueAt else {
+            guard let due = task.upcomingDate else {
                 if tags(of: task).isEmpty { someday.append(task) }
                 continue
             }
@@ -71,8 +72,8 @@ extension TaskStore {
     private func months(of rows: [Task]) -> [(month: Date, rows: [Task])] {
         var result: [(month: Date, rows: [Task])] = []
         var monthEnd = Date.distantPast
-        for task in rows.sorted(by: { ($0.dueAt ?? .distantPast) < ($1.dueAt ?? .distantPast) }) {
-            let due = task.dueAt ?? .distantPast
+        for task in rows.sorted(by: { ($0.upcomingDate ?? .distantPast) < ($1.upcomingDate ?? .distantPast) }) {
+            let due = task.upcomingDate ?? .distantPast
             if result.isEmpty || due >= monthEnd {
                 let month = sectionCalendar.dateInterval(of: .month, for: due)?.start ?? due
                 monthEnd = sectionCalendar.date(byAdding: .month, value: 1, to: month) ?? due
@@ -88,14 +89,14 @@ extension TaskStore {
     static func byDayThenHand(_ rows: [Task], calendar: Calendar) -> [Task] {
         let open = rows.filter { !$0.isCompleted }
         let completed = rows.filter(\.isCompleted).sorted(by: Sectioning.isOrderedBefore)
-        return Lens.byDay(open, of: \.dueAt, calendar: calendar) + completed
+        return Lens.byDay(open, of: \.upcomingDate, calendar: calendar) + completed
     }
 
     /// The Upcoming group `task` sits in, or `nil` when Upcoming does not show it.
     func upcomingGroup(of task: Task) -> ListGroup? {
         guard isListRow(task), todayGroup(of: task) == nil else { return nil }
         if let completed = task.completedAt, completed < sectionDate { return nil }
-        guard let due = task.dueAt else { return tags(of: task).isEmpty ? .section(.someday) : nil }
+        guard let due = task.upcomingDate else { return tags(of: task).isEmpty ? .section(.someday) : nil }
         let window = UpcomingWindow(today: sectionDate, calendar: sectionCalendar)
         if let day = window.day(of: due) { return .day(day) }
         guard due >= window.monthsStart else { return nil }
@@ -228,7 +229,7 @@ extension TaskStore {
     }
 
     private func sameDueDay(_ lhs: Task, _ rhs: Task) -> Bool {
-        guard let left = lhs.dueAt, let right = rhs.dueAt else { return lhs.dueAt == rhs.dueAt }
+        guard let left = lhs.upcomingDate, let right = rhs.upcomingDate else { return lhs.upcomingDate == rhs.upcomingDate }
         return sectionCalendar.isDate(left, inSameDayAs: right)
     }
 

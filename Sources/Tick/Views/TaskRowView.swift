@@ -114,13 +114,13 @@ struct TaskRowView: View {
 
     // MARK: - Checkbox
 
-    /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
-    /// the task is complete.
     /// The step the row stands for in the Today view, or `nil` when it stands for itself.
     private var nextStep: TickCore.Task? {
         showsNextStep && !task.isCompleted ? steps?.next : nil
     }
 
+    /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
+    /// the task is complete. In the Today view it ticks the row's next step.
     private var checkbox: some View {
         Button {
             store.clearAwaySummary()

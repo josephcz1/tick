@@ -6,7 +6,8 @@ import XCTest
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
 /// creation by tag and by name, renames, notes, goals, record deletes and Delete Page,
 /// setting and clearing deadlines, adding, editing, moving, ticking and deleting steps
-/// (and deleting tasks that have them), undo,
+/// (and deleting tasks that have them), the notes box closing on a task's steps, Turn
+/// into Page, undo,
 /// redo, clocks running on and rolling
 /// past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
@@ -188,7 +189,7 @@ struct RandomHistory {
             Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
         }
 
-        let kind = Int.random(in: 0..<34, using: &random)
+        let kind = Int.random(in: 0..<36, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -276,6 +277,20 @@ struct RandomHistory {
         case 33:
             guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
             store.deleteStep(step.id)
+        case 34:
+            guard let task = pickTask(), !task.isStep else { return }
+            store.turnIntoPage(task.id)
+        case 35:
+            // The notes box closing: its steps reordered, some dropped, ticked or added.
+            guard let task = pickTask(), !task.isStep else { return }
+            var edits = store.steps(of: task.id).map { TaskStore.StepEdit(id: $0.id, title: $0.title, isDone: $0.isCompleted) }
+            edits.shuffle(using: &random)
+            if !edits.isEmpty, Bool.random(using: &random) { edits.removeLast() }
+            if !edits.isEmpty { edits[0].isDone.toggle() }
+            if Bool.random(using: &random) {
+                edits.append(.init(id: nil, title: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)], isDone: false))
+            }
+            store.editStepsAndNotes(of: task.id, steps: edits, notes: Self.notes[Int.random(in: 0..<Self.notes.count, using: &random)])
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

@@ -434,7 +434,7 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
 - 2026-10-17, slice 9 review: the cascade that follows a delete made on the other Mac is not undoable here, since the delete was not this Mac's; it goes out as this Mac's own deletes.
   Rather than every path building its own cascade, the store keeps one invariant: after any change it applies (a command, an undo or redo, a batch from the other Mac, the start of sync) no step lives on whose task sync holds as deleted, and undo never brings such a step back; the convergence check asserts it.
   A step takes no tag colour; the date intents, the date keys, nudges, a deadline and the parser refuse a step whose task is here, while a loose step, whose task is missing, is a task like any other.
-  Steps are found through an index rebuilt once per change to the tasks, so a list's step counts never walk the array per row. with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
+  Steps are found through an index rebuilt once per change to the tasks, so a list's step counts never walk the array per row.
 - 2026-10-17, slice 10, decisions the plan left open:
   the box ends its checklist with an Add a step line, where `Return` adds a step and stays, so a list can be typed without the mouse; what is typed there and not entered is kept on close, as notes are;
   the notes keep taking the keyboard when the box opens, as before steps;
@@ -442,6 +442,9 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   Turn into Page shows the new page, and a ticked-off step stays ticked off as a task in it;
   only the Today view stands a row for its next step; a search shows rows as their tasks.
 - 2026-10-17, slice 10: a line of the checklist taking the keyboard reports it from inside AppKit's hand-over; an unchanged write of the focus there re-rendered the box mid-way and sent the line to take the keyboard again, for ever. The focus is now written only on a real change. Found by the evidence driving real keys in the box.
+- 2026-10-17, slice 10 review: closing the box deletes only steps it opened with, so a step the other Mac added while it was open stays, and one the other Mac deleted is not brought back; Turn into Page sets, sends and undoes only the fields it changes; it is offered only for a title that names a page; Add a step stays in sight below a capped list, which scrolls to the line with the keyboard; `Up` on the notes' first line goes to Add a step, and `Backspace` in an empty Add a step goes to the last step.
+  The notes box's open is measured by a `notes.open` signpost and held to the 60 ms popover budget by the evidence, with eight steps (about 30 ms in a debug build).
+  Turn into Page and the box's close join the convergence history.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

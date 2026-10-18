@@ -312,7 +312,8 @@ struct CaptureTextField: NSViewRepresentable {
             field.stringValue = text
         }
         field.placeholderString = placeholder
-        field.textColor = isDimmed ? .tertiaryLabelColor : .labelColor
+        let color: NSColor = isDimmed ? .tertiaryLabelColor : .labelColor
+        if field.textColor != color { field.textColor = color }
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
 
         guard let window = field.window else { return }

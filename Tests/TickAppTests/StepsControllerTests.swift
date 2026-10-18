@@ -106,6 +106,39 @@ final class StepsControllerTests: XCTestCase {
         XCTAssertFalse(undo?.canUndo ?? true)
     }
 
+    func testBackspaceInAnEmptyAddAStepGoesBackToTheLastStepAndUpFromTheNotesComesIn() {
+        let (controller, _, _) = essay()
+        controller.perform(.openNotes)
+        controller.setStepFocus(.adder)
+        XCTAssertTrue(controller.leaveEmptyAdder())
+        XCTAssertEqual(controller.stepFocus, controller.stepDrafts.last.map { .step($0.id) })
+        controller.newStepText = "half typed"
+        XCTAssertFalse(controller.leaveEmptyAdder(), "Backspace deletes text first")
+        controller.setStepFocus(nil)
+        controller.moveUpFromNotes()
+        XCTAssertEqual(controller.stepFocus, .adder)
+        controller.newStepText = ""
+        controller.closeNotes()
+    }
+
+    func testClosingTheBoxKeepsAStepTheOtherMacAddedWhileItWasOpen() {
+        let (controller, essay, _) = essay()
+        controller.perform(.openNotes)
+        let late = controller.store.addStep(to: essay.id, title: "added on the other Mac")
+        controller.stepDrafts[0].title = "outline, again"
+        controller.closeNotes()
+        XCTAssertNotNil(late.flatMap { controller.store.task(id: $0.id) })
+        XCTAssertEqual(controller.store.steps(of: essay.id).count, 4)
+    }
+
+    func testTurnIntoPageIsOfferedOnlyForATitleThatNamesAPage() {
+        let task = AppFixtures.task("!!!")
+        let controller = makeController(tasks: [task])
+        controller.store.selectedTaskID = task.id
+        controller.store.focus = .browsing
+        XCTAssertFalse(controller.canPerform(.turnIntoPage))
+    }
+
     // MARK: - Today's next step
 
     func testSpaceOnATodayRowTicksItsNextStepAndTheLastTicksTheTask() {

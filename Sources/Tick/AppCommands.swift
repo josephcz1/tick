@@ -232,7 +232,7 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .clearDeadline: return selectedTask?.deadlineAt != nil
-        case .turnIntoPage: return selectedTask.map { !$0.isStep } ?? false
+        case .turnIntoPage: return selectedTask.map { store.canTurnIntoPage($0) } ?? false
         // Today's Done is the only one Clear Done empties, so it is offered only there.
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
@@ -575,6 +575,7 @@ final class AppController {
         // A step typed into Add a step and not yet entered is kept, as typed notes are.
         if !newStepText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { commitNewStep() }
         let steps = stepDrafts
+        let opened = Set(stepsAtOpen.compactMap(\.stepID))
         let changed = draft != notesAtOpen || steps != stepsAtOpen
         notesDraft = ""
         notesAtOpen = ""
@@ -587,7 +588,7 @@ final class AppController {
             touch()
             if changed {
                 store.editStepsAndNotes(of: id, steps: steps.map { .init(id: $0.stepID, title: $0.title, isDone: $0.isDone) },
-                                        notes: draft)
+                                        notes: draft, openedWith: opened)
             }
         }
         notesTaskID = nil
@@ -639,6 +640,18 @@ final class AppController {
         guard target >= 0 else { return false }
         stepFocus = lines[target]
         return true
+    }
+
+    /// `Backspace` in an empty Add a step line: back to the last step, if there is one.
+    func leaveEmptyAdder() -> Bool {
+        guard newStepText.isEmpty, let last = stepDrafts.last else { return false }
+        stepFocus = .step(last.id)
+        return true
+    }
+
+    /// `Up` on the notes' first line: into the checklist's Add a step line.
+    func moveUpFromNotes() {
+        stepFocus = .adder
     }
 
     /// A click on a step's circle, or `Command-Return` in its line.
@@ -836,6 +849,9 @@ final class AppController {
 
     private func openNotes(for id: UUID) {
         guard let task = store.task(id: id) else { return }
+        let signpost = OSSignpostID(log: TickLog.signposts)
+        notesOpen = (signpost, ContinuousClock.now)
+        os_signpost(.begin, log: TickLog.signposts, name: "notes.open", signpostID: signpost)
         notesDraft = task.notes ?? ""
         notesAtOpen = notesDraft
         stepDrafts = store.steps(of: id).map { StepDraft(id: $0.id, stepID: $0.id, title: $0.title, isDone: $0.isCompleted) }
@@ -843,6 +859,22 @@ final class AppController {
         stepFocus = nil
         newStepText = ""
         notesTaskID = id
+    }
+
+    /// The notes box opening: from `Cmd-I` to the box's first appearance, its steps laid
+    /// out. The 60 ms popover budget holds for it as for the date popover.
+    private var notesOpen: (signpost: OSSignpostID, start: ContinuousClock.Instant)?
+
+    /// How long the last notes box took to open, for the evidence that holds it to its
+    /// budget.
+    private(set) var lastNotesOpenDuration: Duration?
+
+    /// Called from the notes box's `onAppear`.
+    func didPresentNotes() {
+        guard let open = notesOpen else { return }
+        notesOpen = nil
+        lastNotesOpenDuration = ContinuousClock.now - open.start
+        os_signpost(.end, log: TickLog.signposts, name: "notes.open", signpostID: open.signpost)
     }
 
     /// Called from the popover's `onAppear`; see `docs/performance-contract.md` for

@@ -273,6 +273,43 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(Set(store.tasks), Set(before), "one undo step")
     }
 
+    func testUndoingTurnIntoPageKeepsWhatTheOtherMacChangedMeanwhile() async throws {
+        let macs = try await TwoMacs.make()
+        let essay = macs.a.store.add(title: "history essay", dueAt: Fixtures.date(2026, 9, 24))
+        macs.a.store.addStep(to: essay.id, title: "outline")
+        try await macs.sync()
+        macs.a.store.turnIntoPage(essay.id)
+        try await macs.sync()
+        macs.b.store.reschedule(essay.id, to: Fixtures.date(2026, 9, 30), hasTime: false)
+        try await macs.sync()
+
+        macs.a.store.undo()
+        XCTAssertEqual(macs.a.store.task(id: essay.id)?.title, "history essay", "the title Turn into Page changed comes back")
+        XCTAssertEqual(macs.a.store.task(id: essay.id)?.dueAt, Fixtures.date(2026, 9, 30), "the other Mac's new day stays")
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.task(id: essay.id), macs.a.store.task(id: essay.id).map { var task = $0; task.updatedAt = macs.b.store.task(id: essay.id)?.updatedAt ?? task.updatedAt; return task })
+    }
+
+    func testClosingTheBoxLeavesAStepTheOtherMacAddedWhileItWasOpen() {
+        let (store, essay, steps) = essayWithSteps()
+        let opened = Set(steps.map(\.id))
+        // The other Mac adds a step while the box shows these three, and deletes one of them.
+        let late = store.addStep(to: essay.id, title: "proofread")
+        store.deleteStep(steps[2].id)
+        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: false) },
+                                notes: nil, openedWith: opened)
+        XCTAssertNotNil(late.flatMap { store.task(id: $0.id) }, "not the box's to delete")
+        XCTAssertNil(store.task(id: steps[2].id), "and a step deleted meanwhile is not brought back")
+        XCTAssertEqual(store.steps(of: essay.id).count, 3)
+    }
+
+    func testATitleThatNamesNoPageCannotBeTurnedIntoOne() {
+        let store = store([Fixtures.task(title: "???"), Fixtures.task(title: "!!!")])
+        XCTAssertTrue(store.tasks.allSatisfy { !store.canTurnIntoPage($0) })
+        XCTAssertNil(store.turnIntoPage(store.tasks[0].id))
+        XCTAssertTrue(store.pages.isEmpty)
+    }
+
     func testAStepCannotBeTurnedIntoAPage() {
         let (store, _, steps) = essayWithSteps()
         XCTAssertNil(store.turnIntoPage(steps[0].id))

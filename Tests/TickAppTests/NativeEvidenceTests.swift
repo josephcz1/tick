@@ -1281,12 +1281,19 @@ final class NativeEvidenceTests: XCTestCase {
             throw CancellationError()
         }
         controller.perform(.show(.today))
+        // Eight steps, the most the checklist shows before it scrolls, for the open budget.
+        for title in ["submit", "print", "staple", "bind"] { store.addStep(to: essay.id, title: title) }
         controller.requestNotes(for: essay.id)
         let box = try await notesBox()
+        let opened = try XCTUnwrap(controller.lastNotesOpenDuration, "the notes box's open is measured")
+        XCTAssertLessThan(opened, .milliseconds(60), "the notes box opens within the 60 ms popover budget")
+        try "notes box with 8 steps opened in \(opened)\n".write(to: output.appendingPathComponent("notes-open.txt"),
+                                                                 atomically: true, encoding: .utf8)
         let boxShot = output.appendingPathComponent("03-notes-box-light.png")
         try ContextMenuEvidenceDriver.snapshot(box, to: boxShot)
         let boxText = try recognizedText(boxShot)
-        for text in ["outline", "find sources", "draft", "edit", "Add a step", "Dr. Lee"] {
+        // Eight steps fill the list to its cap; Add a step stays in sight below them.
+        for text in ["outline", "find sources", "draft", "edit", "bind", "Add a step", "Dr. Lee"] {
             XCTAssertTrue(boxText.contains(text), "\(text) is in the box: \(boxText)")
         }
 
@@ -1304,22 +1311,22 @@ final class NativeEvidenceTests: XCTestCase {
         func editor() throws -> NSTextView { try XCTUnwrap(box.firstResponder as? NSTextView) }
         try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.map(\.title), ["outline", "find sources", "draft", "", "edit"])
+        XCTAssertEqual(controller.stepDrafts.map(\.title).prefix(5), ["outline", "find sources", "draft", "", "edit"])
         try editor().insertText("write the intro", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settleBoth()
         XCTAssertEqual(controller.stepDrafts[3].title, "write the intro", "the new line had the keyboard")
         try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.count, 6)
+        XCTAssertEqual(controller.stepDrafts.count, 10)
         try editor().doCommand(by: #selector(NSResponder.deleteBackward(_:)))
         await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.map(\.title), ["outline", "find sources", "draft", "write the intro", "edit"],
+        XCTAssertEqual(controller.stepDrafts.map(\.title).prefix(5), ["outline", "find sources", "draft", "write the intro", "edit"],
                        "Backspace in the empty line deleted it")
         try ContextMenuEvidenceDriver.snapshot(box, to: output.appendingPathComponent("04-notes-box-typed.png"))
-        XCTAssertEqual(store.steps(of: essay.id).count, 4, "nothing is written while the box is open")
+        XCTAssertEqual(store.steps(of: essay.id).count, 8, "nothing is written while the box is open")
         controller.closeNotes()
         await settle(host)
-        XCTAssertEqual(store.steps(of: essay.id).map(\.title), ["outline", "find sources", "draft", "write the intro", "edit"])
+        XCTAssertEqual(store.steps(of: essay.id).map(\.title).prefix(5), ["outline", "find sources", "draft", "write the intro", "edit"])
 
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)

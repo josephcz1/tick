@@ -126,19 +126,27 @@ extension TaskStore {
     }
 
     /// Close the notes box: write every change to `parent`'s steps and its notes as one
-    /// undo step. Steps come in the order the box shows them; a step left out is deleted,
-    /// a blank one is left out. When the box leaves every step ticked off and it ticked one
-    /// off, the task is ticked off too. Nothing changed records nothing.
-    public func editStepsAndNotes(of parent: UUID, steps edits: [StepEdit], notes: String?) {
+    /// undo step. Steps come in the order the box shows them; a step the box opened with
+    /// and left out is deleted, a blank one is left out. When the box leaves every step
+    /// ticked off and it ticked one off, the task is ticked off too. Nothing changed
+    /// records nothing.
+    ///
+    /// `openedWith` names the steps the box showed when it opened. A step the other Mac
+    /// added while it was open is not the box's to delete, and one the other Mac deleted
+    /// meanwhile is not brought back. `nil` means the steps there are now.
+    public func editStepsAndNotes(of parent: UUID, steps edits: [StepEdit], notes: String?, openedWith: Set<UUID>? = nil) {
         guard let owner = task(id: parent) else { return }
         let before = steps(of: parent)
+        let opened = openedWith ?? Set(before.map(\.id))
+        let present = Set(before.map(\.id))
         let kept = edits.map { StepEdit(id: $0.id, title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines), isDone: $0.isDone) }
-            .filter { !$0.title.isEmpty }
+            // A blank line is no step, and a step gone since the box opened stays gone.
+            .filter { !$0.title.isEmpty && ($0.id.map(present.contains) ?? true) }
         let keptIDs = Set(kept.compactMap(\.id))
         var commands: [any Command] = []
 
-        // Deleted steps.
-        for step in before where !keptIDs.contains(step.id) { commands.append(DeleteTask(task: step)) }
+        // Steps the box opened with and the user deleted.
+        for step in before where opened.contains(step.id) && !keptIDs.contains(step.id) { commands.append(DeleteTask(task: step)) }
 
         // Keys in the order shown: existing keys where they still run upward, new ones
         // between their neighbours, everything renumbered when a step moved.
@@ -220,7 +228,7 @@ extension TaskStore {
     /// with nothing a page can be named.
     @discardableResult
     public func turnIntoPage(_ id: UUID) -> String? {
-        guard let owner = task(id: id), !owner.isStep else { return nil }
+        guard let owner = task(id: id), canTurnIntoPage(owner) else { return nil }
         let name = Tags.strippingTags(from: owner.title).trimmingCharacters(in: .whitespacesAndNewlines)
         guard case .success(let tag) = PageSlug.tag(for: name, taken: takenPageTags) else { return nil }
         let page = Page(tag: tag, title: name, notes: owner.notes, createdAt: now, updatedAt: now)
@@ -242,6 +250,15 @@ extension TaskStore {
         }
         perform(CompositeCommand(undoName: "Turn into Page", commands))
         return tag
+    }
+
+    /// `true` when `task` can become a page: a task, not a step, whose title names one
+    /// once its tags are left out.
+    public func canTurnIntoPage(_ task: Task) -> Bool {
+        guard isListRow(task) else { return false }
+        let name = Tags.strippingTags(from: task.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .success = PageSlug.tag(for: name, taken: []) { return true }
+        return false
     }
 
     // MARK: - Building blocks

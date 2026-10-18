@@ -16,20 +16,26 @@ public struct EditTask: Command {
         self.undoName = undoName
     }
 
-    /// The synced fields that differ between the two versions.
-    var touched: SyncProvenance {
-        .user(Set(SyncField.allCases.filter { $0.value(of: before) != $0.value(of: after) }))
-    }
-
     @MainActor
     @discardableResult
     public func apply(to store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: after.id, sync: touched) { $0 = after }
+        set(after, updatedAt: after.updatedAt, in: store)
     }
 
     @MainActor
     @discardableResult
     public func revert(in store: TaskStore) -> [TaskChange] {
-        store.changes(mutating: before.id, sync: touched) { $0 = before }
+        set(before, updatedAt: before.updatedAt, in: store)
+    }
+
+    /// Only the fields this edit changes, here as on the other Mac: a field it left alone
+    /// keeps whatever the other Mac has made of it since, undo included.
+    @MainActor
+    private func set(_ version: Task, updatedAt: Date, in store: TaskStore) -> [TaskChange] {
+        let fields = SyncField.allCases.filter { $0.value(of: before) != $0.value(of: after) }
+        return store.changes(mutating: version.id, sync: .user(Set(fields))) { task in
+            for field in fields { field.assign(field.value(of: version), to: &task) }
+            task.updatedAt = updatedAt
+        }
     }
 }

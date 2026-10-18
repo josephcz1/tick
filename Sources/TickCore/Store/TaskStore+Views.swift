@@ -30,15 +30,15 @@ extension TaskStore {
     ///
     /// The one predicate the views, the counts and the badge leave steps out through.
     func listRows() -> [Task] {
-        guard tasks.contains(where: { $0.parentID != nil }) else { return tasks }
-        let ids = Set(tasks.map(\.id))
-        return tasks.filter { task in task.parentID.map { !ids.contains($0) } ?? true }
+        let index = stepIndex
+        guard !index.byParent.isEmpty else { return tasks }
+        return tasks.filter { task in task.parentID.map { !index.ids.contains($0) } ?? true }
     }
 
     /// `true` when `task` shows as a row of its own. See ``listRows()``.
     public func isListRow(_ task: Task) -> Bool {
         guard let parent = task.parentID else { return true }
-        return self.task(id: parent) == nil
+        return !stepIndex.ids.contains(parent)
     }
 
     /// The task's group in the Today view, or `nil` when Today does not show it.

@@ -431,7 +431,10 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   reopening a step leaves its task as it is, and ticking a step of a ticked-off task does not tick it again;
   the parser never runs on a step's title, since a step has no day;
   a step has no steps.
-- 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
+- 2026-10-17, slice 9 review: the cascade that follows a delete made on the other Mac is not undoable here, since the delete was not this Mac's; it goes out as this Mac's own deletes.
+  Rather than every path building its own cascade, the store keeps one invariant: after any change it applies (a command, an undo or redo, a batch from the other Mac, the start of sync) no step lives on whose task sync holds as deleted, and undo never brings such a step back; the convergence check asserts it.
+  A step takes no tag colour; the date intents, the date keys, nudges, a deadline and the parser refuse a step whose task is here, while a loose step, whose task is missing, is a task like any other.
+  Steps are found through an index rebuilt once per change to the tasks, so a list's step counts never walk the array per row. with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings
 

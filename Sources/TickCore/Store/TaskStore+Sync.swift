@@ -41,6 +41,9 @@ extension TaskStore {
         }
         syncReplica = replica
         persist([], sync: seed)
+        // A hidden step whose task was deleted on the other Mac while both were hidden.
+        let deadHidden = hidden.filter { isStepOfDeletedTask($0) }
+        if !deadHidden.isEmpty { enqueue(deadHidden.flatMap { changes(deleting: $0.id) }) }
         refreshTagColors()
         applyHeldIncoming()
     }
@@ -132,6 +135,7 @@ extension TaskStore {
         var upserts: [Task] = []
         var removals: Set<UUID> = []
         var rowChanges: [TaskChange] = []
+        var hiddenParents: Set<UUID> = []
         for id in ids {
             guard let record = replica.state[id] else { continue }
             let row = positions[id].map { tasks[$0] }
@@ -147,12 +151,20 @@ extension TaskStore {
             shown.updatedAt = now
             rowChanges.append(.upsert(shown, .local))
             // Completed long ago and not on screen, or a step of a task that is: it stays
-            // hidden, kept on disk only.
-            if row == nil, DayBoundary.isHidden(shown, now: sectionDate, calendar: sectionCalendar)
-                || shown.parentID.map(isHiddenFromMemory) == true { continue }
+            // hidden, kept on disk only. Steps that arrived first go into hiding with it.
+            if row == nil, DayBoundary.isHidden(shown, now: sectionDate, calendar: sectionCalendar) {
+                hiddenParents.insert(id)
+                continue
+            }
+            if row == nil, shown.parentID.map(isHiddenFromMemory) == true { continue }
             upserts.append(shown)
         }
 
+        if !hiddenParents.isEmpty {
+            for (parent, steps) in stepIndex.byParent where hiddenParents.contains(parent) {
+                removals.formUnion(steps.map(\.id))
+            }
+        }
         if !removals.isEmpty {
             if let willRemoveRemotely {
                 willRemoveRemotely(removals)
@@ -228,6 +240,8 @@ extension TaskStore {
     /// snapshot, so edits the other Mac made after the delete survive; and when the other
     /// Mac made the newest delete, it stays deleted and nothing comes back.
     func changes(reinserting task: Task) -> [TaskChange] {
+        // A step whose task the other Mac deleted meanwhile stays deleted with it.
+        if isStepOfDeletedTask(task) { return [] }
         guard let replica = syncReplica, let record = replica.state[task.id], record.isComplete else {
             upsert(task)
             return [.upsert(task, .reinsert)]

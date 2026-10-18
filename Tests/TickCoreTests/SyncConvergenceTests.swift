@@ -84,6 +84,12 @@ final class SyncConvergenceTests: XCTestCase {
         }
 
         for mac in [macs.a, macs.b] {
+            // No step outlives its task: every path that deletes a task, here or on the
+            // other Mac, by undo or redo, takes its steps.
+            let orphans = mac.store.tasks.filter { step in
+                step.parentID.map { mac.store.task(id: $0) == nil && state[$0]?.isDeleted == true } ?? false
+            }
+            XCTAssertTrue(orphans.isEmpty, "\(label): \(mac.name) shows steps of deleted tasks: \(orphans.map(\.title))")
             XCTAssertEqual(mac.store.pages.mapValues { ignoringUpdatedAt($0) }, expectedPages, "\(label): \(mac.name) shows other pages")
             let pagesOnDisk = try mac.database.loadPages()
             XCTAssertEqual(Dictionary(uniqueKeysWithValues: pagesOnDisk.map { ($0.tag, ignoringUpdatedAt($0)) }), expectedPages,

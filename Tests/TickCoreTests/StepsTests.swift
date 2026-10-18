@@ -179,6 +179,62 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(try database.loadAll().count, 4)
     }
 
+    // MARK: - Steps stay steps
+
+    func testAStepTakesNoTagColourAndNoDate() {
+        let (store, essay, steps) = essayWithSteps()
+        store.addStep(to: essay.id, title: "email #acme")
+        XCTAssertNil(store.tagColors.slot(for: "acme"), "a step's tag makes no page, so it takes no colour")
+
+        store.reschedule(steps[0].id, to: today, hasTime: false)
+        store.nudge(steps[0].id, byDays: 1)
+        store.setDeadline(steps[0].id, to: ResolvedDate(date: today, hasTime: false))
+        store.editTitle(steps[0].id, to: "outline tomorrow")
+        let step = store.task(id: steps[0].id)
+        XCTAssertNil(step?.dueAt)
+        XCTAssertNil(step?.deadlineAt)
+        XCTAssertEqual(step?.title, "outline tomorrow", "the parser never runs on a step")
+
+        // A loose step, whose task is missing, is a task like any other.
+        var loose = Fixtures.task(title: "draft the intro")
+        loose.parentID = UUID()
+        let other = self.store([loose])
+        other.reschedule(loose.id, to: today, hasTime: false)
+        XCTAssertEqual(other.task(id: loose.id)?.dueAt, today)
+    }
+
+    func testUndoingAnAddAfterTheOtherMacGaveItAStepTakesTheStepToo() async throws {
+        let macs = try await TwoMacs.make()
+        let essay = macs.a.store.add(title: "history essay")
+        try await macs.sync()
+        macs.b.store.addStep(to: essay.id, title: "outline")
+        try await macs.sync()
+        XCTAssertEqual(macs.a.store.steps(of: essay.id).count, 1)
+
+        macs.a.store.undo()
+        XCTAssertNil(macs.a.store.task(id: essay.id))
+        XCTAssertTrue(macs.a.store.tasks.isEmpty, "no loose step is left behind")
+        try await macs.sync()
+        try await macs.sync()
+        XCTAssertTrue(macs.b.store.tasks.isEmpty)
+    }
+
+    func testUndoingAStepDeleteAfterTheOtherMacDeletedItsTaskLeavesItDeleted() async throws {
+        let macs = try await TwoMacs.make()
+        let essay = macs.a.store.add(title: "history essay")
+        let step = try XCTUnwrap(macs.a.store.addStep(to: essay.id, title: "outline"))
+        try await macs.sync()
+        macs.a.store.deleteStep(step.id)
+        macs.b.store.delete(essay.id)
+        try await macs.sync()
+        try await macs.sync()
+        macs.a.store.undo()
+        XCTAssertNil(macs.a.store.task(id: step.id), "its task is gone, so the step stays gone")
+        try await macs.sync()
+        XCTAssertTrue(macs.a.store.tasks.isEmpty)
+        XCTAssertTrue(macs.b.store.tasks.isEmpty)
+    }
+
     // MARK: - Sync
 
     func testAStepAndItsTaskSyncAndTheOtherMacSeesNoLooseRow() async throws {

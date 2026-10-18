@@ -43,7 +43,30 @@ public final class TaskStore {
     // MARK: - State
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
-    public private(set) var tasks: [Task]
+    public private(set) var tasks: [Task] {
+        didSet { stepIndexCache = nil }
+    }
+
+    /// Every task's id and every task's steps, worked out once per change to ``tasks``:
+    /// what keeps ``listRows()`` and a list's step counts from walking the array per row.
+    struct StepIndex {
+        var ids: Set<UUID> = []
+        var byParent: [UUID: [Task]] = [:]
+    }
+
+    @ObservationIgnored private var stepIndexCache: StepIndex?
+
+    var stepIndex: StepIndex {
+        if let stepIndexCache { return stepIndexCache }
+        var index = StepIndex()
+        index.ids.reserveCapacity(tasks.count)
+        for task in tasks {
+            index.ids.insert(task.id)
+            if let parent = task.parentID { index.byParent[parent, default: []].append(task) }
+        }
+        stepIndexCache = index
+        return index
+    }
 
     /// Every page record, by tag. A tag with no record is still a page; see ``Page``.
     public private(set) var pages: [String: Page] = [:]
@@ -540,7 +563,8 @@ public final class TaskStore {
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
     public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
-        guard let task = task(id: id) else { return }
+        // A step has no day; a loose one, whose task is missing, is a task like any other.
+        guard let task = task(id: id), isListRow(task) else { return }
         perform(rescheduling(task, to: .chosen(date, hasTime: hasTime), undoName: undoName))
     }
 
@@ -569,7 +593,7 @@ public final class TaskStore {
     ///
     /// No-op on a task with no date.
     public func nudge(_ id: UUID, byDays days: Int) {
-        guard let task = task(id: id), let dueAt = task.dueAt else { return }
+        guard let task = task(id: id), isListRow(task), let dueAt = task.dueAt else { return }
         guard let moved = calendar.date(byAdding: .day, value: days, to: dueAt) else { return }
         reschedule(id, to: moved, hasTime: task.dueHasTime, undoName: "Change Date")
     }
@@ -600,8 +624,10 @@ public final class TaskStore {
     ///   composite undo entry: a day to do it through ``reschedule(_:to:hasTime:undoName:)``,
     ///   a deadline (`by friday`) through ``setDeadline(_:to:undoName:)``, leaving the day
     ///   to do it as it was.
-    public func editTitle(_ id: UUID, to newTitle: String, reparse: Bool = true) {
+    public func editTitle(_ id: UUID, to newTitle: String, reparse wantsReparse: Bool = true) {
         guard let task = task(id: id) else { return }
+        // The parser never runs on a step's title: a step has no day.
+        let reparse = wantsReparse && isListRow(task)
         let verbatim = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !verbatim.isEmpty else { return }
 
@@ -639,7 +665,7 @@ public final class TaskStore {
     /// Set the task's deadline, or clear it with `nil`. The day to do it stays as it is.
     /// Setting the deadline it already has records nothing.
     public func setDeadline(_ id: UUID, to deadline: ResolvedDate?, undoName: String? = nil) {
-        guard let task = task(id: id), task.deadline != deadline else { return }
+        guard let task = task(id: id), isListRow(task), task.deadline != deadline else { return }
         perform(settingDeadline(task, to: deadline, undoName: undoName))
     }
 
@@ -875,6 +901,8 @@ public final class TaskStore {
         // saved after the edit it replaces.
         persist(changes + settle(sync.overruled) + settlePages(sync.overruledPages), sync: sync)
         if !sync.ops.isEmpty { didQueueSyncWork?() }
+        // An undo or redo can delete a task the other Mac has since given steps.
+        deleteStepsOfDeletedParents()
     }
 
     /// Hand row changes and their sync bookkeeping to the write queue, behind every earlier
@@ -1042,7 +1070,9 @@ public final class TaskStore {
     /// - Parameter choosing: `false` for rows from the other Mac. A tag first seen there is
     ///   the other Mac's to colour: it is lent a colour to show until that choice arrives,
     ///   and this Mac never records a choice that would outrank it.
-    private func colorTags(of changed: [Task], choosing: Bool = true) {
+    private func colorTags(of rows: [Task], choosing: Bool = true) {
+        // A step's tags make no page, so they take no colour.
+        let changed = rows.filter { isListRow($0) }
         // From the tag index where it has them, so a title read once is not read again.
         let found = changed.flatMap { tags(of: $0) }
         guard !tagColors.hasSlots(for: found) else { return }
@@ -1063,7 +1093,7 @@ public final class TaskStore {
     /// colour.
     private var liveTags: Set<String> {
         var live = Set(pages.keys)
-        for task in tasks {
+        for task in listRows() {
             live.formUnion(tags(of: task))
         }
         return live

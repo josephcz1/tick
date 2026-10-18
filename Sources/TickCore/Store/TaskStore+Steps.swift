@@ -11,18 +11,13 @@ import Foundation
 extension TaskStore {
     /// `parent`'s steps, in order.
     public func steps(of parent: UUID) -> [Task] {
-        tasks.filter { $0.parentID == parent }.sorted(by: Lens.byHand)
+        (stepIndex.byParent[parent] ?? []).sorted(by: Lens.byHand)
     }
 
     /// How many of `parent`'s steps are ticked off, and how many it has.
     public func stepProgress(of parent: UUID) -> (done: Int, total: Int) {
-        var done = 0
-        var total = 0
-        for task in tasks where task.parentID == parent {
-            total += 1
-            if task.isCompleted { done += 1 }
-        }
-        return (done, total)
+        let steps = stepIndex.byParent[parent] ?? []
+        return (steps.lazy.filter(\.isCompleted).count, steps.count)
     }
 
     // MARK: - Intents
@@ -119,8 +114,18 @@ extension TaskStore {
     /// this Mac's to undo.
     func deleteStepsOfDeletedParents() {
         guard let replica = syncReplica else { return }
-        let orphaned = tasks.filter { step in step.parentID.map { replica.state[$0]?.isDeleted == true } ?? false }
+        let index = stepIndex
+        let orphaned = index.byParent.filter { parent, _ in
+            !index.ids.contains(parent) && replica.state[parent]?.isDeleted == true
+        }.values.flatMap { $0 }
         guard !orphaned.isEmpty else { return }
         enqueue(orphaned.flatMap { changes(deleting: $0.id) })
+    }
+
+    /// `true` when `step`'s task is gone for good: not here, and deleted in sync. Such a
+    /// step is never brought back, by an undo or otherwise.
+    func isStepOfDeletedTask(_ step: Task) -> Bool {
+        guard let parent = step.parentID, !stepIndex.ids.contains(parent) else { return false }
+        return syncReplica?.state[parent]?.isDeleted == true
     }
 }

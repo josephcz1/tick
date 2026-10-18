@@ -21,20 +21,20 @@ final class GoalControllerTests: XCTestCase {
     func testTheGoalFieldSetsAGoalFromAPhraseAndRefusesAnythingElse() {
         let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
         controller.perform(.show(.page("reading")))
-        controller.beginGoal(for: "reading")
+        controller.beginHeaderField(.goal, for: "reading")
         XCTAssertEqual(controller.goalEditingTag, "reading")
         XCTAssertEqual(controller.store.focus, .capturing, "the field holds the keyboard as the capture field does")
         XCTAssertTrue(controller.isSideFieldActive)
         XCTAssertFalse(controller.handle(.letter("t")), "typed letters go to the field")
 
-        controller.goalDraft = "lots of books"
-        controller.commitGoal()
-        XCTAssertNotNil(controller.goalRefusal)
+        controller.headerDraft = "lots of books"
+        controller.commitHeaderField()
+        XCTAssertNotNil(controller.headerRefusal)
         XCTAssertEqual(controller.goalEditingTag, "reading", "the field stays open")
         XCTAssertNil(controller.store.page("reading")?.goal)
 
-        controller.goalDraft = "12 this year"
-        controller.commitGoal()
+        controller.headerDraft = "12 this year"
+        controller.commitHeaderField()
         XCTAssertNil(controller.goalEditingTag)
         XCTAssertEqual(controller.store.page("reading")?.goal?.target, 12)
         XCTAssertEqual(controller.store.focus, .browsing)
@@ -44,20 +44,20 @@ final class GoalControllerTests: XCTestCase {
     func testEscOrMovingOnKeepsTheGoalAsItWas() {
         let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
         controller.perform(.show(.page("reading")))
-        controller.beginGoal(for: "reading")
-        controller.goalDraft = "12"
-        controller.cancelGoal()
+        controller.beginHeaderField(.goal, for: "reading")
+        controller.headerDraft = "12"
+        controller.cancelHeaderField()
         XCTAssertNil(controller.goalEditingTag)
         XCTAssertNil(controller.store.page("reading"))
 
-        controller.beginGoal(for: "reading")
-        controller.goalDraft = "12"
+        controller.beginHeaderField(.goal, for: "reading")
+        controller.headerDraft = "12"
         XCTAssertTrue(controller.handle(.letter("1", .command)))
         XCTAssertNil(controller.goalEditingTag, "another list closes the field")
         XCTAssertNil(controller.store.page("reading"))
 
         controller.perform(.show(.page("reading")))
-        controller.beginGoal(for: "reading")
+        controller.beginHeaderField(.goal, for: "reading")
         controller.perform(.newPage)
         XCTAssertNil(controller.goalEditingTag, "only one side field at a time")
         XCTAssertEqual(controller.pageNaming, .new)
@@ -66,8 +66,8 @@ final class GoalControllerTests: XCTestCase {
     func testClickingIntoThePagesNotesClosesTheGoalField() {
         let controller = makeController(tasks: [AppFixtures.task("dune #reading")])
         controller.perform(.show(.page("reading")))
-        controller.beginGoal(for: "reading")
-        controller.goalDraft = "12"
+        controller.beginHeaderField(.goal, for: "reading")
+        controller.headerDraft = "12"
         controller.beginPageNotes()
         XCTAssertNil(controller.goalEditingTag)
         XCTAssertFalse(controller.isSideFieldActive)
@@ -82,8 +82,8 @@ final class GoalControllerTests: XCTestCase {
         XCTAssertFalse(controller.canPerform(.removeGoal), "no goal to remove")
         controller.perform(.editGoal)
         XCTAssertEqual(controller.goalEditingTag, "reading")
-        controller.goalDraft = "12"
-        controller.commitGoal()
+        controller.headerDraft = "12"
+        controller.commitHeaderField()
         XCTAssertTrue(controller.canPerform(.removeGoal))
         controller.perform(.removeGoal)
         XCTAssertNil(controller.store.page("reading")?.goal)

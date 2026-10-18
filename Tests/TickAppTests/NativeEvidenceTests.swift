@@ -1777,15 +1777,98 @@ final class NativeEvidenceTests: XCTestCase {
         // The goal field, with what it refuses.
         store.createPage(tag: "running", title: "Running")
         controller.perform(.show(.page("running")))
-        controller.beginGoal(for: "running")
-        controller.goalDraft = "lots"
-        controller.commitGoal()
+        controller.beginHeaderField(.goal, for: "running")
+        controller.headerDraft = "lots"
+        controller.commitHeaderField()
         let field = try await frames("04-goal-field-refused")
         XCTAssertTrue(field.contains("Try a count"), field)
-        controller.goalDraft = "40 this year"
-        controller.commitGoal()
+        controller.headerDraft = "40 this year"
+        controller.commitHeaderField()
         await settle(host)
         XCTAssertEqual(store.page("running")?.goal?.target, 40)
+    }
+
+    func testTimeframeChipsAndAnIdeasPage() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("timeframes-and-ideas")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let rows = [
+            AppFixtures.task("book flights #japan-trip", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 1000),
+            AppFixtures.task("rail pass #japan-trip", sortKey: 2000),
+            AppFixtures.task("ryokan in Hakone #japan-trip", sortKey: 3000),
+            AppFixtures.task("a canoe trip in the Boundary Waters #trips", sortKey: 1000),
+            AppFixtures.task("Lisbon in the spring #trips", sortKey: 2000),
+            AppFixtures.task("drive the Icefields Parkway #trips", sortKey: 3000),
+            AppFixtures.task("renew passports #trips", dueAt: AppFixtures.date(2026, 10, 2), sortKey: 4000),
+            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.renamePage("japan-trip", to: "Japan Trip")
+        store.renamePage("trips", to: "Trips")
+        store.setPageTimeframe("japan-trip", phrase: "next summer")
+        store.setPageGoal("japan-trip", phrase: "3 this year")
+        store.setPageKind("trips", to: .ideas)
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        controller.perform(.show(.page("japan-trip")))
+        let chip = try await frames("01-timeframe-chip")
+        XCTAssertTrue(chip.contains("Summer 2027"), "the chip names the timeframe: \(chip)")
+        XCTAssertTrue(chip.contains("Japan Trip"), chip)
+
+        // The timeframe field, with what it refuses.
+        store.createPage(tag: "garden", title: "Garden")
+        controller.perform(.show(.page("garden")))
+        controller.beginHeaderField(.timeframe, for: "garden")
+        controller.headerDraft = "whenever"
+        controller.commitHeaderField()
+        let field = try await frames("02-timeframe-field-refused")
+        XCTAssertTrue(field.contains("Try a season"), field)
+        controller.headerDraft = "this spring"
+        controller.commitHeaderField()
+        await settle(host)
+        XCTAssertEqual(store.page("garden")?.timeframe?.label, "Spring 2027")
+
+        controller.perform(.show(.page("trips")))
+        let ideas = try await frames("03-ideas-page")
+        XCTAssertTrue(ideas.contains("Lisbon in the spring"), ideas)
+        XCTAssertTrue(ideas.contains("renew passports"), "a dated task stays in the ideas page as a task: \(ideas)")
+        let canoe = try XCTUnwrap(store.tasks.first { $0.title.hasPrefix("a canoe trip") })
+        XCTAssertTrue(store.isIdea(canoe))
+
+        controller.perform(.makeItATask, onRow: canoe.id)
+        let made = try await frames("04-made-into-a-task")
+        XCTAssertTrue(made.contains("canoe trip"), made)
+        XCTAssertFalse(store.isIdea(try XCTUnwrap(store.task(id: canoe.id))), "a task from now on")
     }
 
     /// On a Saturday, the row menu, capture chip and date popover must name next Saturday

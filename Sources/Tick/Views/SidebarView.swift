@@ -107,6 +107,8 @@ struct SidebarView: View {
             count: count,
             countLabel: countLabel
         )
+        // A page's timeframe shows when the pointer rests on its row.
+        .help(store.page(page.tag)?.timeframe?.label ?? "")
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
             Divider()
@@ -140,7 +142,7 @@ struct SidebarView: View {
                 CaptureTextField(
                     text: $controller.pageNameDraft,
                     placeholder: "Page name",
-                    isFirstResponder: controller.pageNaming != nil && controller.goalEditingTag == nil && store.focus == .capturing
+                    isFirstResponder: controller.pageNaming != nil && controller.headerField == nil && store.focus == .capturing
                         && !controller.isEditingPageNotes,
                     fontSize: Theme.rowTitleSize,
                     onSubmit: { _ in controller.commitPageName() },

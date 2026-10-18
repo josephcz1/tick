@@ -159,19 +159,33 @@ final class AppController {
     /// `true` while `Command` is held, when the sidebar shows each numbered page's key.
     var isCommandHeld = false
 
-    /// The page whose header's goal field shows, while it shows. Like the sidebar's name
-    /// field it holds the keyboard as the capture field does.
-    private(set) var goalEditingTag: String?
-    var goalDraft = ""
-    /// Why the phrase typed names no goal, shown under the field.
-    private(set) var goalRefusal: String?
+    /// What a page header's field sets: its goal or its timeframe.
+    enum HeaderFieldKind: Hashable {
+        case goal
+        case timeframe
+    }
+
+    /// A page header's field, while it shows. Like the sidebar's name field it holds the
+    /// keyboard as the capture field does.
+    struct HeaderField: Hashable {
+        let tag: String
+        let kind: HeaderFieldKind
+    }
+
+    private(set) var headerField: HeaderField?
+    var headerDraft = ""
+    /// Why the phrase typed names no goal or timeframe, shown under the field.
+    private(set) var headerRefusal: String?
+
+    /// The page whose goal field shows, if one does.
+    var goalEditingTag: String? { headerField?.kind == .goal ? headerField?.tag : nil }
 
     /// `true` while a field other than the capture and search fields holds the keyboard
-    /// in the capturing state: the sidebar's name field or a page's goal field.
-    /// A goal field counts only while its page is on screen: a page that vanished took the
-    /// field with it.
+    /// in the capturing state: the sidebar's name field or a page header's field. A header
+    /// field counts only while its page is on screen: a page that vanished took the field
+    /// with it.
     var isSideFieldActive: Bool {
-        pageNaming != nil || (goalEditingTag != nil && goalEditingTag == store.destination.pageTag)
+        pageNaming != nil || (headerField != nil && headerField?.tag == store.destination.pageTag)
     }
 
     /// The page whose Delete Page is waiting on its confirmation.
@@ -254,6 +268,11 @@ final class AppController {
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
         case .renamePage, .deletePage, .editGoal: return store.destination.pageTag != nil
         case .removeGoal: return store.destination.pageTag.flatMap { store.page($0)?.goal } != nil
+        case .editTimeframe, .toggleIdeasPage: return store.destination.pageTag != nil
+        case .removeTimeframe: return store.destination.pageTag.flatMap { store.page($0)?.timeframe } != nil
+        case .makeItATask: return selectedTask.map { store.isIdea($0) } ?? false
+        // An idea has no checkbox: Make it a Task is how it moves on.
+        case .toggleComplete: return !(selectedTask.map { store.isIdea($0) } ?? false)
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -315,7 +334,7 @@ final class AppController {
         if action != .toggleSidebar {
             endPageNotes()
             cancelPageName()
-            cancelGoal()
+            cancelHeaderField()
         }
 
         switch action {
@@ -367,11 +386,29 @@ final class AppController {
 
         case .editGoal:
             guard let tag = store.destination.pageTag else { return }
-            beginGoal(for: tag)
+            beginHeaderField(.goal, for: tag)
 
         case .removeGoal:
             guard let tag = store.destination.pageTag else { return }
             removeGoal(of: tag)
+
+        case .editTimeframe:
+            guard let tag = store.destination.pageTag else { return }
+            beginHeaderField(.timeframe, for: tag)
+
+        case .removeTimeframe:
+            guard let tag = store.destination.pageTag else { return }
+            removeTimeframe(of: tag)
+
+        case .toggleIdeasPage:
+            guard let tag = store.destination.pageTag else { return }
+            touch()
+            store.setPageKind(tag, to: store.page(tag)?.isIdeas == true ? .list : .ideas)
+
+        case .makeItATask:
+            guard let id = store.selectedTaskID else { return }
+            touch()
+            store.makeItATask(id)
 
         case .deletePage:
             guard let tag = store.destination.pageTag else { return }
@@ -706,7 +743,7 @@ final class AppController {
     /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
         dropPageNaming()
-        dropGoal()
+        dropHeaderField()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -732,7 +769,7 @@ final class AppController {
     /// Open the sidebar's name field for a new page or a rename, taking the keyboard.
     /// Whatever the window was in the middle of settles first.
     private func beginNaming(_ naming: PageNaming) {
-        dropGoal()
+        dropHeaderField()
         closeNotes()
         dismissDatePopover()
         endPageNotes()
@@ -786,11 +823,11 @@ final class AppController {
         transition(.focusList)
     }
 
-    // MARK: Goals
+    // MARK: Goals and timeframes
 
-    /// "Add goal" or Change Goal in a page's header: the goal field, holding the keyboard,
-    /// empty for a new goal.
-    func beginGoal(for tag: String) {
+    /// "Add goal", "Add timeframe", their Change items and the Page menu: the page
+    /// header's field for it, holding the keyboard, empty to begin with.
+    func beginHeaderField(_ kind: HeaderFieldKind, for tag: String) {
         guard acceptsInput, !isShowingShortcuts else { return }
         closeNotes()
         dismissDatePopover()
@@ -798,43 +835,58 @@ final class AppController {
         dropPageNaming()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
-        goalDraft = ""
-        goalRefusal = nil
-        goalEditingTag = tag
+        headerDraft = ""
+        headerRefusal = nil
+        headerField = HeaderField(tag: tag, kind: kind)
         transition(.focusCapture)
     }
 
-    /// `Return` in the goal field: a phrase that names a goal sets it as one undo step;
-    /// one that names none keeps the field open and says what would.
-    func commitGoal() {
-        guard let tag = goalEditingTag else { return }
-        guard store.setPageGoal(tag, phrase: goalDraft) else {
-            goalRefusal = "Try a count and a time: 12 this year, 4 this month, 10 by Nov 15."
-            return
+    /// `Return` in the header's field: a phrase that names a goal, or a timeframe, sets it
+    /// as one undo step; one that names none keeps the field open and says what would.
+    func commitHeaderField() {
+        guard let field = headerField else { return }
+        switch field.kind {
+        case .goal:
+            guard store.setPageGoal(field.tag, phrase: headerDraft) else {
+                headerRefusal = "Try a count and a time: 12 this year, 4 this month, 10 by Nov 15."
+                return
+            }
+        case .timeframe:
+            guard store.setPageTimeframe(field.tag, phrase: headerDraft) else {
+                headerRefusal = "Try a season or a month: this fall, next summer, spring 2027, by December."
+                return
+            }
         }
-        cancelGoal()
+        cancelHeaderField()
     }
 
-    /// `Esc` in the goal field, or the window moving on: nothing changes, and the list takes
-    /// the keyboard.
-    func cancelGoal() {
-        guard goalEditingTag != nil else { return }
-        dropGoal()
+    /// `Esc` in the header's field, or the window moving on: nothing changes, and the list
+    /// takes the keyboard.
+    func cancelHeaderField() {
+        guard headerField != nil else { return }
+        dropHeaderField()
         transition(.focusList)
     }
 
-    private func dropGoal() {
-        guard goalEditingTag != nil else { return }
-        goalEditingTag = nil
-        goalDraft = ""
-        goalRefusal = nil
+    private func dropHeaderField() {
+        guard headerField != nil else { return }
+        headerField = nil
+        headerDraft = ""
+        headerRefusal = nil
     }
 
-    /// Remove Goal in a page's header menu: one undo step.
+    /// Remove Goal in a page's header menu or the Page menu: one undo step.
     func removeGoal(of tag: String) {
         guard acceptsInput, store.page(tag)?.goal != nil else { return }
         touch()
         store.setPageGoal(tag, target: nil, start: nil, end: nil)
+    }
+
+    /// Remove Timeframe in a page's header menu or the Page menu: one undo step.
+    func removeTimeframe(of tag: String) {
+        guard acceptsInput, store.page(tag)?.timeframe != nil else { return }
+        touch()
+        store.setPageTimeframe(tag, label: nil, end: nil)
     }
 
     /// Close the name field, if open, leaving the keyboard to whatever takes it next.
@@ -878,7 +930,7 @@ final class AppController {
         // the keyboard straight back.
         isEditingPageNotes = true
         dropPageNaming()
-        dropGoal()
+        dropHeaderField()
         pageNotesTag = tag
         pageNotesDraft = store.page(tag)?.notes ?? ""
     }
@@ -1012,7 +1064,7 @@ final class AppController {
         // from the sidebar's name field and a page's goal field.
         endPageNotes()
         dropPageNaming()
-        dropGoal()
+        dropHeaderField()
         write(mode)
     }
 
@@ -1330,6 +1382,11 @@ struct TickCommands: Commands {
             Divider()
             item("Set Goal…", .editGoal)
             item("Remove Goal", .removeGoal)
+            item("Set Timeframe…", .editTimeframe)
+            item("Remove Timeframe", .removeTimeframe)
+            Divider()
+            item(controller.store.destination.pageTag.flatMap { controller.store.page($0)?.isIdeas } == true
+                 ? "Use as Task List" : "Use as Ideas Page", .toggleIdeasPage)
         }
 
         CommandMenu("Task") {

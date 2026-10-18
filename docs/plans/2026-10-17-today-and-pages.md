@@ -452,6 +452,14 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   the bar is 140 pt with a pace mark; right-click the goal to change or remove it;
   footer ties go to the page name that sorts first.
 - 2026-10-17, slice 11 review: a goal whose period is over is behind no longer: the header reads `ended`, or `done` when it was met, with no pace mark, and the footer passes it over; a whole shortfall is not read as one less after floating point; Page ▸ Set Goal… and Remove Goal reach the goal from the menu bar; the goal field closes when the page's notes box takes the keyboard, and counts only while its page is on screen.
+- 2026-10-17, slice 12, decisions the plan left open:
+  `next` with a season names the first one not yet begun, so in late September `next summer` is Summer 2027, as people mean it, while `this summer` is the season of that name not yet over, the same one;
+  the timeframe phrases are a season with `this`, `next`, a year or nothing, `this year`, `next year`, a year alone, `this month`, `next month`, and `by <month> [year]`; anything else is refused with examples;
+  the header's goal and timeframe share one field, so at most one shows, and opening one closes the other keeping nothing;
+  the header gains a `…` menu at its right with the goal, the timeframe and the page's kind, which Page ▸ also offers;
+  an idea is an open task in an ideas page with no day and no deadline: a task ticked off before the page became an ideas page stays done and can be reopened, and `Space` cannot tick an idea off;
+  ideas are counted apart from tasks: the header reads `3 ideas · 1 open`, and the sidebar and the footer count only the tasks;
+  on a page with no tasks the header's count is left out rather than kept invisible, so "Add goal" starts its line.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

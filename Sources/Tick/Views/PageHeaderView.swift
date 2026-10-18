@@ -1,8 +1,9 @@
 import SwiftUI
 import TickCore
 
-/// A page's header, above its list: the page's dot and name, how many of its tasks are
-/// open and done, its goal, and its notes box.
+/// A page's header, above its list: the page's dot and name with its timeframe, how many
+/// of its tasks are open and done, its goal, and its notes box; a menu on the right sets
+/// the goal and the timeframe and makes it an ideas page.
 ///
 /// It sits outside the list's scroll view, so rows stay 34 pt and the notes scroll inside
 /// their own box; it is as tall as what it holds, so a goal added or removed moves the
@@ -20,8 +21,10 @@ struct PageHeaderView: View {
         // One read of the page's tasks per render, for the meta line and its visibility.
         let tasks = store.tasks(inPage: tag)
         let done = tasks.lazy.filter(\.isCompleted).count
+        let page = store.page(tag)
+        let ideas = page?.isIdeas == true ? tasks.lazy.filter { store.isIdea($0, inPage: tag) }.count : 0
         let goal = store.goalProgress(of: tag)
-        let isEditingGoal = controller.goalEditingTag == tag
+        let field = controller.headerField?.tag == tag ? controller.headerField?.kind : nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Circle()
@@ -30,31 +33,51 @@ struct PageHeaderView: View {
                     // Centred on a row's checkbox.
                     .padding(.leading, Theme.rowLeadingPadding + (Theme.checkboxDiameter - Theme.pageHeaderDotSize) / 2)
                     .frame(width: Theme.separatorInset, alignment: .leading)
-                Text(Page.displayName(title: store.page(tag)?.title, tag: tag))
+                Text(Page.displayName(title: page?.title, tag: tag))
                     .font(.system(size: Theme.pageHeaderTitleSize, weight: .bold))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutPriority(1)
                     .accessibilityIdentifier("page-header-name")
+                if let timeframe = page?.timeframe, field != .timeframe {
+                    timeframeChip(timeframe)
+                        .padding(.leading, Theme.pageHeaderMetaGap)
+                }
+                Spacer(minLength: Theme.pageHeaderMetaGap)
+                headerMenu(page: page, hasGoal: goal != nil)
+                    .padding(.trailing, Theme.rowTrailingPadding)
             }
+            let offersGoal = goal == nil && field != .goal
+            let offersTimeframe = page?.timeframe == nil && field != .timeframe
             HStack(spacing: Theme.pageHeaderMetaGap) {
-                // A page with no tasks says so in its list; the line keeps its place.
-                Text(done == 0 ? "\(tasks.count) open" : "\(tasks.count - done) open · \(done) done")
-                    .opacity(tasks.isEmpty ? 0 : 1)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("page-header-meta")
-                if goal == nil, !isEditingGoal {
-                    Button("Add goal") { controller.beginGoal(for: tag) }
+                // A page with no tasks says so in its list. The count is left out then, so
+                // "Add goal" starts the line, or kept hidden to hold the line's place.
+                if !tasks.isEmpty || !(offersGoal || offersTimeframe) {
+                    Text(Self.meta(open: tasks.count - done - ideas, done: done, ideas: ideas))
+                        .opacity(tasks.isEmpty ? 0 : 1)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("page-header-meta")
+                }
+                if offersGoal {
+                    Button("Add goal") { controller.beginHeaderField(.goal, for: tag) }
                         .buttonStyle(.plain)
                         .foregroundStyle(.tertiary)
                         .accessibilityIdentifier("page-header-add-goal")
+                }
+                if offersTimeframe {
+                    Button("Add timeframe") { controller.beginHeaderField(.timeframe, for: tag) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.tertiary)
+                        .accessibilityIdentifier("page-header-add-timeframe")
                 }
             }
             .font(.system(size: Theme.pageHeaderMetaFontSize))
             .padding(.leading, Theme.separatorInset)
             .padding(.top, Theme.pageHeaderMetaTopPadding)
-            if isEditingGoal {
-                goalField
-            } else if let goal {
+            if let field {
+                headerFieldView(field)
+            }
+            if let goal, field != .goal {
                 goalLine(goal)
             }
             ZStack(alignment: .topLeading) {
@@ -88,6 +111,65 @@ struct PageHeaderView: View {
         .background(Theme.listBackground)
     }
 
+    /// The meta line's counts: `3 open · 2 done`, or in an ideas page `4 ideas · 1 open`.
+    static func meta(open: Int, done: Int, ideas: Int) -> String {
+        var parts: [String] = []
+        if ideas > 0 { parts.append(ideas == 1 ? "1 idea" : "\(ideas) ideas") }
+        if open > 0 || ideas == 0 { parts.append("\(open) open") }
+        if done > 0 { parts.append("\(done) done") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Timeframe and menu
+
+    /// The timeframe, `Summer 2027`, in a quiet chip after the name. Right-click to change
+    /// or remove it. It moves nothing.
+    private func timeframeChip(_ timeframe: Timeframe) -> some View {
+        Text(timeframe.label)
+            .font(.system(size: Theme.pageHeaderMetaFontSize, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, Theme.pageHeaderChipPaddingX)
+            .padding(.vertical, Theme.pageHeaderChipPaddingY)
+            .background(
+                Capsule().fill(Color.primary.opacity(Theme.pageHeaderChipFillOpacity))
+            )
+            .contextMenu {
+                Button("Change Timeframe…") { controller.beginHeaderField(.timeframe, for: tag) }
+                Button("Remove Timeframe") { controller.removeTimeframe(of: tag) }
+            }
+            .help("The timeframe this page is for. It moves nothing.")
+            .accessibilityLabel("Timeframe: \(timeframe.label)")
+            .accessibilityIdentifier("page-header-timeframe")
+    }
+
+    /// The header's menu: the goal, the timeframe, and whether it is an ideas page.
+    private func headerMenu(page: Page?, hasGoal: Bool) -> some View {
+        Menu {
+            Button(hasGoal ? "Change Goal…" : "Set Goal…") { controller.beginHeaderField(.goal, for: tag) }
+            if hasGoal { Button("Remove Goal") { controller.removeGoal(of: tag) } }
+            Divider()
+            Button(page?.timeframe == nil ? "Set Timeframe…" : "Change Timeframe…") {
+                controller.beginHeaderField(.timeframe, for: tag)
+            }
+            if page?.timeframe != nil { Button("Remove Timeframe") { controller.removeTimeframe(of: tag) } }
+            Divider()
+            Button(page?.isIdeas == true ? "Use as Task List" : "Use as Ideas Page") {
+                controller.perform(.toggleIdeasPage)
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: Theme.pageHeaderMenuIconSize))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Goal, timeframe and ideas")
+        .accessibilityLabel("Page options")
+        .accessibilityIdentifier("page-header-menu")
+    }
+
     // MARK: Goal
 
     /// The bar, with its pace mark, then `7 of 12` and `on pace` or `2 behind`. Right-click
@@ -106,7 +188,7 @@ struct PageHeaderView: View {
         .frame(height: Theme.pageHeaderGoalHeight + Theme.pageHeaderGoalTopPadding, alignment: .bottom)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("Change Goal…") { controller.beginGoal(for: tag) }
+            Button("Change Goal…") { controller.beginHeaderField(.goal, for: tag) }
             Button("Remove Goal") { controller.removeGoal(of: tag) }
         }
     }
@@ -117,17 +199,18 @@ struct PageHeaderView: View {
         return progress.behind == 0 ? "on pace" : "\(progress.behind) behind"
     }
 
-    /// The goal field, holding the keyboard: a phrase such as `12 this year`. `Return`
-    /// sets it, `Esc` keeps what was there; a phrase that names no goal says what would.
-    private var goalField: some View {
+    /// The header's field, holding the keyboard: a goal such as `12 this year`, or a
+    /// timeframe such as `next summer`. `Return` sets it, `Esc` keeps what was there; a
+    /// phrase that names neither says what would.
+    private func headerFieldView(_ kind: AppController.HeaderFieldKind) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             CaptureTextField(
-                text: $controller.goalDraft,
-                placeholder: "12 this year, or 10 by Nov 15",
-                isFirstResponder: controller.goalEditingTag == tag && store.focus == .capturing && !controller.isEditingPageNotes,
+                text: $controller.headerDraft,
+                placeholder: kind == .goal ? "12 this year, or 10 by Nov 15" : "next summer, or by December",
+                isFirstResponder: controller.headerField?.tag == tag && store.focus == .capturing && !controller.isEditingPageNotes,
                 fontSize: Theme.pageHeaderMetaFontSize + 1,
-                onSubmit: { _ in controller.commitGoal() },
-                onCancel: { controller.cancelGoal() },
+                onSubmit: { _ in controller.commitHeaderField() },
+                onCancel: { controller.cancelHeaderField() },
                 onFocus: {}
             )
             .frame(width: Theme.pageHeaderGoalFieldWidth, height: Theme.pageHeaderGoalHeight)
@@ -140,8 +223,8 @@ struct PageHeaderView: View {
                 RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                     .strokeBorder(Color.accentColor, lineWidth: Theme.captureBorderWidth)
             )
-            .accessibilityIdentifier("page-header-goal-field")
-            if let refusal = controller.goalRefusal {
+            .accessibilityIdentifier(kind == .goal ? "page-header-goal-field" : "page-header-timeframe-field")
+            if let refusal = controller.headerRefusal {
                 Text(refusal)
                     .font(.system(size: Theme.pageHeaderMetaFontSize))
                     .foregroundStyle(.secondary)

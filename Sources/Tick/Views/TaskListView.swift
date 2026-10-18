@@ -159,6 +159,7 @@ struct TaskListView: View {
                     steps: stepSummaries[task.id],
                     // Only the Today view stands a task for its next step.
                     showsNextStep: store.destination == .today && !isFiltering,
+                    isIdea: store.isIdea(task),
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,

@@ -254,6 +254,18 @@ enum AppAction: Hashable, Sendable {
     /// Page ▸ Remove Goal or the goal's menu.
     case removeGoal
 
+    /// Page ▸ Set Timeframe or "Add timeframe": the page on screen's timeframe field.
+    case editTimeframe
+
+    /// Page ▸ Remove Timeframe or the timeframe's menu.
+    case removeTimeframe
+
+    /// Page ▸ Use as Ideas Page, or Use as Task List.
+    case toggleIdeasPage
+
+    /// The row menu's Make it a Task, on an idea: plan it for today.
+    case makeItATask
+
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
 
@@ -323,12 +335,13 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .openNotes, .nudge, .toggleComplete,
-             .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .makeItATask, .openNotes, .nudge,
+             .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage, .editGoal, .removeGoal,
+             .editTimeframe, .removeTimeframe, .toggleIdeasPage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:
@@ -348,8 +361,8 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .openNotes, .nudge, .toggleComplete,
-             .beginInlineEdit, .moveWithinSection, .deleteSelection:
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .makeItATask, .openNotes, .nudge,
+             .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:
             false

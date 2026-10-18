@@ -170,6 +170,19 @@ Right-click the goal, or use Page ▸ Set Goal… and Remove Goal, to change or 
 The sidebar counts a goal page toward its goal, `7/12`, rather than what is open.
 In the Today view only, when the footer's left side has nothing else to say, it names the goal furthest behind among those whose period is not over, `Reading 7/12 · 2 behind`, ties going to the name that sorts first; clicking it opens the page.
 
+A page can have a timeframe: a rough when, typed into the header after "Add timeframe" as `this fall`, `next summer`, `winter`, `spring 2027`, `this year`, `next year`, `2027`, `this month`, `next month` or `by December` (`TimeframeParser`).
+Seasons are the northern hemisphere's by whole months, and winter, December to February, is named for both its years, `Winter 2026–27`.
+`this` names the season of that name not yet over, so in late September `this summer` is next year's; `next` names one not yet begun, so in late September `next summer` is next year's too and `next fall` the one after this.
+Anything else is refused under the field with examples.
+The timeframe shows as a quiet chip after the page's name, `Summer 2027`, and as the tooltip of the page's row in the sidebar; right-click the chip, or use Page ▸ Set Timeframe… and Remove Timeframe, to change or remove it.
+It moves nothing.
+The `…` button at the right of the header holds the goal, the timeframe and the page's kind.
+
+A page can be an ideas page (the header's `…` menu or Page ▸ Use as Ideas Page, and Use as Task List to go back).
+There its open tasks with no day and no deadline are ideas: a dim bullet stands where the checkbox would, `Space` and the row menu cannot tick one off, and the row menu offers Make it a Task in place of Complete, which plans it for today as one undo step, after which it is a task like any other.
+The same task is a task in any other list and in a search.
+The header counts ideas apart from tasks, `3 ideas · 1 open`, and the sidebar and the footer count only the tasks.
+
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
 The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.
 Quick Capture always shows Today first.

@@ -76,13 +76,17 @@ extension AppController {
                 )
             }
 
+        // An idea moves on by becoming a task, not by being ticked off.
+        let first = store.isIdea(task)
+            ? RowMenuItem(title: "Make it a Task", action: .makeItATask, symbol: "checkmark.circle")
+            : RowMenuItem(
+                title: task.isCompleted ? "Reopen" : "Complete",
+                action: .toggleComplete,
+                symbol: task.isCompleted ? "circle" : "checkmark.circle"
+            )
         return [
             [
-                RowMenuItem(
-                    title: task.isCompleted ? "Reopen" : "Complete",
-                    action: .toggleComplete,
-                    symbol: task.isCompleted ? "circle" : "checkmark.circle"
-                ),
+                first,
                 RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil"),
                 RowMenuItem(
                     title: "Notes…",

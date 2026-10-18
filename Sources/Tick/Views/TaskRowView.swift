@@ -86,9 +86,10 @@ struct TaskRowView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
-            badge
+            let shown = presentation
+            badge(shown.badge)
 
-            dateCell
+            dateCell(shown)
         }
         .padding(.leading, Theme.rowLeadingPadding)
         .padding(.trailing, Theme.rowTrailingPadding)
@@ -231,9 +232,14 @@ struct TaskRowView: View {
 
     /// Immediately left of the date column: a deadline's countdown or missed count, which
     /// takes the carry's place, else the carry. See ``DateColumn/badge(for:carriedDays:now:calendar:)``.
+    /// The trailing edge's badge, date text and emphasis, worked out once per render.
+    private var presentation: DateColumn.Presentation {
+        DateColumn.presentation(for: task, carriedDays: store.carriedDays(for: task), now: store.now, calendar: store.calendar)
+    }
+
     @ViewBuilder
-    private var badge: some View {
-        switch DateColumn.badge(for: task, carriedDays: store.carriedDays(for: task), now: store.now, calendar: store.calendar) {
+    private func badge(_ badge: DateColumn.Badge?) -> some View {
+        switch badge {
         case .carry(let days): carryBadge(days: days)
         case .countdown(let days): deadlineBadge(days: days, missed: false)
         case .missed(let days): deadlineBadge(days: days, missed: true)
@@ -300,7 +306,7 @@ struct TaskRowView: View {
     /// 76 pt, right-aligned, 11.5 pt, tabular figures, at a fixed x on every row.
     /// `monospacedDigit()` asks the system font for tabular figures; it does not switch
     /// to a monospaced face.
-    private var dateCell: some View {
+    private func dateCell(_ shown: DateColumn.Presentation) -> some View {
         Button {
             store.clearAwaySummary()
             onSelect()
@@ -308,11 +314,11 @@ struct TaskRowView: View {
         } label: {
             // Cross-faded rather than restyled, for the same reason as the title.
             ZStack(alignment: .trailing) {
-                dateText
-                    .foregroundStyle(openDateStyle)
+                dateText(shown.text)
+                    .foregroundStyle(style(of: shown.emphasis))
                     .opacity(task.isCompleted ? 0 : 1)
                     .accessibilityHidden(task.isCompleted)
-                dateText
+                dateText(shown.text)
                     .foregroundStyle(.tertiary)
                     .opacity(task.isCompleted ? 1 : 0)
                     .accessibilityHidden(!task.isCompleted)
@@ -334,15 +340,15 @@ struct TaskRowView: View {
         }
     }
 
-    private var dateText: Text {
-        Text(DateColumn.text(for: task, now: store.now, calendar: store.calendar))
+    private func dateText(_ text: String) -> Text {
+        Text(text)
             .font(.system(size: Theme.dateFontSize))
             .monospacedDigit()
     }
 
     /// The date's colour while the task is open. A completed row's date is always tertiary.
-    private var openDateStyle: AnyShapeStyle {
-        switch DateColumn.emphasis(of: task, now: store.now, calendar: store.calendar) {
+    private func style(of emphasis: DateColumn.Emphasis) -> AnyShapeStyle {
+        switch emphasis {
         case .pastDue: AnyShapeStyle(Theme.pastDue)
         case .primary: AnyShapeStyle(.primary)
         case .secondary: AnyShapeStyle(.secondary)

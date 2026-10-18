@@ -272,6 +272,33 @@ final class DeadlineTests: XCTestCase {
                        "a tag does not send a dated row to its page only; a row with a day sits under its day")
     }
 
+    func testASearchShowsADeadlineOnlyTaggedRowOnceUnderItsDay() {
+        let essay = task("essay #school", deadline: allDay(2026, 10, 2))
+        let store = store([essay, task("essay outline #school")])
+        store.filterText = "essay"
+        let groups = store.groupedTasks()
+        XCTAssertEqual(groups.flatMap(\.tasks).filter { $0.id == essay.id }.count, 1, "no row is on screen twice")
+        XCTAssertEqual(groups.first { $0.tasks.contains { $0.id == essay.id } }?.group, .month(Fixtures.date(2026, 10, 1)))
+        XCTAssertEqual(groups.last?.group, .page("school"), "the undated one lives in its page")
+    }
+
+    func testDroppingADeadlineOnlyRowOnSomedayChangesNothing() {
+        let essay = task("essay", deadline: allDay(2026, 9, 30))
+        let store = store([essay])
+        store.destination = .upcoming
+        store.move(essay.id, toIndex: 0, in: .section(.someday))
+        XCTAssertEqual(store.task(id: essay.id), essay)
+        XCTAssertFalse(undo.canUndo, "and records nothing")
+    }
+
+    func testADaysRowsAreOrderedAmongThatDaysDeadlineRowsToo() {
+        let essay = task("essay", deadline: allDay(2026, 9, 30))
+        let draft = task("draft", due: Fixtures.date(2026, 9, 30))
+        let store = store([essay, draft])
+        XCTAssertEqual(store.dayPeers(of: draft).map(\.id), [essay.id], "a deadline row shares the day's group")
+        XCTAssertEqual(store.dayPeers(of: essay).map(\.id), [draft.id])
+    }
+
     func testReorderingADeadlineRowInItsDayGivesItNoDay() {
         let first = task("essay", deadline: allDay(2026, 9, 26))
         var second = task("reading", due: Fixtures.date(2026, 9, 26))

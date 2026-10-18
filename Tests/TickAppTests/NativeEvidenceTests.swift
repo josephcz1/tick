@@ -1396,11 +1396,10 @@ final class NativeEvidenceTests: XCTestCase {
             .contains("Keyboard Shortcuts"))
     }
 
-    /// On a Saturday, the row menu, capture chip and date popover must name next Saturday
-    /// by its date, not by today's weekday, while scheduling still lands a week out.
     /// Today with a countdown row, a due-today row, a timed one, a missed row and a carried
-    /// row together; the date popover in Due mode, with `Tab` typed in its field; Upcoming
-    /// with a deadline's day; light and dark.
+    /// row together; the date popover in Due mode, with `Tab` typed in its field and real
+    /// arrow, `Return` and `Esc` key presses after leaving it; Upcoming with a deadline's
+    /// day; light and dark.
     func testDeadlineRowsThePopoversDueModeAndUpcoming() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -1515,14 +1514,63 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "Return set the typed deadline")
         XCTAssertNil(store.task(id: essay.id)?.dueAt)
 
-        // Upcoming: the essay now under Monday beside the dentist, and the lease in November.
+        // Out of the field and around the grid with real key presses: Down leaves the field
+        // for the month's first day, Down again moves a week, Return chooses it. The keys
+        // must reach the popover, not the field it left.
+        controller.perform(.setDeadline)
+        let (keysHost, keysWindow, _) = try await popoverFrame("06-popover-keys")
+        defer { keysWindow.close() }
+        let keysField = try XCTUnwrap(descendants(keysHost).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "or type a date" })
+        XCTAssertTrue(keysWindow.makeFirstResponder(keysField))
+        try XCTUnwrap(keysField.currentEditor() as? NSTextView).insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(keysHost)
+        try XCTUnwrap(keysField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.moveDown(_:)))
+        await settle(keysHost)
+        func press(_ keyCode: UInt16, _ characters: String) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: keysWindow.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+            keysWindow.sendEvent(event)
+        }
+        try press(125, String(UnicodeScalar(NSDownArrowFunctionKey).map(Character.init) ?? " "))
+        await settle(keysHost)
+        try press(36, "\r")
+        await settle(keysHost)
+        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 8),
+                       "Down from the field, Down a week, Return: the 8th")
+        XCTAssertNil(controller.datePopoverTaskID)
+
+        // `Esc` from the grid closes the popover and chooses nothing.
+        controller.perform(.setDeadline)
+        let (escHost, escWindow, _) = try await popoverFrame("07-popover-esc")
+        defer { escWindow.close() }
+        let escField = try XCTUnwrap(descendants(escHost).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "or type a date" })
+        XCTAssertTrue(escWindow.makeFirstResponder(escField))
+        try XCTUnwrap(escField.currentEditor() as? NSTextView).insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(escHost)
+        try XCTUnwrap(escField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.moveDown(_:)))
+        await settle(escHost)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: escWindow.windowNumber, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        escWindow.sendEvent(escape)
+        await settle(escHost)
+        XCTAssertNil(controller.datePopoverTaskID, "Esc from the grid closes the popover")
+        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 8))
+
+        // Upcoming: the grant under Monday beside the dentist, and the lease in November; the
+        // essay, now missed, is in Today.
         controller.perform(.show(.upcoming))
         let upcomingText = try await frames("05-upcoming")
-        for text in ["MON 28", "grant application", "history essay", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
+        for text in ["MON 28", "grant application", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
             XCTAssertTrue(upcomingText.contains(text), "\(text) is on screen: \(upcomingText)")
         }
     }
 
+    /// On a Saturday, the row menu, capture chip and date popover must name next Saturday
+    /// by its date, not by today's weekday, while scheduling still lands a week out.
     func testSaturdayWeekOutPresetIsNamedByDate() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")

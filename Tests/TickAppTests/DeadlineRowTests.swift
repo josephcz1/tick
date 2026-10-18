@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import Tick
@@ -100,10 +101,41 @@ final class DeadlineRowTests: XCTestCase {
         XCTAssertEqual(emphasis(AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 24))), .secondary)
     }
 
+    func testATickedOffRowWithADayShowsItsDay() {
+        let done = row(due: AppFixtures.date(2026, 9, 22), deadline: allDay(9, 24), completed: true)
+        XCTAssertEqual(text(done), "Today")
+        XCTAssertEqual(text(row(deadline: allDay(9, 24), completed: true)), "due Thu", "with no day, the deadline is all it has")
+    }
+
+    /// The longest texts a deadline gives the 76 pt column fit it, at most shrunk to the
+    /// column's minimum scale, in the font the column draws with.
+    func testTheLongestDeadlineTextsFitTheColumn() {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: Theme.dateFontSize, weight: .regular)
+        let longest = [
+            text(row(deadline: timed(9, 22, 9).with(minute: 30))),
+            text(row(deadline: allDay(9, 1))),
+            text(row(deadline: ResolvedDate(date: AppFixtures.date(2025, 12, 28), hasTime: false))),
+            text(row(deadline: timed(9, 22, 22).with(minute: 30))),
+            text(row(deadline: allDay(11, 30))),
+            text(row(deadline: ResolvedDate(date: AppFixtures.date(2027, 1, 30), hasTime: false))),
+        ]
+        for string in longest {
+            let width = (string as NSString).size(withAttributes: [.font: font]).width
+            XCTAssertLessThanOrEqual(width * Theme.dateMinimumScale, Theme.dateColumnWidth, "\(string) is \(width) pt")
+        }
+    }
+
     func testATickedOffRowNoLongerCountsDown() {
         let done = row(deadline: allDay(9, 18), completed: true)
         XCTAssertNil(badge(done))
         XCTAssertFalse(isRed(done))
         XCTAssertNil(badge(row(deadline: allDay(9, 24), completed: true)))
+    }
+}
+
+private extension ResolvedDate {
+    /// The same instant at `minute` past its hour.
+    func with(minute: Int) -> ResolvedDate {
+        ResolvedDate(date: AppFixtures.calendar.date(bySetting: .minute, value: minute, of: date) ?? date, hasTime: hasTime)
     }
 }

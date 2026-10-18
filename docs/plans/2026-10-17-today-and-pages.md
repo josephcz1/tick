@@ -422,7 +422,8 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   a timed deadline missed earlier today shows no box (zero days since) and reads `was due 9 AM` in red;
   a ticked-off row shows no deadline box and no red;
   `due today` and `due 3 PM` are drawn in primary text, the loudest a date gets short of red, which adds no colour;
-  a deadline-only row reordered within its own Upcoming day stays deadline-only; dropped under another day it takes that day to do it, as any drop does.
+  a deadline-only row reordered within its own Upcoming day stays deadline-only; dropped under another day it takes that day to do it, as any drop does, and dropped on Someday it stays where it was, since it has no day to take away.
+- 2026-10-17, slice 8 review: a row speaking of its deadline shows no carry even when it has no box (due today, missed earlier today); a ticked-off row with a day shows its day, not its deadline; a missed deadline more than six days back reads `was due Sep 1` with no year, since the red box counts the days; a day's rows and its deadline-only rows are ordered as one group; search shows a deadline-only tagged task once, under its deadline's day. Evidence now drives the popover with real key presses after leaving its field.
 - 2026-10-17, slice 8: the date popover never sets its own focus to `false` when its field becomes active; SwiftUI carried that out after the field had taken the keyboard and resigned the field after its first keystroke. Found by the slice 8 evidence typing into the field, which no test had done before.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 

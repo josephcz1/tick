@@ -50,7 +50,7 @@ extension TaskStore {
             if let completed = task.completedAt, completed < start {
                 // A page's history is its own; only untagged history is Today's Done.
                 if let tag { pages[tag, default: []].append(task) } else { done.append(task) }
-            } else if task.dueAt == nil, todayGroup(of: task) == nil, let tag {
+            } else if task.upcomingDate == nil, todayGroup(of: task) == nil, let tag {
                 pages[tag, default: []].append(task)
             }
         }

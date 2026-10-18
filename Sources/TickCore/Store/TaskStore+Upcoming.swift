@@ -174,6 +174,9 @@ extension TaskStore {
             return
         }
         guard group.acceptsDrop, let date = dropDate(for: group) else { return }
+        // A row with only a deadline has no day for Someday to take away: it would land
+        // back under its deadline's day, so the drop changes nothing.
+        if date == nil, task.dueAt == nil { return }
         moveAcross(task, to: date, index: index, intended: group)
     }
 
@@ -261,16 +264,19 @@ extension TaskStore {
     // MARK: - Where a reschedule puts a row
 
     /// The open rows planned for the day `task` is due, other than `task`: the peers its
-    /// `sortKey` orders it among. Rows carried into that day from earlier are ordered among
-    /// their own day's rows, not these. No date: the open undated rows.
+    /// `sortKey` orders it among, rows with only a deadline that day included, since they
+    /// share its group. Rows carried into that day from earlier are ordered among their own
+    /// day's rows, not these. No date: the open undated rows.
     func dayPeers(of task: Task) -> [Task] {
-        guard let due = task.dueAt else {
-            return listRows().filter { $0.id != task.id && !$0.isCompleted && $0.dueAt == nil }
+        guard let due = task.upcomingDate else {
+            return listRows().filter { $0.id != task.id && !$0.isCompleted && $0.upcomingDate == nil }
         }
         let start = sectionCalendar.startOfDay(for: due)
         let end = sectionCalendar.date(byAdding: .day, value: 1, to: start) ?? due
         return listRows().filter { peer in
-            guard peer.id != task.id, !peer.isCompleted, let peerDue = peer.dueAt, peerDue >= start, peerDue < end else { return false }
+            guard peer.id != task.id, !peer.isCompleted, let peerDue = peer.upcomingDate, peerDue >= start, peerDue < end else {
+                return false
+            }
             return peer.plannedFor.map { $0 >= start } ?? true
         }.sorted(by: Lens.byHand)
     }

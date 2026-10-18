@@ -134,7 +134,8 @@ struct TaskRowView: View {
                 .fill(Color.secondary.opacity(Theme.ideaBulletOpacity))
                 .frame(width: Theme.ideaBulletSize, height: Theme.ideaBulletSize)
                 .frame(width: Theme.checkboxDiameter, height: Theme.checkboxDiameter)
-                .accessibilityHidden(true)
+                .accessibilityElement()
+                .accessibilityLabel("Idea")
         } else {
             checkboxButton
         }

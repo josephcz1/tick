@@ -108,7 +108,7 @@ struct SidebarView: View {
             countLabel: countLabel
         )
         // A page's timeframe shows when the pointer rests on its row.
-        .help(store.page(page.tag)?.timeframe?.label ?? "")
+        .help(store.page(page.tag)?.timeframe?.shownLabel(at: store.now) ?? "")
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
             Divider()

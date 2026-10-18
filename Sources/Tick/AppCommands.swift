@@ -1391,6 +1391,7 @@ struct TickCommands: Commands {
 
         CommandMenu("Task") {
             item("Toggle Complete  (Space)", .toggleComplete)
+            item("Make it a Task", .makeItATask)
             item("Edit Title  (Return)", .beginInlineEdit)
             item("Notes…", .openNotes, key: "i")
             item("Delete Task", .deleteSelection, key: .delete)

@@ -460,6 +460,7 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   an idea is an open task in an ideas page with no day and no deadline: a task ticked off before the page became an ideas page stays done and can be reopened, and `Space` cannot tick an idea off;
   ideas are counted apart from tasks: the header reads `3 ideas · 1 open`, and the sidebar and the footer count only the tasks;
   on a page with no tasks the header's count is left out rather than kept invisible, so "Add goal" starts its line.
+- 2026-10-17, slice 12 review: an idea is reachable without the row menu, through Task ▸ Make it a Task and, for VoiceOver, a bullet read as `Idea` with Make it a Task as the row's action; a timeframe whose end has passed dims and says `ended`, as a goal does, so the stored end is used; the chip keeps its size beside a long name at the narrowest window, which the evidence now shows; a mounted-view test proves an ideas page draws bullets for its ideas and a checkbox for its task, by pixels, since SwiftUI builds no accessibility tree until an assistive client asks.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

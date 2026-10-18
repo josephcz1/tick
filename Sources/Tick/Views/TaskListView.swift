@@ -185,6 +185,12 @@ struct TaskListView: View {
                 .onTapGesture { select(task.id) }
                 .gesture(dragGesture(taskID: task.id))
                 .contextMenu { rowMenuContent(for: task) }
+                // VoiceOver's way to the row menu's Make it a Task, as an idea has no checkbox.
+                .accessibilityActions {
+                    if store.isIdea(task) {
+                        Button("Make it a Task") { rowMenu.perform(.makeItATask, task.id) }
+                    }
+                }
                 // A `DragGesture` has no cancellation callback, and edge autoscroll can
                 // carry the dragged row out of the `LazyVStack`'s realized range, which
                 // destroys the view that owns the gesture: `onEnded` then never arrives,

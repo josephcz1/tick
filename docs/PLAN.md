@@ -175,11 +175,13 @@ Seasons are the northern hemisphere's by whole months, and winter, December to F
 `this` names the season of that name not yet over, so in late September `this summer` is next year's; `next` names one not yet begun, so in late September `next summer` is next year's too and `next fall` the one after this.
 Anything else is refused under the field with examples.
 The timeframe shows as a quiet chip after the page's name, `Summer 2027`, and as the tooltip of the page's row in the sidebar; right-click the chip, or use Page ▸ Set Timeframe… and Remove Timeframe, to change or remove it.
-It moves nothing.
+It moves nothing, but once its end has passed the chip dims and reads `Summer 2027 · ended`.
+The chip keeps its size beside a long name, which is what truncates.
 The `…` button at the right of the header holds the goal, the timeframe and the page's kind.
 
 A page can be an ideas page (the header's `…` menu or Page ▸ Use as Ideas Page, and Use as Task List to go back).
 There its open tasks with no day and no deadline are ideas: a dim bullet stands where the checkbox would, `Space` and the row menu cannot tick one off, and the row menu offers Make it a Task in place of Complete, which plans it for today as one undo step, after which it is a task like any other.
+Task ▸ Make it a Task does the same for the selected idea, and VoiceOver reads the bullet as `Idea` and offers Make it a Task as the row's action.
 The same task is a task in any other list and in a search.
 The header counts ideas apart from tasks, `3 ideas · 1 open`, and the sidebar and the footer count only the tasks.
 

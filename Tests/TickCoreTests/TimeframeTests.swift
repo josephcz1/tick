@@ -68,6 +68,12 @@ final class TimeframeTests: XCTestCase {
         XCTAssertEqual(store.page("japan-trip")?.timeframe?.label, "Summer 2027")
     }
 
+    func testATimeframeSaysEndedOnceItIsOver() {
+        let byDecember = Timeframe(label: "By December", end: Fixtures.date(2027, 1, 1))
+        XCTAssertEqual(byDecember.shownLabel(at: Fixtures.date(2026, 12, 31, 23, 59)), "By December")
+        XCTAssertEqual(byDecember.shownLabel(at: Fixtures.date(2027, 1, 1)), "By December · ended")
+    }
+
     // MARK: - Ideas pages
 
     func testAnIdeasPagesUndatedTasksAreIdeasAndOnlyThere() {

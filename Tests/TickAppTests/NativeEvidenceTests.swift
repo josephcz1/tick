@@ -1869,6 +1869,15 @@ final class NativeEvidenceTests: XCTestCase {
         let made = try await frames("04-made-into-a-task")
         XCTAssertTrue(made.contains("canoe trip"), made)
         XCTAssertFalse(store.isIdea(try XCTUnwrap(store.task(id: canoe.id))), "a task from now on")
+
+        // At the narrowest window a long name gives way to the chip and the menu, and a
+        // timeframe already over says so.
+        store.renamePage("japan-trip", to: "Japan Trip with the Whole Family and Grandma")
+        store.setPageTimeframe("japan-trip", label: "Summer 2026", end: AppFixtures.date(2026, 9, 1))
+        controller.perform(.show(.page("japan-trip")))
+        let narrow = try await frames("05-long-name-ended-timeframe")
+        XCTAssertTrue(narrow.contains("ended"), "a timeframe over says so: \(narrow)")
+        XCTAssertTrue(narrow.contains("Summer 2026"), "the chip is not the one cut short: \(narrow)")
     }
 
     /// On a Saturday, the row menu, capture chip and date popover must name next Saturday

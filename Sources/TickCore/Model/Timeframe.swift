@@ -10,6 +10,11 @@ public struct Timeframe: Hashable, Sendable {
         self.label = label
         self.end = end
     }
+
+    /// The label, with `· ended` once `now` has reached the end: `By December · ended`.
+    public func shownLabel(at now: Date) -> String {
+        now >= end ? "\(label) · ended" : label
+    }
 }
 
 /// Reads a timeframe typed into a page's header: `this fall`, `next summer`,
@@ -19,8 +24,9 @@ public struct Timeframe: Hashable, Sendable {
 /// Seasons are the northern hemisphere's, by whole months: spring March to May, summer
 /// June to August, fall (or autumn) September to November, winter December to February,
 /// so a winter spans the turn of a year and is labelled with both (`Winter 2026–27`).
-/// `this` names the season now or the next one of that name; `next` the one after; a
-/// season alone the next one not yet over. Anything else is no timeframe.
+/// `this`, or a season alone, names the season of that name not yet over; `next` names
+/// one not yet begun, so in late September next summer is the coming one and next fall the
+/// one after this. Anything else is no timeframe.
 public struct TimeframeParser: Sendable {
     public let calendar: Calendar
 

@@ -40,7 +40,9 @@ struct PageHeaderView: View {
                     .layoutPriority(1)
                     .accessibilityIdentifier("page-header-name")
                 if let timeframe = page?.timeframe, field != .timeframe {
+                    // The chip keeps its size; a long name is what gives way.
                     timeframeChip(timeframe)
+                        .fixedSize()
                         .padding(.leading, Theme.pageHeaderMetaGap)
                 }
                 Spacer(minLength: Theme.pageHeaderMetaGap)
@@ -122,12 +124,13 @@ struct PageHeaderView: View {
 
     // MARK: Timeframe and menu
 
-    /// The timeframe, `Summer 2027`, in a quiet chip after the name. Right-click to change
-    /// or remove it. It moves nothing.
+    /// The timeframe, `Summer 2027`, in a quiet chip after the name, dimmer and saying
+    /// `ended` once it is over. Right-click to change or remove it. It moves nothing.
     private func timeframeChip(_ timeframe: Timeframe) -> some View {
-        Text(timeframe.label)
+        let isOver = store.now >= timeframe.end
+        return Text(timeframe.shownLabel(at: store.now))
             .font(.system(size: Theme.pageHeaderMetaFontSize, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(isOver ? .tertiary : .secondary)
             .lineLimit(1)
             .padding(.horizontal, Theme.pageHeaderChipPaddingX)
             .padding(.vertical, Theme.pageHeaderChipPaddingY)
@@ -139,7 +142,7 @@ struct PageHeaderView: View {
                 Button("Remove Timeframe") { controller.removeTimeframe(of: tag) }
             }
             .help("The timeframe this page is for. It moves nothing.")
-            .accessibilityLabel("Timeframe: \(timeframe.label)")
+            .accessibilityLabel("Timeframe: \(timeframe.shownLabel(at: store.now))")
             .accessibilityIdentifier("page-header-timeframe")
     }
 

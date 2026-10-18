@@ -202,8 +202,8 @@ final class AppController {
         case .nudge: return selectedTask?.dueAt != nil
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        // Today's Done is the only one Clear Done empties, so it is offered only there.
         case .clearDeadline: return selectedTask?.deadlineAt != nil
+        // Today's Done is the only one Clear Done empties, so it is offered only there.
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
@@ -484,6 +484,7 @@ final class AppController {
     /// sets the deadline whichever mode the popover is in; any other sets what the mode
     /// says.
     func applyPopoverPhrase(_ phrase: DatePhrase) {
+        guard acceptsInput, datePopoverTaskID != nil else { return }
         if phrase.isDeadline { datePopoverMode = .deadline }
         applyPopoverDate(phrase.date)
     }

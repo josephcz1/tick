@@ -76,7 +76,8 @@ final class DeadlineTests: XCTestCase {
     }
 
     func testTheFourNonMatchesStayNonMatches() {
-        for input in ["read chapter 5", "buy 2 tickets", "section 3 review", "pay invoice 5", "stand by me", "due diligence"] {
+        for input in ["read chapter 5", "buy 2 tickets", "section 3 review", "pay invoice 5", "stand by me", "due diligence",
+                      "read the 2026-10-15 report again", "ship by 2026", "notes on 2026", "before 5 things", "due 2 reviews"] {
             let parse = parser.parse(input, now: Fixtures.now)
             XCTAssertFalse(parse.hasDate, input)
             XCTAssertEqual(parse.title, input)
@@ -144,6 +145,18 @@ final class DeadlineTests: XCTestCase {
         }
         // The same rule in Berlin, before the hop.
         assertLeadDays(now: Fixtures.date(2026, 9, 22, 10, calendar: berlin), calendar: berlin)
+    }
+
+    /// And the other way: set in Los Angeles, read in Berlin, nine hours ahead.
+    func testADeadlineEntersTodayByTheCalendarOnScreenAfterAnEastwardHop() {
+        let berlin = Fixtures.makeCalendar(timeZone: Fixtures.easternTimeZone)
+        let row = task("essay", deadline: allDay(2026, 9, 25))
+        // Friday 00:00 in Los Angeles is Friday 09:00 in Berlin: still Friday there.
+        let expected = [20: false, 21: false, 22: true, 23: true, 24: true, 25: true]
+        for (day, inToday) in expected {
+            let now = Fixtures.date(2026, 9, day, 10, calendar: berlin)
+            XCTAssertEqual(Lens.Window(today: now, calendar: berlin).hasDeadlineInRange(row), inToday, "on the \(day)")
+        }
     }
 
     // MARK: - Missed
@@ -254,6 +267,17 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(edited?.dueAt, Fixtures.date(2026, 9, 24))
         store.undo()
         XCTAssertEqual(store.task(id: row.id), row, "title and deadline come back in one undo step")
+    }
+
+    func testNamingTheDeadlineATaskAlreadyHasRecordsNoDeadlineChange() {
+        let row = task("essay", deadline: allDay(2026, 9, 25))
+        let store = store([row])
+        store.editTitle(row.id, to: "essay by fri")
+        XCTAssertEqual(store.task(id: row.id), row, "same title, same deadline: nothing to record")
+        XCTAssertFalse(undo.canUndo)
+        store.editTitle(row.id, to: "history essay by fri")
+        XCTAssertEqual(store.task(id: row.id)?.title, "history essay")
+        XCTAssertEqual(undo.undoActionName, "Edit Title")
     }
 
     func testACaptureNamingADeadlineHasNoDayToDoIt() {

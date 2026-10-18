@@ -624,8 +624,15 @@ public final class TaskStore {
             newUpdatedAt: now
         )
 
-        if let deadline = parse.deadline {
+        // Naming the deadline the task already has is no deadline edit: re-stamping it
+        // could overrule a change the other Mac made meanwhile.
+        if let deadline = parse.deadline, deadline != task.deadline {
             perform(CompositeCommand(undoName: edit.undoName, [edit, settingDeadline(task, to: deadline, undoName: edit.undoName)]))
+            return
+        }
+        if parse.deadline != nil {
+            guard title != task.title else { return }
+            perform(edit)
             return
         }
         guard let resolved = parse.resolved else {

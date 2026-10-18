@@ -394,7 +394,7 @@ A capture without a parsed date lands in Today, all-day, with `plannedFor` set t
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), Set Deadline… and Clear Deadline (hidden on a row that has none), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), Set Deadline…, Clear Deadline (hidden on a row with no deadline), and Delete last after a divider.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.

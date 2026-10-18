@@ -99,7 +99,9 @@ struct DatePopover: View {
             monthStart = MonthGrid.start(ofMonthContaining: value.date, calendar: calendar)
             cells = MonthGrid.cells(forMonthStarting: monthStart, calendar: calendar)
         }
-        if focus != .field { focus = .preset(0) }
+        // Typing in the field, the keyboard stays there: `Return` commits what was typed.
+        guard focus != .field else { return }
+        focus = .preset(0)
         focusCurrentValue()
     }
 
@@ -336,6 +338,11 @@ struct DatePopover: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
+        // `Tab` and `Shift-Tab` both flip Do and Due: there are only two.
+        if press.key == .tab {
+            toggleMode()
+            return .handled
+        }
         guard press.modifiers.isEmpty else { return .ignored }
 
         switch press.key {

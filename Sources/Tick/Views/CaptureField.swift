@@ -270,8 +270,8 @@ struct CaptureTextField: NSViewRepresentable {
     /// field into the month grid. The default declines, so the capture bar is unaffected.
     var onVerticalMove: (Int) -> Bool = { _ in false }
 
-    /// `Tab`. Return `true` to take the key, as the date popover does to switch between
-    /// Do and Due. The default declines.
+    /// `Tab` or `Shift-Tab`. Return `true` to take the key, as the date popover does to
+    /// switch between Do and Due. The default declines.
     var onTab: () -> Bool = { false }
 
     func makeNSView(context: Context) -> NSTextField {
@@ -372,7 +372,7 @@ struct CaptureTextField: NSViewRepresentable {
                 return parent.onVerticalMove(-1)
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onVerticalMove(1)
-            case #selector(NSResponder.insertTab(_:)):
+            case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
                 return parent.onTab()
             default:
                 return false

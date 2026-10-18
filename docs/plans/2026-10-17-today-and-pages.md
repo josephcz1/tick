@@ -414,7 +414,8 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   the capture chip names a deadline (`due Fri`, `School · due Fri`) from this slice rather than slice 8, since a deadline capture would otherwise preview as nothing;
   the `NSDataDetector` fallback takes the preposition before a detected date into the phrase, so `pay rent by 2026-10-01` names a deadline and `file the paperwork on 2026-10-15` no longer keeps `on` in its title;
   `DeadlineState` (ahead, due today, missed) is the one definition of missed for the rows slice 8 draws, counted in calendar days like the carry rule;
-  Set Deadline… and Clear Deadline have no key, so no single letter changes meaning.
+  Set Deadline… and Clear Deadline have no key, so no single letter changes meaning; besides the row menu they are in the Date menu, beside Choose Date…, so every row command is reachable from the menu bar as the others are.
+- 2026-10-17, slice 7 review: `Tab` typed in the popover's field flips the mode and keeps the keyboard in the field; `Shift-Tab` flips it too; an inline edit naming the deadline a task already has records no deadline change.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
 
 ## Learnings

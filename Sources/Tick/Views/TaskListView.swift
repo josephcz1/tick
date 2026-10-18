@@ -71,6 +71,8 @@ struct TaskListView: View {
 
     var body: some View {
         let blocks = sectionBlocks()
+        // Every task's steps in one pass, handed to the rows: none walks the tasks itself.
+        let stepSummaries = store.stepSummaries()
 
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -78,12 +80,12 @@ struct TaskListView: View {
                     ForEach(blocks) { block in
                         if block.hasHeader {
                             SwiftUI.Section {
-                                rows(of: block)
+                                rows(of: block, stepSummaries: stepSummaries)
                             } header: {
                                 header(of: block)
                             }
                         } else {
-                            rows(of: block)
+                            rows(of: block, stepSummaries: stepSummaries)
                         }
                     }
                     // Today is always there to say it is empty. Upcoming has no header
@@ -134,7 +136,7 @@ struct TaskListView: View {
     // MARK: - Content
 
     @ViewBuilder
-    private func rows(of block: SectionBlock) -> some View {
+    private func rows(of block: SectionBlock, stepSummaries: [UUID: TaskStore.StepSummary]) -> some View {
         if block.isCollapsed {
             EmptyView()
         } else if block.rows.isEmpty {
@@ -154,6 +156,9 @@ struct TaskListView: View {
                     isLastInSection: index == block.rows.count - 1,
                     // The header above names the page, so its rows leave its tag out.
                     hiddenTag: block.group.pageTag ?? (isFiltering ? nil : store.destination.pageTag),
+                    steps: stepSummaries[task.id],
+                    // Only the Today view stands a task for its next step.
+                    showsNextStep: store.destination == .today && !isFiltering,
                     focus: $focus,
                     editor: editor,
                     datePopover: datePopover,

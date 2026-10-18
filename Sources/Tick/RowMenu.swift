@@ -90,6 +90,7 @@ extension AppController {
                     symbol: Theme.notesSymbol,
                     key: .letter("i", .command)
                 ),
+                RowMenuItem(title: "Turn into Page", action: .turnIntoPage, symbol: "doc.text"),
             ],
             dates + [
                 RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),

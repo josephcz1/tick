@@ -179,6 +179,106 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(try database.loadAll().count, 4)
     }
 
+    // MARK: - The notes box closing
+
+    func testClosingTheBoxWritesEveryStepChangeAndTheNotesAsOneUndoStep() {
+        let (store, essay, steps) = essayWithSteps()
+        let before = store.tasks
+        store.editStepsAndNotes(of: essay.id, steps: [
+            .init(id: steps[1].id, title: "first draft", isDone: true),
+            .init(id: nil, title: "find sources", isDone: false),
+            .init(id: steps[0].id, title: "outline", isDone: false),
+            .init(id: nil, title: "   ", isDone: false),
+        ], notes: "  due to Dr. Lee  ")
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["first draft", "find sources", "outline"],
+                       "the order shown; a blank line is no step; a step left out is deleted")
+        XCTAssertNotNil(store.task(id: steps[1].id)?.completedAt)
+        XCTAssertNil(store.task(id: steps[2].id))
+        XCTAssertEqual(store.task(id: essay.id)?.notes, "due to Dr. Lee")
+        XCTAssertNil(store.task(id: essay.id)?.completedAt)
+        XCTAssertEqual(undo.undoActionName, "Edit Steps")
+        store.undo()
+        XCTAssertEqual(Set(store.tasks), Set(before), "one undo step puts everything back")
+    }
+
+    func testClosingTheBoxWithEveryStepTickedOffTicksTheTaskOff() {
+        let (store, essay, steps) = essayWithSteps()
+        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: true) },
+                                notes: nil)
+        XCTAssertNotNil(store.task(id: essay.id)?.completedAt)
+        store.undo()
+        XCTAssertNil(store.task(id: essay.id)?.completedAt)
+        XCTAssertEqual(store.stepProgress(of: essay.id).done, 0)
+    }
+
+    func testClosingTheBoxUnchangedRecordsNothingAndSendsNoKey() {
+        let (store, essay, steps) = essayWithSteps()
+        let before = store.tasks
+        undo.removeAllActions()
+        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: false) },
+                                notes: nil)
+        XCTAssertFalse(undo.canUndo)
+        XCTAssertEqual(store.tasks, before)
+    }
+
+    func testStepKeysKeepRunsAndRenumberOnAMove() {
+        let gap = SortKey.gap
+        XCTAssertEqual(TaskStore.stepKeys(for: [gap, nil, 2 * gap]), [gap, 1.5 * gap, 2 * gap])
+        XCTAssertEqual(TaskStore.stepKeys(for: [nil, gap]), [0, gap])
+        XCTAssertEqual(TaskStore.stepKeys(for: [gap, nil, nil]), [gap, 2 * gap, 3 * gap])
+        XCTAssertEqual(TaskStore.stepKeys(for: [nil, nil]), [gap, 2 * gap])
+        XCTAssertEqual(TaskStore.stepKeys(for: [2 * gap, gap]), SortKey.rebalanced(count: 2), "a move renumbers")
+    }
+
+    func testStepSummariesCountAndNameTheNextOpenStep() {
+        let (store, essay, steps) = essayWithSteps()
+        store.toggleStep(steps[0].id)
+        let summary = store.stepSummaries()[essay.id]
+        XCTAssertEqual(summary?.done, 1)
+        XCTAssertEqual(summary?.total, 3)
+        XCTAssertEqual(summary?.next?.id, steps[1].id)
+        XCTAssertEqual(store.stepSummaries().count, 1, "tasks without steps are left out")
+    }
+
+    // MARK: - Turn into Page
+
+    func testTurnIntoPageMakesAPageOfTheTaskItsNotesAndItsSteps() {
+        let (store, essay, steps) = essayWithSteps(title: "Japan trip #travel", due: Fixtures.date(2026, 9, 24))
+        store.editNotes(essay.id, to: "budget 2000")
+        store.setDeadline(essay.id, to: ResolvedDate(date: Fixtures.date(2026, 10, 1), hasTime: false))
+        store.toggleStep(steps[0].id)
+        let before = store.tasks
+
+        let tag = store.turnIntoPage(essay.id)
+        XCTAssertEqual(tag, "japan-trip")
+        XCTAssertEqual(store.page("japan-trip")?.title, "Japan trip")
+        XCTAssertEqual(store.page("japan-trip")?.notes, "budget 2000")
+        let task = store.task(id: essay.id)
+        XCTAssertEqual(task?.title, "Japan trip #travel #japan-trip")
+        XCTAssertNil(task?.notes)
+        XCTAssertEqual(task?.dueAt, Fixtures.date(2026, 9, 24), "keeps its day")
+        XCTAssertEqual(task?.deadlineAt, Fixtures.date(2026, 10, 1), "and its deadline")
+        XCTAssertTrue(store.steps(of: essay.id).isEmpty)
+        store.destination = .page("japan-trip")
+        XCTAssertEqual(Set(store.groupedTasks().flatMap(\.tasks).map(\.id)), Set([essay.id] + steps.map(\.id)),
+                       "the task and its old steps are the page's")
+        let loose = steps.compactMap { store.task(id: $0.id) }
+        XCTAssertTrue(loose.allSatisfy { $0.parentID == nil && $0.dueAt == nil && $0.title.hasSuffix(" #japan-trip") })
+        XCTAssertEqual(loose.sorted(by: Lens.byHand).map(\.id), steps.map(\.id), "in the same order")
+        XCTAssertNotNil(store.task(id: steps[0].id)?.completedAt, "a ticked-off step stays ticked off")
+        XCTAssertEqual(undo.undoActionName, "Turn into Page")
+
+        store.undo()
+        XCTAssertNil(store.page("japan-trip"))
+        XCTAssertEqual(Set(store.tasks), Set(before), "one undo step")
+    }
+
+    func testAStepCannotBeTurnedIntoAPage() {
+        let (store, _, steps) = essayWithSteps()
+        XCTAssertNil(store.turnIntoPage(steps[0].id))
+        XCTAssertTrue(store.pages.isEmpty)
+    }
+
     // MARK: - Steps stay steps
 
     func testAStepTakesNoTagColourAndNoDate() {

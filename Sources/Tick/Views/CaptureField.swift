@@ -274,9 +274,26 @@ struct CaptureTextField: NSViewRepresentable {
     /// switch between Do and Due. The default declines.
     var onTab: () -> Bool = { false }
 
+    /// `Backspace` with nothing left to delete. Return `true` to take the key, as the
+    /// notes box's checklist does to delete an empty step. The default declines.
+    var onDeleteWhenEmpty: () -> Bool = { false }
+
+    /// `Command-Return`. Return `true` to take the key, as a step's line does to tick the
+    /// step; the default declines, so it submits like `Return`.
+    var onCommandReturn: () -> Bool = { false }
+
+    /// The field took the keyboard: a click, or a tab into it. ``onFocus`` waits for the
+    /// first keystroke; this does not. The default does nothing.
+    var onTakeKeyboard: () -> Void = {}
+
+    /// `true` to draw the text in the tertiary label colour, as a ticked-off step's line
+    /// is: the field's own colour, so it follows light and dark as the system does.
+    var isDimmed = false
+
     func makeNSView(context: Context) -> NSTextField {
         let field = FirstResponderTextField(string: text)
         field.delegate = context.coordinator
+        field.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in coordinator?.parent.onTakeKeyboard() }
         field.placeholderString = placeholder
         field.font = .systemFont(ofSize: fontSize)
         field.isBordered = false
@@ -295,6 +312,7 @@ struct CaptureTextField: NSViewRepresentable {
             field.stringValue = text
         }
         field.placeholderString = placeholder
+        field.textColor = isDimmed ? .tertiaryLabelColor : .labelColor
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
 
         guard let window = field.window else { return }
@@ -327,6 +345,13 @@ struct CaptureTextField: NSViewRepresentable {
     /// app must get right.
     final class FirstResponderTextField: NSTextField {
         var wantsKeyboard = false
+        var onBecomeFirstResponder: () -> Void = {}
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            onBecomeFirstResponder()
+            return true
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -359,8 +384,11 @@ struct CaptureTextField: NSViewRepresentable {
         ) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
+                if NSApp.currentEvent?.modifierFlags.contains(.command) == true, parent.onCommandReturn() { return true }
                 parent.onSubmit(false)
                 return true
+            case #selector(NSResponder.deleteBackward(_:)):
+                return textView.string.isEmpty && parent.onDeleteWhenEmpty()
             case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
                 // Option-Return: commit the text exactly as typed, with no parsing.
                 parent.onSubmit(true)

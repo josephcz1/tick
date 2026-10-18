@@ -14,10 +14,35 @@ extension TaskStore {
         (stepIndex.byParent[parent] ?? []).sorted(by: Lens.byHand)
     }
 
+    /// What `Space` and the checkbox tick on `task`'s row in the Today view: its next open
+    /// step when it has one, else the task. Elsewhere a row's tick is the task's.
+    public func tickTarget(of task: Task, inToday: Bool) -> UUID {
+        guard inToday, !task.isCompleted else { return task.id }
+        return steps(of: task.id).first { !$0.isCompleted }?.id ?? task.id
+    }
+
     /// How many of `parent`'s steps are ticked off, and how many it has.
     public func stepProgress(of parent: UUID) -> (done: Int, total: Int) {
         let steps = stepIndex.byParent[parent] ?? []
         return (steps.lazy.filter(\.isCompleted).count, steps.count)
+    }
+
+    /// What a row shows of its steps: `done/total`, and the next open one.
+    public struct StepSummary: Equatable, Sendable {
+        public var done: Int
+        public var total: Int
+        /// The first open step in order, or `nil` when every step is ticked off.
+        public var next: Task?
+    }
+
+    /// Every task's step summary, in one walk of ``tasks``: what a list hands its rows, so
+    /// no row walks the array itself. Tasks without steps are left out.
+    public func stepSummaries() -> [UUID: StepSummary] {
+        stepIndex.byParent.mapValues { steps in
+            let done = steps.lazy.filter(\.isCompleted).count
+            let next = steps.filter { !$0.isCompleted }.min(by: Lens.byHand)
+            return StepSummary(done: done, total: steps.count, next: next)
+        }
     }
 
     // MARK: - Intents
@@ -84,6 +109,139 @@ extension TaskStore {
         guard task(id: id) == nil, let record = syncReplica?.state[id], !record.isDeleted,
               let synced = record.syncedTask(id: id, updatedAt: now) else { return false }
         return DayBoundary.isHidden(synced, now: sectionDate, calendar: sectionCalendar)
+    }
+
+    /// One line of the notes box's checklist as it stands when the box closes: an
+    /// existing step by its id, or a new one with none.
+    public struct StepEdit: Equatable, Sendable {
+        public var id: UUID?
+        public var title: String
+        public var isDone: Bool
+
+        public init(id: UUID?, title: String, isDone: Bool) {
+            self.id = id
+            self.title = title
+            self.isDone = isDone
+        }
+    }
+
+    /// Close the notes box: write every change to `parent`'s steps and its notes as one
+    /// undo step. Steps come in the order the box shows them; a step left out is deleted,
+    /// a blank one is left out. When the box leaves every step ticked off and it ticked one
+    /// off, the task is ticked off too. Nothing changed records nothing.
+    public func editStepsAndNotes(of parent: UUID, steps edits: [StepEdit], notes: String?) {
+        guard let owner = task(id: parent) else { return }
+        let before = steps(of: parent)
+        let kept = edits.map { StepEdit(id: $0.id, title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines), isDone: $0.isDone) }
+            .filter { !$0.title.isEmpty }
+        let keptIDs = Set(kept.compactMap(\.id))
+        var commands: [any Command] = []
+
+        // Deleted steps.
+        for step in before where !keptIDs.contains(step.id) { commands.append(DeleteTask(task: step)) }
+
+        // Keys in the order shown: existing keys where they still run upward, new ones
+        // between their neighbours, everything renumbered when a step moved.
+        let existing = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
+        let keys = Self.stepKeys(for: kept.map { $0.id.flatMap { existing[$0]?.sortKey } })
+        var tickedOff = false
+        for (index, edit) in kept.enumerated() {
+            guard let id = edit.id, let step = existing[id] else {
+                var step = Task(title: edit.title, sortKey: keys[index], createdAt: now, updatedAt: now, parentID: parent)
+                if edit.isDone { step.completedAt = now; tickedOff = true }
+                commands.append(AddTask(task: step))
+                continue
+            }
+            if edit.title != step.title {
+                commands.append(EditTitle(taskID: id, previousTitle: step.title, newTitle: edit.title,
+                                          previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
+            }
+            if edit.isDone != step.isCompleted {
+                commands.append(toggling(step))
+                if edit.isDone { tickedOff = true }
+            }
+            if keys[index] != step.sortKey {
+                commands.append(MoveTask(taskID: id, previousSortKey: step.sortKey, newSortKey: keys[index],
+                                         previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
+            }
+        }
+
+        let cleaned = notes.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if cleaned != owner.notes {
+            commands.append(EditTitle(taskID: parent, previousTitle: owner.title, newTitle: owner.title,
+                                      previousNotes: owner.notes, newNotes: cleaned, touchesNotes: true,
+                                      previousUpdatedAt: owner.updatedAt, newUpdatedAt: now))
+        }
+        if tickedOff, !owner.isCompleted, !kept.isEmpty, kept.allSatisfy(\.isDone) {
+            commands.append(toggling(owner))
+        }
+        guard !commands.isEmpty else { return }
+        perform(CompositeCommand(undoName: cleaned != owner.notes && commands.count == 1 ? "Edit Notes" : "Edit Steps", commands))
+    }
+
+    /// The keys for steps shown in this order, `existing` holding each one's current key
+    /// or `nil` for a new step. Existing keys are kept while they still run upward, so an
+    /// untouched list sends no key; new steps go between their neighbours; a move, or no
+    /// room left, renumbers them all.
+    static func stepKeys(for existing: [Double?]) -> [Double] {
+        let known = existing.compactMap { $0 }
+        let ascending = zip(known, known.dropFirst()).allSatisfy { $0 < $1 }
+        guard ascending else { return SortKey.rebalanced(count: existing.count) }
+        var keys: [Double] = []
+        var index = 0
+        while index < existing.count {
+            if let key = existing[index] {
+                keys.append(key)
+                index += 1
+                continue
+            }
+            // A run of new steps between the last key and the next one.
+            var end = index
+            while end < existing.count, existing[end] == nil { end += 1 }
+            let low = keys.last
+            let high = end < existing.count ? existing[end] : nil
+            let count = end - index
+            let lower = low ?? ((high ?? Double(count + 1) * SortKey.gap) - Double(count + 1) * SortKey.gap)
+            let upper = high ?? (lower + Double(count + 1) * SortKey.gap)
+            let step = (upper - lower) / Double(count + 1)
+            guard step > SortKey.minimumGap else { return SortKey.rebalanced(count: existing.count) }
+            for offset in 1...count { keys.append(lower + step * Double(offset)) }
+            index = end
+        }
+        return keys
+    }
+
+    // MARK: - Turn into Page
+
+    /// Turn a big task into a page: a page named after its title, its tags left out; the
+    /// task's notes become the page's; each step becomes a task in the page, undated, in
+    /// the same order; the task itself carries the page's tag and keeps its day and
+    /// deadline. One undo step. Returns the page's tag, or `nil` for a step or a title
+    /// with nothing a page can be named.
+    @discardableResult
+    public func turnIntoPage(_ id: UUID) -> String? {
+        guard let owner = task(id: id), !owner.isStep else { return nil }
+        let name = Tags.strippingTags(from: owner.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case .success(let tag) = PageSlug.tag(for: name, taken: takenPageTags) else { return nil }
+        let page = Page(tag: tag, title: name, notes: owner.notes, createdAt: now, updatedAt: now)
+        var fields: Set<PageField> = [.title, .createdAt]
+        if page.notes != nil { fields.insert(.notes) }
+        var commands: [any Command] = [EditPage(tag: tag, previous: nil, new: page, fields: fields, undoName: "Turn into Page")]
+
+        var task = owner
+        task.title = owner.title + " #" + tag
+        task.notes = nil
+        task.updatedAt = now
+        commands.append(EditTask(before: owner, after: task, undoName: "Turn into Page"))
+        for step in steps(of: id) {
+            var loose = step
+            loose.parentID = nil
+            loose.title = step.title + " #" + tag
+            loose.updatedAt = now
+            commands.append(EditTask(before: step, after: loose, undoName: "Turn into Page"))
+        }
+        perform(CompositeCommand(undoName: "Turn into Page", commands))
+        return tag
     }
 
     // MARK: - Building blocks

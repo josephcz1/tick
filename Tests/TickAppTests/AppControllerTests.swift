@@ -958,7 +958,7 @@ final class AppControllerTests: XCTestCase {
         let menu = controller.rowMenu(for: open)
 
         XCTAssertEqual(menu.map { $0.map(\.title) }, [
-            ["Complete", "Edit Title", "Notes…"],
+            ["Complete", "Edit Title", "Notes…", "Turn into Page"],
             ["Today", "Tomorrow", "This Weekend", "Next Week", "No Date", "Choose Date…"],
             ["Set Deadline…"],
             ["Delete"],
@@ -968,7 +968,7 @@ final class AppControllerTests: XCTestCase {
             nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
         ])
         XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", nil, "⌘⌫",
+            nil, nil, "⌘I", nil, "T", "M", "W", "N", "X", "D", nil, "⌘⌫",
         ])
         // Every key the menu shows is the key the list answers to for that same action.
         for item in menu.flatMap({ $0 }) {
@@ -980,7 +980,7 @@ final class AppControllerTests: XCTestCase {
             )
         }
         XCTAssertEqual(menu.map { $0.map(\.action) }, [
-            [.toggleComplete, .beginInlineEdit, .openNotes],
+            [.toggleComplete, .beginInlineEdit, .openNotes, .turnIntoPage],
             [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
              .schedule(.clear), .openDatePopover],
             [.setDeadline],

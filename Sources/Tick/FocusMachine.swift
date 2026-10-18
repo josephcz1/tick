@@ -284,6 +284,9 @@ enum AppAction: Hashable, Sendable {
     /// Date ▸ Clear Deadline or the row menu.
     case clearDeadline
 
+    /// Task ▸ Turn into Page or the row menu: the task becomes a page of its own.
+    case turnIntoPage
+
     /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
     /// notes box, where links, emails and anything else the task needs are kept.
     case openNotes
@@ -314,7 +317,7 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
@@ -339,7 +342,7 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge, .toggleComplete,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .openNotes, .nudge, .toggleComplete,
              .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:

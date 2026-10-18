@@ -209,6 +209,12 @@ enum Theme {
     static let notesIconSize: CGFloat = 10.5
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
+    /// The checklist above the notes: lines a little tighter than a row, circles a size
+    /// down from the row's checkbox, at most this many lines before it scrolls.
+    static let notesStepRowHeight: CGFloat = 24
+    static let notesStepCircleSize: CGFloat = 13
+    static let notesStepGap: CGFloat = 8
+    static let notesStepsMaxVisible = 8
 
     // MARK: - Page header
 

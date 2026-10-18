@@ -1209,6 +1209,128 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("02-dark.png"))
     }
 
+    /// A task with steps: `task › next step` on its Today row, `2/4` on its page row, and
+    /// the notes box with its checklist above the notes, driven by real keys in its lines;
+    /// light and dark.
+    func testStepsInTodayOnAPageAndInTheNotesBox() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("steps")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let essay = AppFixtures.task("history essay #school", dueAt: today, sortKey: 1000)
+        let rows = [essay, AppFixtures.task("math pset #school", dueAt: today, sortKey: 2000),
+                    AppFixtures.task("call mom", dueAt: today, sortKey: 3000)]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        for title in ["outline", "find sources", "draft", "edit"] { store.addStep(to: essay.id, title: title) }
+        for step in store.steps(of: essay.id).prefix(2) { store.toggleStep(step.id) }
+        store.editNotes(essay.id, to: "Due to Dr. Lee. Rubric at example.edu/hist101")
+        store.focus = .browsing
+        store.selectedTaskID = rows[2].id
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        let todayText = try await frames("01-today-next-step")
+        for text in ["history essay", "draft", "math pset"] {
+            XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
+        }
+        // Vision reads the slash in `2/4` as a 1 at this size; the frame is the receipt.
+        XCTAssertNotNil(todayText.range(of: #"2[/1l|]4"#, options: .regularExpression), todayText)
+        XCTAssertFalse(todayText.contains("outline"), "a ticked-off step is not the next one: \(todayText)")
+
+        controller.perform(.show(.page("school")))
+        let pageText = try await frames("02-page-step-count")
+        XCTAssertNotNil(pageText.range(of: #"2[/1l|]4"#, options: .regularExpression), pageText)
+        XCTAssertFalse(pageText.contains("draft"), "only Today stands a task for its next step: \(pageText)")
+
+        // The notes box, opened on the row as Cmd-I does, light then dark.
+        func notesBox() async throws -> NSWindow {
+            await settle(host)
+            try await _Concurrency.Task.sleep(for: .milliseconds(400))
+            for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+                if descendants(candidate.contentView ?? NSView()).contains(where: { $0 is NotesNSTextView }) { return candidate }
+            }
+            XCTFail("the notes box never appeared")
+            throw CancellationError()
+        }
+        controller.perform(.show(.today))
+        controller.requestNotes(for: essay.id)
+        let box = try await notesBox()
+        let boxShot = output.appendingPathComponent("03-notes-box-light.png")
+        try ContextMenuEvidenceDriver.snapshot(box, to: boxShot)
+        let boxText = try recognizedText(boxShot)
+        for text in ["outline", "find sources", "draft", "edit", "Add a step", "Dr. Lee"] {
+            XCTAssertTrue(boxText.contains(text), "\(text) is in the box: \(boxText)")
+        }
+
+        // Real keys in the checklist's lines: Return under draft adds a line that takes the
+        // keyboard; typed into, then Backspace in a fresh empty line deletes it.
+        // The box has a window of its own, so it is settled as well as the list.
+        func settleBoth() async {
+            await settle(host)
+            if let content = box.contentView { await settle(content) }
+        }
+        let fields = descendants(box.contentView ?? NSView()).compactMap { $0 as? NSTextField }
+        let draftField = try XCTUnwrap(fields.first { $0.stringValue == "draft" })
+        XCTAssertTrue(box.makeFirstResponder(draftField))
+        await settleBoth()
+        func editor() throws -> NSTextView { try XCTUnwrap(box.firstResponder as? NSTextView) }
+        try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settleBoth()
+        XCTAssertEqual(controller.stepDrafts.map(\.title), ["outline", "find sources", "draft", "", "edit"])
+        try editor().insertText("write the intro", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settleBoth()
+        XCTAssertEqual(controller.stepDrafts[3].title, "write the intro", "the new line had the keyboard")
+        try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settleBoth()
+        XCTAssertEqual(controller.stepDrafts.count, 6)
+        try editor().doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        await settleBoth()
+        XCTAssertEqual(controller.stepDrafts.map(\.title), ["outline", "find sources", "draft", "write the intro", "edit"],
+                       "Backspace in the empty line deleted it")
+        try ContextMenuEvidenceDriver.snapshot(box, to: output.appendingPathComponent("04-notes-box-typed.png"))
+        XCTAssertEqual(store.steps(of: essay.id).count, 4, "nothing is written while the box is open")
+        controller.closeNotes()
+        await settle(host)
+        XCTAssertEqual(store.steps(of: essay.id).map(\.title), ["outline", "find sources", "draft", "write the intro", "edit"])
+
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+        await settle(host)
+        controller.requestNotes(for: essay.id)
+        let darkBox = try await notesBox()
+        try ContextMenuEvidenceDriver.snapshot(darkBox, to: output.appendingPathComponent("05-notes-box-dark.png"))
+        controller.closeNotes()
+        await settle(host)
+    }
+
     /// Opens the real notes box on a row, types a link and an email into it the way the
     /// keyboard does, and checks both became links without ever opening one. Then closes
     /// it and records the row's note icon in light and dark.
@@ -1628,7 +1750,9 @@ final class NativeEvidenceTests: XCTestCase {
         if let error = peek.error { throw error }
         let menuText = try recognizedText(menuShot)
         let weekendItem = menuText.split(separator: "\n").first { $0.hasPrefix("This Weekend") }
-        XCTAssertEqual(weekendItem.map(String.init), "This Weekend \(weekOut)", "row menu: \(menuText)")
+        // OCR sometimes reads a full stop after the last word of a menu item.
+        let item = weekendItem.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }
+        XCTAssertEqual(item, "This Weekend \(weekOut)", "row menu: \(menuText)")
         XCTAssertEqual(store.task(id: task.id)?.dueAt, task.dueAt, "peeking at the menu changes nothing")
 
         // The capture chip.

@@ -18,6 +18,13 @@ struct TaskRowView: View {
     /// not repeat it.
     let hiddenTag: String?
 
+    /// The task's steps, `nil` when it has none: the row shows `done/total`.
+    let steps: TaskStore.StepSummary?
+
+    /// `true` in the Today view: a row with an open step shows `task › next step`, and its
+    /// checkbox ticks that step.
+    let showsNextStep: Bool
+
     @Binding var focus: FocusMode
 
     /// The app's single inline-edit session. The row draws the field; the draft and the
@@ -44,6 +51,8 @@ struct TaskRowView: View {
         suppressesSeparator: Bool,
         isLastInSection: Bool,
         hiddenTag: String? = nil,
+        steps: TaskStore.StepSummary? = nil,
+        showsNextStep: Bool = false,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
@@ -57,6 +66,8 @@ struct TaskRowView: View {
         self.suppressesSeparator = suppressesSeparator
         self.isLastInSection = isLastInSection
         self.hiddenTag = hiddenTag
+        self.steps = steps
+        self.showsNextStep = showsNextStep
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
@@ -87,6 +98,7 @@ struct TaskRowView: View {
             Spacer(minLength: Theme.carryTrailingGap)
 
             let shown = presentation
+            stepCount
             badge(shown.badge)
 
             dateCell(shown)
@@ -104,10 +116,15 @@ struct TaskRowView: View {
 
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
     /// the task is complete.
+    /// The step the row stands for in the Today view, or `nil` when it stands for itself.
+    private var nextStep: TickCore.Task? {
+        showsNextStep && !task.isCompleted ? steps?.next : nil
+    }
+
     private var checkbox: some View {
         Button {
             store.clearAwaySummary()
-            store.toggleComplete(task.id)
+            store.toggleComplete(nextStep?.id ?? task.id)
         } label: {
             ZStack {
                 Circle()
@@ -125,7 +142,24 @@ struct TaskRowView: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(task.isCompleted ? "Mark as not done" : "Mark as done")
+        .accessibilityLabel(nextStep.map { "Mark \($0.title) as done" } ?? (task.isCompleted ? "Mark as not done" : "Mark as done"))
+    }
+
+    // MARK: - Steps
+
+    /// `2/4` in secondary text, just left of the badge and the date: how many of the
+    /// task's steps are ticked off. Dimmed with the row once it is done.
+    @ViewBuilder
+    private var stepCount: some View {
+        if let steps, steps.total > 0 {
+            Text("\(steps.done)/\(steps.total)")
+                .font(.system(size: Theme.dateFontSize))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .opacity(task.isCompleted ? Theme.completedOpacity : 1)
+                .padding(.trailing, Theme.carryTrailingGap)
+                .accessibilityLabel("\(steps.done) of \(steps.total) steps done")
+        }
     }
 
     // MARK: - Title
@@ -166,9 +200,13 @@ struct TaskRowView: View {
         }
     }
 
-    /// The title as the row shows it: its tags are drawn as labels beside it instead.
+    /// The title as the row shows it: its tags are drawn as labels beside it instead. In
+    /// the Today view a row with an open step reads `history essay › draft`, the task in
+    /// secondary text and the step it stands for in the row's own.
     private var titleText: Text {
-        Text(Tags.strippingTags(from: task.title))
+        let base = Text(Tags.strippingTags(from: task.title))
+        guard let nextStep else { return base.font(.system(size: Theme.rowTitleSize)) }
+        return (base.foregroundStyle(.secondary) + Text(" \u{203A} ").foregroundStyle(.tertiary) + Text(nextStep.title))
             .font(.system(size: Theme.rowTitleSize))
     }
 

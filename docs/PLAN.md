@@ -454,6 +454,19 @@ While it is open it owns the keyboard like the date popover: no list command run
 A row with notes shows a small tertiary `note.text` icon right after its title, dimmed with the row when completed.
 Hovering it shows the notes; clicking it opens the box, committing any open inline edit first as every row click does.
 
+### Steps in the notes box
+
+Above the notes the box holds the task's steps as a checklist, one line each with a circle, then an Add a step line; the notes still take the keyboard when the box opens.
+`Return` in a step adds the next step below it, which takes the keyboard; `Backspace` in an empty step deletes it; `Up` and `Down` move between the lines, `Down` from Add a step into the notes; a click on a step's circle, or `Command-Return`, ticks it, and a ticked-off line is dimmed.
+`Return` in Add a step makes what it holds the last step and keeps the line ready for the next; what is typed there and not entered is kept when the box closes.
+Nothing is written while the box is open: closing writes every step change and the notes as one undo step, and if that leaves every step ticked off, having ticked one, the task is ticked off in the same step.
+The checklist grows with its steps up to eight lines, then scrolls.
+
+A row with steps shows `done/total` in secondary text just left of the badge and the date.
+In the Today view only, a row with an open step reads `history essay › draft`, the task in secondary text and its next open step in the row's own; its checkbox and `Space` tick that step, the last one ticking off the task.
+
+Turn into Page (the row menu and Task ▸ Turn into Page) makes a big task a page: a page named after its title, tags left out, with the slug rules of New Page; the task's notes become the page's; each step becomes a task in the page, undated, in the same order; the task carries the page's tag and keeps its day and deadline. One undo step, and the page is shown.
+
 ## Tags
 
 A `#tag` typed anywhere in a title groups tasks that belong together: `math pset #pset`, `stats pset #pset`, `email Dieter #email`.

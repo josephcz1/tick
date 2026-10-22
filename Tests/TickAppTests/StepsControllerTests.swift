@@ -4,7 +4,7 @@ import XCTest
 @testable import TickCore
 
 /// Steps through the controller: the notes box's checklist and its keys, the single undo
-/// step on close, the next step a Today row stands for, and Turn into Page.
+/// step on close, and the next step a Today row stands for.
 @MainActor
 final class StepsControllerTests: XCTestCase {
     private var undo: UndoManager?
@@ -131,14 +131,6 @@ final class StepsControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.steps(of: essay.id).count, 4)
     }
 
-    func testTurnIntoPageIsOfferedOnlyForATitleThatNamesAPage() {
-        let task = AppFixtures.task("!!!")
-        let controller = makeController(tasks: [task])
-        controller.store.selectedTaskID = task.id
-        controller.store.focus = .browsing
-        XCTAssertFalse(controller.canPerform(.turnIntoPage))
-    }
-
     // MARK: - Today's next step
 
     func testSpaceOnATodayRowTicksItsNextStepAndTheLastTicksTheTask() {
@@ -163,20 +155,5 @@ final class StepsControllerTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.space)))
         XCTAssertNotNil(controller.store.task(id: essay.id)?.completedAt, "in a search a row is its task")
         XCTAssertNil(controller.store.task(id: steps[0].id)?.completedAt)
-    }
-
-    // MARK: - Turn into Page
-
-    func testTurnIntoPageMakesThePageAndShowsIt() {
-        let (controller, essay, steps) = essay()
-        XCTAssertTrue(controller.canPerform(.turnIntoPage))
-        controller.perform(.turnIntoPage)
-        XCTAssertEqual(controller.store.destination, .page("history-essay"))
-        XCTAssertEqual(controller.store.page("history-essay")?.title, "history essay")
-        XCTAssertTrue(steps.allSatisfy { controller.store.task(id: $0.id)?.parentID == nil })
-        XCTAssertEqual(controller.store.task(id: essay.id)?.title, "history essay #history-essay")
-        controller.perform(.undo)
-        XCTAssertNil(controller.store.page("history-essay"))
-        XCTAssertEqual(controller.store.steps(of: essay.id).count, 3)
     }
 }

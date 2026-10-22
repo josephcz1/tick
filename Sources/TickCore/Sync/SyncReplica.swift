@@ -207,8 +207,8 @@ public final class SyncReplica {
                     send(page: page.tag, .set(field, field.value(of: page)))
                 }
                 // Fields the other Mac set before this Mac had the whole page, such as a
-                // goal whose page was still on its way, are part of the page now: the row
-                // this Mac wrote without them is rebuilt from the merged state.
+                // name given while the page was still on its way, are part of the page now:
+                // the row this Mac wrote without them is rebuilt from the merged state.
                 if let merged = state[page: page.tag]?.syncedPage(tag: page.tag, updatedAt: page.updatedAt), merged != page {
                     overruledPages.insert(page.tag)
                 }

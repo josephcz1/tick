@@ -4,12 +4,10 @@ import XCTest
 
 /// Done means check 2: two Macs driven through seeded random sequences of real store
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
-/// creation by tag and by name, renames, notes, goals, record deletes and Delete Page,
-/// setting and clearing deadlines, adding, editing, moving, ticking and deleting steps
-/// (and deleting tasks that have them), the notes box closing on a task's steps, Turn
-/// into Page, undo,
-/// redo, clocks running on and rolling
-/// past midnight - with deliveries between them at
+/// creation by tag and by name, renames, record deletes and Delete Page, setting and
+/// clearing deadlines, adding, editing, moving, ticking and deleting steps (and deleting
+/// tasks that have them), the notes box closing on a task's steps, undo, redo, clocks
+/// running on and rolling past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
 /// hold the same synced state, it equals the reference model of Joseph's rules over
 /// every op either Mac made, and every row on screen and on disk is the carry rule
@@ -189,7 +187,7 @@ struct RandomHistory {
             Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
         }
 
-        let kind = Int.random(in: 0..<36, using: &random)
+        let kind = Int.random(in: 0..<33, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -243,44 +241,36 @@ struct RandomHistory {
         case 21:
             store.renamePage(pickTag(), to: Self.pageTitles[Int.random(in: 0..<Self.pageTitles.count, using: &random)])
         case 22:
-            store.editPageNotes(pickTag(), to: Self.notes[Int.random(in: 0..<Self.notes.count, using: &random)])
-        case 23:
-            let target = Bool.random(using: &random) ? Int.random(in: 1...12, using: &random) : nil
-            store.setPageGoal(pickTag(), target: target, start: today, end: store.calendar.date(byAdding: .month, value: 3, to: today))
-        case 24:
             store.deletePageRecord(pickTag())
-        case 25:
+        case 23:
             store.deletePage(pickTag())
-        case 26:
+        case 24:
             store.createPage(named: Self.pageTitles[Int.random(in: 0..<Self.pageTitles.count, using: &random)] ?? "Reading")
-        case 27:
+        case 25:
             guard let task = pickTask(), let day = someDate() else { return }
             store.setDeadline(task.id, to: ResolvedDate(date: day, hasTime: Bool.random(using: &random)))
-        case 28:
+        case 26:
             guard let task = pickTask() else { return }
             store.setDeadline(task.id, to: nil)
-        case 29, 30:
+        case 27, 28:
             // A step on a task, never on a step.
             guard let task = pickTask(), !task.isStep else { return }
             store.addStep(to: task.id, title: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)],
                           at: Int.random(in: 0...3, using: &random))
-        case 31:
+        case 29:
             guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
             store.toggleStep(step.id)
-        case 32:
+        case 30:
             guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
             if Bool.random(using: &random) {
                 store.editStep(step.id, to: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)] + " again")
             } else {
                 store.moveStep(step.id, toIndex: Int.random(in: 0...3, using: &random))
             }
-        case 33:
+        case 31:
             guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
             store.deleteStep(step.id)
-        case 34:
-            guard let task = pickTask(), !task.isStep else { return }
-            store.turnIntoPage(task.id)
-        case 35:
+        case 32:
             // The notes box closing: its steps reordered, some dropped, ticked or added.
             guard let task = pickTask(), !task.isStep else { return }
             var edits = store.steps(of: task.id).map { TaskStore.StepEdit(id: $0.id, title: $0.title, isDone: $0.isCompleted) }

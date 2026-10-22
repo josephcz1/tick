@@ -12,9 +12,8 @@ You type a sentence like `ship the deck by friday 3pm` and it becomes a task wit
 ## Non-goals
 
 No calendar view, no recurrence, no notifications, no iPhone app, no settings window.
-Pages are a tag's list with notes, a goal and a timeframe, not documents: no headings, tables, images or blocks to drag around, no reordering pages by hand, and no changing a page's tag once it exists.
+Pages only group a tag's tasks: no notes, headings, tables, images or blocks of their own, no reordering pages by hand, and no changing a page's tag once it exists.
 Steps are one level deep and have no dates or notes of their own.
-A timeframe is a label with an end; it moves nothing.
 No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md)): the `Tick Sync` folder in iCloud Drive, one folder per Mac, merged field by field.
 No network code is linked into the binary at all: Tick only reads and writes files, and macOS's own iCloud daemon moves them.
 
@@ -70,9 +69,9 @@ It has no day, deadline or notes, is never a row of its own or in any count, tag
 Every path that deletes a task deletes its steps in the same undo step: Delete, Clear Done, Delete Page, and a delete from the other Mac, whose cascade this Mac sends back as its own deletes, so a step added on one Mac while the other deleted its task is deleted on both.
 Ticking off a task's last open step ticks off the task in the same undo step; reopening a step leaves the task as it is.
 A step whose task is missing is an orphan and shows as a loose task.
-The `page` table holds what a page has of its own beyond the tasks its tag files into it: a display name, notes, its kind, a goal and a timeframe.
+The `page` table holds what a page has of its own beyond the tasks its tag files into it: its display name and when it was made (`tag`, `title`, `created_at`, `updated_at`).
 A page is its tag, so its row is keyed by the tag, lowercased; a tag with no row is still a page.
-A page row exists once the page has something of its own or was made with New Page, and its first edit (a rename, notes) makes one.
+A page row exists once the page has a name of its own or was made with New Page, and its first rename makes one.
 Page changes are `Command`s with undo like task changes, and a command that changes a page and tasks saves them in one transaction with their sync bookkeeping.
 
 The `v3_pages` migration added those columns and that table, and renamed the table from `task` to `tasks`.
@@ -148,11 +147,10 @@ The sidebar takes the keyboard only for the name field New Page and Rename open.
 ### Pages
 
 A page is its tag: every task carrying `#school` is in the School page, and a task with two tags is in both.
-Clicking a page shows it: a header with the page's dot, its name, how many of its tasks are open and done, and its notes box, then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
+Clicking a page shows it: a header with the page's dot and its name, and nothing else, then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
+The sidebar counts what is open, so the header does not.
 Its rows leave out the page's own tag label, since the header names it, and keep any other.
-The header sits above the list at a fixed height, so rows stay 34 pt; the notes box scrolls inside itself.
-The notes box is plain text with links detected as in a task's notes box, and waits to be clicked.
-While it holds the keyboard it owns every key, `Cmd-Z` included, except going to another list, the capture field or the search; letting go of it (`Esc`, a click on a row or the capture field, another list) saves it as one undo step, and leaving it unchanged records nothing.
+The header sits above the list at a fixed height, so rows stay 34 pt.
 A page with nothing in it says `Nothing here yet`, or `Nothing left to do` once it has only done tasks.
 
 New Page (the sidebar's New Page row, File ▸ New Page or `Shift-Cmd-N`) opens a name field in place of the row, which holds the keyboard as the capture field does.
@@ -163,30 +161,6 @@ A new page gets its own colour straight away, by the same rule as a new tag.
 
 Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
-
-A page can have a goal: a count of its tasks to tick off within a period, typed into the header after "Add goal" as `12`, `12 this year`, `4 this month`, `3 this week`, `6 next month` or `10 by Nov 15`; a bare count means this calendar year, and a `by` date runs from today to the end of that day (`GoalParser`).
-Anything else is refused under the field with examples.
-Progress is the page's tasks ticked off within the period, counted from the tasks in memory, which keep every page's history, so it is right after any change, here or from the other Mac.
-The header shows a bar in the accent with a mark where the pace says it should be, then `7 of 12 · on pace` or `7 of 12 · 2 behind`: behind is the whole tasks short of the target times the elapsed share of the period, rounded down, so being part of a task behind is on pace.
-Once the period is over the pace mark goes and the line reads `7 of 12 · ended`, or `done` when the target was met.
-Right-click the goal, or use Page ▸ Set Goal… and Remove Goal, to change or remove it.
-The sidebar counts a goal page toward its goal, `7/12`, rather than what is open.
-In the Today view only, when the footer's left side has nothing else to say, it names the goal furthest behind among those whose period is not over, `Reading 7/12 · 2 behind`, ties going to the name that sorts first; clicking it opens the page.
-
-A page can have a timeframe: a rough when, typed into the header after "Add timeframe" as `this fall`, `next summer`, `winter`, `spring 2027`, `this year`, `next year`, `2027`, `this month`, `next month` or `by December` (`TimeframeParser`).
-Seasons are the northern hemisphere's by whole months, and winter, December to February, is named for both its years, `Winter 2026–27`.
-`this` names the season of that name not yet over, so in late September `this summer` is next year's; `next` names one not yet begun, so in late September `next summer` is next year's too and `next fall` the one after this.
-Anything else is refused under the field with examples.
-The timeframe shows as a quiet chip after the page's name, `Summer 2027`, and as the tooltip of the page's row in the sidebar; right-click the chip, or use Page ▸ Set Timeframe… and Remove Timeframe, to change or remove it.
-It moves nothing, but once its end has passed the chip dims and reads `Summer 2027 · ended`.
-The chip keeps its size beside a long name, which is what truncates.
-The `…` button at the right of the header holds the goal, the timeframe and the page's kind.
-
-A page can be an ideas page (the header's `…` menu or Page ▸ Use as Ideas Page, and Use as Task List to go back).
-There its open tasks with no day and no deadline are ideas: a dim bullet stands where the checkbox would, `Space` and the row menu cannot tick one off, and the row menu offers Make it a Task in place of Complete, which plans it for today as one undo step, after which it is a task like any other.
-Task ▸ Make it a Task does the same for the selected idea, and VoiceOver reads the bullet as `Idea` and offers Make it a Task as the row's action.
-The same task is a task in any other list and in a search.
-The header counts ideas apart from tasks, `3 ideas · 1 open`, and the sidebar and the footer count only the tasks.
 
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
 The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.
@@ -497,9 +471,6 @@ The checklist grows with its steps up to eight lines, then scrolls.
 A row with steps shows `done/total` in secondary text just left of the badge and the date.
 In the Today view only, a row with an open step reads `history essay › draft`, the task in secondary text and its next open step in the row's own; its checkbox and `Space` tick that step, the last one ticking off the task.
 
-Turn into Page (the row menu and Task ▸ Turn into Page) makes a big task a page: a page named after its title, tags left out, with the slug rules of New Page; the task's notes become the page's; each step becomes a task in the page, undated, in the same order; the task carries the page's tag and keeps its day and deadline.
-One undo step, and the page is shown.
-
 ## Tags
 
 A `#tag` typed anywhere in a title groups tasks that belong together: `math pset #pset`, `stats pset #pset`, `email Dieter #email`.
@@ -531,7 +502,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Window 420 x 640 minimum, restoring its frame; with the sidebar shown, 200 pt wider plus its 1 pt rule.
 - Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures.
   The selected row is a neutral fill, not the accent, which stays the list's selection.
-- Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, the name in 20 pt bold starting where row titles do, an 11.5 pt secondary meta line (`4 open · 2 done`, hidden while the page is empty), and a 50 pt notes box, three lines, 8 pt below it.
+- Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, and the name in 20 pt bold starting where row titles do.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
@@ -550,8 +521,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- A goal's bar is 140 by 4 pt, the accent filling as far as the page has got on a faint track, with a 10 pt secondary mark where the pace says it should be.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and fills a goal's bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
   Nothing else is ever coloured.
 
 Completing a task does not make it disappear.

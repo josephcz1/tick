@@ -248,24 +248,6 @@ enum AppAction: Hashable, Sendable {
     /// Page ▸ Delete Page: the page on screen, after asking.
     case deletePage
 
-    /// Page ▸ Set Goal, "Add goal" or Change Goal: the page on screen's goal field.
-    case editGoal
-
-    /// Page ▸ Remove Goal or the goal's menu.
-    case removeGoal
-
-    /// Page ▸ Set Timeframe or "Add timeframe": the page on screen's timeframe field.
-    case editTimeframe
-
-    /// Page ▸ Remove Timeframe or the timeframe's menu.
-    case removeTimeframe
-
-    /// Page ▸ Use as Ideas Page, or Use as Task List.
-    case toggleIdeasPage
-
-    /// The row menu's Make it a Task, on an idea: plan it for today.
-    case makeItATask
-
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
 
@@ -302,9 +284,6 @@ enum AppAction: Hashable, Sendable {
     /// Date ▸ Clear Deadline or the row menu.
     case clearDeadline
 
-    /// Task ▸ Turn into Page or the row menu: the task becomes a page of its own.
-    case turnIntoPage
-
     /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
     /// notes box, where links, emails and anything else the task needs are kept.
     case openNotes
@@ -335,13 +314,12 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .makeItATask, .openNotes, .nudge,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage, .editGoal, .removeGoal,
-             .editTimeframe, .removeTimeframe, .toggleIdeasPage,
+             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone,
              .showShortcutSheet, .hideShortcutSheet:
@@ -361,7 +339,7 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .turnIntoPage, .makeItATask, .openNotes, .nudge,
+        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:

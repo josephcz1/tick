@@ -56,6 +56,24 @@ final class PersistenceTests: XCTestCase {
         }
     }
 
+    /// A page record holds its tag, its name and when it was made: nothing else.
+    func testThePageTableHoldsOnlyAPagesName() throws {
+        let database = try TaskDatabase.inMemory()
+        try database.writer.read { db in
+            let columns = try db.columns(in: Migrations.pageTableName)
+            XCTAssertEqual(columns.map(\.name), ["tag", "title", "created_at", "updated_at"])
+            let sql = try String.fetchOne(
+                db,
+                sql: "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                arguments: [Migrations.pageTableName]
+            )
+            XCTAssertTrue(sql?.hasSuffix("STRICT") ?? false, "the table must be declared STRICT")
+        }
+        let page = Page(tag: "school", title: "Classes", createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        try database.apply([.upsertPage(page, .local)])
+        XCTAssertEqual(try database.loadPages(), [page])
+    }
+
     func testTableIsStrictAndCarriesBothIndexes() throws {
         let database = try TaskDatabase.inMemory()
         try database.writer.read { db in

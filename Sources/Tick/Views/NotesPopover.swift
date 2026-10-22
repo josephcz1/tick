@@ -176,10 +176,6 @@ private struct StepCircle: View {
 struct NotesTextView: NSViewRepresentable {
     @Binding var text: String
 
-    /// `true` for the notes box, which takes the keyboard the moment it opens; `false` for
-    /// a box that waits to be clicked, such as a page's.
-    var takesKeyboardOnAppear = true
-
     /// Called when the box takes the keyboard and when it lets go of it.
     var onEditingChanged: (Bool) -> Void = { _ in }
 
@@ -187,14 +183,13 @@ struct NotesTextView: NSViewRepresentable {
     /// notes box's checklist does. Asked for, never held, so a click elsewhere wins.
     var keyboardRequest = 0
 
-    /// `Up` on the first line. `nil` leaves `Up` to the text view, as the page's notes do.
+    /// `Up` on the first line. `nil` leaves `Up` to the text view.
     var onMoveUpFromTop: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = NotesNSTextView(frame: .zero)
-        textView.takesKeyboardOnAppear = takesKeyboardOnAppear
         textView.onFirstResponderChange = onEditingChanged
         textView.delegate = context.coordinator
         // Rich, so detected links can carry a link attribute; `paste(_:)` keeps what the
@@ -283,9 +278,6 @@ final class NotesNSTextView: NSTextView {
         types: NSTextCheckingResult.CheckingType.link.rawValue
     )
 
-    /// Whether the view takes the keyboard when it appears. See ``NotesTextView``.
-    var takesKeyboardOnAppear = true
-
     /// See ``NotesTextView/onEditingChanged``. Told on the keyboard itself rather than on
     /// the first change, so the box owns every key, menu equivalents included, from the
     /// click that puts the caret in it.
@@ -307,7 +299,7 @@ final class NotesNSTextView: NSTextView {
     /// character, so the user can start typing without clicking.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window, takesKeyboardOnAppear else { return }
+        guard let window else { return }
         // As the window becomes key AppKit hands the keyboard to its first key view, which
         // with steps is a line of the checklist; naming this view keeps it here.
         window.initialFirstResponder = self
@@ -341,12 +333,6 @@ final class NotesNSTextView: NSTextView {
         let line = layout.lineFragmentRect(forGlyphAt: caret, effectiveRange: nil)
         guard line.minY <= first.minY else { return super.moveUp(sender) }
         onMoveUpFromTop()
-    }
-
-    /// `Esc` lets go of the keyboard, which is what saves a box that waits to be clicked.
-    override func cancelOperation(_ sender: Any?) {
-        guard !takesKeyboardOnAppear else { return super.cancelOperation(sender) }
-        window?.makeFirstResponder(nil)
     }
 
     /// Whatever is on the clipboard arrives as plain text in the box's own font, so a

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Carries the page before and after: `previous == nil` creates it, `new == nil`
 /// deletes it, and both set changes the fields in ``fields``. A tag with no record is
-/// already a page on screen, so the first edit of one - a rename, notes - creates its
+/// already a page on screen, so the first edit of one, a rename, creates its
 /// record, and its undo removes the record again. A creation sends only ``fields``,
 /// what the user set, plus what a page cannot exist without.
 public struct EditPage: Command {

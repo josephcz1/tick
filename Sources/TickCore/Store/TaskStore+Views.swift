@@ -151,7 +151,7 @@ extension TaskStore {
     }
 
     /// Open tasks in the list on screen: the destination's, or a search's results while one
-    /// holds text. What the footer counts. An ideas page's ideas are not tasks yet.
+    /// holds text. What the footer counts.
     public var openCountOnScreen: Int {
         if isSearching { return groupedTasks().reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count } }
         switch destination {
@@ -160,23 +160,17 @@ extension TaskStore {
         case .upcoming:
             return upcomingGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
         case .page(let tag):
-            let isIdeas = pages[tag]?.isIdeas == true
-            return listRows().lazy.filter {
-                !$0.isCompleted && !(isIdeas && Self.hasIdeaShape($0)) && self.tags(of: $0).contains(tag)
-            }.count
+            return listRows().lazy.filter { !$0.isCompleted && self.tags(of: $0).contains(tag) }.count
         }
     }
 
     /// Every page the sidebar lists: every tag on a task here, and every page with a record
-    /// of its own, alphabetically by the name it shows. Each counts its open tasks; an ideas
-    /// page's ideas are not tasks yet.
+    /// of its own, alphabetically by the name it shows. Each counts its open tasks.
     public func sidebarPages() -> [SidebarPage] {
         var open: [String: Int] = [:]
         for task in listRows() {
-            let isIdeaShaped = Self.hasIdeaShape(task)
             for tag in tags(of: task) {
-                let isOpenTask = !task.isCompleted && !(isIdeaShaped && pages[tag]?.isIdeas == true)
-                open[tag, default: 0] += isOpenTask ? 1 : 0
+                open[tag, default: 0] += task.isCompleted ? 0 : 1
             }
         }
         for tag in pages.keys where open[tag] == nil { open[tag] = 0 }

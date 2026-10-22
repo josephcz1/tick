@@ -158,7 +158,7 @@ public enum DayBoundary {
     /// kept on disk, hidden from the list. A step is never hidden on its own account; see
     /// ``hiddenIDs(in:now:calendar:)``.
     public static func isHidden(_ task: Task, now: Date, calendar: Calendar) -> Bool {
-        // A page keeps its whole history, so its goal, its Done and Delete Page see every
+        // A page keeps its whole history, so its Done and Delete Page see every
         // task ever ticked off in it; a step is shown with its task.
         guard let completedAt = task.completedAt, task.parentID == nil, task.tags.isEmpty else { return false }
         return Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > donePruneDays

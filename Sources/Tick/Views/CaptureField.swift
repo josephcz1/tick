@@ -83,11 +83,9 @@ struct CaptureBar: View {
     // MARK: Field
 
     /// The sidebar's page name field and the search field each take the keyboard in turn
-    /// while the focus machine is capturing; the capture field has it otherwise. While the
-    /// page's notes box holds the keyboard, none of them reaches for it.
+    /// while the focus machine is capturing; the capture field has it otherwise.
     private var isFocused: Bool {
         controller.store.focus == .capturing && !controller.isFilterActive && !controller.isSideFieldActive
-            && !controller.isEditingPageNotes
     }
 
     private var field: some View {
@@ -172,8 +170,7 @@ struct CaptureBar: View {
             CaptureTextField(
                 text: filterText,
                 placeholder: "Search all tasks",
-                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && !controller.isSideFieldActive
-                    && !controller.isEditingPageNotes,
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && !controller.isSideFieldActive,
                 fontSize: Theme.captureFontSize - 1,
                 onSubmit: { _ in controller.focusSearchResults() },
                 onCancel: { controller.perform(.clearFilter) },
@@ -318,10 +315,11 @@ struct CaptureTextField: NSViewRepresentable {
 
         guard let window = field.window else { return }
         guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
-        // Another text view mid-hand-over - the page's notes box, clicked - is already the
-        // window's first responder but has not been told yet, so the focus machine has not
-        // heard either, and SwiftUI updates in between. Taking the keyboard now would
-        // undo the click; once the hand-over finishes, look again.
+        // Another text view mid-hand-over - the notes box's text, clicked while one of its
+        // checklist lines wanted the keyboard - is already the window's first responder but
+        // has not been told yet, so the focus state has not heard either, and SwiftUI
+        // updates in between. Taking the keyboard now would undo the click; once the
+        // hand-over finishes, look again.
         if let other = window.firstResponder as? NSTextView, !other.isFieldEditor {
             let coordinator = context.coordinator
             _Concurrency.Task { @MainActor [weak field] in

@@ -5,8 +5,8 @@ import Foundation
 /// ```
 /// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","seq":17,
 ///  "task":"6F9A…","v":2,"value":"buy milk","wall":1791234567123}
-/// {"count":0,"device":"9f2c…","field":"notes","gen":"4b1e…","op":"set","page":"school",
-///  "seq":18,"subject":"page","v":2,"value":"office hours tue","wall":1791234567456}
+/// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","page":"school",
+///  "seq":18,"subject":"page","v":2,"value":"School","wall":1791234567456}
 /// ```
 ///
 /// A line with no `subject` is about a task, named by `task`; format 1 wrote only those.
@@ -20,7 +20,8 @@ public enum SyncWire {
     /// The format this build writes, and the newest it reads.
     ///
     /// - 1: tasks.
-    /// - 2: deadlines and steps (`deadlineAt`, `deadlineHasTime`, `parent`). Every
+    /// - 2: deadlines and steps (`deadlineAt`, `deadlineHasTime`, `parent`), and pages
+    ///   (`title`, `createdAt`, delete and undelete). Every
     ///   file this build writes says 2, so a Tick that reads only 1 stops reading this
     ///   Mac rather than half understanding it; format 1 input still reads as before.
     public static let version = 2

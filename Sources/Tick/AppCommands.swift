@@ -159,44 +159,14 @@ final class AppController {
     /// `true` while `Command` is held, when the sidebar shows each numbered page's key.
     var isCommandHeld = false
 
-    /// What a page header's field sets: its goal or its timeframe.
-    enum HeaderFieldKind: Hashable {
-        case goal
-        case timeframe
-    }
-
-    /// A page header's field, while it shows. Like the sidebar's name field it holds the
-    /// keyboard as the capture field does.
-    struct HeaderField: Hashable {
-        let tag: String
-        let kind: HeaderFieldKind
-    }
-
-    private(set) var headerField: HeaderField?
-    var headerDraft = ""
-    /// Why the phrase typed names no goal or timeframe, shown under the field.
-    private(set) var headerRefusal: String?
-
-    /// The page whose goal field shows, if one does.
-    var goalEditingTag: String? { headerField?.kind == .goal ? headerField?.tag : nil }
-
     /// `true` while a field other than the capture and search fields holds the keyboard
-    /// in the capturing state: the sidebar's name field or a page header's field. A header
-    /// field counts only while its page is on screen: a page that vanished took the field
-    /// with it.
+    /// in the capturing state: the sidebar's name field.
     var isSideFieldActive: Bool {
-        pageNaming != nil || (headerField != nil && headerField?.tag == store.destination.pageTag)
+        pageNaming != nil
     }
 
     /// The page whose Delete Page is waiting on its confirmation.
     private(set) var pageToDelete: String?
-
-    /// `true` while the page header's notes box holds the keyboard. Like the notes box, it
-    /// owns the keyboard then: no list command runs.
-    private(set) var isEditingPageNotes = false
-    /// What the page's notes box holds while it is being edited; saved when it lets go.
-    var pageNotesDraft = ""
-    private var pageNotesTag: String?
 
     init(store: TaskStore, flavor: AppFlavor = .standard) {
         self.store = store
@@ -250,7 +220,6 @@ final class AppController {
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
         guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil,
-              !isEditingPageNotes || leavesPageNotes(action),
               FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
@@ -261,18 +230,11 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .clearDeadline: return selectedTask?.deadlineAt != nil
-        case .turnIntoPage: return selectedTask.map { store.canTurnIntoPage($0) } ?? false
         // Today's Done is the only one Clear Done empties, so it is offered only there.
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - 3)
-        case .renamePage, .deletePage, .editGoal: return store.destination.pageTag != nil
-        case .removeGoal: return store.destination.pageTag.flatMap { store.page($0)?.goal } != nil
-        case .editTimeframe, .toggleIdeasPage: return store.destination.pageTag != nil
-        case .removeTimeframe: return store.destination.pageTag.flatMap { store.page($0)?.timeframe } != nil
-        case .makeItATask: return selectedTask.map { store.isIdea($0) } ?? false
-        // An idea has no checkbox: Make it a Task is how it moves on.
-        case .toggleComplete: return !(selectedTask.map { store.isIdea($0) } ?? false)
+        case .renamePage, .deletePage: return store.destination.pageTag != nil
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -282,16 +244,6 @@ final class AppController {
     /// The sheet is read-only, so it does not wait for storage: a user can read the
     /// shortcuts while saved tasks are still loading. It never stacks on a row popover,
     /// which already owns the keyboard.
-    /// What the page's notes box lets through while it holds the keyboard: going to
-    /// another list, the capture field or the search, each of which lets go of the box and
-    /// so saves it, and the sidebar. Every other key is the box's own, `Cmd-Z` included.
-    private func leavesPageNotes(_ action: AppAction) -> Bool {
-        switch action {
-        case .show, .showPage, .newPage, .focusCapture, .beginFilter, .toggleSidebar: true
-        default: false
-        }
-    }
-
     private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
         guard !isRowPopoverOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         switch action {
@@ -329,12 +281,10 @@ final class AppController {
             TickLog.app.debug("refused \(String(describing: action)) in focus \(String(describing: self.store.focus))")
             return
         }
-        // Anything else the window is asked to do moves on from the page's notes box and
-        // from the sidebar's name field, which keeps nothing.
+        // Anything else the window is asked to do moves on from the sidebar's name field,
+        // which keeps nothing.
         if action != .toggleSidebar {
-            endPageNotes()
             cancelPageName()
-            cancelHeaderField()
         }
 
         switch action {
@@ -384,32 +334,6 @@ final class AppController {
             guard let tag = store.destination.pageTag else { return }
             beginNaming(.rename(tag))
 
-        case .editGoal:
-            guard let tag = store.destination.pageTag else { return }
-            beginHeaderField(.goal, for: tag)
-
-        case .removeGoal:
-            guard let tag = store.destination.pageTag else { return }
-            removeGoal(of: tag)
-
-        case .editTimeframe:
-            guard let tag = store.destination.pageTag else { return }
-            beginHeaderField(.timeframe, for: tag)
-
-        case .removeTimeframe:
-            guard let tag = store.destination.pageTag else { return }
-            removeTimeframe(of: tag)
-
-        case .toggleIdeasPage:
-            guard let tag = store.destination.pageTag else { return }
-            touch()
-            store.setPageKind(tag, to: store.page(tag)?.isIdeas == true ? .list : .ideas)
-
-        case .makeItATask:
-            guard let id = store.selectedTaskID else { return }
-            touch()
-            store.makeItATask(id)
-
         case .deletePage:
             guard let tag = store.destination.pageTag else { return }
             requestDeletePage(tag)
@@ -422,12 +346,6 @@ final class AppController {
             touch()
             // In Today a row with steps ticks its next one, as its checkbox does.
             store.toggleComplete(store.tickTarget(of: task, inToday: store.destination == .today && !store.isSearching))
-
-        case .turnIntoPage:
-            guard let id = store.selectedTaskID else { return }
-            touch()
-            guard let tag = store.turnIntoPage(id) else { return }
-            show(.page(tag))
 
         case .beginInlineEdit:
             beginInlineEdit()
@@ -743,10 +661,8 @@ final class AppController {
     /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
         dropPageNaming()
-        dropHeaderField()
         closeNotes()
         dismissDatePopover()
-        endPageNotes()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
         if destination != store.destination {
@@ -769,10 +685,8 @@ final class AppController {
     /// Open the sidebar's name field for a new page or a rename, taking the keyboard.
     /// Whatever the window was in the middle of settles first.
     private func beginNaming(_ naming: PageNaming) {
-        dropHeaderField()
         closeNotes()
         dismissDatePopover()
-        endPageNotes()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         touch()
         isSidebarVisible = true
@@ -823,72 +737,6 @@ final class AppController {
         transition(.focusList)
     }
 
-    // MARK: Goals and timeframes
-
-    /// "Add goal", "Add timeframe", their Change items and the Page menu: the page
-    /// header's field for it, holding the keyboard, empty to begin with.
-    func beginHeaderField(_ kind: HeaderFieldKind, for tag: String) {
-        guard acceptsInput, !isShowingShortcuts else { return }
-        closeNotes()
-        dismissDatePopover()
-        endPageNotes()
-        dropPageNaming()
-        if store.focus.editingTaskID != nil { commitInlineEdit() }
-        touch()
-        headerDraft = ""
-        headerRefusal = nil
-        headerField = HeaderField(tag: tag, kind: kind)
-        transition(.focusCapture)
-    }
-
-    /// `Return` in the header's field: a phrase that names a goal, or a timeframe, sets it
-    /// as one undo step; one that names none keeps the field open and says what would.
-    func commitHeaderField() {
-        guard let field = headerField else { return }
-        switch field.kind {
-        case .goal:
-            guard store.setPageGoal(field.tag, phrase: headerDraft) else {
-                headerRefusal = "Try a count and a time: 12 this year, 4 this month, 10 by Nov 15."
-                return
-            }
-        case .timeframe:
-            guard store.setPageTimeframe(field.tag, phrase: headerDraft) else {
-                headerRefusal = "Try a season or a month: this fall, next summer, spring 2027, by December."
-                return
-            }
-        }
-        cancelHeaderField()
-    }
-
-    /// `Esc` in the header's field, or the window moving on: nothing changes, and the list
-    /// takes the keyboard.
-    func cancelHeaderField() {
-        guard headerField != nil else { return }
-        dropHeaderField()
-        transition(.focusList)
-    }
-
-    private func dropHeaderField() {
-        guard headerField != nil else { return }
-        headerField = nil
-        headerDraft = ""
-        headerRefusal = nil
-    }
-
-    /// Remove Goal in a page's header menu or the Page menu: one undo step.
-    func removeGoal(of tag: String) {
-        guard acceptsInput, store.page(tag)?.goal != nil else { return }
-        touch()
-        store.setPageGoal(tag, target: nil, start: nil, end: nil)
-    }
-
-    /// Remove Timeframe in a page's header menu or the Page menu: one undo step.
-    func removeTimeframe(of tag: String) {
-        guard acceptsInput, store.page(tag)?.timeframe != nil else { return }
-        touch()
-        store.setPageTimeframe(tag, label: nil, end: nil)
-    }
-
     /// Close the name field, if open, leaving the keyboard to whatever takes it next.
     private func dropPageNaming() {
         guard pageNaming != nil else { return }
@@ -903,7 +751,6 @@ final class AppController {
         cancelPageName()
         closeNotes()
         dismissDatePopover()
-        endPageNotes()
         if store.focus.editingTaskID != nil { commitInlineEdit() }
         pageToDelete = tag
     }
@@ -919,35 +766,6 @@ final class AppController {
 
     func cancelDeletePage() {
         pageToDelete = nil
-    }
-
-    /// The page header's notes box took the keyboard. The capture field and the name
-    /// field stand aside while it holds it (see `CaptureBar`), so neither takes it back.
-    func beginPageNotes() {
-        guard let tag = store.destination.pageTag, acceptsInput else { return }
-        // First: SwiftUI can re-render on the very next change, inside the box's own
-        // `becomeFirstResponder`, and a capture field that saw the box closed would take
-        // the keyboard straight back.
-        isEditingPageNotes = true
-        dropPageNaming()
-        dropHeaderField()
-        pageNotesTag = tag
-        pageNotesDraft = store.page(tag)?.notes ?? ""
-    }
-
-    /// The notes box let go of the keyboard, or the window moved on: save what it holds as
-    /// one undo step. Nothing is recorded when it did not change.
-    func endPageNotes() {
-        guard isEditingPageNotes, let tag = pageNotesTag else { return }
-        isEditingPageNotes = false
-        pageNotesTag = nil
-        if isPersistenceReady { store.editPageNotes(tag, to: pageNotesDraft) }
-        pageNotesDraft = ""
-    }
-
-    /// The notes the page header shows: the draft while it is being edited.
-    func pageNotesText(for tag: String) -> String {
-        isEditingPageNotes && pageNotesTag == tag ? pageNotesDraft : store.page(tag)?.notes ?? ""
     }
 
     /// `Return` in the search field: the results take the keyboard with the first one
@@ -1060,11 +878,8 @@ final class AppController {
     /// Focus moved by something other than a command - a click in the list picking a row.
     /// It goes through ``write(_:)`` so it cannot strand an open edit.
     func setFocus(_ mode: FocusMode) {
-        // A click on a row or the capture field moves on from the page's notes box and
-        // from the sidebar's name field and a page's goal field.
-        endPageNotes()
+        // A click on a row or the capture field moves on from the sidebar's name field.
         dropPageNaming()
-        dropHeaderField()
         write(mode)
     }
 
@@ -1186,7 +1001,6 @@ final class AppController {
         guard acceptsInput else { return }
         dismissDatePopover()
         closeNotes()
-        endPageNotes()
         cancelPageName()
         pageToDelete = nil
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
@@ -1379,24 +1193,14 @@ struct TickCommands: Commands {
         CommandMenu("Page") {
             item("Rename Page…", .renamePage)
             item("Delete Page…", .deletePage)
-            Divider()
-            item("Set Goal…", .editGoal)
-            item("Remove Goal", .removeGoal)
-            item("Set Timeframe…", .editTimeframe)
-            item("Remove Timeframe", .removeTimeframe)
-            Divider()
-            item(controller.store.destination.pageTag.flatMap { controller.store.page($0)?.isIdeas } == true
-                 ? "Use as Task List" : "Use as Ideas Page", .toggleIdeasPage)
         }
 
         CommandMenu("Task") {
             item("Toggle Complete  (Space)", .toggleComplete)
-            item("Make it a Task", .makeItATask)
             item("Edit Title  (Return)", .beginInlineEdit)
             item("Notes…", .openNotes, key: "i")
             item("Delete Task", .deleteSelection, key: .delete)
             item("Clear Done", .clearDone)
-            item("Turn into Page", .turnIntoPage)
             Divider()
             item("Move Up in Section", .moveWithinSection(delta: -1), key: .upArrow)
             item("Move Down in Section", .moveWithinSection(delta: 1), key: .downArrow)

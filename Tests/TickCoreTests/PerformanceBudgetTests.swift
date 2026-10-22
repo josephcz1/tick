@@ -192,24 +192,6 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 2, "the sidebar's pages took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// Every page goal's progress, which the header, the sidebar and the Today footer read:
-    /// one walk of the tasks for all goals at once, half of them ticked off and every one
-    /// carrying a goal page's tag. Bounded under 2 sorts, as the sidebar's pages are.
-    func testGoalCountsAtFiveThousandTasksFitInAFrame() {
-        let seeds = lensSeeds().enumerated().map { index, task -> TickTask in
-            var done = task
-            if index.isMultiple(of: 2) { done.completedAt = Fixtures.date(2026, 3 + index % 6, 1 + index % 27, 9) }
-            return done
-        }
-        let store = Fixtures.store(tasks: seeds)
-        for course in 0..<20 { store.setPageGoal("course\(course)", phrase: "100") }
-        store.setPageGoal("term", phrase: "2000")
-        var goals = 0
-        let cost = costInSorts(of: store) { goals = store.goalProgress().count + (store.goalFurthestBehind() == nil ? 0 : 1) }
-        XCTAssertEqual(goals, 22)
-        XCTAssertLessThan(cost.sorts, 2, "goal progress took \(cost.elapsed), \(cost.sorts) sorts")
-    }
-
     // MARK: - Importing a batch from the other Mac
 
     /// A thousand changes from the other Mac arriving at once into a 5,000-task list are

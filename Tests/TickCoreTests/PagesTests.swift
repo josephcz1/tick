@@ -36,9 +36,9 @@ final class PagesTests: XCTestCase {
     }
 
     func testANameThatDoesNotStartWithALetterGetsAPrefix() {
-        XCTAssertEqual(PageSlug.tag(for: "2027 goals", taken: []), .success("p-2027-goals"))
+        XCTAssertEqual(PageSlug.tag(for: "2027 trips", taken: []), .success("p-2027-trips"))
         XCTAssertEqual(PageSlug.tag(for: "_drafts", taken: []), .success("p-_drafts"))
-        if case .success(let tag) = PageSlug.tag(for: "2027 goals", taken: []) {
+        if case .success(let tag) = PageSlug.tag(for: "2027 trips", taken: []) {
             XCTAssertTrue(Tags.isName(tag), "what New Page makes is always a tag a title can carry")
         }
     }
@@ -182,9 +182,9 @@ final class PagesTests: XCTestCase {
             task("read piranesi #reading"),
             task("returned #books", completed: Fixtures.date(2026, 9, 21, 9)),
         ])
-        store.createPage(tag: "ideas", title: "Ideas")
+        store.createPage(tag: "hobbies", title: "Hobbies")
         let pages = store.sidebarPages()
-        XCTAssertEqual(pages.map(\.displayName), ["Books", "Ideas", "Reading"])
+        XCTAssertEqual(pages.map(\.displayName), ["Books", "Hobbies", "Reading"])
         XCTAssertEqual(pages.map(\.openCount), [1, 0, 2])
         XCTAssertEqual(pages.map(\.hasRecord), [false, true, false])
     }

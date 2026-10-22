@@ -134,4 +134,11 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 
 ## Amendments
 
+- 2026-10-21, slice 1, decisions the plan left open:
+  the page header drops its `4 open · 2 done` line as well, keeping only the dot and the name, since the sidebar already counts what is open and the list shows the rest;
+  a format 2 page line naming a field the page no longer has (`notes`, `kind`, the goal and timeframe fields) stops the reader like any unknown field, as strict reading requires, rather than being skipped, since no Tick that wrote them ever shipped;
+  the notes text view's wait-to-be-clicked mode existed only for the page's notes box and went with it, while the capture field's wait for another text view's keyboard hand-over stays, since a click from a checklist line into a task's notes box rests on it until slice 4 removes the checklist;
+  a ticked-off task that carries a tag is still never hidden after seven days, since a page's Done and Delete Page still need its whole history;
+  the page evidence now also shows Rename's field and the renamed header, so New Page, Rename and Delete Page all have frames.
+
 ## Learnings

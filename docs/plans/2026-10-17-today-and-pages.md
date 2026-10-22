@@ -548,6 +548,7 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   on a page with no tasks the header's count is left out rather than kept invisible, so "Add goal" starts its line.
 - 2026-10-17, slice 12 review: an idea is reachable without the row menu, through Task ▸ Make it a Task and, for VoiceOver, a bullet read as `Idea` with Make it a Task as the row's action; a timeframe whose end has passed dims and says `ended`, as a goal does, so the stored end is used; the chip keeps its size beside a long name at the narrowest window, which the evidence now shows; a mounted-view test proves an ideas page draws bullets for its ideas and a checkbox for its task, by pixels, since SwiftUI builds no accessibility tree until an assistive client asks.
 - 2026-10-17, slice 1 review: a whole task is sent with its optional format 2 fields first (`SyncField.sendOrder`), so a Mac reading part of the batch never shows a step as a loose row; backups are written under a temporary name and moved into place; a format 1 line carrying a format 2 field is malformed.
+- 2026-10-21: slice 1 of [Simpler Today and Pages](2026-10-21-simpler-today-and-pages.md) removed page notes, ideas pages, goals, timeframes, the page header's `…` menu and Turn into Page, and cut the `page` table and format 2's page fields down to `title` and `createdAt`, in place; the decisions and amendments above about those features record what was built, not what ships.
 
 ## Learnings
 

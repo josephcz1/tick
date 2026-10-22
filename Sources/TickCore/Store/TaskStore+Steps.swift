@@ -219,48 +219,6 @@ extension TaskStore {
         return keys
     }
 
-    // MARK: - Turn into Page
-
-    /// Turn a big task into a page: a page named after its title, its tags left out; the
-    /// task's notes become the page's; each step becomes a task in the page, undated, in
-    /// the same order; the task itself carries the page's tag and keeps its day and
-    /// deadline. One undo step. Returns the page's tag, or `nil` for a step or a title
-    /// with nothing a page can be named.
-    @discardableResult
-    public func turnIntoPage(_ id: UUID) -> String? {
-        guard let owner = task(id: id), canTurnIntoPage(owner) else { return nil }
-        let name = Tags.strippingTags(from: owner.title).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard case .success(let tag) = PageSlug.tag(for: name, taken: takenPageTags) else { return nil }
-        let page = Page(tag: tag, title: name, notes: owner.notes, createdAt: now, updatedAt: now)
-        var fields: Set<PageField> = [.title, .createdAt]
-        if page.notes != nil { fields.insert(.notes) }
-        var commands: [any Command] = [EditPage(tag: tag, previous: nil, new: page, fields: fields, undoName: "Turn into Page")]
-
-        var task = owner
-        task.title = owner.title + " #" + tag
-        task.notes = nil
-        task.updatedAt = now
-        commands.append(EditTask(before: owner, after: task, undoName: "Turn into Page"))
-        for step in steps(of: id) {
-            var loose = step
-            loose.parentID = nil
-            loose.title = step.title + " #" + tag
-            loose.updatedAt = now
-            commands.append(EditTask(before: step, after: loose, undoName: "Turn into Page"))
-        }
-        perform(CompositeCommand(undoName: "Turn into Page", commands))
-        return tag
-    }
-
-    /// `true` when `task` can become a page: a task, not a step, whose title names one
-    /// once its tags are left out.
-    public func canTurnIntoPage(_ task: Task) -> Bool {
-        guard isListRow(task) else { return false }
-        let name = Tags.strippingTags(from: task.title).trimmingCharacters(in: .whitespacesAndNewlines)
-        if case .success = PageSlug.tag(for: name, taken: []) { return true }
-        return false
-    }
-
     // MARK: - Building blocks
 
     /// The ``ToggleComplete`` that ticks `task` off, or back on.

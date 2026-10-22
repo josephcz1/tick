@@ -134,17 +134,10 @@ public enum Migrations {
             try db.execute(sql: "ALTER TABLE \(taskTableName) ADD COLUMN \(Column.parentID) TEXT")
             try db.execute(sql: """
                 CREATE TABLE \(pageTableName) (
-                    tag             TEXT    PRIMARY KEY NOT NULL,
-                    title           TEXT,
-                    notes           TEXT,
-                    kind            TEXT    NOT NULL DEFAULT 'list',
-                    goal_target     INTEGER,
-                    goal_start      REAL,
-                    goal_end        REAL,
-                    timeframe_label TEXT,
-                    timeframe_end   REAL,
-                    created_at      REAL    NOT NULL,
-                    updated_at      REAL    NOT NULL
+                    tag        TEXT    PRIMARY KEY NOT NULL,
+                    title      TEXT,
+                    created_at REAL    NOT NULL,
+                    updated_at REAL    NOT NULL
                 ) STRICT
                 """)
             // Sync's bookkeeping now says which subject each row is about: a task by id,

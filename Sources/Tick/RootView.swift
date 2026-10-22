@@ -79,10 +79,6 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
-        // The page's notes box letting go hands the keyboard back to the list.
-        .onChange(of: controller.isEditingPageNotes) { _, editing in
-            if !editing, store.focus == .browsing { listHasKeyboard = true }
-        }
         .alert(
             deleteQuestion,
             isPresented: Binding(get: { controller.pageToDelete != nil }, set: { if !$0 { controller.cancelDeletePage() } }),
@@ -135,8 +131,7 @@ struct RootContent: View {
             hairline
             // A search shows every list's tasks, so it has no page to head.
             if let tag = store.destination.pageTag, !store.isSearching {
-                PageHeaderView(controller: controller, tag: tag)
-                    .disabled(!controller.acceptsInput)
+                PageHeaderView(store: store, tag: tag)
                     .id(tag)
             }
             list
@@ -144,8 +139,7 @@ struct RootContent: View {
             // The sidebar shows how sync is doing; with it hidden, the footer does.
             FooterView(
                 store: store, syncProblem: controller.isSidebarVisible ? nil : controller.syncProblem,
-                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() },
-                onOpenPage: { controller.openPage($0) })
+                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() })
         }
         .frame(minWidth: Theme.windowMinWidth)
     }

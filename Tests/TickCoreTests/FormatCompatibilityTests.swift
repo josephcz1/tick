@@ -182,7 +182,7 @@ final class FormatCompatibilityTests: XCTestCase {
                           deadlineAt: Date(timeIntervalSince1970: day + 3 * 86_400 + 15 * 3_600), deadlineHasTime: true)
         let step = Task(id: fixtureID(22), title: "draft", sortKey: 0,
                         createdAt: Date(timeIntervalSince1970: day), updatedAt: Date(timeIntervalSince1970: day), parentID: parent.id)
-        let page = Page(tag: "school", title: "School", notes: "office hours tue", createdAt: Date(timeIntervalSince1970: day),
+        let page = Page(tag: "school", title: "School", createdAt: Date(timeIntervalSince1970: day),
                         updatedAt: Date(timeIntervalSince1970: day))
         var ops: [SyncEntry] = []
         var n: Int64 = 0
@@ -230,7 +230,7 @@ final class FormatCompatibilityTests: XCTestCase {
         let parent = try XCTUnwrap(snapshot.records[fixtureID(21)]?.syncedTask(id: fixtureID(21), updatedAt: Fixtures.now))
         XCTAssertNotNil(parent.deadlineAt)
         XCTAssertTrue(parent.deadlineHasTime)
-        XCTAssertEqual(snapshot.pages["school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now)?.notes, "office hours tue")
+        XCTAssertEqual(snapshot.pages["school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now)?.title, "School")
     }
 
     // MARK: - 5: migrating a format 1 database

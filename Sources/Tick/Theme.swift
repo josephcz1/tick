@@ -217,10 +217,6 @@ enum Theme {
     static let notesStepGap: CGFloat = 8
     static let notesStepsMaxVisible = 8
 
-    /// An idea's bullet, in the checkbox's place.
-    static let ideaBulletSize: CGFloat = 6
-    static let ideaBulletOpacity: Double = 0.7
-
     // MARK: - Page header
 
     /// A page's header, above its list at a fixed height so rows stay 34 pt: the dot sits
@@ -229,27 +225,6 @@ enum Theme {
     static let pageHeaderBottomPadding: CGFloat = 10
     static let pageHeaderTitleSize: CGFloat = 20
     static let pageHeaderDotSize: CGFloat = 10
-    static let pageHeaderMetaFontSize: CGFloat = sidebarCountFontSize
-    static let pageHeaderMetaTopPadding: CGFloat = 2
-    static let pageHeaderNotesTopPadding: CGFloat = 8
-    /// Three lines of notes; more scroll inside the box.
-    static let pageHeaderNotesHeight: CGFloat = 50
-    static let pageHeaderMetaGap: CGFloat = 10
-    /// The goal line: a 4 pt bar with a taller pace mark, then its count.
-    static let pageHeaderGoalTopPadding: CGFloat = 6
-    static let pageHeaderGoalHeight: CGFloat = 20
-    static let pageHeaderGoalBarWidth: CGFloat = 140
-    static let pageHeaderGoalBarHeight: CGFloat = 4
-    static let pageHeaderGoalTrackOpacity: Double = 0.1
-    static let pageHeaderGoalPaceWidth: CGFloat = 1.5
-    static let pageHeaderGoalPaceHeight: CGFloat = 10
-    static let pageHeaderGoalPaceOpacity: Double = 0.55
-    static let pageHeaderGoalFieldWidth: CGFloat = 220
-    /// The timeframe chip after the page's name, and the header's menu at the right.
-    static let pageHeaderChipPaddingX: CGFloat = 7
-    static let pageHeaderChipPaddingY: CGFloat = 2
-    static let pageHeaderChipFillOpacity: Double = 0.07
-    static let pageHeaderMenuIconSize: CGFloat = 15
 
     // MARK: - Shortcut sheet
 

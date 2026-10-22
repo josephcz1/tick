@@ -91,12 +91,9 @@ final class PageControllerTests: XCTestCase {
         XCTAssertNil(controller.pageNaming, "the capture field gets the keyboard back")
         XCTAssertEqual(store.focus, .capturing)
 
-        // A tag label, and the page's notes box.
+        // A tag label.
         controller.perform(.newPage)
         controller.openPage("school")
-        XCTAssertNil(controller.pageNaming)
-        controller.perform(.renamePage)
-        controller.beginPageNotes()
         XCTAssertNil(controller.pageNaming)
         XCTAssertTrue(store.pages.isEmpty)
     }
@@ -196,62 +193,6 @@ final class PageControllerTests: XCTestCase {
         // A new tag sorting first moves no number.
         store.add(title: "aaa #aardvark", dueAt: nil, hasTime: false)
         XCTAssertEqual(controller.numberedPages, ["essay", "reading"])
-    }
-
-    // MARK: - The page's notes box
-
-    func testThePagesNotesAreSavedOnceWhenTheBoxLetsGo() {
-        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
-        let store = controller.store
-        controller.perform(.show(.page("school")))
-        controller.beginPageNotes()
-        XCTAssertTrue(controller.isEditingPageNotes)
-        XCTAssertFalse(controller.canPerform(.toggleComplete), "the box owns the keyboard")
-        controller.pageNotesDraft = "office"
-        controller.pageNotesDraft = "office hours tue"
-        XCTAssertNil(store.page("school"), "nothing is saved while typing")
-        XCTAssertEqual(controller.pageNotesText(for: "school"), "office hours tue")
-
-        controller.endPageNotes()
-        XCTAssertFalse(controller.isEditingPageNotes)
-        XCTAssertEqual(store.page("school")?.notes, "office hours tue")
-        controller.perform(.undo)
-        XCTAssertNil(store.page("school"), "one undo step takes the whole edit")
-    }
-
-    func testOpeningAndLeavingTheBoxWithoutTypingRecordsNothing() {
-        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
-        controller.perform(.show(.page("school")))
-        controller.beginPageNotes()
-        controller.endPageNotes()
-        XCTAssertNil(controller.store.page("school"))
-        XCTAssertFalse(undo?.canUndo ?? true)
-    }
-
-    func testTheCaptureFieldStandsAsideWhileTheNotesBoxHasTheKeyboard() {
-        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
-        controller.perform(.show(.page("school")))
-        controller.store.focus = .capturing
-        controller.beginPageNotes()
-        XCTAssertFalse(controller.canPerform(.commitCapture(verbatim: false)))
-        XCTAssertTrue(controller.isEditingPageNotes)
-    }
-
-    func testShowingAnotherListOrClickingARowSavesTheNotes() {
-        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
-        let store = controller.store
-        controller.perform(.show(.page("school")))
-        controller.beginPageNotes()
-        controller.pageNotesDraft = "office hours tue"
-        controller.perform(.show(.today))
-        XCTAssertEqual(store.page("school")?.notes, "office hours tue")
-
-        controller.perform(.show(.page("school")))
-        controller.beginPageNotes()
-        controller.pageNotesDraft = "office hours wed"
-        controller.setFocus(.browsing)
-        XCTAssertFalse(controller.isEditingPageNotes)
-        XCTAssertEqual(store.page("school")?.notes, "office hours wed")
     }
 
     // MARK: - Capture inside a page

@@ -240,56 +240,6 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(store.stepSummaries().count, 1, "tasks without steps are left out")
     }
 
-    // MARK: - Turn into Page
-
-    func testTurnIntoPageMakesAPageOfTheTaskItsNotesAndItsSteps() {
-        let (store, essay, steps) = essayWithSteps(title: "Japan trip #travel", due: Fixtures.date(2026, 9, 24))
-        store.editNotes(essay.id, to: "budget 2000")
-        store.setDeadline(essay.id, to: ResolvedDate(date: Fixtures.date(2026, 10, 1), hasTime: false))
-        store.toggleStep(steps[0].id)
-        let before = store.tasks
-
-        let tag = store.turnIntoPage(essay.id)
-        XCTAssertEqual(tag, "japan-trip")
-        XCTAssertEqual(store.page("japan-trip")?.title, "Japan trip")
-        XCTAssertEqual(store.page("japan-trip")?.notes, "budget 2000")
-        let task = store.task(id: essay.id)
-        XCTAssertEqual(task?.title, "Japan trip #travel #japan-trip")
-        XCTAssertNil(task?.notes)
-        XCTAssertEqual(task?.dueAt, Fixtures.date(2026, 9, 24), "keeps its day")
-        XCTAssertEqual(task?.deadlineAt, Fixtures.date(2026, 10, 1), "and its deadline")
-        XCTAssertTrue(store.steps(of: essay.id).isEmpty)
-        store.destination = .page("japan-trip")
-        XCTAssertEqual(Set(store.groupedTasks().flatMap(\.tasks).map(\.id)), Set([essay.id] + steps.map(\.id)),
-                       "the task and its old steps are the page's")
-        let loose = steps.compactMap { store.task(id: $0.id) }
-        XCTAssertTrue(loose.allSatisfy { $0.parentID == nil && $0.dueAt == nil && $0.title.hasSuffix(" #japan-trip") })
-        XCTAssertEqual(loose.sorted(by: Lens.byHand).map(\.id), steps.map(\.id), "in the same order")
-        XCTAssertNotNil(store.task(id: steps[0].id)?.completedAt, "a ticked-off step stays ticked off")
-        XCTAssertEqual(undo.undoActionName, "Turn into Page")
-
-        store.undo()
-        XCTAssertNil(store.page("japan-trip"))
-        XCTAssertEqual(Set(store.tasks), Set(before), "one undo step")
-    }
-
-    func testUndoingTurnIntoPageKeepsWhatTheOtherMacChangedMeanwhile() async throws {
-        let macs = try await TwoMacs.make()
-        let essay = macs.a.store.add(title: "history essay", dueAt: Fixtures.date(2026, 9, 24))
-        macs.a.store.addStep(to: essay.id, title: "outline")
-        try await macs.sync()
-        macs.a.store.turnIntoPage(essay.id)
-        try await macs.sync()
-        macs.b.store.reschedule(essay.id, to: Fixtures.date(2026, 9, 30), hasTime: false)
-        try await macs.sync()
-
-        macs.a.store.undo()
-        XCTAssertEqual(macs.a.store.task(id: essay.id)?.title, "history essay", "the title Turn into Page changed comes back")
-        XCTAssertEqual(macs.a.store.task(id: essay.id)?.dueAt, Fixtures.date(2026, 9, 30), "the other Mac's new day stays")
-        try await macs.sync()
-        XCTAssertEqual(macs.b.store.task(id: essay.id), macs.a.store.task(id: essay.id).map { var task = $0; task.updatedAt = macs.b.store.task(id: essay.id)?.updatedAt ?? task.updatedAt; return task })
-    }
-
     func testClosingTheBoxLeavesAStepTheOtherMacAddedWhileItWasOpen() {
         let (store, essay, steps) = essayWithSteps()
         let opened = Set(steps.map(\.id))
@@ -301,19 +251,6 @@ final class StepsTests: XCTestCase {
         XCTAssertNotNil(late.flatMap { store.task(id: $0.id) }, "not the box's to delete")
         XCTAssertNil(store.task(id: steps[2].id), "and a step deleted meanwhile is not brought back")
         XCTAssertEqual(store.steps(of: essay.id).count, 3)
-    }
-
-    func testATitleThatNamesNoPageCannotBeTurnedIntoOne() {
-        let store = store([Fixtures.task(title: "???"), Fixtures.task(title: "!!!")])
-        XCTAssertTrue(store.tasks.allSatisfy { !store.canTurnIntoPage($0) })
-        XCTAssertNil(store.turnIntoPage(store.tasks[0].id))
-        XCTAssertTrue(store.pages.isEmpty)
-    }
-
-    func testAStepCannotBeTurnedIntoAPage() {
-        let (store, _, steps) = essayWithSteps()
-        XCTAssertNil(store.turnIntoPage(steps[0].id))
-        XCTAssertTrue(store.pages.isEmpty)
     }
 
     // MARK: - Steps stay steps

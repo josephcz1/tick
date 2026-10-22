@@ -25,9 +25,6 @@ struct TaskRowView: View {
     /// checkbox ticks that step.
     let showsNextStep: Bool
 
-    /// `true` for an idea in an ideas page: a bullet where the checkbox would be.
-    let isIdea: Bool
-
     @Binding var focus: FocusMode
 
     /// The app's single inline-edit session. The row draws the field; the draft and the
@@ -56,7 +53,6 @@ struct TaskRowView: View {
         hiddenTag: String? = nil,
         steps: TaskStore.StepSummary? = nil,
         showsNextStep: Bool = false,
-        isIdea: Bool = false,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
@@ -72,7 +68,6 @@ struct TaskRowView: View {
         self.hiddenTag = hiddenTag
         self.steps = steps
         self.showsNextStep = showsNextStep
-        self.isIdea = isIdea
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
@@ -126,22 +121,7 @@ struct TaskRowView: View {
 
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
     /// the task is complete. In the Today view it ticks the row's next step.
-    @ViewBuilder
     private var checkbox: some View {
-        if isIdea {
-            // An idea is not a to-do yet: a bullet, centred where the checkbox sits.
-            Circle()
-                .fill(Color.secondary.opacity(Theme.ideaBulletOpacity))
-                .frame(width: Theme.ideaBulletSize, height: Theme.ideaBulletSize)
-                .frame(width: Theme.checkboxDiameter, height: Theme.checkboxDiameter)
-                .accessibilityElement()
-                .accessibilityLabel("Idea")
-        } else {
-            checkboxButton
-        }
-    }
-
-    private var checkboxButton: some View {
         Button {
             store.clearAwaySummary()
             store.toggleComplete(nextStep?.id ?? task.id)

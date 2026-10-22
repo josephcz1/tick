@@ -26,12 +26,9 @@ final class PageSyncTests: XCTestCase {
     // MARK: - The line format
 
     func testEveryPageOpSurvivesTheLineFormat() throws {
-        let page = Page(tag: "japan-trip", title: "Japan trip", notes: "rail pass\nhttps://example.com", kind: .ideas,
-                        goalTarget: 12, goalStart: Fixtures.now, goalEnd: Fixtures.now.addingTimeInterval(86_400 * 90),
-                        timeframeLabel: "next summer", timeframeEnd: Fixtures.now.addingTimeInterval(86_400 * 300),
-                        createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        let page = Page(tag: "japan-trip", title: "Japan trip", createdAt: Fixtures.now, updatedAt: Fixtures.now)
         var actions: [PageOp.Action] = PageField.allCases.map { .set($0, $0.value(of: page)) }
-        actions += [.set(.title, .null), .set(.goalTarget, .null), .delete, .undelete]
+        actions += [.set(.title, .null), .delete, .undelete]
         for (offset, action) in actions.enumerated() {
             let entry = SyncEntry.page(PageOp(tag: "japan-trip", action: action, stamp: stamp(Int64(offset))))
             let encoded = try line(entry, seq: Int64(offset + 1))
@@ -40,6 +37,17 @@ final class PageSyncTests: XCTestCase {
             XCTAssertFalse(encoded.contains(#""task""#), encoded)
             guard case .op(let decoded) = decode(String(encoded.dropLast())) else { return XCTFail("did not read: \(encoded)") }
             XCTAssertEqual(decoded.entry, entry)
+        }
+    }
+
+    /// A page line carries its name, when it was made, a delete or an undelete, and
+    /// nothing else: a field a page once had in an unshipped build stops the reader like
+    /// any field this Tick does not know.
+    func testAPageLineCarriesOnlyItsNameAndWhenItWasMade() throws {
+        XCTAssertEqual(PageField.allCases, [.title, .createdAt])
+        for field in ["notes", "kind", "goalTarget", "goalStart", "goalEnd", "timeframeLabel", "timeframeEnd"] {
+            let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"\#(field)","value":null}"#
+            XCTAssertEqual(decode(line), .unsupported("field \(field)"), field)
         }
     }
 
@@ -69,8 +77,9 @@ final class PageSyncTests: XCTestCase {
             #"{"count":0,"device":"d","gen":"g","op":"delete","seq":1,"subject":"page","v":2,"wall":1}"#,
             #"{"count":0,"device":"d","gen":"g","op":"delete","seq":1,"subject":"page","page":"school","task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1}"#,
             // A value its field cannot hold.
-            #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"kind","value":"board"}"#,
-            #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"goalTarget","value":2.5}"#,
+            #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"title","value":2}"#,
+            #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"createdAt","value":"today"}"#,
+            #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"subject":"page","page":"school","v":2,"wall":1,"field":"createdAt","value":null}"#,
             // A task line naming a page.
             #"{"count":0,"device":"d","gen":"g","op":"delete","seq":1,"page":"school","task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1}"#,
         ]
@@ -169,8 +178,7 @@ final class PageSyncTests: XCTestCase {
             let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
             try await store.load()
             store.createPage(tag: "school", title: "School")
-            store.editPageNotes("school", to: "  office hours tue  ")
-            store.setPageGoal("school", target: 4, start: Fixtures.now, end: Fixtures.now.addingTimeInterval(86_400))
+            store.renamePage("school", to: "  Classes  ")
             try await store.flush()
             try database.close()
         }
@@ -179,9 +187,8 @@ final class PageSyncTests: XCTestCase {
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
         try await store.load()
         let page = try XCTUnwrap(store.page("school"))
-        XCTAssertEqual(page.title, "School")
-        XCTAssertEqual(page.notes, "office hours tue", "trimmed")
-        XCTAssertEqual(page.goalTarget, 4)
+        XCTAssertEqual(page.title, "Classes", "trimmed")
+        XCTAssertEqual(page.createdAt, Fixtures.now)
     }
 
     // MARK: - Undo and redo
@@ -200,10 +207,7 @@ final class PageSyncTests: XCTestCase {
 
         let edits: [(String, () -> Void, (Page) -> Bool)] = [
             ("Rename Page", { store.renamePage("school", to: "Classes") }, { $0.title == "Classes" }),
-            ("Edit Page Notes", { store.editPageNotes("school", to: "bring the lab book") }, { $0.notes == "bring the lab book" }),
-            ("Use as Ideas Page", { store.setPageKind("school", to: .ideas) }, { $0.kind == .ideas }),
-            ("Set Goal", { store.setPageGoal("school", target: 10, start: Fixtures.now, end: nil) }, { $0.goalTarget == 10 }),
-            ("Set Timeframe", { store.setPageTimeframe("school", label: "this fall", end: Fixtures.now) }, { $0.timeframeLabel == "this fall" }),
+            ("Rename Page", { store.renamePage("school", to: nil) }, { $0.title == nil && $0.displayName == "School" }),
         ]
         for (name, edit, holds) in edits {
             let before = try XCTUnwrap(store.page("school"))
@@ -245,12 +249,13 @@ final class PageSyncTests: XCTestCase {
         let (store, _, undo) = try makeStore()
         try await store.load()
         store.createPage(tag: "school", title: "School")
-        store.editPageNotes("school", to: "  ")
         store.renamePage("school", to: " School ")
-        XCTAssertEqual(undo.undoActionName, "New Page", "neither edit was recorded")
-        store.editPageNotes("school", to: "x")
-        store.editPageNotes("school", to: "  ")
-        XCTAssertNil(store.page("school")?.notes, "blank clears the notes")
+        XCTAssertEqual(undo.undoActionName, "New Page", "the rename was not recorded")
+        store.renamePage("school", to: "  ")
+        XCTAssertNil(store.page("school")?.title, "blank shows the name made from the tag")
+        store.add(title: "kanji drills #japanese")
+        store.renamePage("japanese", to: "  ")
+        XCTAssertNil(store.page("japanese"), "clearing the name of a page with no record makes none")
     }
 
     func testNoPageIsMadeForSomethingThatIsNotATag() async throws {
@@ -278,31 +283,25 @@ final class PageSyncTests: XCTestCase {
     func testAPageMadeOnOneMacAppearsOnTheOther() async throws {
         let macs = try await makeMacs()
         macs.a.store.createPage(tag: "school", title: "School")
-        macs.a.store.editPageNotes("school", to: "office hours tue")
         try await macs.sync()
         let page = try XCTUnwrap(macs.b.store.page("school"))
         XCTAssertEqual(page.title, "School")
-        XCTAssertEqual(page.notes, "office hours tue")
+        XCTAssertEqual(page.createdAt, macs.a.store.page("school")?.createdAt)
         XCTAssertEqual(try macs.b.database.loadPages().map(\.tag), ["school"])
     }
 
-    func testPageNotesEditedOnBothMacsKeepTheLaterEditAndOtherFieldsBothSurvive() async throws {
+    func testAPageRenamedOnBothMacsKeepsTheLaterName() async throws {
         let macs = try await makeMacs()
         macs.a.store.createPage(tag: "school", title: "School")
         try await macs.sync()
 
-        macs.a.store.editPageNotes("school", to: "from A")
-        macs.a.store.setPageKind("school", to: .ideas)
+        macs.a.store.renamePage("school", to: "from A")
         macs.b.advance(by: minute)
-        macs.b.store.editPageNotes("school", to: "from B, a minute later")
         macs.b.store.renamePage("school", to: "Classes")
         try await macs.sync()
 
         for mac in [macs.a, macs.b] {
-            let page = try XCTUnwrap(mac.store.page("school"), mac.name)
-            XCTAssertEqual(page.notes, "from B, a minute later", mac.name)
-            XCTAssertEqual(page.title, "Classes", mac.name)
-            XCTAssertEqual(page.kind, .ideas, mac.name)
+            XCTAssertEqual(mac.store.page("school")?.title, "Classes", mac.name)
         }
     }
 
@@ -313,7 +312,7 @@ final class PageSyncTests: XCTestCase {
 
         macs.a.store.deletePageRecord("school")
         let added = macs.b.store.add(title: "history essay #school")
-        macs.b.store.editPageNotes("school", to: "edited after the delete")
+        macs.b.store.renamePage("school", to: "renamed after the delete")
         try await macs.sync()
 
         for mac in [macs.a, macs.b] {
@@ -328,37 +327,34 @@ final class PageSyncTests: XCTestCase {
         macs.a.store.add(title: "history essay #school")
         try await macs.sync()
 
-        // Neither Mac has a record for the tag yet.
+        // Neither Mac has a record for the tag yet: A names it, and B, a minute later,
+        // gives it a record with no name of its own.
         macs.a.store.renamePage("school", to: "Classes")
         macs.b.advance(by: minute)
-        macs.b.store.editPageNotes("school", to: "office hours tue")
-        macs.b.store.setPageKind("school", to: .ideas)
+        macs.b.store.createPage(tag: "school", title: nil)
         try await macs.sync()
 
         for mac in [macs.a, macs.b] {
             let page = try XCTUnwrap(mac.store.page("school"), mac.name)
             XCTAssertEqual(page.title, "Classes", "\(mac.name): the later first edit did not wipe the rename")
-            XCTAssertEqual(page.notes, "office hours tue", mac.name)
-            XCTAssertEqual(page.kind, .ideas, mac.name)
         }
     }
 
-    /// The other Mac's goal for a page arrives without the page's `createdAt`, so the page
-    /// is not whole here yet; this Mac then names it. Its page shows the goal at once.
+    /// The other Mac's name for a page arrives without the page's `createdAt`, so the page
+    /// is not whole here yet; this Mac then makes the page with no name of its own. Its
+    /// page shows the name at once.
     func testAFirstEditOverPartOfTheOtherMacsPageShowsWhatArrivedOfIt() async throws {
         let macs = try await TwoMacs.make()
-        macs.b.store.setPageGoal("pset", target: 5, start: Fixtures.now, end: nil)
-        try await macs.deliver(from: macs.b, to: macs.a, count: 3)
-        XCTAssertNil(macs.a.store.page("pset"), "goal fields alone are not a page")
+        macs.b.store.renamePage("pset", to: "Problem sets")
+        try await macs.deliver(from: macs.b, to: macs.a, count: 1)
+        XCTAssertNil(macs.a.store.page("pset"), "a name alone is not a page")
 
         macs.a.advance(by: minute)
-        macs.a.store.renamePage("pset", to: "Problem sets")
-        let page = try XCTUnwrap(macs.a.store.page("pset"))
-        XCTAssertEqual(page.title, "Problem sets")
-        XCTAssertEqual(page.goalTarget, 5, "the goal that arrived is part of the page now")
+        macs.a.store.createPage(tag: "pset", title: nil)
+        XCTAssertEqual(macs.a.store.page("pset")?.title, "Problem sets", "the name that arrived is part of the page now")
         try await macs.sync()
         XCTAssertEqual(macs.b.store.page("pset")?.title, "Problem sets")
-        XCTAssertEqual(macs.b.store.page("pset")?.goalTarget, 5)
+        XCTAssertEqual(macs.b.store.page("pset")?.createdAt, macs.a.store.page("pset")?.createdAt)
     }
 
     func testANewPageSendsOnlyWhatTheUserSet() async throws {
@@ -423,15 +419,14 @@ final class PageSyncTests: XCTestCase {
         try await macs.sync()
         macs.a.store.deletePageRecord("school")
         macs.b.advance(by: minute)
-        macs.b.store.editPageNotes("school", to: "edited meanwhile")
+        macs.b.store.renamePage("school", to: "renamed meanwhile")
         try await macs.sync()
 
         macs.a.advance(by: minute * 2)
         macs.a.store.undo()
         try await macs.sync()
         for mac in [macs.a, macs.b] {
-            XCTAssertEqual(mac.store.page("school")?.notes, "edited meanwhile", mac.name)
-            XCTAssertEqual(mac.store.page("school")?.title, "School", mac.name)
+            XCTAssertEqual(mac.store.page("school")?.title, "renamed meanwhile", mac.name)
         }
     }
 

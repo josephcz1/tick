@@ -7,7 +7,7 @@
 - Drag-to-reorder, edge autoscroll, the date popover's placement, and the filtered state have not been exercised interactively.
 - Resident memory at 5,000 tasks is about 67 MB once Today, Upcoming and a page have all been drawn, over the 60 MB budget; almost all of it is SwiftUI drawing each list the first time, not pages keeping their history.
   See [Resident memory](performance-contract.md#resident-memory).
-- The Today view, pages, steps, deadlines, goals, timeframes and ideas pages are covered by tests and by `NativeEvidenceTests` snapshots, but no one has used them by hand yet; that is `Tick Preview.app`'s job before they ship.
+- The Today view, pages, steps and deadlines are covered by tests and by `NativeEvidenceTests` snapshots, but no one has used them by hand yet; that is `Tick Preview.app`'s job before they ship.
 
 ## Fixed
 

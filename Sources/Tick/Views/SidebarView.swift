@@ -70,12 +70,11 @@ struct SidebarView: View {
             .padding(.bottom, Theme.sidebarGroupBottomPadding)
             .accessibilityAddTraits(.isHeader)
         let numbers = Dictionary(uniqueKeysWithValues: controller.numberedPages.enumerated().map { ($1, $0 + 3) })
-        let goals = store.goalProgress()
         ForEach(listed) { page in
             if controller.pageNaming == .rename(page.tag) {
                 nameField(dot: page.tag)
             } else {
-                pageRow(page, number: numbers[page.tag], goal: goals[page.tag])
+                pageRow(page, number: numbers[page.tag])
             }
         }
         if controller.pageNaming == .new {
@@ -92,23 +91,17 @@ struct SidebarView: View {
             .frame(width: Theme.sidebarIconSize)
     }
 
-    private func pageRow(_ page: SidebarPage, number: Int?, goal: GoalProgress?) -> some View {
+    private func pageRow(_ page: SidebarPage, number: Int?) -> some View {
         // While Command is held a numbered page shows its key, so a new #tag never moves one.
-        // A page with a goal counts toward it, `7/12`, rather than what is open.
-        let count = controller.isCommandHeld ? number.map { "⌘\($0)" }
-            : goal.map { "\($0.done)/\($0.goal.target)" } ?? (page.openCount > 0 ? "\(page.openCount)" : nil)
-        let countLabel = goal.map { "\($0.done) of \($0.goal.target) toward the goal" }
+        let count = controller.isCommandHeld ? number.map { "⌘\($0)" } : (page.openCount > 0 ? "\(page.openCount)" : nil)
         return SidebarRow(
             isSelected: store.destination == .page(page.tag),
             isEnabled: controller.canPerform(.show(.page(page.tag))),
             action: { controller.perform(.show(.page(page.tag))) },
             leading: { pageDot(page.tag) },
             title: page.displayName,
-            count: count,
-            countLabel: countLabel
+            count: count
         )
-        // A page's timeframe shows when the pointer rests on its row.
-        .help(store.page(page.tag)?.timeframe?.shownLabel(at: store.now) ?? "")
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
             Divider()
@@ -144,8 +137,7 @@ struct SidebarView: View {
                 CaptureTextField(
                     text: $controller.pageNameDraft,
                     placeholder: "Page name",
-                    isFirstResponder: controller.pageNaming != nil && controller.headerField == nil && store.focus == .capturing
-                        && !controller.isEditingPageNotes,
+                    isFirstResponder: controller.pageNaming != nil && store.focus == .capturing,
                     fontSize: Theme.rowTitleSize,
                     onSubmit: { _ in controller.commitPageName() },
                     onCancel: { controller.cancelPageName() },
@@ -202,8 +194,6 @@ private struct SidebarRow<Leading: View>: View {
     @ViewBuilder let leading: () -> Leading
     let title: String
     let count: String?
-    /// What VoiceOver reads for the count, when the digits alone would not say it.
-    var countLabel: String?
 
     @State private var isHovered = false
 
@@ -222,7 +212,6 @@ private struct SidebarRow<Leading: View>: View {
                         .font(.system(size: Theme.sidebarCountFontSize))
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)
-                        .accessibilityLabel(countLabel ?? count)
                 }
             }
             .padding(.horizontal, Theme.sidebarRowPaddingX)

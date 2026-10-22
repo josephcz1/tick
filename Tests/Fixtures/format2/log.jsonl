@@ -21,11 +21,4 @@
 {"count":0,"device":"f2f2f2f2f2f2f2f2","field":"sortKey","gen":"c2c2c2c2c2c2c2c2","op":"set","seq":21,"task":"F0000000-0000-4000-8000-000000000022","v":2,"value":0,"wall":1790000021000}
 {"count":0,"device":"f2f2f2f2f2f2f2f2","field":"createdAt","gen":"c2c2c2c2c2c2c2c2","op":"set","seq":22,"task":"F0000000-0000-4000-8000-000000000022","v":2,"value":1790060400,"wall":1790000022000}
 {"count":0,"device":"f2f2f2f2f2f2f2f2","field":"title","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":23,"subject":"page","v":2,"value":"School","wall":1790000023000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"notes","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":24,"subject":"page","v":2,"value":"office hours tue","wall":1790000024000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"kind","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":25,"subject":"page","v":2,"value":"list","wall":1790000025000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"goalTarget","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":26,"subject":"page","v":2,"value":null,"wall":1790000026000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"goalStart","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":27,"subject":"page","v":2,"value":null,"wall":1790000027000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"goalEnd","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":28,"subject":"page","v":2,"value":null,"wall":1790000028000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"timeframeLabel","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":29,"subject":"page","v":2,"value":null,"wall":1790000029000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"timeframeEnd","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":30,"subject":"page","v":2,"value":null,"wall":1790000030000}
-{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"createdAt","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":31,"subject":"page","v":2,"value":1790060400,"wall":1790000031000}
+{"count":0,"device":"f2f2f2f2f2f2f2f2","field":"createdAt","gen":"c2c2c2c2c2c2c2c2","op":"set","page":"school","seq":24,"subject":"page","v":2,"value":1790060400,"wall":1790000024000}

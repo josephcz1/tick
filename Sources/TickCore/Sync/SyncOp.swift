@@ -163,19 +163,11 @@ public protocol SyncFieldKind: RawRepresentable<String>, CaseIterable, Hashable,
     func accepts(_ value: SyncValue) -> Bool
 }
 
-/// A page field that syncs between Macs. Each has its own stamp, as a task's do, so a
-/// rename on one Mac and a notes edit on the other both survive.
+/// A page field that syncs between Macs. Each has its own stamp, as a task's do.
 ///
 /// `updatedAt` is absent, as for tasks. The tag is not a field: it is the page.
 public enum PageField: String, SyncFieldKind {
     case title
-    case notes
-    case kind
-    case goalTarget
-    case goalStart
-    case goalEnd
-    case timeframeLabel
-    case timeframeEnd
     case createdAt
 
     /// The fields a page needs before it can show. Everything else defaults to none.
@@ -188,21 +180,7 @@ public enum PageField: String, SyncFieldKind {
 
     public func accepts(_ value: SyncValue) -> Bool {
         switch (self, value) {
-        case (.title, .text), (.title, .null),
-             (.notes, .text), (.notes, .null),
-             (.timeframeLabel, .text), (.timeframeLabel, .null):
-            return true
-        case (.kind, .text(let raw)):
-            return Page.Kind(rawValue: raw) != nil
-        case (.goalTarget, .number(let target)):
-            return target >= 1 && target <= 1_000_000 && target.rounded() == target
-        case (.goalTarget, .null):
-            return true
-        case (.goalStart, .number), (.goalStart, .null),
-             (.goalEnd, .number), (.goalEnd, .null),
-             (.timeframeEnd, .number), (.timeframeEnd, .null):
-            return true
-        case (.createdAt, .number):
+        case (.title, .text), (.title, .null), (.createdAt, .number):
             return true
         default:
             return false
@@ -213,13 +191,6 @@ public enum PageField: String, SyncFieldKind {
     public func value(of page: Page) -> SyncValue {
         switch self {
         case .title: page.title.map(SyncValue.text) ?? .null
-        case .notes: page.notes.map(SyncValue.text) ?? .null
-        case .kind: .text(page.kind.rawValue)
-        case .goalTarget: page.goalTarget.map { .number(Double($0)) } ?? .null
-        case .goalStart: SyncValue(date: page.goalStart)
-        case .goalEnd: SyncValue(date: page.goalEnd)
-        case .timeframeLabel: page.timeframeLabel.map(SyncValue.text) ?? .null
-        case .timeframeEnd: SyncValue(date: page.timeframeEnd)
         case .createdAt: .number(page.createdAt.timeIntervalSince1970)
         }
     }
@@ -229,13 +200,6 @@ public enum PageField: String, SyncFieldKind {
         guard accepts(value) else { return }
         switch self {
         case .title: page.title = value.text
-        case .notes: page.notes = value.text
-        case .kind: page.kind = value.text.flatMap(Page.Kind.init(rawValue:)) ?? .list
-        case .goalTarget: page.goalTarget = value.number.map { Int($0) }
-        case .goalStart: page.goalStart = value.date
-        case .goalEnd: page.goalEnd = value.date
-        case .timeframeLabel: page.timeframeLabel = value.text
-        case .timeframeEnd: page.timeframeEnd = value.date
         case .createdAt: page.createdAt = value.date ?? page.createdAt
         }
     }

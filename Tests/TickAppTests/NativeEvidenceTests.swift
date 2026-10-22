@@ -861,10 +861,10 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("02-upcoming-dark.png"))
     }
 
-    /// A page with notes, open, dated and ticked-off tasks; a real click into its notes box
-    /// and out of it onto a row; `Esc` out of it; New Page's field with a name and with a
-    /// refused one; the numbers `Command` shows; and Delete Page's question, light and dark.
-    func testAPageItsNotesNewPageAndDeletePage() async throws {
+    /// A page with open, dated and ticked-off tasks under a header of its dot and name; a
+    /// real click on a row; New Page's field with a name and with a refused one; the
+    /// numbers `Command` shows; Rename's field; and Delete Page's question, light and dark.
+    func testAPageNewPageRenameAndDeletePage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -888,7 +888,6 @@ final class NativeEvidenceTests: XCTestCase {
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         store.createPage(tag: "school", title: "School")
-        store.editPageNotes("school", to: "Office hours Tue 3 to 5. Syllabus at example.edu/math54")
         let controller = AppController(store: store)
         controller.perform(.show(.page("school")))
         store.focus = .browsing
@@ -938,68 +937,39 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let page = try await frames("01-page")
-        for text in ["School", "4 open", "2 done", "Office hours", "math pset 5", "history essay", "pick a lab partner",
+        for text in ["School", "math pset 5", "history essay", "pick a lab partner",
                      "read the syllabus", "email TA about regrade", "DONE", "Fri"] {
             XCTAssertTrue(page.contains(text), "\(text) is on screen: \(page)")
         }
+        XCTAssertFalse(page.contains("4 open"), "the header names the page and counts nothing: \(page)")
         XCTAssertFalse(page.contains("call mom"), page)
         XCTAssertFalse(page.contains("#school"), "a page's rows leave its own tag out: \(page)")
         XCTAssertTrue(page.contains("#reading"), "and keep their other tags: \(page)")
 
-        // Into the notes box, typing, then a real click on a row. The test process is never
-        // the active app, so its window is never key and AppKit moves no keyboard on a
-        // click: the box is handed it as a click into a key window would.
-        // From the launch state, the capture field holding the keyboard: it must stand
-        // aside while the box is typed into, or a re-render hands the keyboard back to it.
-        store.focus = .capturing
-        await settle(host)
-        let notes = try XCTUnwrap(descendants(host).compactMap { $0 as? NotesNSTextView }.first)
-        XCTAssertTrue(window.makeFirstResponder(notes))
-        await settle(host)
-        XCTAssertTrue(window.firstResponder === notes, "the click puts the caret in the box")
-        XCTAssertTrue(controller.isEditingPageNotes)
-        notes.setSelectedRange(NSRange(location: (notes.string as NSString).length, length: 0))
-        notes.insertText(" Bring a calculator.", replacementRange: notes.selectedRange())
-        controller.captureText = ""
-        await settle(host)
-        XCTAssertTrue(window.firstResponder === notes, "the capture field never takes the keyboard back mid-typing")
-        XCTAssertNil(store.page("school")?.notes?.range(of: "calculator"), "nothing is saved while typing")
-        _ = try await frames("02-notes-editing")
+        // A real click on a row selects it, and the list has the keyboard.
         try click(try point(of: "pick a lab partner"))
         // A row waits out the double-click interval before a single click selects it.
         try await _Concurrency.Task.sleep(for: .milliseconds(600))
         await settle(host)
-        XCTAssertFalse(controller.isEditingPageNotes)
-        XCTAssertEqual(store.page("school")?.notes, "Office hours Tue 3 to 5. Syllabus at example.edu/math54 Bring a calculator.")
         XCTAssertEqual(store.selectedTaskID, rows[2].id)
-        XCTAssertFalse(window.firstResponder === notes, "the list has the keyboard again")
         XCTAssertTrue(controller.handle(KeyChord(.downArrow)))
         XCTAssertEqual(store.selectedTaskID, rows[3].id)
-
-        // `Esc` lets go of the box too, and the list takes the keyboard back.
-        XCTAssertTrue(window.makeFirstResponder(notes))
-        await settle(host)
-        XCTAssertTrue(controller.isEditingPageNotes)
-        notes.cancelOperation(nil)
-        await settle(host)
-        XCTAssertFalse(controller.isEditingPageNotes)
-        XCTAssertFalse(window.firstResponder === notes)
 
         // New Page's field, holding a name, then refusing one.
         XCTAssertTrue(controller.handle(.letter("n", [.command, .shift])))
         controller.pageNameDraft = "Japan Trip"
         await settle(host)
-        let naming = try await frames("03-new-page")
+        let naming = try await frames("02-new-page")
         XCTAssertTrue(naming.contains("Japan Trip"), naming)
         controller.pageNameDraft = "!!!"
         controller.commitPageName()
-        let refused = try await frames("04-new-page-refused")
+        let refused = try await frames("03-new-page-refused")
         XCTAssertTrue(refused.contains("needs a letter"), refused)
         controller.pageNameDraft = "Japan Trip"
         controller.commitPageName()
         await settle(host)
         XCTAssertEqual(store.destination, .page("japan-trip"))
-        let empty = try await frames("05-new-page-empty")
+        let empty = try await frames("04-new-page-empty")
         XCTAssertTrue(empty.contains("Nothing here yet"), empty)
         XCTAssertTrue(empty.contains("Add to Japan Trip"), "the capture field says where a task goes: \(empty)")
 
@@ -1008,22 +978,36 @@ final class NativeEvidenceTests: XCTestCase {
         // Nothing runs the app's event loop under XCTest, so no `flagsChanged` reaches the
         // sidebar's monitor; it sets exactly this.
         controller.isCommandHeld = true
-        let numbers = try await frames("06-command-held")
+        let numbers = try await frames("05-command-held")
         // Vision reads the ⌘ glyph as a letter or not at all; the frame is the receipt.
         XCTAssertNotNil(numbers.range(of: #"\S3\b"#, options: .regularExpression), numbers)
         controller.isCommandHeld = false
         await settle(host)
 
-        // Delete Page asks, naming what goes.
+        // Rename's field, in place of the page's sidebar row, then the new name in the header.
         controller.perform(.show(.page("school")))
+        controller.perform(.renamePage)
+        controller.pageNameDraft = "Classes"
+        await settle(host)
+        let renaming = try await frames("06-rename")
+        XCTAssertTrue(renaming.contains("Classes"), renaming)
+        controller.commitPageName()
+        await settle(host)
+        XCTAssertEqual(store.page("school")?.title, "Classes")
+        XCTAssertEqual(store.destination, .page("school"), "the page keeps its tag")
+        let renamed = try await frames("07-renamed")
+        XCTAssertTrue(renamed.contains("Classes"), renamed)
+        XCTAssertFalse(renamed.contains("School"), "the old name is gone from the header and the sidebar: \(renamed)")
+
+        // Delete Page asks, naming what goes.
         controller.perform(.deletePage)
         try await _Concurrency.Task.sleep(for: .milliseconds(800))
         await settle(host)
         let sheet = try XCTUnwrap(window.attachedSheet, "the question is a sheet on the window")
-        let question = output.appendingPathComponent("07-delete-page-light.png")
+        let question = output.appendingPathComponent("08-delete-page-light.png")
         try ContextMenuEvidenceDriver.snapshot(sheet, to: question)
         let asked = try recognizedText(question)
-        for text in ["Delete", "School", "5 tasks will be deleted", "1 task is also in another page", "undo"] {
+        for text in ["Delete", "Classes", "5 tasks will be deleted", "1 task is also in another page", "undo"] {
             XCTAssertTrue(asked.contains(text), "\(text) is in the question: \(asked)")
         }
         controller.cancelDeletePage()
@@ -1034,7 +1018,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.deletePage)
         try await _Concurrency.Task.sleep(for: .milliseconds(800))
         await settle(host)
-        try ContextMenuEvidenceDriver.snapshot(try XCTUnwrap(window.attachedSheet), to: output.appendingPathComponent("08-delete-page-dark.png"))
+        try ContextMenuEvidenceDriver.snapshot(try XCTUnwrap(window.attachedSheet), to: output.appendingPathComponent("09-delete-page-dark.png"))
         controller.confirmDeletePage()
         try await _Concurrency.Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(Set(store.tasks.map(\.title)), ["read the syllabus #reading", "read Dune #reading", "call mom"])
@@ -1696,188 +1680,6 @@ final class NativeEvidenceTests: XCTestCase {
         for text in ["MON 28", "grant application", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
             XCTAssertTrue(upcomingText.contains(text), "\(text) is on screen: \(upcomingText)")
         }
-    }
-
-    /// A goal page behind pace and one on pace, the Today footer naming the goal furthest
-    /// behind, and the sidebar counting toward goals; light and dark.
-    func testGoalsInThePageHeaderTheSidebarAndTheTodayFooter() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
-            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
-        }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("goals")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        func done(_ title: String, month: Int) -> TickTask {
-            var task = AppFixtures.task(title, sortKey: Double(month) * 1000)
-            task.completedAt = AppFixtures.date(2026, month, 10, 20)
-            return task
-        }
-        let rows = [
-            done("Dune #reading", month: 1), done("Piranesi #reading", month: 3), done("Circe #reading", month: 5),
-            done("The Overstory #reading", month: 6), done("Klara and the Sun #reading", month: 8),
-            AppFixtures.task("Middlemarch #reading", sortKey: 9000),
-            done("sourdough #cooking", month: 2), done("ramen #cooking", month: 4), done("tamales #cooking", month: 9),
-            AppFixtures.task("croissants #cooking", sortKey: 9000),
-            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
-        ]
-        let (store, undo) = AppFixtures.store(tasks: rows)
-        _ = undo
-        store.renamePage("reading", to: "Reading")
-        store.renamePage("cooking", to: "Cooking")
-        store.setPageGoal("reading", phrase: "12 this year")   // 5 of 12, about 8.6 expected: 3 behind
-        store.setPageGoal("cooking", phrase: "4 this year")    // 3 of 4, about 2.9 expected: on pace
-        store.focus = .browsing
-        let controller = AppController(store: store)
-        _ = NSApplication.shared
-        let width = Theme.windowMinWidth(sidebar: true)
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.appearance = NSAppearance(named: .aqua)
-        window.orderFrontRegardless()
-        defer { window.close() }
-        await settle(host)
-
-        func frames(_ name: String) async throws -> String {
-            let light = output.appendingPathComponent("\(name)-light.png")
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
-            await settle(host)
-            try snapshot(host, to: light)
-            window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
-            await settle(host)
-            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
-            window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
-            await settle(host)
-            return try recognizedText(light)
-        }
-        func letters(_ string: some StringProtocol) -> String {
-            String(string.lowercased().filter { $0.isLetter || $0.isNumber })
-        }
-
-        let today = try await frames("01-today-footer")
-        XCTAssertTrue(letters(today).contains("reading512"), "the footer names Reading 5/12: \(today)")
-        XCTAssertTrue(today.contains("behind"), today)
-        XCTAssertNotNil(today.range(of: #"(?m)^3[/1l|]4$"#, options: .regularExpression),
-                        "the sidebar counts toward Cooking's goal, 3/4: \(today)")
-
-        controller.perform(.show(.page("reading")))
-        let behind = try await frames("02-goal-behind")
-        XCTAssertTrue(letters(behind).contains("5of12"), behind)
-        XCTAssertTrue(behind.contains("3 behind"), behind)
-        XCTAssertFalse(letters(behind).contains("reading512"), "the footer line is Today's only: \(behind)")
-
-        controller.perform(.show(.page("cooking")))
-        let onPace = try await frames("03-goal-on-pace")
-        XCTAssertTrue(letters(onPace).contains("3of4"), onPace)
-        XCTAssertTrue(onPace.contains("on pace"), onPace)
-
-        // The goal field, with what it refuses.
-        store.createPage(tag: "running", title: "Running")
-        controller.perform(.show(.page("running")))
-        controller.beginHeaderField(.goal, for: "running")
-        controller.headerDraft = "lots"
-        controller.commitHeaderField()
-        let field = try await frames("04-goal-field-refused")
-        XCTAssertTrue(field.contains("Try a count"), field)
-        controller.headerDraft = "40 this year"
-        controller.commitHeaderField()
-        await settle(host)
-        XCTAssertEqual(store.page("running")?.goal?.target, 40)
-    }
-
-    func testTimeframeChipsAndAnIdeasPage() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
-            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
-        }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("timeframes-and-ideas")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let rows = [
-            AppFixtures.task("book flights #japan-trip", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 1000),
-            AppFixtures.task("rail pass #japan-trip", sortKey: 2000),
-            AppFixtures.task("ryokan in Hakone #japan-trip", sortKey: 3000),
-            AppFixtures.task("a canoe trip in the Boundary Waters #trips", sortKey: 1000),
-            AppFixtures.task("Lisbon in the spring #trips", sortKey: 2000),
-            AppFixtures.task("drive the Icefields Parkway #trips", sortKey: 3000),
-            AppFixtures.task("renew passports #trips", dueAt: AppFixtures.date(2026, 10, 2), sortKey: 4000),
-            AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
-        ]
-        let (store, undo) = AppFixtures.store(tasks: rows)
-        _ = undo
-        store.renamePage("japan-trip", to: "Japan Trip")
-        store.renamePage("trips", to: "Trips")
-        store.setPageTimeframe("japan-trip", phrase: "next summer")
-        store.setPageGoal("japan-trip", phrase: "3 this year")
-        store.setPageKind("trips", to: .ideas)
-        store.focus = .browsing
-        let controller = AppController(store: store)
-        _ = NSApplication.shared
-        let width = Theme.windowMinWidth(sidebar: true)
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.appearance = NSAppearance(named: .aqua)
-        window.orderFrontRegardless()
-        defer { window.close() }
-        await settle(host)
-
-        func frames(_ name: String) async throws -> String {
-            let light = output.appendingPathComponent("\(name)-light.png")
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
-            await settle(host)
-            try snapshot(host, to: light)
-            window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
-            await settle(host)
-            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
-            window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
-            await settle(host)
-            return try recognizedText(light)
-        }
-
-        controller.perform(.show(.page("japan-trip")))
-        let chip = try await frames("01-timeframe-chip")
-        XCTAssertTrue(chip.contains("Summer 2027"), "the chip names the timeframe: \(chip)")
-        XCTAssertTrue(chip.contains("Japan Trip"), chip)
-
-        // The timeframe field, with what it refuses.
-        store.createPage(tag: "garden", title: "Garden")
-        controller.perform(.show(.page("garden")))
-        controller.beginHeaderField(.timeframe, for: "garden")
-        controller.headerDraft = "whenever"
-        controller.commitHeaderField()
-        let field = try await frames("02-timeframe-field-refused")
-        XCTAssertTrue(field.contains("Try a season"), field)
-        controller.headerDraft = "this spring"
-        controller.commitHeaderField()
-        await settle(host)
-        XCTAssertEqual(store.page("garden")?.timeframe?.label, "Spring 2027")
-
-        controller.perform(.show(.page("trips")))
-        let ideas = try await frames("03-ideas-page")
-        XCTAssertTrue(ideas.contains("Lisbon in the spring"), ideas)
-        XCTAssertTrue(ideas.contains("renew passports"), "a dated task stays in the ideas page as a task: \(ideas)")
-        let canoe = try XCTUnwrap(store.tasks.first { $0.title.hasPrefix("a canoe trip") })
-        XCTAssertTrue(store.isIdea(canoe))
-
-        controller.perform(.makeItATask, onRow: canoe.id)
-        let made = try await frames("04-made-into-a-task")
-        XCTAssertTrue(made.contains("canoe trip"), made)
-        XCTAssertFalse(store.isIdea(try XCTUnwrap(store.task(id: canoe.id))), "a task from now on")
-
-        // At the narrowest window a long name gives way to the chip and the menu, and a
-        // timeframe already over says so.
-        store.renamePage("japan-trip", to: "Japan Trip with the Whole Family and Grandma")
-        store.setPageTimeframe("japan-trip", label: "Summer 2026", end: AppFixtures.date(2026, 9, 1))
-        controller.perform(.show(.page("japan-trip")))
-        let narrow = try await frames("05-long-name-ended-timeframe")
-        XCTAssertTrue(narrow.contains("ended"), "a timeframe over says so: \(narrow)")
-        XCTAssertTrue(narrow.contains("Summer 2026"), "the chip is not the one cut short: \(narrow)")
     }
 
     /// On a Saturday, the row menu, capture chip and date popover must name next Saturday

@@ -223,18 +223,9 @@ public struct TaskDatabase: Sendable {
     private static func page(from row: Row) throws -> Page {
         let tag: String = row["tag"]
         guard Tags.isName(tag) else { throw TaskDatabaseError.malformedPage(tag) }
-        let rawKind: String = row["kind"]
-        guard let kind = Page.Kind(rawValue: rawKind) else { throw TaskDatabaseError.malformedPage(tag) }
         return Page(
             tag: tag,
             title: row["title"],
-            notes: row["notes"],
-            kind: kind,
-            goalTarget: row["goal_target"],
-            goalStart: date(row["goal_start"]),
-            goalEnd: date(row["goal_end"]),
-            timeframeLabel: row["timeframe_label"],
-            timeframeEnd: date(row["timeframe_end"]),
             createdAt: date(row["created_at"]) ?? Date(timeIntervalSince1970: 0),
             updatedAt: date(row["updated_at"]) ?? Date(timeIntervalSince1970: 0)
         )
@@ -245,13 +236,11 @@ public struct TaskDatabase: Sendable {
         try db.execute(
             sql: """
                 INSERT OR REPLACE INTO \(Migrations.pageTableName)
-                (tag, title, notes, kind, goal_target, goal_start, goal_end, timeframe_label, timeframe_end, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (tag, title, created_at, updated_at)
+                VALUES (?, ?, ?, ?)
                 """,
             arguments: [
-                page.tag, page.title, page.notes, page.kind.rawValue, page.goalTarget,
-                page.goalStart?.timeIntervalSince1970, page.goalEnd?.timeIntervalSince1970,
-                page.timeframeLabel, page.timeframeEnd?.timeIntervalSince1970,
+                page.tag, page.title,
                 page.createdAt.timeIntervalSince1970, page.updatedAt.timeIntervalSince1970,
             ]
         )

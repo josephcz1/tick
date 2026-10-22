@@ -163,7 +163,9 @@ Any one of these:
 
 1. **The measured scroll rate misses 120 fps at 5,000 rows once there is a window to measure it in.** `NSTableView` reuses row views; `LazyVStack` builds and discards them. This is the most likely one to bite, and it is the first thing to check once the app runs.
 2. **Rows stop being a fixed height.** A notes subtitle, a wrapping title, anything self-sizing. The moment heights have to be measured, the argument above collapses, and `NSTableView` with `usesAutomaticRowHeights` has spent a decade on that problem.
-3. **Parting the rows misses the drag's frame budget.** The rows part around a drag by padding and a zero-height block, which moves every row below the gap as it moves; the 8 ms drag frame at 1,000 tasks is still unmeasured. `NSTableView`'s own drag session parts its rows natively.
+3. **Parting the rows misses the drag's frame budget.**
+   The rows part around a drag by padding and a zero-height block, which moves every row below the gap as it moves; the 8 ms drag frame at 1,000 tasks is still unmeasured.
+   `NSTableView`'s own drag session parts its rows natively.
 4. **Resident memory misses 60 MB at 5,000 rows.** SwiftUI keeps view values for the whole list; a table keeps a handful of row views.
 
 What would *not* make me switch: wanting a different look.

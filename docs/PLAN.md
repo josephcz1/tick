@@ -194,7 +194,7 @@ A drag reorders within the carried rows, among those planned for the same day, o
 A carried row dropped among today's rows is rescheduled to today, as `T` does, which resets its carry, as one undo step with the move.
 A row planned for today dropped above today's rows lands at the top of its own group.
 A carried row alone on its day has nothing among the carried rows to be ordered against, so dropped there it stays where it was; it moves only by joining today's.
-`Cmd-Up` / `Cmd-Down` step within the group; a carried row stepping down past its day's rows joins the top of today's, rescheduled; nothing steps up into the carried rows or out of Today.
+`Cmd-Up` / `Cmd-Down` step within the group; a carried row from the latest carried day stepping down past its day's rows joins the top of today's, rescheduled; nothing steps up into the carried rows or out of Today.
 The midnight carry is `.local` and changes no `sort_key`, so both Macs order carried rows the same way.
 
 ### The Inbox

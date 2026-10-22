@@ -1,7 +1,7 @@
 # Study Timer
 
 Status: approved by Joseph on 2026-10-21, being built.
-Builds on [Today and Pages](2026-10-17-today-and-pages.md), on a branch cut from it while Joseph tests its preview.
+Builds on [Today and Pages](2026-10-17-today-and-pages.md), on a branch cut from it while Joseph tests its preview, and since 2026-10-22 on [Simpler Today and Pages](2026-10-21-simpler-today-and-pages.md), which revised it.
 
 ## Goal
 
@@ -11,7 +11,7 @@ Asked about a studied-days calendar he said: "I don't need studied days, I'm not
 
 Decisions Joseph made (2026-10-21), which this plan must not reopen:
 
-- A class is a Tick page: time logged to `#history` belongs to the History page and shows there beside its tasks, notes and goal.
+- A class is a Tick page: time logged to `#history` belongs to the History page and shows there beside its tasks.
 - The timer lives in the menu bar and in the window: the menu bar shows the running time and starts, pauses and stops it with the window closed, and the window shows it too.
 - Study time syncs to the other Mac through the same iCloud Drive sync as tasks.
 - Build now, on a branch cut from Today and Pages, while Joseph tests that preview.
@@ -58,8 +58,8 @@ Every check names its command or its judge.
 
 The gates, standards and hazards are those of [Today and Pages](2026-10-17-today-and-pages.md#project-gate-facts), unchanged, except:
 
-- Work on the branch `feat/study-timer`, cut from `feat/today-and-pages` at `8cec3b3`, committing once per slice.
-  If Today and Pages changes after Joseph's test, rebase onto it.
+- Work on the branch `feat/study-timer`, cut from `feat/today-and-pages` at `8cec3b3` and rebased on 2026-10-22 onto its simpler tip, `22f397a`, committing once per slice.
+  If Today and Pages changes again after Joseph's test, rebase onto it.
 - Joseph is using `Tick Preview.app` while this is built: never run `./Scripts/make-app.sh --preview` or `--seed`, never quit or relaunch `Tick Preview`, and never touch `~/Library/Application Support/Tick Preview` until he says he is done with it.
   `./Scripts/make-app.sh --no-install` is still the bundle gate.
   Do not push, open a PR, or merge.
@@ -83,7 +83,7 @@ A session shorter than 30 seconds is discarded when it ends, so a mis-click leav
 ### Days and totals
 
 A day's study time is the sum, over sessions, of each session's overlap with that calendar day in the Mac's current timezone.
-Totals are computed from the sessions in memory on read, as goal progress is, and bounded by a performance test; sessions are never hidden from memory, since they are small.
+Totals are computed from the sessions in memory on read, as the sidebar's counts are, and bounded by a performance test; sessions are never hidden from memory, since they are small.
 Time shows as `1h 25m`, or `25m` under an hour; the running session counts toward every total live.
 
 ### The week graphic
@@ -104,8 +104,9 @@ A session running on both Macs at once is allowed, since each Mac times its own 
 
 A `MenuBarExtra` shows a quiet clock symbol while idle, `● 0:42` in the accent while running, and `Break 5:10` while on break.
 Its menu: the running class and kind, Pause or Resume, Stop, then Start with a class (recent pages first, then all, then No class) and a kind.
-The window's sidebar gains a Study row under Upcoming, with today's study time as its count; `Shift-Cmd-T` starts, pauses and resumes the timer from anywhere in the window, and Study ▸ Stop stops it.
-A page's header shows `3h 20m this week` beside its goal, with a play button that starts the timer on that page as Study, Option-click as Homework.
+The window's sidebar gains a Study row under Scheduled, after Today, Inbox and Scheduled and before the pages, with today's study time as its count; it takes no `Cmd` digit, so `Cmd-4` to `Cmd-9` still open the first six pages.
+`Shift-Cmd-T` starts, pauses and resumes the timer from anywhere in the window, and Study ▸ Stop stops it.
+A page's header is only its dot and its name; after the name it shows `3h 20m this week` and a play button that starts the timer on that page as Study, Option-click as Homework.
 
 ## Slices
 
@@ -199,5 +200,13 @@ Evidence: a day's session list and the edit sheet, light and dark.
   An overruled session edit, one a newer stamp already merged beats, has its own two-Mac test that the losing Mac shows the winner in memory and on disk.
   Left for Slice 5, which must settle it: a session left running with no Mac timing it, because another Mac undid its delete or the database was rebuilt, and whether an edit may end such a session.
   Left for Slice 1's clock tests, which must decide it: a session whose end comes before its start because the Mac's clock was set back is discarded today as shorter than 30 seconds.
+- 2026-10-22, rebased onto the simpler Today and Pages:
+  the branch now sits on `feat/today-and-pages` at `22f397a`, whose slices removed page notes, ideas pages, goals, timeframes and Turn into Page, renamed Upcoming to Scheduled beside a new Inbox, and shrank the `page` table and the format 2 page fields in place to `title`, `createdAt`, delete and undelete;
+  Joseph's decisions here are unchanged, and only what described the old app moved: a class's time shows on its page beside its tasks, as there are no notes or goal; the Study row sits in the sidebar under Scheduled, not Upcoming, and takes no `Cmd` digit, so the pages keep `Cmd-4` to `Cmd-9`; a page's header is only its dot and name, so its week total and play button sit after the name; totals are computed on read as the sidebar's counts are, since goal progress is gone;
+  `Shift-Cmd-T` is still free: neither the focus machine's table, the shortcut sheet nor the menus the simpler app added use it (they add `Cmd-1` to `Cmd-3` for Today, Inbox and Scheduled, and `Shift-Cmd-N` for New Page), and the single letter `T`, Today's date key, needs no `Command`;
+  the migration chain is `v3_pages`, now the shrunk table, then `v4_sessions`, with the backups slice 0 chose: a format 2 database takes only `tasks-backup-pre-v4-<date>.sqlite`, a format 1 database only the pre-v3 copy;
+  `Tests/Fixtures/format2/tasks.sqlite` was captured again from a build of `22f397a` in a temporary checkout, with the same coverage as before (a task with a day, a deadline and two steps, a page's task, a ticked-off one with notes, a deleted one, two pages, eight records with the tombstone, three unsent task and page outbox rows, a read position, its identity, clock and tag colours), the page's goal it held before being gone with goals; the format 2 log, snapshot and `device.json` are Today and Pages' own, and `Tests/Fixtures/format3` was written again by this build, now 34 lines;
+  receipt for 4(b), again: the `22f397a` build, in a temporary checkout, read all 34 lines, the snapshot and the `device.json` of `Tests/Fixtures/format3` as `unsupported("format version 3")`, a format 2 Mac pulling them said "Update Tick on this Mac to sync." and showed no task or page, and on a v4 database it loaded its 5 tasks and 2 pages and threw `sync_record for session … is not a record` and `sync_outbox row 77 is not an op`;
+  the convergence suites lost the notes box, goal and Turn into Page intents with the app, and keep the subtask row keys beside the session intents.
 
 ## Learnings

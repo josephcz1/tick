@@ -121,6 +121,14 @@ extension TaskStore {
         }
     }
 
+    /// Let go of a timer's `Done`, as a change of the clock's setup after zero does, so the
+    /// clock shows the setup it will start. No undo step, as reaching zero was none, and
+    /// nothing while a run goes on or no timer is done.
+    public func clearFinishedRun() {
+        guard runningSession == nil, studyRun?.isDone == true else { return }
+        setStudyRun(nil)
+    }
+
     /// The time `run` has worked by now: its session's length, up to now while it runs.
     /// A session since deleted or discarded counts for nothing, and an edit to it counts as
     /// it now is.

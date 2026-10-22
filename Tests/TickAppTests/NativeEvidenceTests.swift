@@ -1660,15 +1660,17 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
     }
 
-    /// The quick start card, two lists and quick study slice 3: ready as a stopwatch and as a
-    /// timer, a length being typed and one picked, a running stopwatch, a running timer and
-    /// `Done`, at the narrowest window with the sidebar and wide, light and dark.
-    /// The window says it is key, as Tick's is when used, so Start is drawn as it is there.
-    func testTheQuickStartCard() async throws {
+    /// The clock, One Clock slice 3: idle as a stopwatch and as a timer, the class picker
+    /// open and filtered, a running stopwatch and a running timer, and a very long class
+    /// name in the button, the picker and the running line, at the narrowest window with
+    /// the sidebar and wide, light and dark. The window says it is key, as Tick's is when
+    /// used. The picker is a popover, a window of its own, so its frames lay it over the
+    /// main window where it opens.
+    func testTheClock() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("quick-start-card")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("clock")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let (store, undo) = StudyFixtures.store(running: false)
         _ = undo
@@ -1678,9 +1680,8 @@ final class NativeEvidenceTests: XCTestCase {
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
             store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
-        store.studySetup = StudySetup(pageTag: "history", mode: .stopwatch, length: 45 * 60)
+        store.studySetup = StudySetup(pageTag: "chem", mode: .stopwatch, length: 45 * 60)
         controller.perform(.show(.study))
-        XCTAssertTrue(controller.isCaptureBarHidden)
         _ = NSApplication.shared
         var width = Theme.windowMinWidth(sidebar: true)
         let height = Theme.windowMinHeight
@@ -1694,73 +1695,138 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        func frames(_ name: String) async throws -> String {
+        func show(dark: Bool) async {
             window.setContentSize(NSSize(width: width, height: height))
-            let light = output.appendingPathComponent("\(name)-light.png")
-            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: dark, height: height, width: width, sidebar: true)
             await settle(host)
-            try snapshot(host, to: light)
-            window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, width: width, sidebar: true)
-            await settle(host)
+        }
+        func frames(_ name: String) async throws -> String {
+            await show(dark: true)
             try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
-            window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
-            await settle(host)
+            await show(dark: false)
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
             return try recognizedText(light)
         }
-
-        let ready = try await frames("01-ready-stopwatch")
-        for text in ["World History", "Organic Chemistry", "No class", "Stopwatch", "Timer", "0:00:00", "Start"] {
-            XCTAssertTrue(ready.contains(text), "\(text) is on the card: \(ready)")
+        /// The popover's window, once it has opened.
+        func pickerWindow() async throws -> NSWindow {
+            for _ in 0..<40 {
+                await settle(host)
+                for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+                    let fields = descendants(candidate.contentView ?? NSView()).compactMap { $0 as? NSTextField }
+                    if fields.contains(where: { $0.placeholderString == "Find a class" }) { return candidate }
+                }
+                try await _Concurrency.Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("the class picker never opened")
+            throw CancellationError()
         }
-        XCTAssertFalse(ready.contains("What needs doing?"), "no capture bar: \(ready)")
+        /// The main window with the picker laid over it where it opened, as on screen.
+        func pickerFrames(_ name: String, typing query: String? = nil) async throws -> String {
+            var text = ""
+            for dark in [true, false] {
+                controller.closeClassPicker()
+                await show(dark: dark)
+                let base = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: base)
+                controller.perform(.openClassPicker)
+                if let query { controller.typeInClassPicker(query) }
+                let popover = try await pickerWindow()
+                try await _Concurrency.Task.sleep(for: .milliseconds(300))
+                await settle(host)
+                let file = output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
+                try composite(base, of: host, with: popover, to: file)
+                if !dark { text = try recognizedText(file) }
+            }
+            return text
+        }
 
-        controller.pickStudyClass("chem")
+        let idle = try await frames("01-idle-stopwatch")
+        for text in ["Organic Chemistry", "Stopwatch", "Timer", "0:00:00", "Start", "Return starts"] {
+            XCTAssertTrue(idle.contains(text), "\(text) is on the clock: \(idle)")
+        }
+        XCTAssertFalse(idle.contains("What needs doing?"), "no capture bar: \(idle)")
+
         controller.pickStudyMode(.timer)
-        let timer = try await frames("02-ready-timer")
-        for text in ["25m", "45m", "1h", "2h", "0:45:00"] {
-            XCTAssertTrue(timer.contains(text), "\(text): \(timer)")
+        let timer = try await frames("02-idle-timer")
+        XCTAssertTrue(timer.contains("0:45:00") && timer.contains("45 min"), timer)
+
+        let open = try await pickerFrames("03-picker-open")
+        for text in ["Find a class", "Recent", "World History", "Calculus", "Spanish", "No class"] {
+            XCTAssertTrue(open.contains(text), "\(text) is in the picker: \(open)")
         }
+        let filtered = try await pickerFrames("04-picker-filtered", typing: "is")
+        XCTAssertTrue(filtered.contains("Matches") && filtered.contains("World History"), filtered)
+        XCTAssertEqual(controller.classPickerMatches.map(\.name), ["World History", "Spanish", "Organic Chemistry"],
+                       "any part of a name: hIStory, SpanISh, ChemIStry")
+        controller.closeClassPicker()
 
-        controller.beginStudyLength()
-        controller.studyLengthDraft = "1h 15m"
-        let typing = try await frames("03-typing-a-length")
-        XCTAssertTrue(typing.contains("1h 15m"), typing)
-        controller.commitStudyLength(andStart: false)
-        let custom = try await frames("04-ready-custom-length")
-        XCTAssertTrue(custom.contains("1:15:00") && custom.contains("1h 15m"), custom)
-        controller.pickStudyLength(45 * 60)
-
-        // A stopwatch: World History, twelve minutes in.
         controller.pickStudyClass("history")
         controller.pickStudyMode(.stopwatch)
-        controller.perform(.startStudy)
-        at(TimeInterval(754))
+        controller.perform(.toggleStudy)
+        at(754)
         let stopwatch = try await frames("05-running-stopwatch")
         XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Stop"), stopwatch)
         XCTAssertTrue(stopwatch.contains("World History") && stopwatch.contains("Stopwatch"), "the setup as text: \(stopwatch)")
         controller.perform(.stopTimer)
 
-        // A timer: Organic Chemistry, 45 minutes, 17 minutes in.
         store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: 45 * 60)
         at(20 * 60)
-        controller.perform(.startStudy)
-        at(TimeInterval(2_241))
+        controller.perform(.toggleStudy)
+        at(20 * 60 + 1_041)
         let running = try await frames("06-running-timer")
-        XCTAssertTrue(running.contains("0:27:39") && running.contains("45m timer"), running)
-
+        XCTAssertTrue(running.contains("0:27:39") && running.contains("45 min timer"), running)
         at(3 * 3_600)
         controller.studyTicker.tick()
         XCTAssertEqual(controller.studyCardPhase, .done)
         let done = try await frames("07-done")
-        XCTAssertTrue(done.contains("Done") && done.contains("0:00:00") && done.contains("Start"), done)
+        XCTAssertTrue(done.contains("Done") && done.contains("0:00:00"), done)
+
+        let long = "Introduction to the History of Mathematics and Its Many Applications in Science"
+        XCTAssertNotNil(store.createPage(tag: "maths-history", title: long))
+        controller.pickStudyClass("maths-history")
+        let longIdle = try await frames("08-long-name")
+        XCTAssertTrue(longIdle.contains("Introduction") && !longIdle.contains("Science"), "the name gives way: \(longIdle)")
+        _ = try await pickerFrames("09-long-name-picker")
+        controller.closeClassPicker()
+        controller.perform(.toggleStudy)
+        at(3 * 3_600 + 125)
+        _ = try await frames("10-long-name-running")
+        controller.perform(.stopTimer)
 
         width = 1_180
-        _ = try await frames("08-wide-done")
-        controller.perform(.startStudy)
-        at(TimeInterval(11_345))
-        _ = try await frames("09-wide-running-timer")
+        controller.pickStudyClass("chem")
+        controller.pickStudyMode(.timer)
+        _ = try await frames("11-wide-idle-timer")
+        controller.perform(.toggleStudy)
+        at(3 * 3_600 + 600)
+        _ = try await frames("12-wide-running-timer")
+        controller.perform(.stopTimer)
+    }
+
+    /// `base`, `host` as its window drew it before the popover opened, with the popover laid
+    /// over it where it is on screen, written to `url`. The window server draws a popover
+    /// into its parent window's capture, so the popover's own pixels are cut from that.
+    private func composite(_ base: NSBitmapImageRep, of host: NSView, with popover: NSWindow, to url: URL) throws {
+        let window = try XCTUnwrap(host.window)
+        let probe = url.deletingLastPathComponent().appendingPathComponent("probe-popover.png")
+        defer { try? FileManager.default.removeItem(at: probe) }
+        try ContextMenuEvidenceDriver.snapshot(popover, to: probe)
+        let captured = try XCTUnwrap(NSImage(contentsOf: probe)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let scale = CGFloat(captured.width) / window.frame.width
+        let crop = CGRect(x: (popover.frame.minX - window.frame.minX) * scale,
+                          y: (window.frame.maxY - popover.frame.maxY) * scale,
+                          width: popover.frame.width * scale, height: popover.frame.height * scale)
+        let piece = try XCTUnwrap(captured.cropping(to: crop.integral))
+        let hostOnScreen = window.convertToScreen(host.convert(host.bounds, to: nil))
+        let rep = try XCTUnwrap(base.copy() as? NSBitmapImageRep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let origin = NSPoint(x: popover.frame.minX - hostOnScreen.minX, y: popover.frame.minY - hostOnScreen.minY)
+        NSImage(cgImage: piece, size: popover.frame.size).draw(in: NSRect(origin: origin, size: popover.frame.size))
+        NSGraphicsContext.restoreGraphicsState()
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
     }
 
     /// Fixing the record, slice 5: a day's sessions with one picked by a real click and its

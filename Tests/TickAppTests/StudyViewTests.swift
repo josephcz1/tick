@@ -494,10 +494,11 @@ final class StudyViewTests: XCTestCase {
 
     // MARK: - The keyboard and VoiceOver
 
-    /// With the list's keyboard, `Left` and `Right` step the Study view's days, never past
-    /// today, and with Shift its weeks while the graphic is open; elsewhere, in the capture
-    /// field or with the graphic closed, the keys go through untouched. Study ▸ Show Week
-    /// opens the graphic, and none of it acts outside the Study view.
+    /// Study ▸ Earlier Day and Later Day step the Study view's days, never past today, and
+    /// with the list's keyboard `Shift-Left` and `Shift-Right` its weeks while the graphic is
+    /// open; elsewhere, in the capture field or with the graphic closed, the keys go through
+    /// untouched. Study ▸ Show Week opens the graphic, and none of it acts outside the Study
+    /// view. Bare `Left` and `Right` are the clock's classes (`StudyClockTests`).
     func testTheArrowsStepTheStudyViewsDaysAndWeeks() {
         let store = fixture()
         let controller = makeController(store)
@@ -505,16 +506,17 @@ final class StudyViewTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
         XCTAssertEqual(store.focus, .browsing)
         XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "Today has no days to step")
+        XCTAssertFalse(controller.canPerform(.stepStudyDay(delta: -1)))
         XCTAssertFalse(controller.canPerform(.toggleStudyWeek))
 
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        XCTAssertFalse(controller.handle(KeyChord(.rightArrow)), "nothing after today")
-        XCTAssertTrue(controller.handle(KeyChord(.leftArrow)))
+        XCTAssertFalse(controller.canPerform(.stepStudyDay(delta: 1)), "nothing after today")
+        controller.perform(.stepStudyDay(delta: -1))
         XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
-        XCTAssertTrue(controller.handle(KeyChord(.leftArrow)))
+        controller.perform(.stepStudyDay(delta: -1))
         XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22))
-        XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
+        controller.perform(.stepStudyDay(delta: 1))
         XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
 
         XCTAssertFalse(controller.isStudyWeekOpen)

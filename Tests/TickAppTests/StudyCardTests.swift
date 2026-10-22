@@ -77,7 +77,11 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(session.pageTag, "chem")
         XCTAssertEqual(store.currentStudyRun?.countdown, minutes(45))
         XCTAssertEqual(undo.undoActionName, "Start Timer")
-        XCTAssertFalse(controller.handle(KeyChord(.return)), "running: nothing more to start")
+        advance(store, by: minutes(10))
+        XCTAssertTrue(controller.handle(KeyChord(.return)), "running, Return stops")
+        XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, AppFixtures.now + minutes(10))
+        XCTAssertEqual(undo.undoActionName, "Stop Timer")
         XCTAssertEqual(store.sessions.count, 1)
     }
 
@@ -156,7 +160,7 @@ final class StudyCardTests: XCTestCase {
         XCTAssertFalse(controller.isEditingStudyLength)
         XCTAssertFalse(controller.studyCardFace.takesChoices)
         XCTAssertEqual(controller.studyRunLine?.studyClass.name, "Chem")
-        XCTAssertEqual(controller.studyRunLine?.words, "45m timer")
+        XCTAssertEqual(controller.studyRunLine?.words, "45 min timer")
 
         controller.perform(.stopTimer)
         controller.pickStudyClass("history")
@@ -389,7 +393,7 @@ final class StudyCardTests: XCTestCase {
         await settle(host)
         func fields() -> Int { textFields(in: host).filter { $0.placeholderString == "What needs doing?" || $0.placeholderString == "Add a task…" }.count }
         XCTAssertEqual(fields(), 0, "no capture field on the Study view")
-        XCTAssertEqual(textFields(in: host).compactMap(\.placeholderString), ["Other"], "the card's length field alone")
+        XCTAssertEqual(textFields(in: host).compactMap(\.placeholderString), ["45 min"], "the clock's length field alone")
         controller.perform(.show(.inbox))
         await settle(host)
         XCTAssertEqual(fields(), 1, "the bar is back on a list")

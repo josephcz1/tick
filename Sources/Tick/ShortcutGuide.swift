@@ -150,13 +150,15 @@ enum ShortcutGuide {
     private static let studyTimer: [ShortcutEntry] = [
         entry(.studyTimer, "Show the timer, or stop it",
               bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
-        // On the Study view, which lists no task: Return starts, Space is the card's button.
+        // On the Study view, which lists no task: Return and Space are the clock's button.
         entry(.studyTimer, "Start, or stop",
-              ShortcutBinding(chord: KeyChord(.return), action: .startStudy, contexts: [.list], withoutSelection: true),
+              ShortcutBinding(chord: KeyChord(.return), action: .toggleStudy, contexts: [.list], withoutSelection: true),
               ShortcutBinding(chord: KeyChord(.space), action: .toggleStudy, contexts: [.list], withoutSelection: true)),
-        entry(.studyTimer, "Earlier or later day",
-              bind(KeyChord(.leftArrow), .stepStudyDay(delta: -1)),
-              bind(KeyChord(.rightArrow), .stepStudyDay(delta: 1))),
+        entry(.studyTimer, "Choose a class",
+              bind(.letter("k", .command), .openClassPicker)),
+        entry(.studyTimer, "Previous or next class",
+              bind(KeyChord(.leftArrow), .stepStudyClass(delta: -1)),
+              bind(KeyChord(.rightArrow), .stepStudyClass(delta: 1))),
         entry(.studyTimer, "Earlier or later week",
               bind(KeyChord(.leftArrow, .shift), .stepStudyWeek(delta: -1)),
               bind(KeyChord(.rightArrow, .shift), .stepStudyWeek(delta: 1))),

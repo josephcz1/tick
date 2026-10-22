@@ -195,8 +195,18 @@ final class AppController {
     var studyLengthDraft = ""
 
     /// `true` once `Return` in the length field met a length it cannot read, until the
-    /// text changes or the field closes, so the card can say what it reads.
+    /// text changes or the field closes, so the clock can say what it reads.
     var isStudyLengthRefused = false
+
+    /// `true` while the clock's class picker is open, its find field holding the keyboard
+    /// in a popover of its own, so no command runs on the window meanwhile.
+    var isClassPickerOpen = false
+
+    /// What is typed in the class picker's find field.
+    var classPickerQuery = ""
+
+    /// Which of the picker's matches is highlighted, which `Return` picks.
+    var classPickerHighlight = 0
 
     /// Says a timer reached zero: the system's notifications in the app, and nothing in a
     /// test, which hands in its own.
@@ -279,7 +289,7 @@ final class AppController {
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
         guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
-              FocusMachine.allows(action, in: store.focus) else { return false }
+              !isClassPickerOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
@@ -299,6 +309,10 @@ final class AppController {
         // nothing runs, Space is its own button.
         case .startStudy: return isStudyViewShown && store.studyTimer == .idle
         case .toggleStudy: return isStudyViewShown
+        // The class picker and the arrows between classes, only while the clock takes
+        // choices; an arrow at either end of the classes lets the key through.
+        case .openClassPicker: return isStudyViewShown && studyCardFace.takesChoices
+        case .stepStudyClass(let delta): return isStudyViewShown && steppedStudyClass(by: delta) != nil
         // The Study view has no capture bar, so a letter typed there is nobody's.
         case .typeIntoCapture: return !isCaptureBarHidden
         // The Study view's arrows and fold, only while it is on screen, as its own
@@ -509,6 +523,13 @@ final class AppController {
         case .stepStudyDay(let delta):
             stepStudyDay(by: delta)
 
+        case .openClassPicker:
+            toggleClassPicker()
+
+        case .stepStudyClass(let delta):
+            touch()
+            stepStudyClass(by: delta)
+
         case .stepStudyWeek(let delta):
             stepStudyWeek(by: delta)
 
@@ -717,6 +738,7 @@ final class AppController {
     private func show(_ destination: Destination) {
         dropPageNaming()
         dropStudyLength()
+        closeClassPicker()
         closeNotes()
         dismissDatePopover()
         finishInlineEdit()
@@ -1663,15 +1685,19 @@ struct TickCommands: Commands {
 
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
-            item(MenuTitle.with("Start", key: "Return"), .startStudy)
+            item(MenuTitle.with(controller.store.studyTimer == .idle ? "Start" : "Stop", key: "Return"), .toggleStudy)
+            Divider()
+            item("Choose Class…", .openClassPicker, key: "k")
+            item(MenuTitle.with("Previous Class", key: "Left"), .stepStudyClass(delta: -1))
+            item(MenuTitle.with("Next Class", key: "Right"), .stepStudyClass(delta: 1))
             Divider()
             item("Add Time…", .addStudyTime)
             item("Edit Session…", .editStudySession)
             item("Delete Session", .deleteStudySession, key: .delete)
             Divider()
             item(controller.isStudyWeekOpen ? "Hide Week" : "Show Week", .toggleStudyWeek)
-            item(MenuTitle.with("Earlier Day", key: "Left"), .stepStudyDay(delta: -1))
-            item(MenuTitle.with("Later Day", key: "Right"), .stepStudyDay(delta: 1))
+            item("Earlier Day", .stepStudyDay(delta: -1))
+            item("Later Day", .stepStudyDay(delta: 1))
             item(MenuTitle.with("Earlier Week", key: "Shift-Left"), .stepStudyWeek(delta: -1))
             item(MenuTitle.with("Later Week", key: "Shift-Right"), .stepStudyWeek(delta: 1))
         }

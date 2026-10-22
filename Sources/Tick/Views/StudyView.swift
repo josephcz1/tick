@@ -22,7 +22,7 @@ struct StudyView: View {
         let today = store.sectionDate
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                StudyCardView(controller: controller)
+                StudyClockView(controller: controller)
                 StudyTotalsView(controller: controller, today: today)
                 StudyBreakdownView(controller: controller, today: today)
                 StudyWeekSection(controller: controller, today: today)

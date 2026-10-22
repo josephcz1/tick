@@ -322,42 +322,65 @@ enum Theme {
     /// The plus of the day list's `Add Time…` row.
     static let studyAddTimeGlyphSize: CGFloat = 11
 
-    // The quick start card, at the top of the Study view: a faint rounded panel inset from
-    // the window's edges as rows are, its choices in rows of chips, then the clock and its
-    // buttons centred under them.
-    static let studyCardMargin: CGFloat = rowLeadingPadding
-    static let studyCardPadding: CGFloat = 14
-    static let studyCardRadius: CGFloat = 10
-    static let studyCardFillOpacity: Double = 0.03
-    static let studyCardBorderOpacity: Double = separatorOpacity
-    /// Between the rows of chips, and between chips in a row.
-    static let studyCardRowSpacing: CGFloat = 8
-    static let studyChipSpacing: CGFloat = 6
-    /// Between the mode's chips and the lengths, which follow them on their row.
-    static let studyChipGroupGap: CGFloat = 14
-    /// A chip: a neutral pill, picked by a fill as the sidebar's selection is, never by
-    /// colour; a class's chip leads with its tag's dot.
-    static let studyChipHeight: CGFloat = 22
-    static let studyChipPaddingX: CGFloat = 9
-    static let studyChipRadius: CGFloat = 6
-    static let studyChipFontSize: CGFloat = 12
-    static let studyChipDotSize: CGFloat = 7
-    static let studyChipDotGap: CGFloat = 5
-    static let studyChipMaxWidth: CGFloat = 170
-    static let studyChipBorderOpacity: Double = 0.12
-    static let studyChipPickedOpacity: Double = 0.09
-    static let studyChipHoverOpacity: Double = sidebarHoverOpacity
-    /// The length field, a chip that takes typing.
-    static let studyLengthFieldWidth: CGFloat = 58
-    /// The clock: large light digits, each the same width, so it never jiggles.
-    static let studyDialFontSize: CGFloat = 52
-    static let studyDialTopPadding: CGFloat = 12
-    /// The line under the digits saying `Done`.
-    static let studyDialCaptionHeight: CGFloat = 16
-    static let studyDialCaptionFontSize: CGFloat = 12
-    static let studyCardButtonWidth: CGFloat = 92
-    static let studyCardButtonSpacing: CGFloat = 10
-    static let studyCardButtonTopPadding: CGFloat = 10
+    // The clock, at the top of the Study view, centred and alone above a hairline: the
+    // class picker, the Stopwatch | Timer switch and, for a timer, its length; then large
+    // digits, one round Start or Stop, and one quiet line of keys.
+    static let studyClockTopPadding: CGFloat = 22
+    static let studyClockBottomPadding: CGFloat = 22
+    /// Between the controls, the digits, the button and the line of keys.
+    static let studyClockGap: CGFloat = 16
+    static let studyClockHintGap: CGFloat = 14
+    /// Between the controls on their row, and between their rows when they wrap.
+    static let studyClockControlSpacing: CGFloat = 10
+    static let studyClockControlRowSpacing: CGFloat = 8
+    /// The class button and the length stepper share one bezel: 22 pt high, as the
+    /// segmented switch between them is, with a 6 pt radius, the control colour over a
+    /// hairline border, as a pop-up button is drawn.
+    static let studyControlHeight: CGFloat = 22
+    static let studyControlRadius: CGFloat = 6
+    static let studyControlFontSize: CGFloat = 13
+    static let studyControlFill = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.227, green: 0.227, blue: 0.239, alpha: 1)
+            : NSColor.white
+    })
+    static let studyControlBorder = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.13)
+            : NSColor(white: 0, alpha: 0.16)
+    })
+    static let studyControlShadowOpacity: Double = 0.06
+    /// The class button's name gives way at its end past this width, and its pop-up mark,
+    /// the double chevron in a 16 pt accent square, sits 4 pt in from its trailing edge.
+    static let studyClassButtonMaxWidth: CGFloat = 230
+    static let studyClassButtonLeadingPadding: CGFloat = 11
+    static let studyClassButtonMarkSize: CGFloat = 16
+    static let studyClassButtonMarkInset: CGFloat = 4
+    static let studyClassButtonMarkGap: CGFloat = 8
+    /// The length stepper: `-` and `+` 24 pt wide either side of a value wide enough for
+    /// `1 hr 15 min`, which can also be typed.
+    static let studyLengthButtonWidth: CGFloat = 24
+    static let studyLengthValueWidth: CGFloat = 86
+    /// The digits: large, light, every digit the same width, so they never jiggle.
+    static let studyDialFontSize: CGFloat = 64
+    /// The one round button: 76 pt, accent with `Start` while idle and red with `Stop`
+    /// while running, ringed 1.5 pt in its own colour 4 pt out from its edge.
+    static let studyStartDiameter: CGFloat = 76
+    static let studyStartFontSize: CGFloat = 15
+    static let studyStartRingGap: CGFloat = 4
+    static let studyStartRingWidth: CGFloat = 1.5
+    static let studyStop = Color(nsColor: .systemRed)
+    /// The line under the button: the keys while idle, `Done` at zero.
+    static let studyClockHintFontSize: CGFloat = 11
+    static let studyClockHintHeight: CGFloat = 14
+    /// The class picker: a popover 260 pt wide, its find field and its rows 26 pt high.
+    static let studyPickerWidth: CGFloat = 260
+    static let studyPickerPadding: CGFloat = 6
+    static let studyPickerRowHeight: CGFloat = 26
+    static let studyPickerRowRadius: CGFloat = 5
+    static let studyPickerMaxRows = 10
+    static let studyPickerCheckWidth: CGFloat = 12
+    static let studyPickerHeaderFontSize: CGFloat = 10.5
 
     // The session editor, Edit Session… and Add Time…: a sheet on the window.
     static let sessionEditorWidth: CGFloat = 340

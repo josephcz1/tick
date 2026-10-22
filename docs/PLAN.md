@@ -447,9 +447,9 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows the Inbox, `Cmd-2` Today and `Cmd-3` Study, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
-The study timer: `Shift-Cmd-T` shows the Study view's quick start card while it is idle, and stops the timer while it runs, from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
-The quick start card: while the Study view shows it, `Return` starts its remembered setup and `Space` presses its button, Start or Stop (see [The quick start card](#the-quick-start-card)).
-The Study view: while the list holds the keyboard, `Left` and `Right` step its days and, while its week graphic is open, `Shift-Left` and `Shift-Right` its weeks, and `Cmd-Delete` deletes the picked session; elsewhere the keys do nothing (see [The Study view](#the-study-view) and [Fixing the record](#fixing-the-record)).
+The study timer: `Shift-Cmd-T` shows the Study view's clock while it is idle, and stops the timer while it runs, from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
+The clock: while the Study view shows it, `Return` and `Space` press its button, Start or Stop, `Cmd-K` opens its class picker, and `Left` and `Right` step its class (see [The clock](#the-clock)).
+The Study view: while the list holds the keyboard and its week graphic is open, `Shift-Left` and `Shift-Right` step its weeks, and `Cmd-Delete` deletes the picked session; Study ▸ Earlier Day and Later Day step its days; elsewhere the keys do nothing (see [The Study view](#the-study-view) and [Fixing the record](#fixing-the-record)).
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 `Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
@@ -620,7 +620,7 @@ The timer times study as sessions (see [Data model](#data-model) and [Study Time
 It is idle or running a session this Mac started, and `TaskStore.studyTimer` works that out from the session running here, never storing it as itself.
 A session the other Mac is timing is that Mac's, and never makes this Mac's timer run.
 
-- Start takes a class (a page's tag, or none) and starts a session now, as a stopwatch or a timer of a length (see [The quick start card](#the-quick-start-card)); a session running here ends first, as Stop ends it.
+- Start takes a class (a page's tag, or none) and starts a session now, as a stopwatch or a timer of a length (see [The clock](#the-clock)); a session running here ends first, as Stop ends it.
 - Stop ends the running session, and the timer is idle.
 
 Stop ends the run, and the next Start begins a new session, so a run is one session, and it records from when to when, and for how long.
@@ -653,7 +653,7 @@ The item is an `NSStatusItem`, driven by `MenuBarTimer`, not SwiftUI's `MenuBarE
 Its label (`MenuBarLabel`) is:
 
 - idle, a quiet clock symbol, a template the menu bar draws in its own colour;
-- running, `● 0:42`, the dot in the accent colour, then the run's clock as the quick start card counts it: a stopwatch's time, or a timer's time left, counting down, whole seconds rounded up so it reads `0:01` in its last second and goes idle at zero.
+- running, `● 0:42`, the dot in the accent colour, then the run's clock as the Study view's clock counts it: a stopwatch's time, or a timer's time left, counting down, whole seconds rounded up so it reads `0:01` in its last second and goes idle at zero.
 
 The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, and a ring in the accent colour where Tick has its dot while running.
 
@@ -669,10 +669,10 @@ VoiceOver hears the item's state and its time to the minute, such as `Tick study
 
 Its menu is built afresh each time it opens and offers exactly the actions the timer's state allows:
 
-- while idle, first `Start` and the quick start card's remembered setup, `Start Chemistry · 45 min`, `Start World History · Stopwatch`, or with no class `Start 1 hr 15 min` or `Start Stopwatch`, which starts it as `Return` on the card does, asking to post notifications the first time a timer starts, and once a timer is done it is there again for the next;
+- while idle, first `Start` and the clock's remembered setup, `Start Chemistry · 45 min`, `Start World History · Stopwatch`, or with no class `Start 1 hr 15 min` or `Start Stopwatch`, which starts it as `Return` on the clock does, asking to post notifications the first time a timer starts, and once a timer is done it is there again for the next;
 - while running, the session's class, its page's name or `No class`, then Stop;
 - always, `Start`, listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`), each starting a stopwatch;
-- always, last, `Open Study…`, which brings the window forward, opening it again when it was closed, on the Study view with its card ready.
+- always, last, `Open Study…`, which brings the window forward, opening it again when it was closed, on the Study view with its clock ready.
 
 Every choice runs the timer's own intent, as the window would, each one undo step, and nothing in the menu acts while Tick cannot take input, as while its saved sessions load.
 A line wider than 280 pt, a page with a very long name, gives way in its middle, `Introduction to the His…pplications in Science`, so the menu never stretches across the screen, and its tooltip says it whole.
@@ -681,16 +681,16 @@ The preview's item is told apart by its name: its tooltip and VoiceOver call it 
 ### The study timer in the window
 
 `Shift-Cmd-T` works from any focus, the capture field and an inline edit included.
-Idle, it shows the Study view with its quick start card ready, the list holding the keyboard, so `Return` then starts the remembered setup; it starts nothing itself.
+Idle, it shows the Study view with its clock ready, the list holding the keyboard, so `Return` then starts the remembered setup; it starts nothing itself.
 Running, it stops the timer.
-The Study menu holds the same command, named for what it will do, Start Timer… or Stop Timer, then Start (Return), enabled only on the card while nothing runs.
+The Study menu holds the same command, named for what it will do, Start Timer… or Stop Timer, then Start or Stop (Return), enabled while the Study view shows the clock, then Choose Class… (`Cmd-K`), Previous Class and Next Class (`Left` and `Right`), enabled while the clock takes choices.
 They wait where every command waits: while saved tasks load, under the shortcut sheet and under a row's popover; a key they cannot take is not swallowed.
-Running, they leave what the window was in the middle of as it was: a capture draft stays, and an open edit or the sidebar's name field stays open; idle, showing the card moves on as showing any list does, a capture draft kept for the lists.
+Running, they leave what the window was in the middle of as it was: a capture draft stays, and an open edit or the sidebar's name field stays open; idle, showing the clock moves on as showing any list does, a capture draft kept for the lists.
 Tick has one window and offers no window tabs, `NSWindow.allowsAutomaticWindowTabbing` being off from launch, so View ▸ Show Tab Bar can never take the key.
 
 A page's header shows, after its name, the page's study this week, `3h 20m this week` (`StudyTime.text`), in quiet secondary text on the name's baseline: the page's own sessions only, the other Mac's included, Monday to Sunday, a running one up to now.
 A page with no study this week shows no total.
-Then comes its timer button, a play glyph that starts a stopwatch on the page's class, even while another class runs, which Start ends first in the same undo step; the quick start card's timer length is kept for next time.
+Then comes its timer button, a play glyph that starts a stopwatch on the page's class, even while another class runs, which Start ends first in the same undo step; the clock's timer length is kept for next time.
 While this Mac times the page, the button is a capsule in the accent colour holding a stop glyph and the run's clock, as the menu bar shows it, `0:42`, and a click stops it; VoiceOver hears that clock, to the minute, as the button's value.
 Option-click means nothing more than a click.
 Its tooltip says what a click does, and VoiceOver hears it with the page's name.
@@ -701,13 +701,13 @@ The total counts on live while this Mac's timer runs; a session only the other M
 
 The sidebar's Study row, under Today and before the pages, and `Cmd-3`, show the Study view in place of the list; its count is today's study time, `2h 30m`, nothing at zero.
 It has no capture bar; the footer stays, and counts no tasks there.
-Entering it hands the keyboard to the list, so `Return` and `Space` reach the quick start card, and a capture draft waits for the lists.
+Entering it hands the keyboard to the list, so `Return`, `Space`, `Cmd-K`, `Left` and `Right` reach the clock, and a capture draft waits for the lists.
 A letter typed there is nobody's and goes through; `Cmd-N` shows the Inbox with its capture field ready, as Quick Capture does; `Cmd-F` shows the bar with its search field over the Study view, and the search's matches in its place, and closing the search hides the bar again.
 The Study view lists no task, so a key that acts on a row finds none.
 
 Top to bottom it shows:
 
-- The quick start card (see [The quick start card](#the-quick-start-card)).
+- The clock (see [The clock](#the-clock)).
 
 - The totals: today, this week, this month and all time.
 - `Classes`: time by class, largest first, each its page's dot in its tag's colour, its name and its time; time with no class is `No class`, and time whose page is gone keeps its tag's name, both in grey.
@@ -728,31 +728,48 @@ The running block grows each minute; a week with no study says so in one quiet l
 Sessions that share an hour, as when both Macs time at once, sit side by side in their day's column as a calendar's events do: a cluster of overlapping sessions splits the column evenly, each taking the first lane free when it starts, and a session that overlaps none has the whole column, so no block ever hides another (`StudyWeek.lanes(of:)`).
 Hovering a block shows a callout naming its class and its start time and length, above the block, or below it when there is no room, and always over the columns, so it never covers the hour labels; clicking one picks its session and shows its day in the list below, where its row is picked too, and both of a session's blocks across midnight are ringed.
 The Study view opens on today and this week with nothing picked.
-The Study menu steps its days and weeks too, Earlier Day and Later Day, Earlier Week and Later Week, and Show Week or Hide Week opens and closes the graphic; to VoiceOver the week's header is one button that opens and closes it, saying whether it is expanded.
+The Study menu steps its days, Earlier Day and Later Day, and its weeks, Earlier Week and Later Week, and Show Week or Hide Week opens and closes the graphic; to VoiceOver the week's header is one button that opens and closes it, saying whether it is expanded.
 
 Only its live times redraw with the clock: the running session's clock once a second, and the totals, the classes, the headers' totals, the Study row's count and the running block once a minute, as the ticker's minute changes; the day list, the graphic's grid and every ended block never.
 Nothing redraws with the clock while the timer is idle.
 
-### The quick start card
+### The clock
 
-The top of the Study view is a classic clock that starts in two or three seconds: pick what, pick how, go.
-Ready, it offers in rows of chips, each one click: the class, the pages in the sidebar's order, then No class; and Stopwatch or Timer, the timer with its lengths, `25m`, `45m`, `1h` and `2h`, and a field for any other.
-The field reads `50` or `50m` for minutes, `1h`, `1h 15m` and `1:15`, up to a day (`StudyLength`); `Return` in it starts that timer, `Esc` keeps the length there was, and a length it cannot read keeps it open and says what it reads.
-While it is typed in, the focus machine is capturing, as for the sidebar's name field, so no letter acts on the window.
-Under the chips, large light digits with every digit the same width, hours, minutes and seconds, `0:00:00`, then Start.
+The top of the Study view is one clock, centred and alone above a hairline, that starts in two or three seconds: pick what, pick how, go ([One Clock](plans/2026-10-22-one-clock.md)).
 
-The setup, the class, mode and length, is remembered on this Mac (`tick.studySetup`, through `SessionState`) and never synced; the chips show it picked, so opening Study and pressing `Return` starts it again.
-Every start records it: the card's, and a page's play button or the menu bar's Start, which start a stopwatch and keep the timer's length for next time.
+1. **The class**: a pop-up button naming the class, `Organic Chemistry`, its name giving way at its end past 230 pt, then the double chevron in an accent square.
+   A click on it, `Cmd-K` on the Study view, or Study ▸ Choose Class… opens the class picker in a popover under it.
+2. **Stopwatch | Timer**: the system's segmented control; with Timer, its length beside it, a stepper whose `-` and `+` move it to the 5 minutes before or after (`50` to 45 and 55, `52` to 50 and 55), never under 5 minutes or over a day.
+   A click on the length makes it a field that reads `50` or `50m` for minutes, `1h`, `1h 15m` and `1:15`, up to a day (`StudyLength`); `Return` in it starts that timer, `Esc` keeps the length there was, and a length it cannot read keeps it open and says what it reads.
+   While it is typed in, the focus machine is capturing, as for the sidebar's name field, so no letter acts on the window.
+3. **The digits**: large, light, every digit the same width, hours, minutes and seconds, `0:00:00`, counting up for a stopwatch and down for a timer.
+4. **Start or Stop**: one round button, accent with `Start` while idle and red with `Stop` while running.
+   `Return` or `Space` on the Study view presses it, and Study ▸ Start or Stop does too.
+   Under it, one quiet line while idle: `Return starts · ⌘K picks a class`.
+
+Where the window is too narrow for the class, the switch and the length on one row, the class takes a row of its own above the other two; the decision counts the length's room while the stopwatch is picked, so switching between them never moves the clock.
+While a run goes on the controls give way to one line of text, `Organic Chemistry · 45 min timer` or `Organic Chemistry · Stopwatch`, keeping their height, so the clock is the same height idle and running.
+
+The class picker has a `Find a class` field that holds the keyboard as it opens, then every class with this week's time on it: the pages timed most recently first, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`AppController.studyClassChoices`).
+The class picked now is ticked and highlighted as the picker opens.
+Typing filters by any part of a name, or of a page's tag, ignoring case, and highlights the first match; `Up` and `Down` move the highlight, stopping at either end; `Return` picks the highlighted class and closes the picker; `Esc` or a click outside closes it and changes nothing; a click on a row picks it, and the pointer over a row highlights it, as a menu's.
+A long name gives way at its end in a row, its time kept, and the list scrolls past ten rows.
+While the picker is open no command runs on the window; showing another list, or a timer starting from the menu bar, closes it.
+With the picker closed, `Left` and `Right` on the Study view, and Study ▸ Previous Class and Next Class, step to the class before or after the one picked, in the picker's order, stopping at either end, where the key goes through.
+
+The setup, the class, mode and length, is remembered on this Mac (`tick.studySetup`, through `SessionState`) and never synced, so opening Study and pressing `Return` starts it again.
+Every start records it: the clock's, and a page's play button or the menu bar's Start, which start a stopwatch and keep the timer's length for next time.
 A remembered class whose page has gone shows and starts as No class.
+Nothing about the setup changes while a run goes on.
 
 A run is a start to its Stop, and it is one session (see [The study timer](#the-study-timer)).
 The run is this Mac's alone (`tick.studyRun`, through `SessionState`) and never synced: it holds the timer's length and the id of its session, so its time is always that session's length as it now is, and an edit, a delete or an undo of it counts at once.
 Start changes it in the same undo step as the session, and Stop ends it.
 A running session the run does not hold, such as one started before runs were kept, or with a run an earlier build wrote, counts as a stopwatch of its own.
 
-- **Ready:** the chips, and the digits at `0:00:00` for the stopwatch, or the timer's length, `0:45:00`.
-- **Running:** the setup as one line of text, the class's dot and name then its mode, `Organic Chemistry · 45m timer`, which cannot change until the run ends; the digits in the accent colour, the stopwatch's counting up its session and the timer's counting down the time it has left, whole seconds rounded up, so it reads `0:00:00` only at zero; then Stop.
-- **Done:** when a timer reaches zero, `Done` at `0:00:00` under the chips, until the next start.
+- **Ready:** the controls, and the digits at `0:00:00` for the stopwatch, or the timer's length, `0:45:00`, in the text's colour.
+- **Running:** the setup as one line of text, which cannot change until the run ends; the digits in the accent colour, the stopwatch's counting up its session and the timer's counting down the time it has left, whole seconds rounded up, so it reads `0:00:00` only at zero; then Stop.
+- **Done:** when a timer reaches zero, the digits read `0:00:00` in secondary and the line under the button begins with `Done`, until the next start or a change of the setup, which shows what the clock will start.
 
 It reaches zero at its session's start plus its length, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
 A finished timer is a record: the end is no undo step, since the user did not make it, and it takes every study timer step off both undo stacks, this run's Start and Stop, every earlier run's, and every edit, Set End or delete of a session made while it ran, which are all filed under one target of their own (`TaskStore.timerUndo`), so no `Cmd-Z` deletes time a run recorded and no undo or redo brings a session back running past zero; `Cmd-Z` then reaches the last task edit, or fix to a session already ended, before it, which keep their undo.
@@ -852,11 +869,12 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   The week graphic has a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
   A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
   The `Add Time…` row is a session row's 30 pt, an 11 pt medium plus centred on the checkboxes' column and its words in 13 pt, both secondary, primary while hovered.
-- Quick start card: a panel 12 pt in from the window's edges and top, as the section headers are, with 14 pt of padding, a 10 pt radius, a fill of primary at 3 % and a hairline border at the separator's 5.5 %.
-  Its rows are centred, 8 pt apart: chips 22 pt high with a 6 pt radius, 9 pt either side of 12 pt words, 6 pt apart, a hairline border of primary at 12 %, picked by a fill of primary at 9 % and semibold primary words, never by colour, hovered at 4.5 %; a class's chip leads with its tag's 7 pt dot, grey for No class, and gives way at 170 pt.
-  The lengths follow the mode's chips 14 pt on, and wrap to a row of their own, together with their 58 pt field, when they do not fit; the field's border turns accent while it holds the keyboard, as the capture field's does.
-  The digits are 52 pt light with every digit the same width, primary when ready, accent while running, secondary at `Done`; a 16 pt line under them says `Done` in 12 pt semibold secondary; then the system's large button, at least 92 pt wide, Start prominent, Stop bordered.
-  While a run goes on, the chips give way to one line, the class's 8 pt dot, its name in 13 pt semibold and its mode in secondary.
+- Clock: 22 pt above and below, centred, over a hairline at the separator's 5.5 % inset as the rows' are; 16 pt between the controls, the digits and the button, and 14 pt before the line of keys.
+  The class button and the length stepper share one bezel, 22 pt high as the segmented switch between them, with a 6 pt radius, white over a hairline at 16 % black in light and #3a3a3d over 13 % white in dark, and the faintest shadow; the class button has 11 pt before its 13 pt name and ends 4 pt after a 16 pt accent square holding a white 8.5 pt bold double chevron, 8 pt after the name; the stepper is a 10 pt semibold `-` and `+` in secondary, primary when hovered, 24 pt wide either side of an 86 pt value in 13 pt, its border the accent while it is typed in; controls are 10 pt apart, and 8 pt between their rows when they wrap.
+  The digits are 64 pt light with every digit the same width, primary when ready, accent while running, secondary at `Done`.
+  The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt tertiary keys under it, its `Done` semibold secondary.
+  While a run goes on, the controls give way to one 22 pt line, the class's name in 13 pt semibold and its mode in secondary.
+- Class picker: a popover 260 pt wide with 6 pt of padding; a 26 pt find field on the text background with a 6 pt radius and an accent border; a 10.5 pt semibold secondary `Recent` or `Matches`; rows 26 pt high, a 12 pt column for an accent tick, the name in 13 pt and this week's time in 11.5 pt secondary tabular figures at the trailing edge, the highlighted row filled with the accent in a 5 pt radius with white words.
 - Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, and stepper date and time fields.
   Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
 - Row height 34 pt.
@@ -890,7 +908,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer, in the menu bar, in a page's header, in the Study view's running clock and in the quick start card's digits while they run), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, and in the Study view each class's dot and its blocks in the week graphic, and the quick start card's class dots).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown, marks the running timer, in the menu bar, in a page's header, in the Study view's running session and in the clock's digits while they run, and fills the clock's Start, its pop-up mark and the picker's highlighted row), red for a time that has already passed today or a missed deadline and for the clock's Stop, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, and in the Study view each class's dot and its blocks in the week graphic).
+  The clock itself carries no tag colour.
   Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's.
   Nothing else is ever coloured.
 

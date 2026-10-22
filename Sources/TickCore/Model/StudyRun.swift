@@ -31,13 +31,13 @@ public struct StudySetup: Hashable, Sendable, Codable {
         self.length = length
     }
 
-    /// The lengths the card offers by name: 25 and 45 minutes, an hour and two.
-    public static let lengths: [TimeInterval] = [25 * 60, 45 * 60, 60 * 60, 120 * 60]
+    /// What one press of the length stepper's `-` or `+` moves a timer's length by.
+    public static let lengthStep: TimeInterval = 5 * 60
 
     /// The length a timer has before one is picked.
     public static let defaultLength: TimeInterval = 45 * 60
 
-    /// What the card shows before anything was ever started: no class, the stopwatch, and
+    /// What the clock shows before anything was ever started: no class, the stopwatch, and
     /// 45 minutes ready for the timer.
     public static let standard = StudySetup()
 }

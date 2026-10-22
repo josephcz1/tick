@@ -263,7 +263,7 @@ final class ScheduledTests: XCTestCase {
 
         store.reschedule(thursday[0].id, to: Fixtures.date(2026, 9, 25, 9), hasTime: true)
         XCTAssertEqual(store.task(id: thursday[0].id)?.sortKey, 10, "a day it is already planned for keeps its key")
-        store.clearDate(moved.id)
+        store.clearDayAndDeadline(moved.id)
         XCTAssertEqual(store.task(id: moved.id)?.sortKey, -500, "losing its day keeps its key")
     }
 

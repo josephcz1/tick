@@ -202,7 +202,7 @@ The Inbox holds every open task with no day, no deadline and no tag: what was ty
 It is one group under an `INBOX` header that counts what is open, its rows by `sort_key`, so captures land at the bottom in the order they were added and a drag or `Cmd-Up` / `Cmd-Down` reorders them, never giving a date.
 Rows ticked off today sink below the open ones, and what was ticked off on an earlier day sits in a collapsed Done below, as in a page, and in no other Done.
 It says `Nothing in the Inbox` when it has nothing.
-A task leaves it by getting a day (`T`, `M`, the date popover, an edit that names one), a deadline, or a tag, and comes back when `X` takes the day of a task with no tag and no deadline away.
+A task leaves it by getting a day (`T`, `M`, the date popover, an edit that names one), a deadline, or a tag, and comes back when No Date (`X`) takes the day and the deadline of a task with no tag away.
 An undated task that carries a tag is never the Inbox's: it lives only in its pages, so a reading list never fills the Inbox.
 
 ### Scheduled
@@ -367,7 +367,7 @@ The four non-matches are as important as the eight matches and must be locked in
 
 Five paths, all funnelling into one `Reschedule` command so all five share one undo, one counter reset, and one test.
 
-1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` clear the date.
+1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` No Date, which takes away the day and the deadline (see [Deadlines](#deadlines)).
 2. `Cmd-Right` / `Cmd-Left` nudge one day, `Cmd-Shift-Right` / `Cmd-Shift-Left` nudge one week.
 3. `D` or a click on the date cell opens the date popover.
 4. Dragging a row under a different group's header applies that group's date (see [Scheduled](#scheduled)).
@@ -383,13 +383,14 @@ The date cell is a real control at a fixed position on every row, including rows
 ### Deadlines
 
 A task can have a deadline as well as a day to do it.
-The two are separate: the date keys, nudges, `X` and every reschedule path above change only the day to do it, and the day boundary never moves a deadline.
+The two are separate: the date keys, nudges and every reschedule path above change only the day to do it, except No Date, and the day boundary never moves a deadline.
 A task with only a deadline has no day of its own, so it is never carried and never gets a carry badge.
 A deadline enters Today three days ahead (see [The Today lens](#the-today-lens)) and stays once missed.
 An all-day deadline is missed once its day is over, a timed one once its time is, counted in calendar days as the carry rule counts (`DeadlineState`).
 A deadline is set by typing `by`, `due` or `before`, in the capture field, an inline edit or the date popover's field (see [The parser](#the-parser)).
-It is taken away by the date popover's No date, which takes the day away too, or by Clear Deadline in the row menu and the Date menu, which leaves the day; there is no Set Deadline item, since the popover's field reads `by friday`.
-Each is one undo step and sends only what changed.
+No Date means one thing everywhere: `X`, the row menu's and the Date menu's No Date, and the date popover's No date all take away both the day and the deadline.
+Clear Deadline in the row menu and the Date menu is the one way to take away only a deadline and leave the day; there is no Set Deadline item, since the popover's field reads `by friday`.
+Each is one undo step and sends only what changed, and No Date on a task with neither records nothing.
 
 ### The date popover
 
@@ -440,12 +441,14 @@ The new row is selected when the list on screen shows it; a capture that lands i
 Inline edits without a date keep the existing schedule.
 The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), and with neither the page its tag files it into (`School`) or else `Inbox`; inside a page, the page with any day or deadline (`School · Fri`).
 It is hidden when the field is empty.
+It takes at most 45 % of the line (`Theme.captureChipMaxFraction`), so the field always keeps the larger part to type in; past that a long page name ends in `…` and the day or deadline stays whole (`Introducti… · due Fri, 3:00 PM`).
+A long title scrolls under the caret and is clipped at the field's edge.
 The placeholder says `Add to Inbox…` in the Inbox and `Add to School…` in a page, and `What needs doing?` in Today and Scheduled, where the words decide.
-To take a task's day away, select its row and press `X`.
+To take a task's day and deadline away, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with no day), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.

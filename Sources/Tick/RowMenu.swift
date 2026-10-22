@@ -64,8 +64,8 @@ extension AppController {
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
         let dates = DateShortcut.allCases
-            // Clearing the date of a row with no day would do nothing.
-            .filter { $0 != .clear || task.dueAt != nil }
+            // No Date takes away the day and the deadline, so a row with neither has none.
+            .filter { $0 != .clear || !task.isUndated }
             .map { shortcut in
                 RowMenuItem(
                     title: shortcut.title,
@@ -93,7 +93,7 @@ extension AppController {
             ],
             dates
                 // The date popover's field sets a deadline (`by friday`); this takes one away
-                // and leaves the day, which No Date there would not.
+                // and leaves the day, which No Date would not.
                 + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")])
                 + [RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d"))],
             [

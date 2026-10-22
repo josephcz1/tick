@@ -341,9 +341,33 @@ final class DeadlineTests: XCTestCase {
         let store = store([row])
         store.reschedule(row.id, to: Fixtures.date(2026, 9, 23), hasTime: false)
         store.nudge(row.id, byDays: 7)
-        store.clearDate(row.id)
+        store.reschedule(row.id, to: nil, hasTime: false)
         XCTAssertEqual(store.task(id: row.id)?.deadline, allDay(2026, 9, 30))
         XCTAssertNil(store.task(id: row.id)?.dueAt)
+    }
+
+    /// No Date means one thing everywhere: it takes away the day and the deadline, as one
+    /// undo step, and a task with neither records nothing.
+    func testNoDateTakesAwayTheDayAndTheDeadlineInOneUndoStep() {
+        let both = task("essay", due: Fixtures.date(2026, 9, 24), deadline: allDay(2026, 9, 30))
+        let deadlineOnly = task("report", deadline: allDay(2026, 9, 30))
+        let dayOnly = task("laundry", due: Fixtures.date(2026, 9, 23))
+        let undated = task("call mom")
+        let store = store([both, deadlineOnly, dayOnly, undated])
+        for row in [both, deadlineOnly, dayOnly] {
+            store.clearDayAndDeadline(row.id)
+            let cleared = store.task(id: row.id)
+            XCTAssertNil(cleared?.dueAt, row.title)
+            XCTAssertNil(cleared?.plannedFor, row.title)
+            XCTAssertNil(cleared?.deadlineAt, row.title)
+            XCTAssertEqual(cleared?.isUndated, true, row.title)
+            XCTAssertEqual(undo.undoActionName, "Clear Date", row.title)
+            store.undo()
+            XCTAssertEqual(store.task(id: row.id), row, "one undo brings back what \(row.title) had")
+        }
+        XCTAssertFalse(undo.canUndo)
+        store.clearDayAndDeadline(undated.id)
+        XCTAssertFalse(undo.canUndo, "nothing to take away records nothing")
     }
 
     func testAnEditNamingADeadlineSetsItAndLeavesTheDayToDoIt() {

@@ -117,6 +117,55 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(Set(store.tasks.map(\.id)), all)
     }
 
+    /// What enables Clear Done never drifts from what it deletes: in Today, the Inbox,
+    /// Scheduled, a page and a search, across mixed sets, including a ticked-off step that
+    /// is not a row of its own and an orphan step that is.
+    func testHasClearableDoneRowsAgreesWithTheRowsClearDoneDeletes() {
+        let yesterday = Fixtures.date(2026, 9, 21, 9)
+        let earlier = Fixtures.date(2026, 9, 18, 9)
+        let parent = task("essay", due: today)
+        let sets: [String: [TickTask]] = [
+            "mixed": [
+                task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday),
+                task("sent the form", deadline: Fixtures.date(2026, 9, 21), completed: earlier),
+                task("looked up the bus times", completed: yesterday),
+                task("read Dune #reading", completed: yesterday),
+                task("ticked today", due: today, completed: Fixtures.date(2026, 9, 22, 9)),
+                task("ticked today, undated", completed: Fixtures.date(2026, 9, 22, 9)),
+                task("open", due: today),
+                task("open, undated"),
+                parent,
+                task("outline", completed: yesterday, parent: parent.id),
+                task("orphan step", completed: yesterday, parent: UUID()),
+            ],
+            "only the Inbox's": [task("looked up the bus times", completed: yesterday), task("open", due: today)],
+            "only Today's": [task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)],
+            "only a page's": [task("read Dune #reading", completed: yesterday)],
+            "only a step": [parent, task("outline", completed: yesterday, parent: parent.id)],
+            "nothing": [],
+        ]
+        for (name, tasks) in sets {
+            let store = store(tasks)
+            for destination in [Destination.today, .inbox, .scheduled, .page("reading")] {
+                for search in ["", "e"] {
+                    store.destination = destination
+                    store.filterText = search
+                    XCTAssertEqual(store.hasClearableDoneRows, !store.clearableDoneRows().isEmpty,
+                                   "\(name) in \(destination), search '\(search)'")
+                }
+            }
+        }
+        // The cases above hold both answers, so the agreement is not all `false`.
+        let store = store(sets["mixed"] ?? [])
+        store.destination = .inbox
+        XCTAssertEqual(Set(titles(store.clearableDoneRows())), ["looked up the bus times", "orphan step"])
+        XCTAssertTrue(store.hasClearableDoneRows)
+        store.destination = .today
+        XCTAssertEqual(Set(titles(store.clearableDoneRows())), ["filed the report", "sent the form"])
+        let step = self.store(sets["only a step"] ?? [])
+        XCTAssertFalse(step.hasClearableDoneRows, "a step is cleared with its task, never on its own")
+    }
+
     // MARK: - Membership
 
     /// The Inbox holds every open task with no day, no deadline and no tag, by hand; what
@@ -219,18 +268,20 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["c", "a", "b"], "one undo per move")
     }
 
-    /// `X` on a dated task takes its day away: with no tag it goes to the Inbox, with a tag
-    /// only to its page; with a deadline it stays dated.
-    func testClearingADayMovesATaskToTheInboxOrItsPage() {
+    /// No Date (`X`) on a dated task takes its day and its deadline away: with no tag it goes
+    /// to the Inbox, with a tag only to its page.
+    func testNoDateMovesATaskToTheInboxOrItsPage() {
         let loose = task("call the bank", due: Fixtures.date(2026, 9, 23))
         let tagged = task("read Dune #reading", due: Fixtures.date(2026, 9, 23))
-        let due = task("essay", due: Fixtures.date(2026, 9, 23), deadline: Fixtures.date(2026, 10, 2))
+        let due = task("essay", due: Fixtures.date(2026, 9, 23), deadline: Fixtures.date(2026, 10, 2), sortKey: 1)
         let store = store([loose, tagged, due])
         XCTAssertEqual(store.openInboxCount, 0)
-        for id in [loose.id, tagged.id, due.id] { store.clearDate(id) }
-        XCTAssertEqual(store.orderedTaskIDs(), [loose.id])
+        for id in [loose.id, tagged.id, due.id] { store.clearDayAndDeadline(id) }
+        XCTAssertEqual(store.orderedTaskIDs(), [loose.id, due.id], "a deadline goes with the day")
         store.destination = .scheduled
-        XCTAssertEqual(store.orderedTaskIDs(), [due.id], "a deadline still dates it")
+        XCTAssertEqual(store.orderedTaskIDs(), [])
+        store.destination = .page("reading")
+        XCTAssertEqual(store.orderedTaskIDs(), [tagged.id])
     }
 
     // MARK: - The carry badge

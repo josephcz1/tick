@@ -3,7 +3,7 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// Deadlines through the controller: Clear Deadline, and a capture that names a deadline.
+/// Deadlines through the controller: Clear Deadline, No Date, and a capture that names a deadline.
 /// The date popover's own rules are in `DatePopoverControllerTests`.
 @MainActor
 final class DeadlineControllerTests: XCTestCase {
@@ -38,6 +38,43 @@ final class DeadlineControllerTests: XCTestCase {
         XCTAssertNil(controller.store.task(id: task.id)?.deadlineAt)
         controller.perform(.undo)
         XCTAssertEqual(controller.store.task(id: task.id)?.deadline, friday)
+    }
+
+    /// No Date means one thing everywhere: the `X` key, the Date menu's No Date and the row
+    /// menu's take away the day and the deadline, as the popover's No date does, in one
+    /// undo step. A deadline-only task offers it too; an undated one records nothing.
+    func testNoDateFromTheKeyAndBothMenusTakesTheDayAndTheDeadline() throws {
+        let paths: [(String, (AppController, UUID) -> Void)] = [
+            ("X", { controller, _ in XCTAssertTrue(controller.handle(.letter("x"))) }),
+            ("Date menu", { controller, _ in
+                XCTAssertTrue(controller.canPerform(.schedule(.clear)))
+                controller.perform(.schedule(.clear))
+            }),
+            ("row menu", { controller, id in controller.perform(.schedule(.clear), onRow: id) }),
+        ]
+        for (path, clear) in paths {
+            for due in [AppFixtures.date(2026, 9, 24), nil] {
+                let (controller, plain) = selected("essay", due: due)
+                controller.store.setDeadline(plain.id, to: friday)
+                let task = try XCTUnwrap(controller.store.task(id: plain.id))
+                let menu = controller.rowMenu(for: task).flatMap { $0 }.map(\.action)
+                XCTAssertTrue(menu.contains(.schedule(.clear)), "\(path): the row menu offers No Date")
+                XCTAssertTrue(menu.contains(.clearDeadline), "\(path): and Clear Deadline")
+
+                clear(controller, task.id)
+                let after = try XCTUnwrap(controller.store.task(id: task.id))
+                XCTAssertTrue(after.isUndated, "\(path), day \(String(describing: due)): both gone")
+                XCTAssertNil(after.plannedFor, path)
+                XCTAssertEqual(undo?.undoActionName, "Clear Date", path)
+                controller.perform(.undo)
+                XCTAssertEqual(controller.store.task(id: task.id), task, "\(path): one undo brings both back")
+            }
+        }
+
+        let (controller, undated) = selected("call mom", due: nil)
+        XCTAssertFalse(controller.rowMenu(for: undated).flatMap { $0 }.contains { $0.action == .schedule(.clear) })
+        XCTAssertTrue(controller.handle(.letter("x")))
+        XCTAssertFalse(controller.store.canUndo, "nothing to take away records nothing")
     }
 
     func testACaptureNamingADeadlineHasNoDayAndTheChipSaysDue() {

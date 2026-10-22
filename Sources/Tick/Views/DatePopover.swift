@@ -4,11 +4,24 @@ import TickCore
 // MARK: - Focus inside the popover
 
 /// Where the keyboard is inside the popover. Arrow keys and `Return` drive all of it.
-private enum PopoverFocus: Hashable {
+enum PopoverFocus: Hashable {
     case preset(Int)
     case field
     case grid(Int)
     case noDate
+
+    /// Where `Tab` goes from here, or `Shift-Tab` when `backward`: the next of the
+    /// popover's four parts, round in a loop - the presets (from the first), the field,
+    /// the grid (on `gridCell`, the day to do it or the month's first day), then No date.
+    func tabbed(backward: Bool, gridCell: Int) -> PopoverFocus {
+        let grid = PopoverFocus.grid(gridCell)
+        switch self {
+        case .preset: return backward ? .noDate : .field
+        case .field: return backward ? .preset(0) : grid
+        case .grid: return backward ? .field : .noDate
+        case .noDate: return backward ? grid : .preset(0)
+        }
+    }
 }
 
 // MARK: - The popover
@@ -170,6 +183,8 @@ struct DatePopover: View {
                         ? AnyShapeStyle(HierarchicalShapeStyle.tertiary)
                         : AnyShapeStyle(Color.accentColor)
                 )
+                // Under the typed text, not the field's box, as the rows' titles are.
+                .padding(.horizontal, 6)
         }
     }
 
@@ -358,17 +373,10 @@ struct DatePopover: View {
         return .handled
     }
 
-    /// `Tab` jumps to the next of the popover's four parts, `Shift-Tab` to the one before,
-    /// round in a loop: the presets, the field, the grid (on the day to do it, or the
-    /// month's first day), then No date.
+    /// `Tab` jumps to the next of the popover's four parts, `Shift-Tab` to the one before.
+    /// See ``PopoverFocus/tabbed(backward:gridCell:)``.
     private func tab(backward: Bool) {
-        let grid = PopoverFocus.grid(currentValueCell ?? firstSelectableCell)
-        switch focus {
-        case .preset: focus = backward ? .noDate : .field
-        case .field: focus = backward ? .preset(0) : grid
-        case .grid: focus = backward ? .field : .noDate
-        case .noDate: focus = backward ? grid : .preset(0)
-        }
+        focus = focus.tabbed(backward: backward, gridCell: currentValueCell ?? firstSelectableCell)
     }
 
     private func move(_ delta: Int, vertical: Bool) {

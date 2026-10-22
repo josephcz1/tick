@@ -2053,6 +2053,79 @@ final class NativeEvidenceTests: XCTestCase {
         """.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// The capture chip at the 420 pt minimum window inside a page with a long name and
+    /// with a long title typed: the chip stops at its share of the line, the page name ends
+    /// in `…` while the deadline stays whole, and the field keeps the larger part to type
+    /// in; then the same name alone in Today, light and dark.
+    func testTheCaptureChipWithALongPageNameAtTheMinimumWidth() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("capture-chip-long-name")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let name = "Introduction to Organic Chemistry Lab"
+        let (store, undo) = AppFixtures.store(tasks: [AppFixtures.task("pre-lab quiz #chem")])
+        _ = undo
+        store.renamePage("chem", to: name)
+        let controller = AppController(store: store)
+        controller.perform(.show(.page("chem")))
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        var report: [String] = []
+        func frames(_ frame: String, typing text: String, placeholder: String, expect: [String]) async throws {
+            controller.perform(.focusCapture)
+            await settle(host)
+            let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+                .first { $0.placeholderString == placeholder })
+            XCTAssertTrue(window.makeFirstResponder(field))
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            XCTAssertEqual(controller.captureText, text)
+            await settle(host)
+            // The field keeps the larger part of the line, whatever the chip says.
+            let line = Theme.windowMinWidth - 2 * Theme.capturePaddingX - 16
+            XCTAssertGreaterThan(field.frame.width, line / 2, "\(frame): the field keeps room to type")
+            let light = output.appendingPathComponent("\(frame)-light.png")
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(frame)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller)
+            await settle(host)
+            let seen = try recognizedText(light)
+            for word in expect { XCTAssertTrue(seen.contains(word), "\(frame): \(word) is on screen: \(seen)") }
+            // A long line scrolled out of the field is clipped at its leading edge.
+            XCTAssertTrue(field.clipsToBounds, frame)
+            report.append("\(frame): field \(field.convert(field.bounds, to: host)) in a \(Int(line)) pt line; chip \(controller.captureChipText(for: controller.capturePreview))\nOCR:\n\(seen)")
+            try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            controller.perform(.clearCaptureAndBrowse)
+            await settle(host)
+        }
+
+        try await frames("01-page-deadline", typing: "write up the titration results and the error analysis by friday 3pm",
+                         placeholder: "Add to \(name)…", expect: ["due Fri", "3:00"])
+        try await frames("02-page-undated", typing: "bring goggles and the lab notebook to every session",
+                         placeholder: "Add to \(name)…", expect: ["Introduction"])
+        controller.perform(.show(.today))
+        await settle(host)
+        try await frames("03-today-tag", typing: "read the safety sheet for the first lab #chem",
+                         placeholder: "What needs doing?", expect: ["Introduction"])
+        XCTAssertEqual(store.tasks.count, 1, "nothing was added")
+        try report.joined(separator: "\n\n").write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// The card's scroll view. The list's own scroll view spans the window, so it is the
     /// one no wider than the card.
     private func sheetScrollView(in host: NSView) -> NSScrollView? {

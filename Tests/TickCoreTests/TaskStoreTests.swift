@@ -218,11 +218,11 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.tasks, [original])
     }
 
-    func testClearDateLeavesTheTaskWithNoDay() {
+    func testNoDateLeavesTheTaskWithNoDay() {
         let task = Fixtures.task(dueAt: Fixtures.date(2026, 9, 25), dueHasTime: true)
         let store = Fixtures.store(tasks: [task])
 
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
 
         let cleared = store.task(id: task.id)
         XCTAssertNil(cleared?.dueAt)
@@ -531,7 +531,7 @@ final class TaskStoreTests: XCTestCase {
         let store = Fixtures.store(tasks: [task])
         store.undoManager = manager
 
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
         XCTAssertEqual(manager.undoActionName, "Clear Date")
 
         store.reschedule(task.id, to: Fixtures.date(2026, 9, 23), hasTime: false)

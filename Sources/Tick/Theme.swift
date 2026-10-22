@@ -170,6 +170,11 @@ enum Theme {
     static let captureBorderOpacity: Double = 0.18
     static let captureChipFontSize: CGFloat = 11
 
+    /// The most of the capture line the chip may take, so the field always keeps the
+    /// larger part to type in: at the 420 pt minimum window the chip stops at about 170 pt
+    /// and the field keeps about 200 pt.
+    static let captureChipMaxFraction: CGFloat = 0.45
+
     /// Between the capture field and the search field under it, while a search is open.
     static let captureStackSpacing: CGFloat = 5
 

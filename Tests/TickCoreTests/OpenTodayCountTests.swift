@@ -104,7 +104,7 @@ final class OpenTodayCountTests: XCTestCase {
 
         store.reschedule(task.id, to: tomorrow, hasTime: false)
         XCTAssertEqual(store.openTodayCount, 0)
-        store.clearDate(later.id)
+        store.clearDayAndDeadline(later.id)
         store.reschedule(later.id, to: today, hasTime: false)
         XCTAssertEqual(store.openTodayCount, 1)
         store.nudge(task.id, byDays: -1)

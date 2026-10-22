@@ -919,14 +919,21 @@ final class AppController {
     /// name (`Today`, `Fri`) or the deadline (`due Fri`), and with neither, the page its tag
     /// files it into (`School`) or else `Inbox`. Inside a page, the page, with the day or
     /// deadline when the text names one (`School · Fri`, `School · due Fri`).
-    func captureChipText(for parse: DueDateParse) -> String {
+    func captureChip(for parse: DueDateParse) -> CaptureChip {
         let day = parse.deadline.map { "due " + InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
             ?? parse.resolved.map { InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
         let tag = store.destination.pageTag ?? Tags.names(in: parse.title).first
-        guard let tag else { return day ?? "Inbox" }
+        guard let tag else { return CaptureChip(place: day == nil ? "Inbox" : nil, day: day) }
         let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
-        guard store.destination.pageTag != nil else { return day ?? name }
-        return day.map { "\(name) · \($0)" } ?? name
+        guard store.destination.pageTag != nil, let day else {
+            return day.map { CaptureChip(place: nil, day: $0) } ?? CaptureChip(place: name, day: nil)
+        }
+        return CaptureChip(place: name, day: day)
+    }
+
+    /// The capture chip's words as one line. See ``captureChip(for:)``.
+    func captureChipText(for parse: DueDateParse) -> String {
+        captureChip(for: parse).text
     }
 
     private func moveSelection(by delta: Int) {
@@ -1089,8 +1096,9 @@ final class AppController {
         defer { os_signpost(.end, log: TickLog.signposts, name: "date.reschedule", signpostID: signpost) }
 
         touch()
+        // No Date takes away the day and the deadline, as the popover's No date does.
         guard let date = resolvedDate(for: shortcut) else {
-            store.clearDate(id)
+            store.clearDayAndDeadline(id)
             return
         }
         // Every single-letter date lands all-day: the user named a day, not an hour.

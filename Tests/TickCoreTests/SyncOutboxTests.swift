@@ -262,7 +262,7 @@ final class SyncOutboxTests: XCTestCase {
         store.nudge(task.id, byDays: 1)
         sent = try await drain()
         XCTAssertEqual(sent.map { $0.components(separatedBy: " set ")[1].components(separatedBy: "=")[0] }, dates)
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
         sent = try await drain()
         XCTAssertEqual(sent, [
             "ship the deck set dueAt=nil", "ship the deck set dueHasTime=false", "ship the deck set plannedFor=nil",

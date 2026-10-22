@@ -174,6 +174,15 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   `Cmd` with a digit opens a page only for an ASCII digit, so `Cmd-٤` does nothing.
 - 2026-10-21, slice 3, a bug found by the evidence: SwiftUI reported the date popover on one row dismissed after it had opened on another, through the binding it built while the first was open, and that closed the popover just opened; the evidence frames of a deadline came out empty after the popover moved from a visible row to another.
   A popover's dismissal now names its row, and the controller closes it only while it is still open on that row (`dismissDatePopover(on:)`, `closeNotes(on:)`), for the notes box as well.
+- 2026-10-21, slice 3 review, a change Joseph should confirm: No Date now means one thing everywhere.
+  `X`, the row menu's No Date and the Date menu's No Date take away both the day and the deadline, as the popover's No date does, through `clearDayAndDeadline`, as one undo step that sends only what changed and records nothing when there is nothing to clear; this replaces the slice 3 amendment that kept them to the day.
+  Clear Deadline stays as the one way to take away only a deadline and leave the day, and the row menu now offers No Date on a deadline-only task too.
+  `TaskStore.clearDate`, which took only the day, is gone, so no path can mean the old thing.
+- 2026-10-21, slice 3 review, the rest:
+  the capture chip takes at most 45 % of the line (`Theme.captureChipMaxFraction`) through `CaptureLineLayout`, and the field always takes the rest, so at the 420 pt minimum window the field keeps 207 of 380 pt; the chip keeps the place and the day apart (`CaptureChip`), so a long page name ends in `…` and the day or deadline stays whole; the field now clips its text, since a long title scrolled under the caret drew its first letters past the field's edge toward the border, found by the new evidence;
+  `hasClearableDoneRows` and `clearableDoneRows()` now ask each row one shared predicate (`isClearableDone`), built from the ones Today's Done and the Inbox's are drawn with, and the flag stops at the first match without copying or sorting;
+  the popover's `Tab` loop is `PopoverFocus.tabbed(backward:gridCell:)`, a pure function with plain unit tests;
+  the line under the popover's field that says what `Return` would set now lines up with the typed text and the rows' titles rather than the field's box.
 
 ## Learnings
 

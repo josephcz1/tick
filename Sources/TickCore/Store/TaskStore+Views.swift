@@ -75,18 +75,28 @@ extension TaskStore {
     /// bottom in the order they were added, then the ones ticked off today in the order
     /// they were; and its Done, what was ticked off on an earlier day.
     func inboxGroups() -> (rows: [Task], done: [Task]) {
-        let start = sectionDate
         var rows: [Task] = []
         var done: [Task] = []
-        for task in listRows() where task.isUndated && tags(of: task).isEmpty {
-            if let completed = task.completedAt, completed < start { done.append(task) } else { rows.append(task) }
+        for task in listRows() where isInboxTask(task) {
+            if isEarlierDone(task) { done.append(task) } else { rows.append(task) }
         }
         return (rows.sorted(by: Sectioning.isOrderedBefore), done.sorted(by: Sectioning.isOrderedBefore))
     }
 
     /// How many open tasks the Inbox holds: what the sidebar counts beside it.
     public var openInboxCount: Int {
-        listRows().lazy.filter { !$0.isCompleted && $0.isUndated && self.tags(of: $0).isEmpty }.count
+        listRows().lazy.filter { !$0.isCompleted && self.isInboxTask($0) }.count
+    }
+
+    /// `true` when `task` is the Inbox's: no day, no deadline and no tag.
+    private func isInboxTask(_ task: Task) -> Bool {
+        task.isUndated && tags(of: task).isEmpty
+    }
+
+    /// `true` when `task` was ticked off on an earlier day, so it sits in a Done.
+    private func isEarlierDone(_ task: Task) -> Bool {
+        guard let completed = task.completedAt else { return false }
+        return completed < sectionDate
     }
 
     // MARK: - Views
@@ -165,20 +175,17 @@ extension TaskStore {
     /// `true` when `task` belongs in Today's Done: ticked off on an earlier day, with a day
     /// or a deadline and no tag.
     private func isTodayHistory(_ task: Task) -> Bool {
-        guard let completed = task.completedAt, completed < sectionDate else { return false }
-        return !task.isUndated && tags(of: task).isEmpty
+        isEarlierDone(task) && !task.isUndated && tags(of: task).isEmpty
     }
+
+    // MARK: - Clear Done
 
     /// The rows Clear Done deletes in the list on screen: Today's Done in Today, the Inbox's
     /// in the Inbox, and none anywhere else, since a page's Done is its history and a
     /// search's is only the matches.
     public func clearableDoneRows() -> [Task] {
-        guard !isSearching else { return [] }
-        switch destination {
-        case .today: return todayDoneRows()
-        case .inbox: return inboxGroups().done
-        case .scheduled, .page: return []
-        }
+        guard offersClearDone else { return [] }
+        return listRows().filter { isClearableDone($0) }.sorted(by: Sectioning.isOrderedBefore)
     }
 
     /// `true` when the list on screen has a Done that Clear Done empties, whatever it holds:
@@ -187,14 +194,22 @@ extension TaskStore {
         !isSearching && (destination == .today || destination == .inbox)
     }
 
-    /// `true` when Clear Done has a row to delete in the list on screen: what enables it,
-    /// without sorting them.
+    /// `true` when Clear Done has a row to delete in the list on screen: what enables it.
+    /// The menu bar reads it often, so it stops at the first row and neither copies nor
+    /// sorts; it asks the same question of each row as ``clearableDoneRows()``.
     public var hasClearableDoneRows: Bool {
         guard offersClearDone else { return false }
-        let start = sectionDate
-        return listRows().contains { task in
-            guard let completed = task.completedAt, completed < start, tags(of: task).isEmpty else { return false }
-            return destination == .inbox ? task.isUndated : !task.isUndated
+        return tasks.contains { isClearableDone($0) && isListRow($0) }
+    }
+
+    /// `true` when Clear Done in the list on screen deletes `task`, once ``offersClearDone``
+    /// holds: the one predicate ``clearableDoneRows()`` and ``hasClearableDoneRows`` share,
+    /// made of the ones Today's Done and the Inbox's are drawn with.
+    private func isClearableDone(_ task: Task) -> Bool {
+        switch destination {
+        case .today: isTodayHistory(task)
+        case .inbox: isEarlierDone(task) && isInboxTask(task)
+        case .scheduled, .page: false
         }
     }
 

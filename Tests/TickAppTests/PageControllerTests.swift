@@ -235,6 +235,36 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(added?.dueAt, AppFixtures.date(2026, 9, 25))
     }
 
+    /// The chip keeps the place it names apart from the day, so a narrow bar can shorten a
+    /// long page name and keep the day whole; and it never takes more than its share of
+    /// the line, so the field always keeps the larger part to type in.
+    func testTheChipKeepsThePlaceApartFromTheDayAndIsCappedToItsShare() {
+        let controller = makeController(tasks: [AppFixtures.task("lab report #chem")])
+        let store = controller.store
+        store.renamePage("chem", to: "Introduction to Organic Chemistry Lab")
+        func chip(_ text: String) -> CaptureChip {
+            controller.captureText = text
+            return controller.captureChip(for: controller.capturePreview)
+        }
+        controller.perform(.show(.page("chem")))
+        XCTAssertEqual(chip("titration by friday 3pm").place, "Introduction to Organic Chemistry Lab")
+        XCTAssertEqual(chip("titration by friday 3pm").day?.replacingOccurrences(of: "\u{202F}", with: " "), "due Fri, 3:00 PM")
+        XCTAssertEqual(chip("titration").day, nil)
+        controller.perform(.show(.today))
+        XCTAssertEqual(chip("call mom"), CaptureChip(place: "Inbox", day: nil))
+        XCTAssertEqual(chip("call mom friday"), CaptureChip(place: nil, day: "Fri"))
+        XCTAssertEqual(chip("titration #chem"), CaptureChip(place: "Introduction to Organic Chemistry Lab", day: nil))
+        XCTAssertEqual(CaptureChip(place: "School", day: "due Fri").text, "School · due Fri")
+
+        // The bar's line at the 420 pt minimum window: the window less the bar's and the
+        // field's padding.
+        let line = Theme.windowMinWidth - 2 * Theme.capturePaddingX - 16
+        XCTAssertEqual(CaptureLineLayout.chipWidth(ideal: 80, line: line), 80, "a short chip keeps its width")
+        let capped = CaptureLineLayout.chipWidth(ideal: 400, line: line)
+        XCTAssertLessThan(capped, line / 2, "a long chip stops short of half the line")
+        XCTAssertGreaterThan(line - capped, 190, "and the field keeps room to type")
+    }
+
     func testQuickCaptureLeavesAPageForTheInbox() {
         let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
         controller.perform(.show(.page("school")))

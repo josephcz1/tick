@@ -61,6 +61,55 @@ enum InputDateFormatting {
     }
 }
 
+// MARK: - The capture chip
+
+/// What the capture chip says, in its two parts: the place the text lands (`Inbox`, a
+/// page's name) and the day or deadline its words name (`Fri`, `due Fri, 3:00 PM`).
+///
+/// Kept apart so a narrow bar can shorten the place and keep the day whole: the day is
+/// what the parse is about, and a page's name is already on screen in its header.
+struct CaptureChip: Equatable {
+    var place: String?
+    var day: String?
+
+    /// `School · due Fri`, `Inbox`, `Fri`.
+    var text: String { [place, day].compactMap { $0 }.joined(separator: Self.separator) }
+
+    static let separator = " · "
+}
+
+/// Lays out the capture field and its chip on one line: the chip takes its own width up
+/// to ``Theme/captureChipMaxFraction`` of the line, and the field always takes the rest,
+/// so a long page name never squeezes the field or spills past the border.
+struct CaptureLineLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        let ideal = subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }
+        return CGSize(width: proposal.width ?? ideal, height: proposal.height ?? height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let field = subviews.first else { return }
+        var fieldWidth = bounds.width
+        if subviews.count > 1 {
+            let chip = subviews[1]
+            let width = Self.chipWidth(ideal: chip.sizeThatFits(.unspecified).width, line: bounds.width)
+            chip.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                       proposal: ProposedViewSize(width: width, height: nil))
+            fieldWidth = max(0, bounds.width - width - spacing)
+        }
+        field.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                    proposal: ProposedViewSize(width: fieldWidth, height: bounds.height))
+    }
+
+    /// The chip's width on a line `line` points wide: its own, up to the cap.
+    static func chipWidth(ideal: CGFloat, line: CGFloat) -> CGFloat {
+        min(ideal, (line * Theme.captureChipMaxFraction).rounded(.down))
+    }
+}
+
 // MARK: - The capture bar
 
 /// The capture bar: the field, with the live parse chip at its trailing edge, and the
@@ -91,7 +140,7 @@ struct CaptureBar: View {
     }
 
     private var field: some View {
-        HStack(spacing: 6) {
+        CaptureLineLayout(spacing: 6) {
             CaptureTextField(
                 text: $controller.captureText,
                 placeholder: placeholder,
@@ -103,7 +152,7 @@ struct CaptureBar: View {
             )
             chip
         }
-        .animation(.snappy(duration: 0.12), value: chipText)
+        .animation(.snappy(duration: 0.12), value: currentChip)
         .frame(height: Theme.captureFieldHeight)
         .padding(.horizontal, 8)
         .background(
@@ -133,25 +182,37 @@ struct CaptureBar: View {
     // MARK: Chip
 
     /// Where the text goes, at the field's trailing edge, so the bar is one line and
-    /// nothing sits under the field while it is empty. It keeps its own width; a long
-    /// title scrolls under the caret instead.
+    /// nothing sits under the field while it is empty. It keeps its own width up to a cap
+    /// (``CaptureLineLayout``); past it a long page name ends in `…` and the day stays
+    /// whole, and a long title scrolls under the caret.
     @ViewBuilder
     private var chip: some View {
-        if let chip = chipText {
-            Text(chip)
-                .font(.system(size: Theme.captureChipFontSize, weight: .medium))
-                .monospacedDigit()
-                .lineLimit(1)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
-                        .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
-                )
-                .foregroundStyle(Color.accentColor)
-                .fixedSize()
-                .transition(.opacity)
-                .accessibilityIdentifier("capture-chip")
+        if let chip = currentChip {
+            HStack(spacing: 0) {
+                if let place = chip.place {
+                    Text(place)
+                        .truncationMode(.tail)
+                }
+                if let day = chip.day {
+                    Text(chip.place == nil ? day : CaptureChip.separator + day)
+                        .layoutPriority(1)
+                }
+            }
+            .font(.system(size: Theme.captureChipFontSize, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                    .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
+            )
+            .foregroundStyle(Color.accentColor)
+            .transition(.opacity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(chip.text)
+            .accessibilityIdentifier("capture-chip")
+            .help(chip.text)
         }
     }
 
@@ -159,9 +220,9 @@ struct CaptureBar: View {
     ///
     /// Undated text lands in the Inbox or a page, so the chip says which rather than going
     /// blank.
-    private var chipText: String? {
+    private var currentChip: CaptureChip? {
         guard !controller.captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return controller.captureChipText(for: controller.capturePreview)
+        return controller.captureChip(for: controller.capturePreview)
     }
 
     // MARK: Filter
@@ -309,6 +370,10 @@ struct CaptureTextField: NSViewRepresentable {
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
+        // A long line scrolls under the caret; without this its first letters, scrolled
+        // out, draw past the field's leading edge toward the border (views no longer clip
+        // by default on macOS 14).
+        field.clipsToBounds = true
         return field
     }
 

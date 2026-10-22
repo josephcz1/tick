@@ -558,7 +558,7 @@ public final class TaskStore {
     /// re-parse moved the date.
     ///
     /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
-    /// Passing `nil` clears the day and is what ``clearDate(_:)`` calls.
+    /// Passing `nil` clears the day, which ``clearDayAndDeadline(_:)`` does with the deadline.
     ///
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
@@ -583,15 +583,11 @@ public final class TaskStore {
         )
     }
 
-    /// Clear the day to do it. The `X` key. A task left with no deadline either goes to
-    /// the Inbox, or lives only in its pages when it carries a tag.
-    public func clearDate(_ id: UUID) {
-        reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
-    }
-
-    /// Take away both the day to do it and the deadline, as one undo step: the date
-    /// popover's No Date. Only what the task has is cleared and sent, and a task with
-    /// neither records nothing.
+    /// Take away both the day to do it and the deadline, as one undo step: No Date, which
+    /// means one thing everywhere - the `X` key, the row menu, the Date menu and the date
+    /// popover. Only what the task has is cleared and sent, and a task with neither records
+    /// nothing. The task then goes to the Inbox, or lives only in its pages when it carries
+    /// a tag. Clear Deadline is the way to take away only a deadline.
     public func clearDayAndDeadline(_ id: UUID) {
         guard let task = task(id: id), isListRow(task) else { return }
         var commands: [any Command] = []

@@ -131,7 +131,7 @@ extension TaskStore {
     func leaveVanishedPage() {
         guard case .page(let tag) = destination, pages[tag] == nil,
               !listRows().contains(where: { tags(of: $0).contains(tag) }) else { return }
-        destination = .today
+        showList(.today)
     }
 
     /// Open tasks in the list on screen: the destination's, or a search's results while one

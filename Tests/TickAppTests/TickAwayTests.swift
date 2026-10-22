@@ -344,6 +344,151 @@ final class TickAwayTests: XCTestCase {
         XCTAssertEqual(controller.store.selectedTaskID, tasks[2].id)
     }
 
+    // MARK: - The selection while rows fade
+
+    /// Whether the selection tint is drawn across the middle of the band of the task row at
+    /// `index`, read left of the checkboxes. The tint is shorter than a row, so it never
+    /// covers the middles of two bands at once.
+    private func isTinted(band index: Int) throws -> Bool {
+        let probe = try pixels(x: 8, width: 1, contentY: header + row * (CGFloat(index) + 0.5), height: 2)
+        return probe.pixels.contains { $0[2] - $0[0] > 8 }
+    }
+
+    /// Which of the first `count` bands are tinted, top to bottom.
+    private func tintedBands(_ count: Int) throws -> [Int] {
+        try (0..<count).filter { try isTinted(band: $0) }
+    }
+
+    /// `Space` on the selected row moves the tint to the row below at once, where that row
+    /// still is, while the ticked row fades without it; it does not wait for the rows to
+    /// close up, nor fade in after them.
+    func testSpaceMovesTheSelectionToTheRowBelowAtOnce() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk"])
+        controller.store.selectedTaskID = tasks[1].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        XCTAssertEqual(try tintedBands(4), [1], "pay rent is selected")
+
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        XCTAssertEqual(controller.store.selectedTaskID, tasks[2].id)
+        let going = try await frames(for: .milliseconds(150)) { try tintedBands(4) }
+        let readings = going.map { "\(Int($0.ms)) ms: \($0.value)" }.joined(separator: "; ")
+        // The first reading is taken as `Space` returns, before the window draws anything.
+        let early = going.dropFirst().filter { $0.ms < 60 }
+        XCTAssertFalse(early.isEmpty, readings)
+        XCTAssertTrue(early.allSatisfy { $0.value == [2] },
+                      "only water the plants is tinted, from the first frame, before anything moves: \(readings)")
+    }
+
+    /// `Space` three times in quick succession ticks off three rows in turn, each taking
+    /// the selection to the row below at once: no frame shows two rows tinted, and the
+    /// list ends with the two rows left at the top, the first selected.
+    func testSpaceThreeTimesQuicklyTicksOffThreeRowsInTurn() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk", "post the letter"])
+        let rest = try titleInk(ofRow: 4)
+        controller.store.selectedTaskID = tasks[0].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+
+        var going: [(ms: Double, value: [Int])] = []
+        for _ in 0..<3 {
+            XCTAssertTrue(controller.handle(KeyChord(.space)))
+            going += try await frames(for: .milliseconds(70)) { try tintedBands(5) }
+        }
+        going += try await frames(for: .milliseconds(700)) { try tintedBands(5) }
+        let readings = going.map { "\($0.value)" }.joined(separator: " ")
+        XCTAssertEqual(tasks.prefix(3).map { controller.store.task(id: $0.id)?.isCompleted }, [true, true, true])
+        XCTAssertEqual(controller.store.selectedTaskID, tasks[3].id)
+        XCTAssertTrue(going.allSatisfy { $0.value.count <= 1 }, "never two rows tinted: \(readings)")
+        XCTAssertEqual(going.last?.value, [0], "buy milk, selected, ended at the top: \(readings)")
+        XCTAssertLessThan(try titleInk(ofRow: 0), rest + 20, "buy milk drawn in full")
+        XCTAssertLessThan(try titleInk(ofRow: 1), rest + 20, "post the letter drawn in full")
+        XCTAssertGreaterThan(try titleInk(ofRow: 2), 235, "and nothing below them")
+    }
+
+    /// `Cmd-Z` while the ticked row is still fading brings it back where it was, drawn in
+    /// full, with every row at its place and the selection on one row throughout.
+    func testUndoWhileTheRowFadesPutsItBackWhole() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk"])
+        let rest = try titleInk(ofRow: 0)
+        controller.store.selectedTaskID = tasks[1].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        var going = try await frames(for: .milliseconds(100)) { try tintedBands(4) }
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        XCTAssertNil(controller.store.task(id: tasks[1].id)?.completedAt, "the undo reopened it")
+        let back = try await frames(for: .milliseconds(800)) {
+            (bands: try tintedBands(4), ink: try titleInk(ofRow: 1), accent: try accentInCheckbox(ofRow: 1))
+        }
+        going += back.map { ($0.ms, $0.value.bands) }
+        let readings = going.map { "\($0.value)" }.joined(separator: " ")
+        // Its circle is empty again at once: drawn in full with a filled checkbox, an open row
+        // would read as ticked off.
+        let drawn = back.filter { $0.value.ink < rest + 40 }
+        XCTAssertFalse(drawn.isEmpty, "pay rent came back: \(back.map(\.value.ink))")
+        XCTAssertTrue(drawn.allSatisfy { $0.value.accent <= 4 },
+                      "with its circle empty: \(back.map { "\($0.value.ink)/\($0.value.accent)" })")
+        XCTAssertTrue(going.allSatisfy { $0.value.count <= 1 }, "never two rows tinted: \(readings)")
+        XCTAssertEqual(controller.store.orderedTaskIDs(), tasks.map(\.id))
+        for index in 0..<4 {
+            XCTAssertLessThan(try titleInk(ofRow: index), rest + 20, "\(tasks[index].title) drawn in full at its place")
+        }
+        let selected = try XCTUnwrap(controller.store.selectedTaskID.flatMap { id in tasks.firstIndex { $0.id == id } })
+        XCTAssertEqual(going.last?.value, [selected], "the tint on the selected row: \(readings)")
+    }
+
+    /// While a ticked row fades and the rows below close up, the other Mac's changes wait:
+    /// a row arriving then would be drawn where the rows are going, over a row that has not
+    /// moved up yet. Once the rows are still, they are let through. Nothing else about the
+    /// window counts as an interaction meanwhile.
+    func testTheOtherMacsChangesWaitWhileATickedRowFadesAndTheRowsCloseUp() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants"])
+        XCTAssertFalse(controller.store.isInteracting)
+        try clickCheckbox(ofRow: 1)
+        XCTAssertNotNil(controller.store.task(id: tasks[1].id)?.completedAt)
+        let going = try await frames(for: .milliseconds(700)) { controller.store.isHoldingIncoming }
+        let readings = going.map { "\(Int($0.ms)) ms: \($0.value)" }.joined(separator: "; ")
+        XCTAssertTrue(going.filter { $0.ms > 20 && $0.ms < 380 }.allSatisfy(\.value), "held while the rows move: \(readings)")
+        XCTAssertEqual(going.last?.value, false, "and let through once they are still: \(readings)")
+        XCTAssertFalse(controller.store.isInteracting)
+    }
+
+    /// With Reduce Motion on nothing moves, so nothing waits.
+    func testWithReduceMotionTheOtherMacsChangesNeverWait() async throws {
+        let tasks = try await mount(["call mom", "pay rent"], reducesMotion: true)
+        try clickCheckbox(ofRow: 1)
+        XCTAssertNotNil(controller.store.task(id: tasks[1].id)?.completedAt)
+        let going = try await frames(for: .milliseconds(200)) { controller.store.isHoldingIncoming }
+        XCTAssertTrue(going.allSatisfy { !$0.value }, "never held: \(going.map(\.value))")
+    }
+
+    // MARK: - No date
+
+    /// A row with no date draws nothing in its date column, no dash, and the column still
+    /// opens the date popover where it would be.
+    func testARowWithNoDateDrawsNothingInItsDateColumnWhichStillOpensThePopover() async throws {
+        let tasks = try await mount(["call mom", "pay rent"])
+        controller.store.reschedule(tasks[1].id, to: nil, hasTime: false)
+        controller.perform(.show(.inbox))
+        _ = try await frames(for: .milliseconds(300)) { () }
+        // The Inbox: Today's header and call mom, then No date's header and pay rent.
+        let undatedY = header + row + header + row / 2
+        let columnX = 420 - Theme.rowTrailingPadding - Theme.dateColumnWidth
+        let column = try pixels(x: columnX, width: Theme.dateColumnWidth, contentY: undatedY, height: row - 8)
+        let darkest = column.pixels.map { $0.min() ?? 255 }.min() ?? 255
+        XCTAssertGreaterThan(darkest, 245, "nothing drawn in pay rent's date column")
+        let datedY = header + row / 2
+        let dated = try pixels(x: columnX, width: Theme.dateColumnWidth, contentY: datedY, height: row - 8)
+        XCTAssertLessThan(dated.pixels.map { $0.min() ?? 255 }.min() ?? 255, 200, "while call mom's says Today")
+
+        // Near the row's top edge: the column is the row's full height, empty or not.
+        let location = try point(x: 420 - Theme.rowTrailingPadding - 8, contentY: undatedY - row / 2 + 3)
+        let target = try XCTUnwrap(host.hitTest(host.convert(location, from: nil)), "the empty column is under the pointer")
+        target.mouseDown(with: try mouse(.leftMouseDown, at: location))
+        target.mouseUp(with: try mouse(.leftMouseUp, at: location))
+        XCTAssertEqual(controller.datePopoverTaskID, tasks[1].id, "a click there opens pay rent's date popover")
+        controller.dismissDatePopover()
+    }
+
     // MARK: - Reduce Motion
 
     /// With Reduce Motion on, the ticked row is gone at once and the rows below are in its

@@ -52,8 +52,15 @@ extension TaskStore {
 
     /// ``groupedTasks()`` with each task's steps: every visible group with its entries,
     /// top to bottom. What the list renders and `Up` / `Down` walk.
+    ///
+    /// Worked out once per change to what it is drawn from (``shownCache``); every one of
+    /// those is read first, so a view that asks is redrawn when any of them changes.
     public func groupedEntries() -> [(group: ListGroup, entries: [ListEntry])] {
-        groupedTasks().map { ($0.group, entries(of: $0.tasks)) }
+        _ = (tasks.count, sectionContext, filterText, destination)
+        if let shownCache { return shownCache }
+        let shown = groupedTasks().map { ($0.group, entries(of: $0.tasks)) }
+        shownCache = shown
+        return shown
     }
 
     // MARK: - Intents

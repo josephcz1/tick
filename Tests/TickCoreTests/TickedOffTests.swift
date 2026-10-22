@@ -82,7 +82,7 @@ final class TickedOffTests: XCTestCase {
         var lists: [String: [String]] = [:]
         for destination in Self.destinations {
             for search in Self.searches {
-                lists["\(destination.rawValue) '\(search)'"] = shown(store, destination, search: search)
+                lists["\(destination) '\(search)'"] = shown(store, destination, search: search)
             }
         }
         store.destination = .today
@@ -102,7 +102,7 @@ final class TickedOffTests: XCTestCase {
                 store.filterText = search
                 let entries = store.groupedEntries().flatMap(\.entries)
                 rows += entries.count + entries.reduce(0) { $0 + $1.steps.count }
-                let where_ = "\(destination.rawValue), search '\(search)'"
+                let where_ = "\(destination), search '\(search)'"
                 for entry in entries {
                     XCTAssertFalse(entry.task.isCompleted, "\(entry.task.title) shows in \(where_)", file: file, line: line)
                     for step in entry.steps {

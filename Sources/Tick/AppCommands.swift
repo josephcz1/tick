@@ -678,8 +678,7 @@ final class AppController {
             // The Study view opens on today and this week, with nothing picked.
             if destination == .study { resetStudyView() }
         }
-        store.destination = destination
-        keepSelectionOnScreen()
+        store.showList(destination)
         if store.focus != .capturing { transition(.focusList) }
     }
 
@@ -1127,8 +1126,9 @@ final class AppController {
 
     /// The day a capture is saved with: the one its words name; with no date words at all,
     /// today while Today is on screen, so it lands where it was typed, and none anywhere
-    /// else, so it lands under the Inbox's No date, or in its page. `Option-Return` reads no
-    /// words, so it names none.
+    /// else, so it lands under the Inbox's No date, and in its page when it has a tag.
+    /// `Option-Return` reads no words, so a verbatim capture is dated as one with no date
+    /// words: today in Today, none anywhere else.
     func captureDay(for parse: DueDateParse) -> (date: Date?, hasTime: Bool) {
         if let day = parse.dueAt { return (day, parse.hasTime) }
         guard store.destination == .today, parse.deadline == nil else { return (nil, false) }
@@ -1144,16 +1144,20 @@ final class AppController {
 
     /// What the capture chip says: where the text lands. Outside a page, the day its words
     /// name (`Today`, `Fri`) or the deadline (`due Fri`), `Today` for text with no date words
-    /// in Today, and with neither, the page its tag files it into (`School`) or else
-    /// `Inbox`. Inside a page, the page, with the day or deadline when the text names one
-    /// (`School · Fri`, `School · due Fri`).
+    /// in Today, and with neither, the page its tag files it into (`School`), else `No date`
+    /// in the Inbox, the group it lands in there, and `Inbox` from the Study view. Inside a
+    /// page, the page, with the day or deadline when the text names one (`School · Fri`,
+    /// `School · due Fri`).
     func captureChip(for parse: DueDateParse) -> CaptureChip {
         let captured = captureDay(for: parse)
         let day = parse.deadline.map { "due " + InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
             ?? captured.date.map { InputDateFormatting.resolved(ResolvedDate(date: $0, hasTime: captured.hasTime), now: store.now,
                                                                  calendar: store.calendar) }
         let tag = store.destination.pageTag ?? Tags.names(in: parse.title).first
-        guard let tag else { return CaptureChip(place: day == nil ? "Inbox" : nil, day: day) }
+        guard let tag else {
+            guard day == nil else { return CaptureChip(place: nil, day: day) }
+            return CaptureChip(place: store.destination == .inbox ? ListGroup.noDate.title : "Inbox", day: nil)
+        }
         let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
         guard store.destination.pageTag != nil, let day else {
             return day.map { CaptureChip(place: nil, day: $0) } ?? CaptureChip(place: name, day: nil)

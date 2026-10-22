@@ -229,7 +229,7 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         let preview = output.appendingPathComponent("01-undated-preview.png")
         try ContextMenuEvidenceDriver.snapshot(window, to: preview)
-        XCTAssertTrue(try recognizedText(preview).contains("Inbox"), "The undated capture's chip says Inbox before Return")
+        XCTAssertTrue(try recognizedText(preview).contains("No date"), "The undated capture's chip says No date before Return")
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settle(host)
         let first = try XCTUnwrap(store.tasks.first)
@@ -497,6 +497,105 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.orderedTaskIDs().count, 3, "the plants and their two subtasks")
     }
 
+    /// The window as the screen shows it while rows fade: `Space` three times in quick
+    /// succession, `Cmd-Z` while a ticked row is still fading, and a row the other Mac adds
+    /// arriving mid-fade. The selection moves at once each time and only one row is ever
+    /// tinted; the frames are for judging by eye.
+    func testQuickKeysAnUndoAndTheOtherMacsAddWhileARowFades() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("fade-keys-and-sync")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let root = output.appendingPathComponent("Tick Sync", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path), "Use a fresh evidence directory")
+
+        func syncingMac(_ name: String) async throws -> (environment: AppEnvironment, scheduler: SyncAppWiringTests.ManualScheduler, watcher: SyncAppWiringTests.ManualWatcher) {
+            let scheduler = SyncAppWiringTests.ManualScheduler()
+            let watcher = SyncAppWiringTests.ManualWatcher()
+            let databaseURL = output.appendingPathComponent("\(name)/tasks.sqlite")
+            try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let configuration = try XCTUnwrap(AppSyncConfiguration.make(
+                root: root, databaseURL: databaseURL, hardware: "evidence-\(name)", name: name, today: AppFixtures.now,
+                makeWatcher: { _ in watcher }, scheduler: scheduler, quitTimer: SyncAppWiringTests.ManualScheduler()))
+            let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
+            environment.store.clock = AppFixtures.clock
+            environment.store.lastSeenAt = AppFixtures.now
+            environment.undoManager.groupsByEvent = false
+            await environment.load()
+            await environment.syncStarted()
+            await environment.syncRunner?.idle()
+            return (environment, scheduler, watcher)
+        }
+        let a = try await syncingMac("mac-a")
+        let b = try await syncingMac("mac-b")
+        let today = AppFixtures.date(2026, 9, 22)
+        let titles = ["call mom", "pay rent", "water the plants", "buy milk", "post the letter", "book the dentist"]
+        for (index, title) in titles.enumerated() {
+            a.environment.store.clock = AppFixtures.clock.advanced(by: Double(index) * 60)
+            a.environment.store.add(title: title, dueAt: today)
+        }
+        func deliver(from sender: (environment: AppEnvironment, scheduler: SyncAppWiringTests.ManualScheduler, watcher: SyncAppWiringTests.ManualWatcher),
+                     to receiver: (environment: AppEnvironment, scheduler: SyncAppWiringTests.ManualScheduler, watcher: SyncAppWiringTests.ManualWatcher)) async {
+            sender.scheduler.runPending()
+            await sender.environment.syncRunner?.idle()
+            receiver.watcher.fire()
+            await receiver.environment.syncRunner?.idle()
+        }
+        await deliver(from: a, to: b)
+        let store = b.environment.store
+        let controller = b.environment.controller
+        XCTAssertEqual(store.todayRows().map(\.title), titles, "window B has all six")
+
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: WindowContents(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        controller.perform(.show(.today))
+        controller.perform(.clearCaptureAndBrowse)
+        await settle(host)
+        await waitForFrames(host)
+        func id(_ title: String) throws -> UUID { try XCTUnwrap(store.tasks.first { $0.title == title }?.id) }
+        func space() throws { XCTAssertTrue(controller.handle(KeyChord(.space))) }
+
+        // Space, Space, Space: three rows go in turn, the selection a row ahead of each.
+        store.selectedTaskID = try id("call mom")
+        await settle(host)
+        try await recordFrames(of: window, for: .milliseconds(900), to: output.appendingPathComponent("01-space-space-space"),
+                               steps: [(.zero, space), (.milliseconds(70), space), (.milliseconds(140), space)])
+        XCTAssertEqual(store.todayRows().map(\.title), ["buy milk", "post the letter", "book the dentist"])
+        XCTAssertEqual(store.selectedTaskID, try id("buy milk"))
+        try await screenshot(window, to: output.appendingPathComponent("01-after.png"))
+
+        // Cmd-Z while the ticked row is still fading: it comes back where it was.
+        let undo: () async throws -> Void = { XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command))) }
+        try await recordFrames(of: window, for: .milliseconds(900), to: output.appendingPathComponent("02-undo-mid-fade"),
+                               steps: [(.zero, space), (.milliseconds(100), undo)])
+        XCTAssertEqual(store.todayRows().map(\.title), ["buy milk", "post the letter", "book the dentist"])
+        try await screenshot(window, to: output.appendingPathComponent("02-after.png"))
+
+        // The other Mac adds a row for today while this one's tick is fading.
+        a.environment.store.clock = AppFixtures.clock.advanced(by: 3_600)
+        a.environment.store.add(title: "from the other Mac", dueAt: today)
+        a.scheduler.runPending()
+        await a.environment.syncRunner?.idle()
+        let arrive: () async throws -> Void = {
+            b.watcher.fire()
+            await b.environment.syncRunner?.idle()
+        }
+        store.selectedTaskID = try id("buy milk")
+        try await recordFrames(of: window, for: .milliseconds(900), to: output.appendingPathComponent("03-other-mac-adds-mid-fade"),
+                               steps: [(.zero, space), (.milliseconds(100), arrive)])
+        XCTAssertEqual(store.todayRows().map(\.title), ["post the letter", "book the dentist", "from the other Mac"])
+        XCTAssertEqual(store.selectedTaskID, try id("post the letter"))
+        try await screenshot(window, to: output.appendingPathComponent("03-after.png"))
+    }
+
     /// One window as the screen shows it, from ScreenCaptureKit: the real pixels, window
     /// background and all, where a view snapshot draws only the view.
     private func screenshot(_ window: NSWindow, to url: URL) async throws {
@@ -519,6 +618,16 @@ final class NativeEvidenceTests: XCTestCase {
     /// up before `action` runs, so the first frame after it lands on the animation's start.
     private func recordFrames(of window: NSWindow, for duration: Duration, to directory: URL,
                               during action: () throws -> Void) async throws {
+        try await withoutActuallyEscaping(action) { action in
+            try await recordFrames(of: window, for: duration, to: directory, steps: [(.zero, { try action() })])
+        }
+    }
+
+    /// Frames as ``recordFrames(of:for:to:during:)`` takes them, running each step once the
+    /// recording has gone on for its time: keys pressed in quick succession, or a change
+    /// arriving while an animation runs.
+    private func recordFrames(of window: NSWindow, for duration: Duration, to directory: URL,
+                              steps: [(after: Duration, action: () async throws -> Void)]) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let content = try await withScreenDeadline {
             try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -535,12 +644,21 @@ final class NativeEvidenceTests: XCTestCase {
             }
         }
         var images = [try await capture()]
-        try action()
         let clock = ContinuousClock()
-        let end = clock.now + duration
-        while clock.now < end {
-            images.append(try await capture())
+        let start = clock.now
+        var pending = steps
+        while let next = pending.first, next.after == .zero {
+            try await next.action()
+            pending.removeFirst()
         }
+        while clock.now < start + duration {
+            images.append(try await capture())
+            while let next = pending.first, clock.now - start >= next.after {
+                try await next.action()
+                pending.removeFirst()
+            }
+        }
+        XCTAssertTrue(pending.isEmpty, "every step ran within the recording")
         for (index, image) in images.enumerated() {
             let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
             try png.write(to: directory.appendingPathComponent(String(format: "%03d.png", index)))

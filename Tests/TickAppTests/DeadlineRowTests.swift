@@ -89,14 +89,13 @@ final class DeadlineRowTests: XCTestCase {
         XCTAssertEqual(text(far), "due Oct 30")
     }
 
-    func testADeadlineDueTodaySpeaksLouderThanOneAheadAndADeadlineIsNeverTheUndatedDash() {
+    func testADeadlineDueTodaySpeaksLouderThanOneAhead() {
         func emphasis(_ task: TickTask) -> DateColumn.Emphasis { DateColumn.emphasis(of: task, now: now, calendar: calendar) }
         XCTAssertEqual(emphasis(row(deadline: allDay(9, 22))), .primary)
         XCTAssertEqual(emphasis(row(deadline: timed(9, 22, 15))), .primary)
         XCTAssertEqual(emphasis(row(deadline: allDay(9, 25))), .secondary)
-        XCTAssertEqual(emphasis(row(deadline: allDay(10, 30))), .secondary, "a far deadline is still a date, not a dash")
+        XCTAssertEqual(emphasis(row(deadline: allDay(10, 30))), .secondary, "a far deadline is still a date")
         XCTAssertEqual(emphasis(row(deadline: allDay(9, 18))), .pastDue)
-        XCTAssertEqual(emphasis(row(deadline: nil)), .tertiary)
         XCTAssertEqual(emphasis(AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 24))), .secondary)
     }
 

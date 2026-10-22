@@ -148,7 +148,7 @@ They are no longer lists of their own: the Inbox and Today below are drawn from 
 | Tomorrow | Due tomorrow. |
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
-| No date | `due_at IS NULL`; rows still show a clickable dim dash in the date column. |
+| No date | `due_at IS NULL`; the date column shows nothing and is still clickable. |
 
 There is no Overdue section.
 This is the design, not an omission.
@@ -247,6 +247,10 @@ Only a row ticked off shows its checkbox filled as it goes: a row deleted, or le
 The fade follows ticks alone (`TaskStore.tickedOffRevision`), so a capture, an add, a delete or an edit animates as it did before.
 The selection never stays on a row that has left the list on screen, whatever took it away: a tick, a date key, an undo, a redo, the day roll or the other Mac's change (`TaskStore.keepingSelectionOnScreen`).
 It moves to the row that takes its place, the next one below, else the last one above, as after `Cmd-Delete`, so `Space` twice ticks off two neighbours and no key acts on a row that is not shown.
+A change that shows another list, as when the page on screen goes away, selects that list's first row unless it shows the selected one, as showing any list does.
+The rule reads no list of its own: the list before the change is the one the window last drew, and after it only the selected row, and the rows next to it when it left, are asked whether they are on screen.
+The selection moves at once: `Space` tints the row below as the ticked row starts to fade, where that row still is, and only one row is ever tinted.
+While a ticked row fades and the rows close up, or an undone tick parts them, about 0.45 s (`Theme.tickMotionDuration`), the other Mac's changes wait (`TaskStore.holdWhileRowsMove`), so a row arriving then never lands over a row that has not moved yet; with Reduce Motion on nothing waits.
 `Cmd-Z` puts the row back where it was, because ticking off never touches its `sort_key`; nothing on screen offers to reopen a task.
 The row stays in the database and keeps syncing, and the day boundary's hiding of old completed rows is unchanged (see [Carry-forward](#carry-forward)).
 
@@ -407,7 +411,7 @@ A reschedule into a day the task was not already planned for, by any path but a 
 The key is worked out on the Mac that made the change and sent with the dates, so the other Mac stores the same key.
 A reschedule to a day the task is already planned for, or one that takes its day away, keeps its key, and a day coming round by itself (tomorrow becoming today, a carry) changes no key.
 
-The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim dash (`Theme.dateEmptyGlyph`) that is just as clickable.
+The date cell is a real control at a fixed position on every row, the row's full height, including rows with no date, where it shows nothing, no dash and no badge, and is just as clickable.
 
 ### Deadlines
 
@@ -475,7 +479,7 @@ Anywhere else one with no date words has no day and no deadline, and lands under
 `Option-Return` reads no words, so a verbatim capture is dated as one with no date words: today in Today, none anywhere else.
 The new row is selected when the list on screen shows it; a capture that lands in another list leaves the selection where it was, so no key acts on a row out of sight.
 Inline edits without a date keep the existing schedule.
-The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), `Today` for words with no date typed into Today, and with neither the page its tag files it into (`School`) or else `Inbox`; inside a page, the page with any day or deadline (`School · Fri`).
+The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), `Today` for words with no date typed into Today, and with neither the page its tag files it into (`School`), else `No date` in the Inbox, the group it lands in there, or `Inbox` from the Study view; inside a page, the page with any day or deadline (`School · Fri`).
 It is hidden when the field is empty.
 It takes at most 45 % of the line (`Theme.captureChipMaxFraction`), so the field always keeps the larger part to type in; past that a long page name ends in `…` and the day or deadline stays whole (`Introducti… · due Fri, 3:00 PM`).
 A long title scrolls under the caret and is clipped at the field's edge.
@@ -819,7 +823,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   The `Add Time…` row is a session row's 30 pt, an 11 pt medium plus centred on the checkboxes' column and its words in 13 pt, both secondary, primary while hovered.
 - Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, a segmented Study and Homework, and stepper date and time fields.
   Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
-- Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
+- Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity, shown and hidden at once, never faded, while it moves with its row.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
@@ -855,7 +859,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 
 A ticked-off row fades out where it is over 0.25 s, `easeOut`, whole, its hairline with it, while the rows below wait; once it is drawn at about 4 % they close up over its place in 0.2 s, so nothing is ever seen sliding over it and nothing piles up below; a ticked-off subtask's row does the same under its task (see [Ticking off](#ticking-off)).
 With Reduce Motion on, the row is gone and the rows below in its place at once, and the list's other motion, a day roll's included, is drawn at once too.
-`Cmd-Z` brings it back, fading in as the rows part for it.
+`Cmd-Z` brings it back, fading in as the rows part for it, its circle empty at once.
 A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and follows the pointer.
 The rows part to show where it will land: its own place closes up and a gap its height opens at the place it would drop, moving as it moves, so nothing is ever drawn across the words being carried.
 The gap opens only where a drop there puts the row, by the one rule the drop itself follows (`TaskStore.dropRule(for:into:)`), in every list.

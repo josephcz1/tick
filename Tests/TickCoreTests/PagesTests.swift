@@ -149,6 +149,40 @@ final class PagesTests: XCTestCase {
         XCTAssertEqual(store.destination, .today, "its record went and no task carries it")
     }
 
+    /// The list a vanished page gives way to selects its own first row unless it shows the
+    /// selected one, as showing any list does: the selection never stays on a row out of
+    /// sight, nor lands on a row of the page's that happens to be on the new list.
+    func testAPageThatVanishesUnderTheSelectionSelectsTheFirstRowOfTheListInItsPlace() throws {
+        let essay = task("essay #school", sortKey: 1)
+        let quiz = task("quiz #school", due: today, sortKey: 0)
+        let milk = task("buy milk", due: today, sortKey: -1)
+        let store = store([essay, quiz, milk])
+        store.destination = .page("school")
+        store.selectedTaskID = essay.id
+        XCTAssertEqual(store.orderedTaskIDs(), [quiz.id, essay.id])
+
+        // Both lose the tag in one change: the page vanishes, and Today does not show the
+        // undated essay, so its first row, buy milk, is selected rather than the quiz the
+        // old list had next.
+        store.perform(CompositeCommand(undoName: "Edit", [essay, quiz].map { row in
+            EditTitle(taskID: row.id, previousTitle: row.title, newTitle: Tags.removing("school", from: row.title),
+                      previousUpdatedAt: row.updatedAt, newUpdatedAt: store.now)
+        }))
+        XCTAssertEqual(store.destination, .today)
+        XCTAssertEqual(store.orderedTaskIDs(), [milk.id, quiz.id])
+        XCTAssertEqual(store.selectedTaskID, milk.id)
+
+        // Delete Page with the selected task keeping another tag: it is not on Today, so
+        // Today's first row is selected.
+        let reading = task("dune #school #reading")
+        let other = self.store([reading, milk])
+        other.destination = .page("school")
+        other.selectedTaskID = reading.id
+        other.deletePage("school")
+        XCTAssertEqual(other.destination, .today)
+        XCTAssertEqual(other.selectedTaskID, milk.id)
+    }
+
     // MARK: - A page's own list
 
     func testAPageListsOnlyItsOpenTasks() {

@@ -54,8 +54,10 @@ extension TaskStore {
     ///
     /// Held while the list is still loading, so the load can never wipe it; while the user
     /// is mid-drag or mid-inline-edit, or has a popover or the notes box open
-    /// (``holdsRemoteChanges``), so no row changes under them; and while a day roll is
-    /// waiting, so the batch is applied against the right day. Held batches are merged and
+    /// (``holdsRemoteChanges``), so no row changes under them; while the list's rows move
+    /// after a tick or its undo (``holdWhileRowsMove()``), so a row arriving never lands
+    /// over one that has not moved yet; and while a day roll is waiting, so the batch is
+    /// applied against the right day. Held batches are merged and
     /// applied as one the moment the last of these ends.
     ///
     /// Remote changes are never put on the undo stack: Cmd-Z undoes this Mac's own actions.
@@ -85,7 +87,20 @@ extension TaskStore {
 
     /// `true` while a change from the other Mac must wait.
     var isHoldingIncoming: Bool {
-        isHydrating || isInteracting || holdsRemoteChanges || hasPendingRoll
+        isHydrating || isInteracting || holdsRemoteChanges || hasPendingRoll || rowMotions > 0
+    }
+
+    /// Hold the other Mac's changes while the list's rows move after a tick or its undo,
+    /// until ``rowsStoppedMoving()``. Motions nest, each released once.
+    public func holdWhileRowsMove() {
+        rowMotions += 1
+    }
+
+    /// The list's rows are still again: apply what waited, if nothing else holds it.
+    public func rowsStoppedMoving() {
+        guard rowMotions > 0 else { return }
+        rowMotions -= 1
+        applyHeldIncoming()
     }
 
     /// Apply whatever waited, if nothing holds it any more.

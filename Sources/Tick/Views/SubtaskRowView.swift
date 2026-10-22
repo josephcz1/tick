@@ -163,17 +163,20 @@ struct RowCheckbox: View {
 
     var body: some View {
         Button(action: action) {
+            // Filled and emptied at once, whatever animation the change runs under: the row's
+            // own fade is the motion, and a row put back by `Cmd-Z` must never be drawn in
+            // full with its circle still filled.
             ZStack {
                 Circle()
                     .strokeBorder(Color.secondary.opacity(0.55), lineWidth: Theme.checkboxStroke)
-                    .opacity(isDone ? 0 : 1)
+                    .animation(nil) { $0.opacity(isDone ? 0 : 1) }
                 Circle()
                     .fill(Theme.accent)
-                    .opacity(isDone ? 1 : 0)
+                    .animation(nil) { $0.opacity(isDone ? 1 : 0) }
                 Image(systemName: "checkmark")
                     .font(.system(size: glyphSize, weight: .bold))
                     .foregroundStyle(.white)
-                    .opacity(isDone ? 1 : 0)
+                    .animation(nil) { $0.opacity(isDone ? 1 : 0) }
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
@@ -212,18 +215,29 @@ extension EnvironmentValues {
 
 /// The selection: a 5 pt rounded rect in accent at 9 %, inset from the row's edges, and on
 /// a subtask's row from where its indent begins, so it hugs the row it marks.
+///
+/// It comes and goes at once, whatever animation the change runs under, while it moves
+/// with its row: `Space` takes it to the row below as the ticked row starts to fade, where
+/// that row still is, not once the rows have closed up. A row fading away after its tick
+/// shows none, so only one row is ever tinted.
+///
+/// Always there and only hidden: a tint inserted mid-animation has no place to start
+/// from, so it would sit where its row is going rather than where it is.
 struct RowSelection: View {
     let isSelected: Bool
     let leadingInset: CGFloat
 
+    @Environment(\.isTickedAway) private var isLeaving
+
     var body: some View {
-        if isSelected {
-            RoundedRectangle(cornerRadius: Theme.selectionRadius, style: .continuous)
-                .fill(Theme.accent.opacity(Theme.selectionOpacity))
-                .padding(.horizontal, Theme.selectionInsetX)
-                .padding(.vertical, Theme.selectionInsetY)
-                .padding(.leading, leadingInset)
-        }
+        RoundedRectangle(cornerRadius: Theme.selectionRadius, style: .continuous)
+            .fill(Theme.accent.opacity(Theme.selectionOpacity))
+            .padding(.horizontal, Theme.selectionInsetX)
+            .padding(.vertical, Theme.selectionInsetY)
+            .padding(.leading, leadingInset)
+            // Only the opacity is drawn at once; where it is still moves with its row.
+            .animation(nil) { $0.opacity(isSelected && !isLeaving ? 1 : 0) }
+            .accessibilityHidden(true)
     }
 }
 
@@ -236,13 +250,16 @@ struct RowSeparator: View {
     @Environment(\.rowSeparatorStrength) private var strength
 
     var body: some View {
-        if isShown {
-            Rectangle()
-                .fill(Theme.separatorColor)
-                .frame(height: Theme.separatorHeight)
-                .padding(.leading, Theme.separatorInset)
-                .opacity(strength)
-        }
+        Rectangle()
+            .fill(Theme.separatorColor)
+            .frame(height: Theme.separatorHeight)
+            .padding(.leading, Theme.separatorInset)
+            .opacity(strength)
+            // Shown and hidden with the selection, at once and where its row is, as the
+            // tint is (see ``RowSelection``); a landing's strength still comes in under its
+            // own animation.
+            .animation(nil) { $0.opacity(isShown ? 1 : 0) }
+            .accessibilityHidden(true)
     }
 }
 

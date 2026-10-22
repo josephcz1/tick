@@ -105,12 +105,13 @@ public struct Task: Identifiable, Hashable, Sendable {
         self.parentID = parentID
     }
 
-    /// `true` once ``completedAt`` is set. Completing sorts the row below the open rows of
-    /// its section and does not hide it until the next day boundary.
+    /// `true` once ``completedAt`` is set: ticked off. A ticked-off task is in no list, and
+    /// only `Cmd-Z` brings it back; it stays on disk, and in memory until the day boundary
+    /// lets go of old ticked-off rows (``DayBoundary``).
     public var isCompleted: Bool { completedAt != nil }
 
-    /// `true` when the task has neither a day to do it nor a deadline: an untagged one
-    /// lives in the Inbox, a tagged one only in its pages.
+    /// `true` when the task has neither a day to do it nor a deadline: it is under the
+    /// Inbox's No date, and in its pages too when it carries a tag.
     public var isUndated: Bool { dueAt == nil && deadlineAt == nil }
 
     /// `true` when this is a step of another task, a subtask.

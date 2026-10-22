@@ -25,8 +25,9 @@ final class DateColumnTests: XCTestCase {
 
     // MARK: - All day
 
-    func testNoDateIsTheDimDash() {
-        XCTAssertEqual(text(AppFixtures.task("read chapter 5")), Theme.dateEmptyGlyph)
+    /// No date means nothing in the column: no dash, no badge.
+    func testNoDateShowsNothing() {
+        XCTAssertEqual(text(AppFixtures.task("read chapter 5")), "")
     }
 
     func testAllDayToday() {

@@ -98,6 +98,62 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(elapsed, .milliseconds(180), "the reschedule and the read took \(elapsed)")
     }
 
+    // MARK: - A command on the selected row at 5,000 tasks
+
+    /// What keeping the selection on screen adds to `step`, in sorts of the same 5,000
+    /// tasks: `step` with `select` choosing a row first, against `step` with nothing
+    /// selected. Each round ends with the read the window draws after a change.
+    private func selectionShare(of store: TaskStore, select: @escaping () -> Void, _ step: @escaping () -> Void) -> Double {
+        _ = store.groupedEntries()
+        let bare = costInSorts(of: store) {
+            store.selectedTaskID = nil
+            step()
+        }
+        let selected = costInSorts(of: store) {
+            select()
+            step()
+        }
+        return selected.sorts - bare.sorts
+    }
+
+    /// Ticking off the selected row in the Inbox, which takes the selection to the row
+    /// below, and undoing it: the list before each is the one the window last drew, and
+    /// after it only the selected row, and the row below when it left, are asked whether
+    /// they are on screen. About 0.4 sorts for the two; reading the list again after each,
+    /// as the rule once did, cost about three more. Held under one sort.
+    func testTickingTheSelectedRowAtFiveThousandTasksAddsNoReadOfTheList() throws {
+        let store = Fixtures.store(tasks: lensSeeds())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        store.destination = .inbox
+        let target = try XCTUnwrap(store.todayRows().last)
+        let share = selectionShare(of: store, select: { store.selectedTaskID = target.id }) {
+            store.toggleComplete(target.id)
+            _ = store.groupedEntries()
+            store.undo()
+            _ = store.groupedEntries()
+        }
+        XCTAssertNil(store.task(id: target.id)?.completedAt, "every tick was undone")
+        XCTAssertLessThan(share, 1, "the selection added \(share) sorts to a tick and its undo")
+    }
+
+    /// A date key on the selected row in Today, which takes it out of the list and the
+    /// selection to the row below, then back: about 0.4 sorts more with a row selected
+    /// than without, held under one.
+    func testADateKeyOnTheSelectedRowAtFiveThousandTasksAddsNoReadOfTheList() throws {
+        let store = Fixtures.store(tasks: lensSeeds())
+        store.destination = .today
+        let target = try XCTUnwrap(store.todayRows().last)
+        let share = selectionShare(of: store, select: { store.selectedTaskID = target.id }) {
+            store.reschedule(target.id, to: Fixtures.date(2026, 9, 23), hasTime: false)
+            _ = store.groupedEntries()
+            store.reschedule(target.id, to: Fixtures.date(2026, 9, 22), hasTime: false)
+            _ = store.groupedEntries()
+        }
+        XCTAssertLessThan(share, 1, "the selection added \(share) sorts to two date keys")
+    }
+
     // MARK: - The list's read at 5,000 tasks
 
     /// The spec budgets scrolling 5,000 tasks at 120 fps, which is 8.3 ms a frame. The

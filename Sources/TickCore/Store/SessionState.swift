@@ -1,8 +1,7 @@
 import Foundation
 
 /// The facts about the app that have to outlive the process but are not task data: when
-/// it was last running, which colour each `#tag` wears, which list the window shows,
-/// whether the sidebar is hidden, whether the Study view's week graphic is open, and the
+/// it was last running, which colour each `#tag` wears, whether the sidebar is hidden, whether the Study view's week graphic is open, and the
 /// study timer's break and when it was last seen timing.
 ///
 /// None belongs in the task table, whose columns are the task and nothing else. They
@@ -22,9 +21,6 @@ public protocol SessionState: AnyObject {
 
     /// Every tag's colour slot, by lowercased name. See ``TagColors``.
     var tagColorSlots: [String: Int] { get set }
-
-    /// The list the window last showed, or `nil` when it never changed from Today.
-    var destination: Destination? { get set }
 
     /// `true` once the user hid the sidebar.
     var isSidebarHidden: Bool { get set }
@@ -48,7 +44,6 @@ public final class UserDefaultsSessionState: SessionState {
     private let defaults: UserDefaults
     private let key: String
     private let tagColorsKey: String
-    private let destinationKey: String
     private let sidebarKey: String
     private let studyWeekKey: String
     private let studyBreakKey: String
@@ -58,7 +53,6 @@ public final class UserDefaultsSessionState: SessionState {
         defaults: UserDefaults = .standard,
         key: String = "tick.lastSeenAt",
         tagColorsKey: String = "tick.tagColors",
-        destinationKey: String = "tick.destination",
         sidebarKey: String = "tick.sidebarHidden",
         studyWeekKey: String = "tick.studyWeekOpen",
         studyBreakKey: String = "tick.studyBreak",
@@ -67,7 +61,6 @@ public final class UserDefaultsSessionState: SessionState {
         self.defaults = defaults
         self.key = key
         self.tagColorsKey = tagColorsKey
-        self.destinationKey = destinationKey
         self.sidebarKey = sidebarKey
         self.studyWeekKey = studyWeekKey
         self.studyBreakKey = studyBreakKey
@@ -90,14 +83,6 @@ public final class UserDefaultsSessionState: SessionState {
     public var tagColorSlots: [String: Int] {
         get { defaults.dictionary(forKey: tagColorsKey) as? [String: Int] ?? [:] }
         set { defaults.set(newValue, forKey: tagColorsKey) }
-    }
-
-    public var destination: Destination? {
-        get { defaults.string(forKey: destinationKey).flatMap(Destination.init(rawValue:)) }
-        set {
-            guard let newValue else { return defaults.removeObject(forKey: destinationKey) }
-            defaults.set(newValue.rawValue, forKey: destinationKey)
-        }
     }
 
     public var isSidebarHidden: Bool {

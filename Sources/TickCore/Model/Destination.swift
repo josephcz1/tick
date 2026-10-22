@@ -2,8 +2,8 @@ import Foundation
 
 /// Which list the window shows: the sidebar's selection.
 ///
-/// Written to ``SessionState`` as it changes, though Tick always opens on the Inbox.
-/// Nothing about a task changes with it; it only decides which rows are on screen.
+/// Tick always opens on the Inbox, so it is not kept between launches. Nothing about a
+/// task changes with it; it only decides which rows are on screen.
 public enum Destination: Hashable, Sendable {
     /// Every open task, by day: Today, the days of the week ahead, the months after them,
     /// and No date. What Tick opens on.
@@ -19,32 +19,6 @@ public enum Destination: Hashable, Sendable {
 
     /// One page: every task carrying its tag. The tag, lowercased.
     case page(String)
-
-    /// The form ``SessionState`` stores: `today`, `inbox`, `study` or `page:<tag>`.
-    public var rawValue: String {
-        switch self {
-        case .today: "today"
-        case .inbox: "inbox"
-        case .study: "study"
-        case .page(let tag): "page:\(tag)"
-        }
-    }
-
-    public init?(rawValue: String) {
-        switch rawValue {
-        case "today": self = .today
-        case "inbox": self = .inbox
-        // The list of what lay ahead, which an earlier build remembered by either name,
-        // is the Inbox's now.
-        case "scheduled", "upcoming": self = .inbox
-        case "study": self = .study
-        default:
-            guard rawValue.hasPrefix("page:") else { return nil }
-            let tag = String(rawValue.dropFirst("page:".count))
-            guard Tags.isName(tag) else { return nil }
-            self = .page(tag)
-        }
-    }
 
     /// The page's tag, when this is a page.
     public var pageTag: String? {

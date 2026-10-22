@@ -664,4 +664,33 @@ final class SyncScenarioTests: XCTestCase {
         try await macs.sync()
         XCTAssertEqual(macs.b.store.selectedTaskID, third.id, "and so does a remote tick")
     }
+
+    /// In the Inbox, the other Mac's tick of the selected row, the last of Today's group,
+    /// takes the selection to the first row of the group below; its change that moves the
+    /// selected row to another of the Inbox's groups keeps it there.
+    func testARemoteTickOfTheSelectedRowInTheInboxMovesTheSelectionIntoTheGroupBelow() async throws {
+        let macs = try await makeMacs()
+        let today = Fixtures.date(2026, 9, 22)
+        let made = macs.a.store.add(title: "today's", dueAt: today)
+        macs.a.store.clock = Fixtures.clock.advanced(by: 60)
+        let tomorrows = macs.a.store.add(title: "tomorrow's", dueAt: Fixtures.date(2026, 9, 23))
+        macs.a.store.clock = Fixtures.clock.advanced(by: 120)
+        let undated = macs.a.store.add(title: "someday")
+        try await macs.sync()
+        macs.b.store.destination = .inbox
+        XCTAssertEqual(macs.b.store.orderedTaskIDs(), [made.id, tomorrows.id, undated.id])
+
+        macs.b.store.selectedTaskID = tomorrows.id
+        macs.a.store.reschedule(tomorrows.id, to: nil, hasTime: false)
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.group(of: try XCTUnwrap(macs.b.store.task(id: tomorrows.id))), .noDate)
+        XCTAssertEqual(macs.b.store.selectedTaskID, tomorrows.id, "moved to No date, still on screen")
+
+        macs.b.store.selectedTaskID = made.id
+        macs.a.store.toggleComplete(made.id)
+        try await macs.sync()
+        let selected = try XCTUnwrap(macs.b.store.selectedTaskID.flatMap { macs.b.store.task(id: $0) })
+        XCTAssertEqual(selected.id, macs.b.store.orderedTaskIDs().first, "the row in its place, the first below")
+        XCTAssertEqual(macs.b.store.group(of: selected), .noDate, "in the group below Today's")
+    }
 }

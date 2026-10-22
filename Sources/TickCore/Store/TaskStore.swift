@@ -44,8 +44,17 @@ public final class TaskStore {
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
     public private(set) var tasks: [Task] {
-        didSet { stepIndexCache = nil }
+        didSet {
+            stepIndexCache = nil
+            shownCache = nil
+        }
     }
+
+    /// The list on screen as ``groupedEntries()`` last worked it out, until anything it is
+    /// drawn from changes: ``tasks``, the tag index, ``sectionContext``, ``filterText`` or
+    /// ``destination``, each of which drops it. The window draws it after every change, so
+    /// a command that asks where the selected row was finds it already worked out.
+    @ObservationIgnored var shownCache: [(group: ListGroup, entries: [ListEntry])]?
 
     /// Every task's id and every task's steps, in order, worked out once per change to
     /// ``tasks``: what keeps ``listRows()`` and a list's subtask rows from walking the
@@ -127,9 +136,13 @@ public final class TaskStore {
     /// The storage primitives are the only writers of ``tasks`` and keep this up to date
     /// as they do ``tagColors``, so a title is read once per change instead.
     @ObservationIgnored
-    private var tagIndex: [UUID: (title: String, tags: [String])] = [:]
+    private var tagIndex: [UUID: (title: String, tags: [String])] = [:] {
+        didSet { shownCache = nil }
+    }
 
-    public private(set) var sectionContext: Sectioning.DayContext
+    public private(set) var sectionContext: Sectioning.DayContext {
+        didSet { shownCache = nil }
+    }
     public var sectionDate: Date { sectionContext.date }
     public var sectionCalendar: Calendar { sectionContext.calendar }
     private var lastBoundaryContext: Sectioning.DayContext
@@ -143,11 +156,14 @@ public final class TaskStore {
 
     /// Free-text filter from `Cmd-F`, applied to the rows ``groupedTasks()`` returns.
     /// Empty means no filtering.
-    public var filterText: String
+    public var filterText: String {
+        didSet { shownCache = nil }
+    }
 
-    /// Which list the window shows. Remembered in ``session``.
+    /// Which list the window shows. Tick always opens on the Inbox, so it is not kept
+    /// between launches.
     public var destination: Destination {
-        didSet { session?.destination = destination }
+        didSet { shownCache = nil }
     }
 
     /// Which of the three focus states the window is in.
@@ -237,6 +253,10 @@ public final class TaskStore {
     /// Bumped each time a task or subtask in memory goes from ticked off back to open, as
     /// undoing a tick does: what a list keys a row's coming back on.
     public private(set) var reopenedRevision = 0
+
+    /// How many of the list's motions after a tick or its undo are running: the other
+    /// Mac's changes wait for them (``holdWhileRowsMove()``).
+    @ObservationIgnored var rowMotions = 0
 
     /// `true` while ``keepingSelectionOnScreen(_:)`` runs a change, so a change it causes
     /// inside, such as the winners an edit settles, is judged once, with the whole.
@@ -887,21 +907,135 @@ public final class TaskStore {
     /// no longer shown, where `Space` would reopen it and `Cmd-Delete` delete it unseen.
     ///
     /// A selection already off screen before the change is left where it is, unless the
-    /// change deletes its row. A change that moves the selection itself is left to do so.
+    /// change deletes its row. A change that moves the selection itself, or shows another
+    /// list (``showList(_:)``), is left to do so.
+    ///
+    /// It costs a change no read of the list. The list before is the one the window last
+    /// drew (``shownCache``). After the change only the selected row is asked whether it is
+    /// still on screen, and only when it left are the rows next to it found, in place, and
+    /// asked in turn. Only when every row near it left too, as a batch from the other Mac
+    /// can make happen, is the list read whole.
     func keepingSelectionOnScreen(_ change: () -> Void) {
         guard !isKeepingSelection, let selected = selectedTaskID else { return change() }
         isKeepingSelection = true
         defer { isKeepingSelection = false }
-        let shown = orderedTaskIDs()
+        let before = groupedEntries()
+        let list = destination
         change()
-        guard selectedTaskID == selected else { return }
-        guard let index = shown.firstIndex(of: selected) else {
+        guard selectedTaskID == selected, destination == list else { return }
+        let onScreen = OnScreen(self)
+        guard !onScreen.shows(selected) else { return }
+        guard let around = Self.rows(around: selected, in: before) else {
             if task(id: selected) == nil { selectedTaskID = nil }
             return
         }
-        let remaining = Set(orderedTaskIDs())
-        guard !remaining.contains(selected) else { return }
-        selectedTaskID = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
+        if let next = around.below.first(where: { onScreen.shows($0) }) {
+            selectedTaskID = next
+        } else if around.belowIsAll, let next = around.above.first(where: { onScreen.shows($0) }) {
+            selectedTaskID = next
+        } else {
+            let shown = before.flatMap { $0.entries.flatMap { [$0.task.id] + $0.steps.map(\.id) } }
+            let remaining = Set(orderedTaskIDs())
+            guard let index = shown.firstIndex(of: selected) else { return }
+            selectedTaskID = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
+        }
+    }
+
+    /// How many rows on each side of the selected one ``keepingSelectionOnScreen(_:)``
+    /// asks about before it reads the list whole.
+    static let selectionReach = 8
+
+    /// The rows next to `id` in `shown`, top to bottom as the list draws them, each side
+    /// nearest first: up to ``selectionReach`` below and above, and whether `below` holds
+    /// every row below. `nil` when `shown` does not hold `id`. Walks the groups in place,
+    /// so finding a row costs no copy of the list.
+    static func rows(around id: UUID, in shown: [(group: ListGroup, entries: [ListEntry])])
+        -> (below: [UUID], above: [UUID], belowIsAll: Bool)? {
+        // Where it is: its group, its task's entry, and its place among the steps, if a step.
+        var place: (group: Int, entry: Int, step: Int?)?
+        search: for (g, group) in shown.enumerated() {
+            for (e, entry) in group.entries.enumerated() {
+                if entry.task.id == id {
+                    place = (g, e, nil)
+                    break search
+                }
+                if !entry.steps.isEmpty, let s = entry.steps.firstIndex(where: { $0.id == id }) {
+                    place = (g, e, s)
+                    break search
+                }
+            }
+        }
+        guard let place else { return nil }
+        // Each entry's rows: its task, then its steps.
+        func rows(of entry: ListEntry) -> [UUID] { [entry.task.id] + entry.steps.map(\.id) }
+        let own = rows(of: shown[place.group].entries[place.entry])
+        let at = place.step.map { $0 + 1 } ?? 0
+
+        var below = Array(own[(at + 1)...].prefix(selectionReach + 1))
+        var g = place.group
+        var e = place.entry + 1
+        while below.count <= selectionReach, g < shown.count {
+            if e < shown[g].entries.count {
+                below += rows(of: shown[g].entries[e])
+                e += 1
+            } else {
+                g += 1
+                e = 0
+            }
+        }
+        var above = Array(own[..<at].reversed().prefix(selectionReach))
+        g = place.group
+        e = place.entry - 1
+        while above.count < selectionReach, g >= 0 {
+            if e >= 0 {
+                above += rows(of: shown[g].entries[e]).reversed()
+                e -= 1
+            } else {
+                g -= 1
+                e = g >= 0 ? shown[g].entries.count - 1 : 0
+            }
+        }
+        return (Array(below.prefix(selectionReach)), Array(above.prefix(selectionReach)), below.count <= selectionReach)
+    }
+
+    /// Show `list`, and when the selected row is not on it, select its first row: what
+    /// showing another list does, from the sidebar, a key or a page that went away, so the
+    /// selection never stays on a row out of sight.
+    public func showList(_ list: Destination) {
+        destination = list
+        guard let selected = selectedTaskID, !OnScreen(self).shows(selected) else { return }
+        selectedTaskID = orderedTaskIDs().first
+    }
+
+    /// Whether a row, a task's or a subtask's, is on screen now, asked of a few rows
+    /// without reading the whole list: each row's group in the list on screen, or a
+    /// search's matches, worked out once when first asked. A subtask is on screen exactly
+    /// when its task is.
+    @MainActor
+    final class OnScreen {
+        private let store: TaskStore
+        /// The search's matches once asked: `.some(nil)` with no search.
+        private var matches: Set<UUID>??
+
+        init(_ store: TaskStore) {
+            self.store = store
+        }
+
+        func shows(_ id: UUID) -> Bool {
+            guard let row = store.task(id: id), !row.isCompleted else { return false }
+            guard store.isListRow(row) else { return row.parentID.flatMap { store.task(id: $0) }.map(showsRow) ?? false }
+            return showsRow(row)
+        }
+
+        private func showsRow(_ task: Task) -> Bool {
+            guard !task.isCompleted else { return false }
+            if matches == nil {
+                let query = store.filterQuery
+                if case .everything = query { matches = .some(nil) } else { matches = .some(store.searchMatches(query)) }
+            }
+            if let matched = matches ?? nil { return matched.contains(task.id) }
+            return store.group(of: task) != nil
+        }
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z

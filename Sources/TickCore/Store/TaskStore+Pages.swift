@@ -74,8 +74,8 @@ extension TaskStore {
         if let selectedTaskID, let selected = task(id: selectedTaskID), tags(of: selected) == [tag] {
             self.selectedTaskID = nil
         }
-        if destination == .page(tag) { destination = .today }
         perform(CompositeCommand(undoName: "Delete Page", commands))
+        if destination == .page(tag) { showList(.today) }
     }
 
     /// Change `fields` of `tag`'s page with `body`. A tag with no record yet gets one,

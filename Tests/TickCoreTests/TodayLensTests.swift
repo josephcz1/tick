@@ -207,6 +207,44 @@ final class TodayLensTests: XCTestCase {
         XCTAssertEqual(orderA, ["monday's", "today's", "tomorrow's b", "tomorrow's a"])
     }
 
+    // MARK: - The list on screen, kept
+
+    /// The list on screen is kept between reads (``TaskStore/shownCache``) and read afresh
+    /// whenever anything it is drawn from changes: a task's date, a tag, the list, the
+    /// search and the day. Each change alone, after a read that keeps the list, is checked
+    /// against the rows worked out from scratch.
+    func testTheListOnScreenIsReadAfreshWheneverWhatItIsDrawnFromChanges() {
+        let essay = task("essay #school", due: Fixtures.date(2026, 9, 25))
+        let dentist = task("dentist", due: Fixtures.date(2026, 9, 24))
+        let store = store([essay, dentist, task("read dune #reading")])
+        store.destination = .inbox
+        func shown() -> [String] {
+            store.groupedEntries().flatMap { group in group.entries.map { "\(group.group.id): \($0.task.title)" } }
+        }
+        func fresh() -> [String] {
+            store.groupedTasks().flatMap { group in group.tasks.map { "\(group.group.id): \($0.title)" } }
+        }
+        func check(_ change: String, file: StaticString = #filePath, line: UInt = #line, _ body: () -> Void) {
+            let before = shown()
+            XCTAssertEqual(shown(), before, "kept between reads", file: file, line: line)
+            body()
+            XCTAssertEqual(shown(), fresh(), change, file: file, line: line)
+            XCTAssertNotEqual(shown(), before, "\(change) changed what is shown", file: file, line: line)
+        }
+        check("a task's date") { store.reschedule(essay.id, to: Fixtures.date(2026, 10, 30), hasTime: false) }
+        check("a tag") { store.editTitle(essay.id, to: "essay #history", reparse: false) }
+        check("the list") { store.destination = .page("history") }
+        store.destination = .inbox
+        check("a search") { store.filterText = "dune" }
+        store.filterText = ""
+        // Nothing is due before the 24th, so the roll carries nothing: only the day changes.
+        check("a new day") {
+            store.clock = FixedClock(now: Fixtures.date(2026, 9, 24, 9), calendar: Fixtures.calendar)
+            store.rollDayForwardIfNeeded()
+        }
+        XCTAssertEqual(store.task(id: dentist.id)?.dueAt, dentist.dueAt, "the roll changed no task")
+    }
+
     // MARK: - The badge
 
     func testTheBadgeCountsTodaysOpenRowsWhateverTheFilter() {
@@ -249,13 +287,5 @@ final class TodayLensTests: XCTestCase {
         XCTAssertEqual(pages.map(\.displayName), ["Archive", "Art zines", "Classes", "Japan trip"])
         XCTAssertEqual(pages.map(\.openCount), [0, 0, 2, 1], "open tasks, steps left out")
         XCTAssertEqual(pages.map(\.hasRecord), [false, true, true, false])
-    }
-
-    func testTheListOnScreenRoundTripsThroughItsStoredForm() {
-        for destination in [Destination.inbox, .today, .study, .page("japan-trip")] {
-            XCTAssertEqual(Destination(rawValue: destination.rawValue), destination)
-        }
-        XCTAssertNil(Destination(rawValue: "page:Not A Tag"))
-        XCTAssertNil(Destination(rawValue: "day"))
     }
 }

@@ -90,7 +90,6 @@ enum AppFixtures {
 final class RememberedSession: SessionState {
     var lastSeenAt: Date?
     var tagColorSlots: [String: Int] = [:]
-    var destination: Destination?
     var isSidebarHidden = false
     var isStudyWeekOpen = false
     var studyBreak: StudyBreak?

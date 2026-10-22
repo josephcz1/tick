@@ -98,12 +98,10 @@ enum Theme {
     /// "Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace."
     ///
     /// The one deliberate piece of structure in an otherwise soft design: it sits at a
-    /// fixed x on every row, including rows with no date, which show a dim clickable dash.
+    /// fixed x on every row, including rows with no date, where it shows nothing and is
+    /// just as clickable.
     static let dateColumnWidth: CGFloat = 76
     static let dateFontSize: CGFloat = 11.5
-
-    /// The dim, still-clickable placeholder a dateless row shows.
-    static let dateEmptyGlyph = "\u{2014}"
 
     /// The date column never wraps; a long localized date shrinks a little instead.
     static let dateMinimumScale: CGFloat = 0.8
@@ -210,7 +208,7 @@ enum Theme {
     static let notesHeight: CGFloat = 150
     static let notesFontSize: CGFloat = rowTitleSize
     static let notesPadding: CGFloat = 10
-    /// The icon a row shows when it has notes. Quiet: tertiary grey, like an undated row's dash.
+    /// The icon a row shows when it has notes. Quiet: tertiary grey.
     static let notesIconSize: CGFloat = 10.5
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
@@ -570,6 +568,10 @@ enum Theme {
     /// The rows parting for a row put back with `Cmd-Z`, as it fades in.
     static var reopenAnimation: Animation { .easeOut(duration: tickAwayDuration) }
 
+    /// How long the rows move for after a tick or its undo, the close's delay and length
+    /// and a frame to spare: what the other Mac's changes wait for (see `TaskListView`).
+    static let tickMotionDuration: Duration = .milliseconds(450)
+
     // MARK: - Coordinate spaces
 
     /// The scroll content's coordinate space. Drag maths happens entirely in here, so a
@@ -665,8 +667,6 @@ enum DateColumn {
         case primary
         /// Secondary text: any other date.
         case secondary
-        /// Tertiary: the dash of a row with neither a day nor a deadline.
-        case tertiary
     }
 
     static func emphasis(of task: TickCore.Task, now: Date, calendar: Calendar) -> Emphasis {
@@ -677,7 +677,7 @@ enum DateColumn {
     private static func emphasis(of task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Emphasis {
         if isPastDue(task, state: state, now: now, calendar: calendar) { return .pastDue }
         if state == .dueToday { return .primary }
-        return task.isUndated ? .tertiary : .secondary
+        return .secondary
     }
 
     /// `true` when the date is past-due red: a time already passed today, or a missed
@@ -692,7 +692,8 @@ enum DateColumn {
         return Sectioning.isPastDue(task, now: now, calendar: calendar)
     }
 
-    /// The column's text for one task, or ``Theme/dateEmptyGlyph`` when it has no date.
+    /// The column's text for one task, or nothing when it has no date: no date means no
+    /// badge and no placeholder.
     ///
     /// A row that speaks of its deadline (``showsDeadline(_:now:calendar:)``) reads `due
     /// Fri`, `due today` or `due 3 PM` on the day, and `was due Fri` once missed.
@@ -700,9 +701,9 @@ enum DateColumn {
         presentation(for: task, carriedDays: 0, now: now, calendar: calendar).text
     }
 
-    /// The day to do it: `Tomorrow`, `Fri`, `3 PM`, `Oct 15`, or the dash.
+    /// The day to do it: `Tomorrow`, `Fri`, `3 PM`, `Oct 15`, or nothing.
     private static func dayColumnText(for task: TickCore.Task, now: Date, calendar: Calendar) -> String {
-        guard let dueAt = task.dueAt else { return Theme.dateEmptyGlyph }
+        guard let dueAt = task.dueAt else { return "" }
         let days = dayDelta(from: now, to: dueAt, calendar: calendar)
 
         guard task.dueHasTime else {

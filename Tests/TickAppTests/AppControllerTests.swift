@@ -179,7 +179,8 @@ final class AppControllerTests: XCTestCase {
     }
 
     /// The chip says where a capture goes before `Return`: the day or deadline its words
-    /// name, else the page its tag files it into, else the Inbox; inside a page, the page.
+    /// name, else the page its tag files it into, else `No date` in the Inbox, the group it
+    /// lands in on screen, and the Inbox from anywhere else; inside a page, the page.
     func testTheChipSaysWhereACaptureGoes() {
         let controller = makeController(tasks: [AppFixtures.task("essay #school")])
         let store = controller.store
@@ -193,7 +194,7 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(chip("essay by friday"), "due Fri")
         for destination in [Destination.inbox, .study] {
             store.destination = destination
-            XCTAssertEqual(chip("call mom"), "Inbox", "\(destination)")
+            XCTAssertEqual(chip("call mom"), destination == .inbox ? "No date" : "Inbox", "\(destination)")
             XCTAssertEqual(chip("call mom today"), "Today", "\(destination)")
             XCTAssertEqual(chip("call mom friday"), "Fri", "\(destination)")
             XCTAssertEqual(chip("essay by friday"), "due Fri", "\(destination)")
@@ -1343,14 +1344,14 @@ final class AppControllerTests: XCTestCase {
         XCTAssertFalse(session.isSidebarHidden)
     }
 
-    /// The list on screen is written to the session as it changes, and Tick opens on the
-    /// Inbox with the capture field holding the keyboard whatever was written there.
+    /// Tick opens on the Inbox with the capture field holding the keyboard, whatever list
+    /// was on screen when it last ran.
     func testTickOpensOnTheInboxWhateverListWasOnScreen() {
         let session = RememberedSession()
         let store = TaskStore(clock: AppFixtures.clock, session: session)
         XCTAssertEqual(store.destination, .inbox)
         AppController(store: store).perform(.show(.study))
-        XCTAssertEqual(session.destination, .study)
+        XCTAssertEqual(store.destination, .study)
         let relaunched = TaskStore(clock: AppFixtures.clock, session: session)
         XCTAssertEqual(relaunched.destination, .inbox)
         XCTAssertEqual(relaunched.focus, .capturing)
@@ -1369,7 +1370,7 @@ final class AppControllerTests: XCTestCase {
             XCTAssertEqual(controller.store.destination, .inbox, "from \(destination)")
             XCTAssertEqual(controller.store.focus, .capturing)
             XCTAssertEqual(controller.captureText, "a thought")
-            XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "Inbox")
+            XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "No date")
         }
         controller.perform(.commitCapture(verbatim: false))
         let thought = try XCTUnwrap(controller.store.tasks.first { $0.title == "a thought" })

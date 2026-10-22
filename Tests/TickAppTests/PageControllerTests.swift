@@ -237,7 +237,7 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(chip("titration by friday 3pm").day?.replacingOccurrences(of: "\u{202F}", with: " "), "due Fri, 3:00 PM")
         XCTAssertEqual(chip("titration").day, nil)
         controller.perform(.show(.inbox))
-        XCTAssertEqual(chip("call mom"), CaptureChip(place: "Inbox", day: nil))
+        XCTAssertEqual(chip("call mom"), CaptureChip(place: "No date", day: nil))
         XCTAssertEqual(chip("call mom friday"), CaptureChip(place: nil, day: "Fri"))
         XCTAssertEqual(chip("titration #chem"), CaptureChip(place: "Introduction to Organic Chemistry Lab", day: nil))
         XCTAssertEqual(CaptureChip(place: "School", day: "due Fri").text, "School · due Fri")

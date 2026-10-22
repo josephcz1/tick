@@ -245,15 +245,9 @@ final class InboxTests: XCTestCase {
 
     // MARK: - Opening
 
-    /// Tick opens on the Inbox with the capture field holding the keyboard, whatever list was
-    /// remembered at the last quit; an earlier build's `scheduled` and `upcoming` read as the
-    /// Inbox.
+    /// Tick opens on the Inbox with the capture field holding the keyboard, whatever list an
+    /// earlier build remembered at its last quit, which is read no more.
     func testLaunchShowsTheInboxWithTheCaptureFieldFocusedWhateverWasRemembered() throws {
-        XCTAssertEqual(Destination(rawValue: "scheduled"), .inbox)
-        XCTAssertEqual(Destination(rawValue: "upcoming"), .inbox)
-        XCTAssertEqual(Destination(rawValue: "inbox"), .inbox)
-        XCTAssertEqual(Destination(rawValue: "today"), .today)
-
         let suite = "tick.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

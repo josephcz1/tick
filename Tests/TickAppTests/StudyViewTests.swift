@@ -50,19 +50,16 @@ final class StudyViewTests: XCTestCase {
 
     // MARK: - The sidebar's Study row
 
-    /// The Study row is a destination like the others: shown, remembered between launches,
-    /// and opened on today and this week with nothing picked.
-    func testTheStudyRowShowsTheStudyViewAndIsRemembered() throws {
-        XCTAssertEqual(Destination(rawValue: "study"), .study)
-        XCTAssertEqual(Destination.study.rawValue, "study")
+    /// The Study row is a destination like the others: shown, and opened on today and this
+    /// week with nothing picked; Tick still opens on the Inbox.
+    func testTheStudyRowShowsTheStudyView() throws {
         let remembered = RememberedSession()
         let store = TaskStore(clock: AppFixtures.clock, session: remembered)
         let controller = makeController(store)
         XCTAssertTrue(controller.canPerform(.show(.study)))
         controller.perform(.show(.study))
         XCTAssertEqual(store.destination, .study)
-        XCTAssertEqual(remembered.destination, .study, "written like the other lists")
-        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: remembered).destination, .inbox, "and Tick opens on the Inbox")
+        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: remembered).destination, .inbox, "Tick opens on the Inbox")
 
         // Leaving and coming back opens on today and this week, with nothing picked.
         controller.stepStudyDay(by: -3)

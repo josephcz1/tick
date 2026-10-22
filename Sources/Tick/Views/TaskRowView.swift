@@ -348,9 +348,12 @@ struct TaskRowView: View {
             dateText(shown.text)
                 .foregroundStyle(style(of: shown.emphasis))
                 .lineLimit(1)
-            .minimumScaleFactor(Theme.dateMinimumScale)
-            .frame(width: Theme.dateColumnWidth, alignment: .trailing)
-            .contentShape(Rectangle())
+                .minimumScaleFactor(Theme.dateMinimumScale)
+                // The row's full height, so the column is as easy to hit with no date in
+                // it, when it draws nothing, as with one.
+                .frame(width: Theme.dateColumnWidth)
+                .frame(maxHeight: .infinity, alignment: .trailing)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Change date")
@@ -376,7 +379,6 @@ struct TaskRowView: View {
         case .pastDue: AnyShapeStyle(Theme.pastDue)
         case .primary: AnyShapeStyle(.primary)
         case .secondary: AnyShapeStyle(.secondary)
-        case .tertiary: AnyShapeStyle(.tertiary)
         }
     }
 }

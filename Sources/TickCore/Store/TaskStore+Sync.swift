@@ -3,8 +3,8 @@ import Foundation
 /// The store's side of receiving changes from the other Mac.
 ///
 /// Every row a change from the other Mac touches is recomputed from the merged state, as
-/// `shown = carry(merged, today)` and then the Done-hiding rule, so this Mac's view of a
-/// task is always a pure function of what both Macs said about it. Carries are never
+/// `shown = carry(merged, today)` and then the rule that hides old completed rows, so this
+/// Mac's view of a task is always a pure function of what both Macs said about it. Carries are never
 /// received: each Mac derives them, which is why a Mac waking with stale data can never
 /// overwrite the other Mac's reschedule.
 extension TaskStore {
@@ -12,8 +12,8 @@ extension TaskStore {
 
     /// Switch sync on with `replica`, after ``load()``.
     ///
-    /// Every task this Mac already has - including completed ones the Done section no
-    /// longer shows, which are only on disk - gets a sync record of its current values,
+    /// Every task this Mac already has - including completed ones the day boundary hid
+    /// from memory, which are only on disk - gets a sync record of its current values,
     /// so the first snapshot carries the whole list and the other Mac, starting empty,
     /// picks it all up. The records are saved before any change from the other Mac is
     /// applied.
@@ -28,9 +28,9 @@ extension TaskStore {
         if let database {
             onDisk = try await _Concurrency.Task.detached(priority: .utility) { try database.loadAll() }.value
         }
-        // Memory is the truth for every row it holds; the disk adds only the hidden Done
-        // history. A row on disk but neither in memory nor hidden was deleted while the
-        // read ran, and must not come back.
+        // Memory is the truth for every row it holds; the disk adds only the completed
+        // rows the day boundary hid. A row on disk but neither in memory nor hidden was
+        // deleted while the read ran, and must not come back.
         let inMemory = Set(tasks.map(\.id))
         let hiddenIDs = DayBoundary.hiddenIDs(in: onDisk, now: sectionDate, calendar: sectionCalendar)
         let hidden = onDisk.filter { !inMemory.contains($0.id) && hiddenIDs.contains($0.id) }

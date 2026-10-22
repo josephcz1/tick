@@ -61,7 +61,7 @@ final class ShortcutSheetTests: XCTestCase {
         // Menu items are refused too, so their key equivalents fall through.
         let menuActions: [AppAction] = [
             .focusCapture, .beginFilter, .undo, .deleteSelection, .schedule(.tomorrow),
-            .nudge(days: 1), .clearDone, .openDatePopover, .showShortcutSheet,
+            .nudge(days: 1), .openDatePopover, .showShortcutSheet,
         ]
         for action in menuActions {
             XCTAssertFalse(controller.canPerform(action), "\(action)")

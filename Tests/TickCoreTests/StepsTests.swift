@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// Steps: a task's subtasks, stored as tasks with a parent. They show as rows under their
-/// task in every list and never alone, and are never a group's row or counted; every
+/// Steps: a task's subtasks, stored as tasks with a parent. Open ones show as rows under
+/// their task in every list and never alone, and are never a group's row or counted; every
 /// delete of a task takes its steps; ticking off the last open step ticks off the task;
 /// an orphan shows as a loose task; and they hide and come back with their task.
 ///
@@ -107,19 +107,6 @@ final class StepsTests: XCTestCase {
         store.undo()
         XCTAssertEqual(Set(store.tasks.map(\.id)), Set([essay.id] + steps.map(\.id)))
         XCTAssertEqual(titles(store.steps(of: essay.id)), ["outline", "draft", "edit"])
-    }
-
-    func testClearDoneDeletesTheStepsOfWhatItClears() {
-        let (store, essay, steps) = essayWithSteps(due: Fixtures.date(2026, 9, 21))
-        store.toggleComplete(essay.id)
-        store.clock = Fixtures.clock.advanced(byDays: 1)
-        store.lastSeenAt = Fixtures.now
-        store.rollDayForwardIfNeeded()
-        XCTAssertEqual(store.todayDoneRows().map(\.id), [essay.id])
-        store.clearDone()
-        XCTAssertTrue(store.tasks.isEmpty)
-        store.undo()
-        XCTAssertEqual(store.steps(of: essay.id).map(\.id), steps.map(\.id))
     }
 
     func testDeletePageDeletesTheStepsOfTheTasksItDeletesAndKeepsTheOthers() {
@@ -235,38 +222,40 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit"])
     }
 
-    func testATickedOffSubtaskKeepsItsPlaceAndADoneTaskKeepsItsSubtasks() {
+    func testATickedOffSubtaskLeavesTheListAndATickedOffTaskTakesItsSubtasks() {
         let (store, essay, steps) = essayWithSteps()
         store.upsert(Fixtures.task(title: "call mom", dueAt: today, plannedFor: today, sortKey: SortKey.gap))
         store.destination = .today
         store.toggleComplete(steps[0].id)
-        XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit", "call mom"],
-                       "a ticked-off subtask stays where it was under its task")
+        XCTAssertEqual(shown(store), ["history essay", "  draft", "  edit", "call mom"], "a ticked-off subtask leaves the list")
+        store.undo()
+        XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit", "call mom"], "undo puts it back in its place")
 
         store.toggleComplete(essay.id)
-        XCTAssertEqual(shown(store), ["call mom", "history essay", "  outline", "  draft", "  edit"],
-                       "a task ticked off today sinks below the open rows with its subtasks")
+        XCTAssertEqual(shown(store), ["call mom"], "a ticked-off task leaves the list with its subtasks")
         XCTAssertNil(store.task(id: steps[1].id)?.completedAt, "ticking off a task leaves its subtasks as they are")
 
-        // Tomorrow it is in Done, its subtasks still under it.
+        // Tomorrow it is still nowhere, and still kept.
         store.clock = Fixtures.clock.advanced(byDays: 1)
         store.lastSeenAt = Fixtures.now
         store.rollDayForwardIfNeeded()
-        let done = store.groupedEntries().first { $0.group == .section(.done) }
-        XCTAssertEqual(done?.entries.map(\.task.id), [essay.id])
-        XCTAssertEqual(done?.entries.first?.steps.map(\.id), steps.map(\.id))
+        XCTAssertEqual(shown(store), ["call mom"])
+        XCTAssertEqual(store.steps(of: essay.id).map(\.id), steps.map(\.id))
     }
 
-    func testCommandArrowsMoveASubtaskAmongItsSiblingsOnly() {
+    func testCommandArrowsMoveASubtaskAmongItsSiblingsOnScreenOnly() {
         let (store, essay, steps) = essayWithSteps()
-        store.toggleComplete(steps[0].id)
+        store.toggleComplete(steps[1].id)
         undo.removeAllActions()
         store.moveWithinSection(steps[0].id, by: 1)
-        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "outline", "edit"], "ticked off or not, it moves")
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "edit", "outline"],
+                       "it moves past the open subtask below, over the ticked-off one between them")
         XCTAssertEqual(undo.undoActionName, "Move Task")
-        store.moveWithinSection(steps[2].id, by: 1)
-        store.moveWithinSection(steps[1].id, by: -1)
-        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "outline", "edit"], "never past the first or the last")
+        store.moveWithinSection(steps[0].id, by: 1)
+        store.moveWithinSection(steps[2].id, by: -1)
+        store.moveWithinSection(steps[1].id, by: 1)
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "edit", "outline"],
+                       "never past the first or the last on screen, and a ticked-off one does not move")
         XCTAssertEqual(store.todayRows().map(\.id), [essay.id], "nor out of its task")
         store.undo()
         XCTAssertEqual(titles(store.steps(of: essay.id)), ["outline", "draft", "edit"])

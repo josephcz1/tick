@@ -6,15 +6,11 @@ import TickCore
 ///
 /// Like a task's row it never changes height (``Theme/subtaskRowHeight``), and it is a row
 /// of its own to select, tick, edit in place and delete. It has no date, no badge, no
-/// tags and no notes, because a subtask has none. A ticked-off subtask dims and strikes
-/// through as a task does and keeps its place; under a ticked-off task an open subtask
-/// turns secondary, less dim than a ticked one, so it stays readable.
+/// tags and no notes, because a subtask has none. Ticked off, it fades away as a task's
+/// row does.
 struct SubtaskRowView: View {
     let store: TaskStore
     let step: TickCore.Task
-
-    /// `true` when the task above is ticked off: an open subtask quietens with it.
-    let isTaskDone: Bool
 
     let isSelected: Bool
 
@@ -34,8 +30,7 @@ struct SubtaskRowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // The ring keeps its contrast under a ticked-off task: the subtask is still to do.
-            RowCheckbox(isDone: step.isCompleted, title: step.title, diameter: Theme.subtaskCheckboxDiameter,
+            RowCheckbox(title: step.title, diameter: Theme.subtaskCheckboxDiameter,
                         glyphSize: Theme.subtaskCheckboxGlyphSize, action: onToggleComplete)
             .padding(.trailing, Theme.checkboxTrailingGap)
 
@@ -58,26 +53,13 @@ struct SubtaskRowView: View {
                 .onExitCommand(perform: editor.cancel)
                 .onAppear { editFieldFocused = true }
         } else {
-            // Both looks are drawn and only their opacity changes, as on a task's row.
-            ZStack(alignment: .leading) {
-                titleText
-                    .foregroundStyle(isTaskDone ? .secondary : .primary)
-                    .opacity(step.isCompleted ? 0 : 1)
-                    .accessibilityHidden(step.isCompleted)
-                titleText
-                    .strikethrough(color: .secondary)
-                    .foregroundStyle(.secondary)
-                    .opacity(step.isCompleted ? Theme.completedOpacity : 0)
-                    .accessibilityHidden(!step.isCompleted)
-            }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .help(step.title)
+            Text(step.title)
+                .font(.system(size: Theme.subtaskTitleSize))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(step.title)
         }
-    }
-
-    private var titleText: Text {
-        Text(step.title).font(.system(size: Theme.subtaskTitleSize))
     }
 
     private var isEditing: Bool {
@@ -152,19 +134,21 @@ extension View {
 // MARK: - Row chrome
 
 /// A row's checkbox: a circle at a 1.25 pt stroke, filled with the accent and a white
-/// check once done. A task's is 15 pt, a subtask's a size down. VoiceOver names the row it
-/// ticks: "Mark draft as done".
+/// check while its row fades away (``TickAway``). A task's is 15 pt, a subtask's a size
+/// down. VoiceOver names the row it ticks: "Mark draft as done".
 struct RowCheckbox: View {
-    let isDone: Bool
     /// The row's title as it reads, for VoiceOver.
     let title: String
     let diameter: CGFloat
     let glyphSize: CGFloat
     let action: () -> Void
 
+    /// `true` while the row is fading away after its tick.
+    @Environment(\.isTickedAway) private var isDone
+
     /// What VoiceOver says for the checkbox of a row titled `title`.
-    static func accessibilityLabel(title: String, isDone: Bool) -> String {
-        isDone ? "Mark \(title) as not done" : "Mark \(title) as done"
+    static func accessibilityLabel(title: String) -> String {
+        "Mark \(title) as done"
     }
 
     var body: some View {
@@ -185,7 +169,34 @@ struct RowCheckbox: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Self.accessibilityLabel(title: title, isDone: isDone))
+        .accessibilityLabel(Self.accessibilityLabel(title: title))
+    }
+}
+
+/// How a row leaves the list when it is ticked off: it fades out, its checkbox filled, as
+/// the rows below close up over it, and comes back the same way, its checkbox empty, when
+/// the tick is undone. Opacity is all it animates, so the motion is the rows below moving
+/// up, which the list's animation carries; with no animation the row goes at once.
+///
+/// `nonisolated`: SwiftUI asks a transition for its body on its render thread while an
+/// animation runs, and a main-actor body traps there on Swift 6's isolation check.
+struct TickAway: Transition {
+    nonisolated func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .environment(\.isTickedAway, phase == .didDisappear)
+            .opacity(phase.isIdentity ? 1 : 0)
+    }
+}
+
+private struct TickedAwayKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// `true` inside a row fading away after its tick. See ``TickAway``.
+    var isTickedAway: Bool {
+        get { self[TickedAwayKey.self] }
+        set { self[TickedAwayKey.self] = newValue }
     }
 }
 

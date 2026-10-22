@@ -4,10 +4,9 @@ import TickCore
 /// One 34 pt row: checkbox, title, carry badge, date column, and over them the `+` that
 /// adds a subtask.
 ///
-/// The row never changes height. Completing a task dims it, strikes it through and slides
-/// it below the open rows of its section; it does not disappear. The date
-/// cell is a real control at a fixed x on every row, including a row with no date, which
-/// shows a dim dash that is just as clickable. A task's subtasks are rows of their own
+/// The row never changes height. Completing a task fades the row away (``TickAway``); no
+/// list shows a ticked-off task. The date cell is a real control at a fixed x on every
+/// row, including a row with no date, which shows a dim dash that is just as clickable. A task's subtasks are rows of their own
 /// under it (``SubtaskRowView``), and the `+` that shows while the pointer is over an open
 /// task opens an empty one under them (``SubtaskDraftRowView``).
 struct TaskRowView: View {
@@ -137,7 +136,7 @@ struct TaskRowView: View {
         // Over the row rather than in it, at one x on every row whatever its badge, so it
         // takes no width from the title and never moves.
         .overlay(alignment: .trailing) {
-            AddSubtaskButton(isShown: showsAddSubtask, isOffered: !task.isCompleted, action: onAddSubtask)
+            AddSubtaskButton(isShown: showsAddSubtask, action: onAddSubtask)
                 .padding(.trailing, Theme.addSubtaskTrailingInset)
         }
         .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }
@@ -155,10 +154,10 @@ struct TaskRowView: View {
 
     // MARK: - Checkbox
 
-    /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
-    /// the task is complete.
+    /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check as the
+    /// row fades away after its tick.
     private var checkbox: some View {
-        RowCheckbox(isDone: task.isCompleted, title: Self.shownTitle(of: task),
+        RowCheckbox(title: Self.shownTitle(of: task),
                     diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize, action: onToggleComplete)
     }
 
@@ -178,30 +177,14 @@ struct TaskRowView: View {
                 .onExitCommand(perform: editor.cancel)
                 .onAppear { editFieldFocused = true }
         } else {
-            // Both looks are always rendered and only their opacity changes; the hidden one
-            // is hidden from VoiceOver too. Restyling one `Text` is a content transition,
-            // which SwiftUI moves on its own timeline: the title would run ahead of its
-            // checkbox while the row slides to the bottom.
-            ZStack(alignment: .leading) {
-                titleText
-                    .foregroundStyle(.primary)
-                    .opacity(task.isCompleted ? 0 : 1)
-                    .accessibilityHidden(task.isCompleted)
-                titleText
-                    .strikethrough(color: .secondary)
-                    .foregroundStyle(.secondary)
-                    .opacity(task.isCompleted ? Theme.completedOpacity : 0)
-                    .accessibilityHidden(!task.isCompleted)
-            }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            // Notes have nowhere else to show in a fixed 34 pt row.
-            .help(task.notes ?? "")
+            Text(Self.shownTitle(of: task))
+                .font(.system(size: Theme.rowTitleSize))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                // Notes have nowhere else to show in a fixed 34 pt row.
+                .help(task.notes ?? "")
         }
-    }
-
-    private var titleText: Text {
-        Text(Self.shownTitle(of: task)).font(.system(size: Theme.rowTitleSize))
     }
 
     /// The title as the row shows it and as its checkbox names it for VoiceOver: without
@@ -240,7 +223,6 @@ struct TaskRowView: View {
             }
             .fixedSize()
             .padding(.leading, Theme.tagLeadingGap)
-            .opacity(task.isCompleted ? Theme.completedOpacity : 1)
         }
     }
 
@@ -263,7 +245,6 @@ struct TaskRowView: View {
             .fixedSize()
             .modifier(fadeReach(.notes))
             .padding(.leading, Theme.notesIconLeadingGap)
-            .opacity(task.isCompleted ? Theme.completedOpacity : 1)
             .help(task.notes ?? "")
             .accessibilityLabel("Notes")
         }
@@ -347,7 +328,6 @@ struct TaskRowView: View {
                     box.fill(Theme.listBackground)
                     box.fill(colors.fill)
                 }
-                .opacity(task.isCompleted ? Theme.completedOpacity : 1)
                 .padding(.trailing, Theme.carryTrailingGap)
                 .help(description)
                 .accessibilityLabel(description)
@@ -365,18 +345,9 @@ struct TaskRowView: View {
             onSelect()
             datePopover.open(task.id)
         } label: {
-            // Cross-faded rather than restyled, for the same reason as the title.
-            ZStack(alignment: .trailing) {
-                dateText(shown.text)
-                    .foregroundStyle(style(of: shown.emphasis))
-                    .opacity(task.isCompleted ? 0 : 1)
-                    .accessibilityHidden(task.isCompleted)
-                dateText(shown.text)
-                    .foregroundStyle(.tertiary)
-                    .opacity(task.isCompleted ? 1 : 0)
-                    .accessibilityHidden(!task.isCompleted)
-            }
-            .lineLimit(1)
+            dateText(shown.text)
+                .foregroundStyle(style(of: shown.emphasis))
+                .lineLimit(1)
             .minimumScaleFactor(Theme.dateMinimumScale)
             .frame(width: Theme.dateColumnWidth, alignment: .trailing)
             .contentShape(Rectangle())
@@ -399,7 +370,7 @@ struct TaskRowView: View {
             .monospacedDigit()
     }
 
-    /// The date's colour while the task is open. A completed row's date is always tertiary.
+    /// The date's colour.
     private func style(of emphasis: DateColumn.Emphasis) -> AnyShapeStyle {
         switch emphasis {
         case .pastDue: AnyShapeStyle(Theme.pastDue)
@@ -418,11 +389,9 @@ struct TaskRowView: View {
 /// row to row; it takes no width from the row, so nothing moves when it appears.
 /// Hovering the `+` itself tints a box in behind it, as a tag label's does.
 struct AddSubtaskButton: View {
-    /// Drawn and clickable: the pointer is over the row.
+    /// Drawn and clickable: the pointer is over the row. VoiceOver, which never hovers,
+    /// finds the button on every row, since every row a list shows is an open task's.
     let isShown: Bool
-    /// The task can take a subtask: VoiceOver, which never hovers, finds the button on
-    /// every open task's row.
-    let isOffered: Bool
     let action: () -> Void
 
     @State private var isHovering = false
@@ -446,7 +415,6 @@ struct AddSubtaskButton: View {
         // No tooltip from a `+` that is not there.
         .help(isShown ? "Add a subtask" : "")
         .accessibilityLabel("Add a subtask")
-        .accessibilityHidden(!isOffered)
     }
 }
 

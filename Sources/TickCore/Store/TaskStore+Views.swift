@@ -59,10 +59,10 @@ extension TaskStore {
     }
 
     /// The Today view's rows top to bottom, not filtered: due-soon and missed deadlines,
-    /// rows carried from earlier days, rows planned for today, then rows ticked off today.
+    /// rows carried from earlier days, then rows planned for today.
     public func todayRows() -> [Task] {
         let groups = todayGroups()
-        return [TodayGroup.deadline, .carried, .planned, .completed].flatMap { groups[$0] ?? [] }
+        return [TodayGroup.deadline, .carried, .planned].flatMap { groups[$0] ?? [] }
     }
 
     /// One group of the Today view, in order, not filtered.
@@ -73,15 +73,9 @@ extension TaskStore {
     // MARK: - The Inbox
 
     /// The Inbox's rows, not filtered: its open tasks by hand, so new captures land at the
-    /// bottom in the order they were added, then the ones ticked off today in the order
-    /// they were; and its Done, what was ticked off on an earlier day.
-    func inboxGroups() -> (rows: [Task], done: [Task]) {
-        var rows: [Task] = []
-        var done: [Task] = []
-        for task in listRows() where isInboxTask(task) {
-            if isEarlierDone(task) { done.append(task) } else { rows.append(task) }
-        }
-        return (rows.sorted(by: Sectioning.isOrderedBefore), done.sorted(by: Sectioning.isOrderedBefore))
+    /// bottom in the order they were added.
+    func inboxRows() -> [Task] {
+        listRows().filter { !$0.isCompleted && isInboxTask($0) }.sorted(by: Sectioning.isOrderedBefore)
     }
 
     /// How many open tasks the Inbox holds: what the sidebar counts beside it.
@@ -94,22 +88,22 @@ extension TaskStore {
         task.isUndated && tags(of: task).isEmpty
     }
 
-    /// `true` when `task` was ticked off on an earlier day, so it sits in a Done.
-    private func isEarlierDone(_ task: Task) -> Bool {
-        guard let completed = task.completedAt else { return false }
-        return completed < sectionDate
+    /// The open tasks carrying `tag`, by hand: a page's rows, not filtered.
+    func pageRows(_ tag: String) -> [Task] {
+        listRows().filter { !$0.isCompleted && tags(of: $0).contains(tag) }.sorted(by: Sectioning.isOrderedBefore)
     }
 
     // MARK: - Views
 
     /// Every visible group with its rows, top to bottom: what the list renders for
-    /// ``destination``, narrowed by ``filterText``.
+    /// ``destination``, narrowed by ``filterText``. No group holds a ticked-off task: a
+    /// tick takes a row out of every list at once, and only `Cmd-Z` brings it back.
     ///
-    /// - Today: one group, then Done collapsed at the bottom.
-    /// - The Inbox: one group, then Done.
+    /// - Today: one group.
+    /// - The Inbox: one group.
     /// - Scheduled: a group per day through seven days out, then a group per month. Empty
     ///   groups are left out.
-    /// - A page: its tasks, then Done.
+    /// - A page: its tasks.
     /// - The Study view: no group, since it shows study time rather than tasks.
     ///
     /// While a search holds text it replaces all of these with the matches from every list:
@@ -118,104 +112,29 @@ extension TaskStore {
         let query = filterQuery
         if case .everything = query {} else { return searchGroups(query) }
         switch destination {
-        case .today:
-            var result: [(group: ListGroup, tasks: [Task])] = [(.section(.today), todayRows())]
-            let done = todayDoneRows()
-            if !done.isEmpty { result.append((.section(.done), done)) }
-            return result
-        case .inbox:
-            let inbox = inboxGroups()
-            var result: [(group: ListGroup, tasks: [Task])] = [(.inbox, inbox.rows)]
-            if !inbox.done.isEmpty { result.append((.section(.done), inbox.done)) }
-            return result
-        case .scheduled:
-            return scheduledGroups(query: query)
-        case .study:
-            return []
-        case .page(let tag):
-            let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-            var open: [Task] = []
-            var done: [Task] = []
-            for task in listRows() where tags(of: task).contains(tag) {
-                if dayWindow.section(for: task) == .done { done.append(task) } else { open.append(task) }
-            }
-            var result: [(group: ListGroup, tasks: [Task])] = [(.page(tag), open.sorted(by: Sectioning.isOrderedBefore))]
-            if !done.isEmpty { result.append((.section(.done), done.sorted(by: Sectioning.isOrderedBefore))) }
-            return result
+        case .today: return [(.section(.today), todayRows())]
+        case .inbox: return [(.inbox, inboxRows())]
+        case .scheduled: return scheduledGroups(query: query)
+        case .study: return []
+        case .page(let tag): return [(.page(tag), pageRows(tag))]
         }
     }
 
     /// The group a task sits under in the current view, or `nil` when the view does not
-    /// show it.
+    /// show it, as for every ticked-off task.
     public func group(of task: Task) -> ListGroup? {
-        guard isListRow(task) else { return nil }
-        let section = section(of: task)
+        guard isListRow(task), !task.isCompleted else { return nil }
         switch destination {
         case .today:
-            if todayGroup(of: task) != nil { return .section(.today) }
-            return section == .done && isTodayHistory(task) ? .section(.done) : nil
+            return todayGroup(of: task) != nil ? .section(.today) : nil
         case .inbox:
-            guard task.isUndated, tags(of: task).isEmpty else { return nil }
-            return section == .done ? .section(.done) : .inbox
+            return isInboxTask(task) ? .inbox : nil
         case .scheduled:
             return scheduledGroup(of: task)
         case .study:
             return nil
         case .page(let tag):
-            guard tags(of: task).contains(tag) else { return nil }
-            return section == .done ? .section(.done) : .page(tag)
-        }
-    }
-
-    /// The Today view's Done: tasks with a day or a deadline and no tag, ticked off on an
-    /// earlier day, in the order they were. Every ticked-off task shows in exactly one
-    /// Done: an undated one with no tag in the Inbox's, a tagged one in its pages', so
-    /// Clear Done never deletes a page's history.
-    ///
-    /// Only Done, not every section: sorting all of them to keep one would cost more than
-    /// the rest of the Today view's read.
-    public func todayDoneRows() -> [Task] {
-        listRows().filter { isTodayHistory($0) }.sorted(by: Sectioning.isOrderedBefore)
-    }
-
-    /// `true` when `task` belongs in Today's Done: ticked off on an earlier day, with a day
-    /// or a deadline and no tag.
-    private func isTodayHistory(_ task: Task) -> Bool {
-        isEarlierDone(task) && !task.isUndated && tags(of: task).isEmpty
-    }
-
-    // MARK: - Clear Done
-
-    /// The rows Clear Done deletes in the list on screen: Today's Done in Today, the Inbox's
-    /// in the Inbox, and none anywhere else, since a page's Done is its history and a
-    /// search's is only the matches.
-    public func clearableDoneRows() -> [Task] {
-        guard offersClearDone else { return [] }
-        return listRows().filter { isClearableDone($0) }.sorted(by: Sectioning.isOrderedBefore)
-    }
-
-    /// `true` when the list on screen has a Done that Clear Done empties, whatever it holds:
-    /// what puts Clear on its header.
-    public var offersClearDone: Bool {
-        !isSearching && (destination == .today || destination == .inbox)
-    }
-
-    /// `true` when Clear Done has a row to delete in the list on screen: what enables it.
-    /// The menu bar reads it often, so it stops at the first row and neither copies nor
-    /// sorts; it asks the same question of each row as ``clearableDoneRows()``.
-    public var hasClearableDoneRows: Bool {
-        guard offersClearDone else { return false }
-        return tasks.contains { isClearableDone($0) && isListRow($0) }
-    }
-
-    /// `true` when Clear Done in the list on screen deletes `task`, once ``offersClearDone``
-    /// holds: the one predicate ``clearableDoneRows()`` and ``hasClearableDoneRows`` share,
-    /// made of the ones Today's Done and the Inbox's are drawn with.
-    private func isClearableDone(_ task: Task) -> Bool {
-        switch destination {
-        case .today: isTodayHistory(task)
-        case .inbox: isEarlierDone(task) && isInboxTask(task)
-        case .scheduled, .page, .study: false
+            return tags(of: task).contains(tag) ? .page(tag) : nil
         }
     }
 
@@ -231,14 +150,14 @@ extension TaskStore {
     /// Open tasks in the list on screen: the destination's, or a search's results while one
     /// holds text. What the footer counts.
     public var openCountOnScreen: Int {
-        if isSearching { return groupedTasks().reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count } }
+        if isSearching { return groupedTasks().reduce(0) { $0 + $1.tasks.count } }
         switch destination {
         case .today:
             return openTodayCount
         case .inbox:
             return openInboxCount
         case .scheduled:
-            return scheduledGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
+            return scheduledGroups(query: .everything).reduce(0) { $0 + $1.tasks.count }
         case .study:
             return 0
         case .page(let tag):
@@ -290,12 +209,9 @@ extension TaskStore {
     /// The open rows of the Inbox or of a page, in the order it shows them, not filtered.
     func openRowsByHand(of group: ListGroup) -> [Task] {
         switch group {
-        case .inbox:
-            return inboxGroups().rows.filter { !$0.isCompleted }
-        case .page(let tag):
-            return listRows().filter { !$0.isCompleted && tags(of: $0).contains(tag) }.sorted(by: Sectioning.isOrderedBefore)
-        default:
-            return []
+        case .inbox: return inboxRows()
+        case .page(let tag): return pageRows(tag)
+        default: return []
         }
     }
 
@@ -324,7 +240,7 @@ extension TaskStore {
             let target = index + delta
             guard planned.indices.contains(target) else { return }
             perform(reorder(task, among: planned.filter { $0.id != id }, at: target))
-        case .deadline, .completed:
+        case .deadline:
             return
         }
     }

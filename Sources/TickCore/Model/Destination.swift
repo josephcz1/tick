@@ -5,12 +5,11 @@ import Foundation
 /// Remembered between launches (see ``SessionState``). Nothing about a task changes
 /// with it; it only decides which rows are on screen.
 public enum Destination: Hashable, Sendable {
-    /// What needs the user today: tasks planned for today or carried from earlier,
-    /// deadlines within ``Lens/deadlineLeadDays`` days or missed, and the Done section.
+    /// What needs the user today: tasks planned for today or carried from earlier, and
+    /// deadlines within ``Lens/deadlineLeadDays`` days or missed.
     case today
 
-    /// Every open task with no day, no deadline and no tag, by hand, with what was ticked
-    /// off below it.
+    /// Every open task with no day, no deadline and no tag, by hand.
     case inbox
 
     /// Every task with a day after today, or with no day and a deadline after today: by day
@@ -61,8 +60,8 @@ public enum Destination: Hashable, Sendable {
 
 /// One header in the list and the rows under it.
 ///
-/// Today is one group with Done below it, and so is the Inbox. Scheduled has a group per
-/// day for a week, then one per month. A page is one group of its own, with Done below it.
+/// Today is one group, and so is the Inbox. Scheduled has a group per day for a week, then
+/// one per month. A page is one group of its own. No group holds a ticked-off task.
 public enum ListGroup: Hashable, Sendable, Identifiable {
     case section(Section)
     /// The Inbox's own rows.
@@ -104,19 +103,12 @@ public enum ListGroup: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// `true` for Done, which starts collapsed.
-    public var isCollapsedByDefault: Bool { self == .section(.done) }
-
-    /// `true` when the group can fold to its header with `rowCount` rows: Done always, a
-    /// month past ``collapseThreshold``. Such a group starts folded.
+    /// `true` when the group can fold to its header with `rowCount` rows: a month past
+    /// ``collapseThreshold``. Such a group starts folded.
     public func isCollapsible(rowCount: Int) -> Bool {
-        if isCollapsedByDefault { return true }
         guard let threshold = collapseThreshold else { return false }
         return rowCount > threshold
     }
-
-    /// `true` when a row can be dropped under this header. Done is not a drop target.
-    public var acceptsDrop: Bool { self != .section(.done) }
 
     /// The date section, when this group is one.
     public var section: Section? {

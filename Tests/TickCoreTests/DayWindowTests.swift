@@ -12,10 +12,6 @@ import XCTest
 final class DayWindowTests: XCTestCase {
     /// The definition ``Sectioning/DayWindow`` replaced, kept here as the oracle.
     private func referenceSection(_ task: TickTask, now: Date, calendar: Calendar) -> Section {
-        if let completedAt = task.completedAt,
-           Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > 0 {
-            return .done
-        }
         guard let dueAt = task.dueAt else { return .undated }
 
         switch Sectioning.dayDelta(from: now, to: dueAt, calendar: calendar) {
@@ -26,7 +22,8 @@ final class DayWindowTests: XCTestCase {
         }
     }
 
-    /// Every hour of a 40-day span around `now`, as a due date and as a completion date.
+    /// Every hour of a 40-day span around `now`, as a due date and as a completion date,
+    /// which changes nothing: only the day counts.
     private func assertParity(
         now: Date,
         calendar: Calendar,
@@ -125,21 +122,5 @@ final class DayWindowTests: XCTestCase {
             XCTAssertEqual(window.section(for: Fixtures.task(dueAt: dueAt)), expected, "\(dueAt)")
         }
         XCTAssertEqual(window.section(for: Fixtures.task(dueAt: nil)), .undated)
-    }
-
-    /// A task completed today keeps its date section, dimmed and struck through, until
-    /// the next day boundary. Only an earlier day's completion is Done.
-    func testCompletedTodayIsNotYetDone() {
-        let window = Sectioning.DayWindow(now: Fixtures.now, calendar: Fixtures.calendar)
-        let today = Fixtures.task(
-            dueAt: Fixtures.date(2026, 9, 22),
-            completedAt: Fixtures.date(2026, 9, 22, 0, 1)
-        )
-        let yesterday = Fixtures.task(
-            dueAt: Fixtures.date(2026, 9, 22),
-            completedAt: Fixtures.date(2026, 9, 21, 23, 59)
-        )
-        XCTAssertEqual(window.section(for: today), .today)
-        XCTAssertEqual(window.section(for: yesterday), .done)
     }
 }

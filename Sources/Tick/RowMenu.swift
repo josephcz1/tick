@@ -63,11 +63,8 @@ extension AppController {
     /// command, naming its key where it has one so the menu teaches it. The view renders this and
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
-        let complete = RowMenuItem(
-            title: task.isCompleted ? "Reopen" : "Complete",
-            action: .toggleComplete,
-            symbol: task.isCompleted ? "circle" : "checkmark.circle"
-        )
+        // A list shows only open rows, so a row's menu always ticks it off.
+        let complete = RowMenuItem(title: "Complete", action: .toggleComplete, symbol: "checkmark.circle")
         let editTitle = RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil")
         let delete = RowMenuItem(
             title: "Delete",

@@ -22,11 +22,6 @@ struct SectionHeaderView: View {
     let isCollapsed: Bool
     let onToggleCollapse: () -> Void
 
-    /// When set, a quiet `Clear` button sits left of the count. Only Done has one.
-    let onClear: (() -> Void)?
-
-    @State private var isHoveringClear = false
-
     init(
         title: String,
         tint: Color? = nil,
@@ -34,8 +29,7 @@ struct SectionHeaderView: View {
         count: Int,
         isCollapsible: Bool,
         isCollapsed: Bool,
-        onToggleCollapse: @escaping () -> Void,
-        onClear: (() -> Void)? = nil
+        onToggleCollapse: @escaping () -> Void
     ) {
         self.title = title
         self.tint = tint
@@ -44,7 +38,6 @@ struct SectionHeaderView: View {
         self.isCollapsible = isCollapsible
         self.isCollapsed = isCollapsed
         self.onToggleCollapse = onToggleCollapse
-        self.onClear = onClear
     }
 
     var body: some View {
@@ -74,17 +67,6 @@ struct SectionHeaderView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
-            if let onClear {
-                // A plain button, so clicking it never also toggles the collapse below.
-                // Colour is reserved, so hover lifts it from tertiary to secondary instead.
-                Button("Clear", action: onClear)
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.sectionHeaderFontSize, weight: .medium))
-                    .foregroundStyle(isHoveringClear ? .secondary : .tertiary)
-                    .onHover { isHoveringClear = $0 }
-                    .help("Delete every task in Done")
-            }
-
             // Right-aligned in a date-column-wide box, so counts line up with dates.
             // An empty section says nothing rather than "0".
             Text(count > 0 ? count.formatted(.number) : "")
@@ -92,6 +74,9 @@ struct SectionHeaderView: View {
                 .monospacedDigit()
                 .foregroundStyle(.tertiary)
                 .frame(width: Theme.dateColumnWidth, alignment: .trailing)
+                // At once, as the footer's: cross-faded with the rows' motion, the old
+                // number and the new were drawn over each other.
+                .animation(nil, value: count)
         }
         .padding(.leading, Theme.rowLeadingPadding)
         .padding(.trailing, Theme.rowTrailingPadding)

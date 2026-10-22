@@ -77,7 +77,7 @@ public enum DayBoundary {
         let hidden = hiddenIDs(in: tasks, now: now, calendar: calendar)
 
         for task in tasks {
-            // Trim the visible history without deleting completed work on disk.
+            // Trim completed rows from memory without deleting completed work on disk.
             if hidden.contains(task.id) {
                 pruned.append(task)
                 continue
@@ -158,8 +158,8 @@ public enum DayBoundary {
     /// kept on disk, hidden from the list. A step is never hidden on its own account; see
     /// ``hiddenIDs(in:now:calendar:)``.
     public static func isHidden(_ task: Task, now: Date, calendar: Calendar) -> Bool {
-        // A page keeps its whole history, so its Done and Delete Page see every
-        // task ever ticked off in it; a step is shown with its task.
+        // A page keeps its whole history in memory, so Delete Page sees every task
+        // ever ticked off in it; a step is hidden with its task.
         guard let completedAt = task.completedAt, task.parentID == nil, task.tags.isEmpty else { return false }
         return Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > donePruneDays
     }

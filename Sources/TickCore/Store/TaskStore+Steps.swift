@@ -1,12 +1,12 @@
 import Foundation
 
-/// One row of a list as the window draws it: a task, and its steps under it in order.
+/// One row of a list as the window draws it: a task, and its open steps under it in order.
 ///
 /// A list's groups hold tasks; each task brings its steps with it, so a step is on screen
 /// exactly when its task is, and never alone. See ``TaskStore/entries(of:)``.
 public struct ListEntry: Identifiable, Equatable, Sendable {
     public let task: Task
-    /// The task's steps, in the order they show under it. Empty for most tasks.
+    /// The task's open steps, in the order they show under it. Empty for most tasks.
     public let steps: [Task]
 
     public var id: UUID { task.id }
@@ -22,12 +22,13 @@ public struct ListEntry: Identifiable, Equatable, Sendable {
 /// A step shows as a small indented row under its task, in every list that shows the
 /// task, and never on its own (see ``entries(of:)``); it is never a row of a group, a
 /// count or a badge (see ``listRows()``). It has no day, deadline or notes, and is
-/// ordered among its siblings by `sortKey`, staying in place when it is ticked off.
+/// ordered among its siblings by `sortKey`. A ticked-off step leaves the list, as a
+/// ticked-off task does, and keeps its key, so undoing the tick puts it back in place.
 /// Deleting a task deletes its steps in the same undo step, on every path; ticking off a
 /// task's last open step ticks off the task too, in the same undo step. A step whose
 /// parent is missing is an orphan and shows as a loose task.
 extension TaskStore {
-    /// `parent`'s steps, in order.
+    /// `parent`'s steps, in order, ticked off or not.
     public func steps(of parent: UUID) -> [Task] {
         stepIndex.byParent[parent] ?? []
     }
@@ -38,12 +39,15 @@ extension TaskStore {
         !isListRow(task)
     }
 
-    /// `tasks`, each with its steps: what a list draws for a group's rows. One lookup in
-    /// the step index per task, so a list never walks every task per row.
+    /// `tasks`, each with its open steps: what a list draws for a group's rows. One lookup
+    /// in the step index per task, so a list never walks every task per row.
     public func entries(of tasks: [Task]) -> [ListEntry] {
         let index = stepIndex.byParent
         guard !index.isEmpty else { return tasks.map { ListEntry(task: $0, steps: []) } }
-        return tasks.map { ListEntry(task: $0, steps: index[$0.id] ?? []) }
+        return tasks.map { task in
+            let steps = index[task.id] ?? []
+            return ListEntry(task: task, steps: steps.contains { $0.isCompleted } ? steps.filter { !$0.isCompleted } : steps)
+        }
     }
 
     /// ``groupedTasks()`` with each task's steps: every visible group with its entries,
@@ -80,14 +84,15 @@ extension TaskStore {
                           previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
     }
 
-    /// `Cmd-Up` / `Cmd-Down` on a step: one place up or down among its siblings, ticked
-    /// off or not, never past the first or the last.
+    /// `Cmd-Up` / `Cmd-Down` on a step: past the open sibling above or below it, the ones
+    /// on screen, never past the first or the last.
     public func moveStep(_ id: UUID, by delta: Int) {
-        guard let step = task(id: id), let parent = step.parentID,
-              let index = steps(of: parent).firstIndex(where: { $0.id == id }) else { return }
-        let target = index + delta
-        guard delta != 0, steps(of: parent).indices.contains(target) else { return }
-        moveStep(id, toIndex: target)
+        guard delta != 0, let step = task(id: id), let parent = step.parentID else { return }
+        let shown = steps(of: parent).filter { !$0.isCompleted }
+        guard let index = shown.firstIndex(where: { $0.id == id }), shown.indices.contains(index + delta) else { return }
+        let passed = shown[index + delta].id
+        guard let place = steps(of: parent).filter({ $0.id != id }).firstIndex(where: { $0.id == passed }) else { return }
+        moveStep(id, toIndex: delta < 0 ? place : place + 1)
     }
 
     /// Move a step to `index` among its siblings, counted after taking it out.

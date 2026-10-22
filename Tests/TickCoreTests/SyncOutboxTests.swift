@@ -144,18 +144,17 @@ final class SyncOutboxTests: XCTestCase {
         XCTAssertEqual(sent, [])
     }
 
-    func testRedoingClearDoneStillDeletesRowsTheDayRollHidMeanwhile() async throws {
-        // Clear Done, undo it, let a roll hide the restored rows from memory, then redo:
-        // the rows are gone from memory but alive on disk and in sync, so the redo must
-        // still delete them on disk and tell the other Mac.
+    func testRedoingADeleteStillDeletesARowTheDayRollHidMeanwhile() async throws {
+        // Delete a ticked-off row, undo it, let a roll hide the restored row from memory,
+        // then redo: the row is gone from memory but alive on disk and in sync, so the redo
+        // must still delete it on disk and tell the other Mac.
         let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
-        // Dated, so its history is Today's Done, which Clear Done clears from Today.
         let old = Fixtures.task(title: "finished long ago", dueAt: Fixtures.date(2026, 9, 10), completedAt: longAgo)
         store.perform(AddTask(task: old))
         titles[old.id] = old.title
         _ = try await drain()
 
-        store.clearDone()
+        store.delete(old.id)
         sent = try await drain()
         XCTAssertEqual(sent, ["finished long ago delete"])
         store.undo()
@@ -359,24 +358,6 @@ final class SyncOutboxTests: XCTestCase {
         store.redo()
         sent = try await drain()
         XCTAssertEqual(sent, ["buy milk delete"])
-    }
-
-    func testClearDoneSendsADeleteForEachDoneRowAndItsUndoBringsThemAllBack() async throws {
-        let yesterday = Fixtures.date(2026, 9, 21, 9, 0)
-        for title in ["old one", "old two"] {
-            let row = Fixtures.task(title: title, dueAt: Fixtures.date(2026, 9, 21), completedAt: yesterday)
-            store.perform(AddTask(task: row))
-            titles[row.id] = title
-        }
-        add("still open")
-        _ = try await drain()
-
-        store.clearDone()
-        sent = try await drain()
-        XCTAssertEqual(Set(sent), ["old one delete", "old two delete"])
-        store.undo()
-        sent = try await drain()
-        XCTAssertEqual(Set(sent), ["old one undelete", "old two undelete"])
     }
 
     // MARK: - The day roll

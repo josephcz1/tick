@@ -2,9 +2,8 @@ import Foundation
 
 /// Set or clear one task's `completedAt`.
 ///
-/// The row dims, strikes through and sorts below the open rows of its section until the
-/// next day boundary sweeps it into ``Section/done``. Its `sortKey` is left alone, so
-/// reopening it restores its old place.
+/// A ticked-off row leaves every list and stays on disk and in sync. Its `sortKey` is
+/// left alone, so undoing the tick restores its old place.
 ///
 /// A task that comes back open, by a reopen or by undoing a completion, takes the carry
 /// rule at once: due before today, it moves to today, all-day, as the other Mac shows it.

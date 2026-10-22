@@ -32,7 +32,7 @@ final class SectioningTests: XCTestCase {
         XCTAssertEqual(section(lastWeek), .today)
         XCTAssertEqual(section(lastYear), .today)
 
-        XCTAssertEqual(Section.allCases.count, 6)
+        XCTAssertEqual(Section.allCases.count, 5)
         XCTAssertFalse(Section.allCases.map(\.rawValue).contains("overdue"))
     }
 
@@ -122,7 +122,8 @@ final class SectioningTests: XCTestCase {
         XCTAssertTrue(Fixtures.task(dueAt: nil).isUndated)
     }
 
-    func testCompletedOnAnEarlierDayIsDoneWhateverItsDate() {
+    func testCompletionNeverChangesASection() {
+        // Only the day counts: when, or whether, the task was ticked off does not.
         let yesterday = Fixtures.task(
             dueAt: Fixtures.date(2026, 9, 21),
             completedAt: Fixtures.date(2026, 9, 21, 17, 0)
@@ -132,15 +133,10 @@ final class SectioningTests: XCTestCase {
             completedAt: Fixtures.date(2026, 9, 1, 8, 0)
         )
         let completedWithNoDate = Fixtures.task(dueAt: nil, completedAt: Fixtures.date(2026, 9, 20, 8, 0))
+        XCTAssertEqual(section(yesterday), .today)
+        XCTAssertEqual(section(completedLongAgoButDueLater), .later)
+        XCTAssertEqual(section(completedWithNoDate), .undated)
 
-        XCTAssertEqual(section(yesterday), .done)
-        XCTAssertEqual(section(completedLongAgoButDueLater), .done)
-        XCTAssertEqual(section(completedWithNoDate), .done)
-    }
-
-    func testCompletedTodayStaysExactlyWhereItIs() {
-        // Completing a task does not make it disappear: it dims and stays put until the
-        // next day boundary.
         let today = Fixtures.task(dueAt: Fixtures.date(2026, 9, 22), completedAt: Fixtures.date(2026, 9, 22, 9, 0))
         let tomorrow = Fixtures.task(dueAt: Fixtures.date(2026, 9, 23), completedAt: Fixtures.date(2026, 9, 22, 9, 0))
         let undated = Fixtures.task(dueAt: nil, completedAt: Fixtures.date(2026, 9, 22, 9, 0))
@@ -150,17 +146,6 @@ final class SectioningTests: XCTestCase {
         XCTAssertEqual(section(tomorrow), .tomorrow)
         XCTAssertEqual(section(undated), .undated)
         XCTAssertEqual(section(later), .later)
-    }
-
-    func testCompletedJustAfterMidnightIsStillTodaysWork() {
-        let task = Fixtures.task(dueAt: Fixtures.date(2026, 9, 22), completedAt: Fixtures.date(2026, 9, 22, 0, 1))
-        XCTAssertEqual(section(task), .today)
-
-        let oneMinuteEarlier = Fixtures.task(
-            dueAt: Fixtures.date(2026, 9, 22),
-            completedAt: Fixtures.date(2026, 9, 21, 23, 59)
-        )
-        XCTAssertEqual(section(oneMinuteEarlier), .done)
     }
 
     // MARK: - Grouping
@@ -178,7 +163,6 @@ final class SectioningTests: XCTestCase {
         XCTAssertNil(grouped[.tomorrow])
         XCTAssertNil(grouped[.next7])
         XCTAssertNil(grouped[.later])
-        XCTAssertNil(grouped[.done])
     }
 
     func testGroupIsTotalAndDeterministicWhenSortKeysTie() {
@@ -231,7 +215,6 @@ final class SectioningTests: XCTestCase {
         XCTAssertNil(Sectioning.headerDate(for: .next7, now: now, calendar: calendar))
         XCTAssertNil(Sectioning.headerDate(for: .later, now: now, calendar: calendar))
         XCTAssertNil(Sectioning.headerDate(for: .undated, now: now, calendar: calendar))
-        XCTAssertNil(Sectioning.headerDate(for: .done, now: now, calendar: calendar))
     }
 
     // MARK: - Past due

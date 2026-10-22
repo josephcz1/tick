@@ -115,7 +115,7 @@ Every one of those needs a pointer or the keyboard, and the remaining numbers ab
 Current test and instrumentation coverage, including unmeasured budgets, is owned by [performance-contract.md](performance-contract.md).
 
 What *is* covered by tests, since the merge gave the app target one:
-`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - the drop place, the places the store's rule offers, the gap a drag opens and the rows it moves, the empty-Today placeholder's reserved row, collapsed sections, Done refusing drops, and the cost of a drag step at 5,000 rows), the drop rule itself (`Tests/TickCoreTests/DropRuleTests.swift`, every row dropped at every place of every list), and drags in a mounted window, judged by their pixels (`Tests/TickAppTests/DragGapTests.swift`), some with animations on and read frame by frame.
+`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - the drop place, the places the store's rule offers, the gap a drag opens and the rows it moves, the empty-Today placeholder's reserved row, collapsed sections, and the cost of a drag step at 5,000 rows), the drop rule itself (`Tests/TickCoreTests/DropRuleTests.swift`, every row dropped at every place of every list), and drags in a mounted window, judged by their pixels (`Tests/TickAppTests/DragGapTests.swift`), some with animations on and read frame by frame.
 Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
@@ -144,12 +144,12 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
   Neither is an `if`, so nothing a gesture runs on is rebuilt as the gap moves, and the dragged row's opacity is kept out of the gap's animation, or a fading copy of it shows the task twice.
   A drop line was tried first, drawn across the carried title and then under the lifted block; under it, the place a one-row drag would land was almost always hidden.
 - The place is the one whose gap would sit nearest the lifted block's top, of the places the store's rule says a drop lands at, in the list with the block taken out, so a tall block and a short one both move on once they cover half of the next row.
-  The block's own place is always one; a group that takes no drops, Done, counts as a place where its header is drawn while the block's own place keeps its gap, and the gap goes home while the block is nearer it.
+  The block's own place is always one, so the gap always has somewhere to open.
 - Picking a block up moves no other row: its zero height and the gap at its own place come from the one change of `drag`, in one transaction, so the height above every row below is the same in every frame.
   Measured with animations on, frame by frame, a row under a block with subtasks moved 0 pt over the first 300 ms.
   `DragGapTests.testPickingUpABlockMovesNoRowBelowIt` holds it within 1 pt in every update the list draws, read on every turn of the main queue with animations off, so a gap that opens even one update after the block closes up shows as a whole block's jump and fails it, on a busy machine as on an idle one.
 - On a drop the list after it is the list that was drawn under the block, so the store's move is drawn without animation and nothing moves; the lifted block glides the rest of the way onto its row, its shadow fading.
-  It glides to where the row is in the list as the store has it after the move, not to where the gap was: where the two differ, as when a day of Scheduled the drop emptied folds away or the store refused a row ticked off mid-drag, the rows animate with the gap's animation while the block glides to its row.
+  It glides to where the row is in the list as the store has it after the move, not to where the gap was: where the two differ, as when a day of Scheduled the drop emptied folds away or the store refused a row that took a deadline mid-drag, the rows animate with the gap's animation while the block glides to its row.
   While it glides, its row is drawn at no opacity, so the row never shows beside or under it; the block is that row as the list draws it, its hairline included and coming in as its shadow goes, so taking it away changes no pixel.
   A block whose row is deleted or leaves the list mid-glide is let go at once, so it cannot hide its row if Undo brings it back.
   The glide is an implicit animation of an `Animatable` progress, so a window drawn without animation lands it at once, and the block is taken away when the progress arrives rather than on a completion callback that might never come.
@@ -170,3 +170,13 @@ Any one of these:
 
 What would *not* make me switch: wanting a different look.
 Everything visual here is `Theme` plus four small view files, and none of it is easier inside a table.
+
+## A ticked-off row fading away
+
+A ticked-off row leaves `TaskStore.groupedEntries()` in the same update as the tick, and the list lets SwiftUI's removal transition draw its going: the task's block, or a subtask's row, carries `TickAway`, which fades it out and fills its checkbox while the rows below close up with the list's layout animation.
+The animation is implicit, `.animation(_:value:)` on the stack keyed on how many tasks and subtasks are open, which a tick or its undo changes and a day roll never does, so a tick takes `Theme.tickAwayAnimation` and a roll keeps its own; under Reduce Motion both are `nil`.
+No row is kept on screen after its tick and no timer waits on it, so the list never holds a row the store has let go, and a drag's snapshot or `Up` / `Down` never meets one.
+`TickAway.body` is `nonisolated`: SwiftUI asks a transition for its body on its render thread while an animation runs, and a main-actor body traps there on Swift 6's isolation check.
+The evidence run's two windows crashed on the first tick until it was; `TickAwayTests` holds it at compile time, since a test window never draws on that thread.
+The header's count changes at once, as the footer's does, or the old number and the new are drawn over each other while the row fades.
+`TickAwayTests` judges the fade frame by frame in a mounted window with animations on: the title's ink between full and gone over several frames, the checkbox in the accent while it fades, the rows below through the positions between, and none of that under Reduce Motion.

@@ -65,7 +65,7 @@ final class ScheduledTests: XCTestCase {
         ])
         XCTAssertEqual(layout(store), [
             "day 2026-09-23: tomorrow, dated orphan step",
-            "day 2026-09-25: thursday, thursday, ticked off today",
+            "day 2026-09-25: thursday",
             "day 2026-09-29: a week out",
             "month 2026-09-01: eight days out",
             "month 2026-10-01: october",
@@ -144,7 +144,6 @@ final class ScheduledTests: XCTestCase {
         XCTAssertTrue(october.isCollapsible(rowCount: 16), "a month folds past fifteen rows, as Later did")
         XCTAssertFalse(ListGroup.day(Fixtures.date(2026, 9, 23)).isCollapsible(rowCount: 100), "a day never folds")
         XCTAssertFalse(ListGroup.inbox.isCollapsible(rowCount: 100), "the Inbox never folds")
-        XCTAssertTrue(ListGroup.section(.done).isCollapsible(rowCount: 1), "Done always starts folded")
     }
 
     /// Scheduled has nothing to show for undated tasks, so it says so rather than drawing a
@@ -163,10 +162,9 @@ final class ScheduledTests: XCTestCase {
         XCTAssertEqual(store.dropDate(for: .month(Fixtures.date(2026, 11, 1))), Fixtures.date(2026, 11, 1))
         XCTAssertEqual(store.dropDate(for: .month(Fixtures.date(2026, 9, 1))), Fixtures.date(2026, 9, 30),
                        "this month's group holds the days past the week, so a drop lands on the first of them")
-        for group in [ListGroup.section(.today), .section(.done), .inbox, .page("school")] {
+        for group in [ListGroup.section(.today), .inbox, .page("school")] {
             XCTAssertNil(store.dropDate(for: group), "\(group) gives no date")
         }
-        XCTAssertFalse(ListGroup.section(.done).acceptsDrop)
     }
 
     func testADropUnderAnotherGroupTakesItsDateAllDayAsOneUndoStep() throws {
@@ -193,7 +191,7 @@ final class ScheduledTests: XCTestCase {
         let moved = task("thursday", due: Fixtures.date(2026, 9, 25), sortKey: 1)
         let store = store([moved])
         let canUndo = undo.canUndo
-        for group in [ListGroup.inbox, .section(.today), .section(.done), .page("school")] {
+        for group in [ListGroup.inbox, .section(.today), .page("school")] {
             store.move(moved.id, toIndex: 0, in: group)
             XCTAssertEqual(store.task(id: moved.id), moved, "\(group)")
         }

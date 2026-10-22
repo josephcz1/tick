@@ -189,4 +189,23 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 
 ## Amendments
 
+- 2026-10-22, slice 1, the selection: a ticked-off row leaves the list, so when it was the selected row, or held the selected subtask, the selection moves to the row that takes its place, as after `Cmd-Delete`.
+  Left where it was, `Space` again would have reopened a row no longer on screen.
+- 2026-10-22, slice 1, the checkbox while the row fades: the plan said only that the row fades, and a row fading with an empty circle read as vanishing unticked, so its checkbox fills with the accent and the check for the fade.
+- 2026-10-22, slice 1, the header's count: it changes at once, as the footer's does; under the list's animation it cross-faded, drawing the old number and the new over each other mid-fade.
+- 2026-10-22, slice 1, sections: `Section.done` is gone with the Done groups, and the store's older sectioned reads (`sectionedTasks()`, `tasks(in:)`) hold only open rows too, so no read anywhere holds a ticked-off task.
+- 2026-10-22, slice 1, words: `Task ▸ Toggle Complete` is `Task ▸ Complete`, the row menu always says Complete, and the shortcut guide's `Complete or reopen` says Complete, since nothing on screen reopens a task.
+- 2026-10-22, slice 1, subtasks: `Cmd-Up` and `Cmd-Down` on a subtask step past the open subtask above or below it, over any ticked-off one hidden between, since a step among hidden rows looked like nothing happening.
+- 2026-10-22, slice 1, the date column: its looks for a ticked-off row (no badge, tertiary date, no red) went with the strike-through, since no row shows one.
+- 2026-10-22, slice 1, tests: the drag test of a drop the store refuses now sets a deadline mid-drag, since a row ticked off mid-drag has no row left to glide home to.
+
 ## Learnings
+
+- Slice 1, a transition on SwiftUI's render thread: SwiftUI asks a custom `Transition` for its `body(content:phase:)` from `NSHostingView`'s asynchronous rendering while an animation runs, off the main thread, and Swift 6's isolation check traps a main-actor body there.
+  The evidence run's two windows crashed on the first tick, with `_dispatch_assert_queue_fail` under `TickAway.body` in the report; a regular test window never rendered on that thread, even with a display link and ticks in quick succession, so a `nonisolated` test function calling the body holds it at compile time.
+  SwiftUI's own modifiers (`opacity`, `environment`) are `nonisolated`, so such a body can use them.
+- Slice 1, a removed row's last look: the content a removal transition fades is the row as last drawn, but an `.environment` value the transition sets from its phase still reaches the views inside it, which is how the fading row's checkbox fills.
+- Slice 1, keying the fade: an implicit `.animation(_:value:)` applies only when its own value changes, so the fade is keyed on how many tasks and subtasks are open, which a tick or its undo changes and a day roll never does, while the roll keeps its own animation keyed on the list's shape; the completed count, which the roll's key used to hold, changes when the roll hides old rows too.
+- Slice 1, a `Text` under a list animation cross-fades when its string changes, so a count drew two numbers on top of each other mid-fade; `.animation(nil, value:)` on it changes it at once.
+- Slice 1, removal in a `LazyVStack`: a removed row fades where it was while the rows below, opaque, slide up over it, so its lower part is covered before it has faded; `cacheDisplay` draws those frames just as the window does.
+- Slice 1, tooling: the project-boundary hook refuses writes to the session scratchpad and Bash commands holding a backslash sequence or `$VARIABLE`, so edit scripts live in `.build/scratch` and are written with the Write tool; a mutation run commits first and amends that commit before each later batch, or the restore takes new work with it.

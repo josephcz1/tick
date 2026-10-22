@@ -10,8 +10,6 @@ public enum TodayGroup: Int, Comparable, Hashable, Sendable {
     case carried
     /// Planned for today: by hand.
     case planned
-    /// Ticked off today: in the order they were ticked off.
-    case completed
 
     public static func < (lhs: TodayGroup, rhs: TodayGroup) -> Bool { lhs.rawValue < rhs.rawValue }
 }
@@ -51,14 +49,10 @@ public enum Lens {
         /// The task's group in Today, or `nil` when Today does not show it. Steps are the
         /// caller's to leave out.
         ///
-        /// Open: a deadline in range, else planned for today or carried from earlier.
-        /// Completed today: shown when it would otherwise be there. Completed on an earlier
-        /// day: Done, not Today.
+        /// A deadline in range, else planned for today or carried from earlier. A ticked-off
+        /// task is in no group: no list shows it.
         public func group(of task: Task) -> TodayGroup? {
-            if let completedAt = task.completedAt {
-                guard completedAt >= today else { return nil }
-                return hasDeadlineInRange(task) || isPlannedByToday(task) ? .completed : nil
-            }
+            guard !task.isCompleted else { return nil }
             if hasDeadlineInRange(task) { return .deadline }
             guard isPlannedByToday(task) else { return nil }
             // `plannedFor` keeps the time of day it was chosen with, so comparing it with
@@ -90,7 +84,6 @@ public enum Lens {
             return tieBreak(lhs, rhs)
         }
         grouped[.planned]?.sort(by: byHand)
-        grouped[.completed]?.sort(by: Sectioning.isOrderedBefore)
         if let carried = grouped[.carried] {
             grouped[.carried] = byPlannedDay(carried, calendar: calendar)
         }

@@ -344,6 +344,8 @@ struct FocusHandoffSurface: View {
     /// Off by default, so every frame a test reads is the end of its change; on, the
     /// window animates as the app's does, for a test that judges the frames in between.
     var animates = false
+    /// The system's Reduce Motion, as the window would read it with the setting on.
+    var reducesMotion = false
     @FocusState private var listHasKeyboard: Bool
 
     private var store: TaskStore { controller.store }
@@ -370,7 +372,6 @@ struct FocusHandoffSurface: View {
                 ),
                 onSelectTag: { controller.openPage($0) },
                 rowMenu: controller.rowMenuPresenter,
-                onClearDone: { controller.perform(.clearDone) },
                 onToggleComplete: { controller.toggleComplete($0, shownDone: $1) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -387,5 +388,6 @@ struct FocusHandoffSurface: View {
             listHasKeyboard = (mode == .browsing)
         }
         .transaction { if !animates { $0.disablesAnimations = true } }
+        .environment(\._accessibilityReduceMotion, reducesMotion)
     }
 }

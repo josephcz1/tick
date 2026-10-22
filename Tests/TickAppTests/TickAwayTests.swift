@@ -1,0 +1,334 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// A ticked-off row in a real window hosting the real list, judged frame by frame as the
+/// window draws it: the row fades out, its checkbox filled, while the rows below close up
+/// over its place in the same motion, and with Reduce Motion on it is gone at once.
+///
+/// The window animates as the app's does. Each frame is the window as it was last drawn,
+/// read about every 4 ms, so an animation shows as readings between where it starts and
+/// where it ends, and a change drawn at once shows none.
+@MainActor
+final class TickAwayTests: XCTestCase {
+    private var window: NSWindow!
+    private var host: NSHostingView<FocusHandoffSurface>!
+    private var controller: AppController!
+    private var undo: UndoManager?
+
+    private let header = Theme.sectionHeaderHeight
+    private let row = Theme.rowHeight
+    private let today = AppFixtures.date(2026, 9, 22)
+
+    override func tearDown() async throws {
+        window?.close()
+        window = nil
+        host = nil
+        controller = nil
+    }
+
+    /// Today with `titles` in order, drawn as the app draws it.
+    private func mount(_ titles: [String], reducesMotion: Bool = false) async throws -> [TickTask] {
+        _ = NSApplication.shared
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        let made = AppFixtures.store(tasks: tasks)
+        undo = made.undo
+        controller = AppController(store: made.store)
+        controller.perform(.show(.today))
+        controller.perform(.clearCaptureAndBrowse)
+        controller.store.selectedTaskID = nil
+        host = NSHostingView(rootView: FocusHandoffSurface(controller: controller, animates: true, reducesMotion: reducesMotion))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        _ = try await frames(for: .milliseconds(300)) { () }
+        return tasks
+    }
+
+    // MARK: - Harness
+
+    private var document: NSView {
+        get throws {
+            let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first, "the list scrolls")
+            return try XCTUnwrap(scrollView.documentView)
+        }
+    }
+
+    private func descendants(_ view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { descendants($0) }
+    }
+
+    /// A point in the window from content coordinates.
+    private func point(x: CGFloat, contentY y: CGFloat) throws -> NSPoint {
+        let document = try document
+        return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+
+    /// A real click on the checkbox of the task row at `index` in Today, as a person
+    /// clicks it.
+    private func clickCheckbox(ofRow index: Int) throws {
+        let location = try point(x: Theme.rowLeadingPadding + Theme.checkboxDiameter / 2,
+                                 contentY: header + row * (CGFloat(index) + 0.5))
+        let target = try XCTUnwrap(host.hitTest(host.convert(location, from: nil)), "something is under the pointer")
+        target.mouseDown(with: try mouse(.leftMouseDown, at: location))
+        target.mouseUp(with: try mouse(.leftMouseUp, at: location))
+    }
+
+    /// A box of the window, `width` by `height` points from `x` and centred on `y` in
+    /// content coordinates, as the window draws it: each pixel's red, green and blue out of
+    /// 255, and how many pixels make a row of it.
+    private func pixels(x: CGFloat, width: CGFloat, contentY y: CGFloat, height: CGFloat) throws -> (pixels: [[Int]], wide: Int, scale: CGFloat) {
+        let topLeft = host.convert(try point(x: x, contentY: y), from: nil)
+        let rect = NSRect(x: topLeft.x, y: topLeft.y - height / 2, width: width, height: height)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+        host.cacheDisplay(in: rect, to: bitmap)
+        // Drawn into sRGB bytes at once: asking each pixel for its colour takes seconds.
+        let image = try XCTUnwrap(bitmap.cgImage)
+        let (wide, high) = (image.width, image.height)
+        var bytes = [UInt8](repeating: 0, count: wide * high * 4)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: wide, height: high, bitsPerComponent: 8,
+                                                  bytesPerRow: wide * 4, space: space,
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: wide, height: high))
+        }
+        let pixels = stride(from: 0, to: bytes.count, by: 4).map { [Int(bytes[$0]), Int(bytes[$0 + 1]), Int(bytes[$0 + 2])] }
+        return (pixels, wide, CGFloat(high) / height)
+    }
+
+    /// How dark the title of the task row at `index` is drawn: its darkest pixel's darkest
+    /// channel, about 0 for a title in full, rising as it fades, 255 over white once gone.
+    private func titleInk(ofRow index: Int) throws -> Int {
+        let band = try pixels(x: Theme.separatorInset, width: 120, contentY: header + row * (CGFloat(index) + 0.5),
+                              height: row - 12)
+        return band.pixels.map { $0.min() ?? 255 }.min() ?? 255
+    }
+
+    /// How many pixels of the checkbox of the task row at `index` are drawn in the accent:
+    /// bluer than they are red by a margin no grey ring has. None for an open checkbox.
+    private func accentInCheckbox(ofRow index: Int) throws -> Int {
+        let box = try pixels(x: Theme.rowLeadingPadding, width: Theme.checkboxDiameter,
+                             contentY: header + row * (CGFloat(index) + 0.5), height: Theme.checkboxDiameter)
+        return box.pixels.filter { $0[2] - $0[0] > 40 }.count
+    }
+
+    /// Where the selection tint's top is, in content coordinates, looking down a column
+    /// left of the checkboxes.
+    private func tintTop() throws -> CGFloat? {
+        let height: CGFloat = 400
+        let column = try pixels(x: 8, width: 1, contentY: height / 2, height: height)
+        for index in 0..<(column.pixels.count / column.wide) {
+            let pixel = column.pixels[index * column.wide]
+            // The accent at 9 % over white: bluer than it is red. Text and shadows are grey.
+            if pixel[2] - pixel[0] > 8 { return CGFloat(index) / column.scale }
+        }
+        return nil
+    }
+
+    /// `measure` about every 4 ms for `duration`, as the window draws: the frames of an
+    /// animation, with the milliseconds since sampling began.
+    private func frames<Value>(for duration: Duration, _ measure: () throws -> Value) async throws -> [(ms: Double, value: Value)] {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var frames: [(ms: Double, value: Value)] = []
+        while clock.now - start < duration {
+            let elapsed = (clock.now - start).components
+            frames.append((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15, try measure()))
+            try await _Concurrency.Task.sleep(for: .milliseconds(4))
+        }
+        return frames
+    }
+
+    // MARK: - The fade
+
+    /// The last row, ticked off by its checkbox, fades out where it is, its checkbox filled
+    /// with the accent while it goes, and then the list has nothing there.
+    func testATickedRowFadesOutWithItsCheckboxFilled() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "buy milk"])
+        let rest = try titleInk(ofRow: 2)
+        XCTAssertLessThan(rest, 90, "the probe finds buy milk's title")
+        XCTAssertEqual(try accentInCheckbox(ofRow: 2), 0, "an open checkbox is a grey ring")
+
+        try clickCheckbox(ofRow: 2)
+        XCTAssertNotNil(controller.store.task(id: tasks[2].id)?.completedAt, "the click ticked it off")
+        let fading = try await frames(for: .milliseconds(500)) {
+            (ink: try titleInk(ofRow: 2), accent: try accentInCheckbox(ofRow: 2))
+        }
+        let readings = fading.map { "\(Int($0.ms)) ms: \($0.value.ink)" }.joined(separator: ", ")
+        let between = fading.filter { $0.value.ink > rest + 40 && $0.value.ink < 215 }
+        XCTAssertGreaterThanOrEqual(between.count, 3, "the title faded through several frames: \(readings)")
+        XCTAssertTrue(fading.contains { $0.value.ink > rest + 40 && $0.value.ink < 215 && $0.value.accent > 4 },
+                      "its checkbox was filled while it faded: \(fading.map { $0.value.accent })")
+        XCTAssertGreaterThan(fading.last?.value.ink ?? 0, 235, "and then it was gone: \(readings)")
+        if let first = between.first, let last = between.last {
+            XCTAssertLessThan(last.ms - first.ms, 400, "in about a quarter of a second: \(readings)")
+        }
+        XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[0].id, tasks[1].id])
+    }
+
+    /// A row ticked off in the middle of the list: the rows below it move up into its place
+    /// in the same motion, through the frames between, rather than jumping.
+    func testTheRowsBelowATickedRowCloseUpOverItsPlace() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk"])
+        controller.store.selectedTaskID = tasks[3].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        let home = try XCTUnwrap(try tintTop(), "a selected row is tinted")
+
+        // The header's count, right of everything else in the header.
+        func count() throws -> [[Int]] {
+            try pixels(x: 420 - Theme.rowTrailingPadding - 24, width: 24, contentY: header / 2 + 4, height: header - 8).pixels
+        }
+        let four = try count()
+
+        try clickCheckbox(ofRow: 1)
+        XCTAssertNotNil(controller.store.task(id: tasks[1].id)?.completedAt)
+        XCTAssertEqual(controller.store.selectedTaskID, tasks[3].id, "another row's tick leaves the selection be")
+        let closing = try await frames(for: .milliseconds(500)) { (top: try tintTop(), count: try count()) }
+        let tops = closing.map { Int(($0.value.top ?? -1).rounded()) }
+        XCTAssertEqual(closing.last?.value.top ?? 0, home - row, accuracy: 1, "buy milk moved up a row: \(tops)")
+        let moving = closing.filter { ($0.value.top ?? 0) < home - 2 && ($0.value.top ?? 0) > home - row + 2 }
+        XCTAssertGreaterThanOrEqual(moving.count, 3, "through the frames between: \(tops)")
+        // The count goes from 4 to 3 at once, never the two drawn over each other.
+        let three = try XCTUnwrap(closing.last?.value.count)
+        func differs(_ one: [[Int]], _ other: [[Int]]) -> Int {
+            zip(one, other).filter { pair in zip(pair.0, pair.1).contains { abs($0 - $1) > 8 } }.count
+        }
+        XCTAssertGreaterThan(differs(four, three), 10, "the probe finds the count")
+        for frame in closing {
+            XCTAssertTrue(differs(frame.value.count, four) == 0 || differs(frame.value.count, three) == 0,
+                          "\(Int(frame.ms)) ms after the tick the count is neither 4 nor 3")
+        }
+
+        // Cmd-Z puts it back where it was, the rows below moving down to make room again.
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        let opening = try await frames(for: .milliseconds(500)) { try tintTop() }
+        XCTAssertEqual(opening.last?.value ?? 0, home, accuracy: 1, "back in its place")
+        XCTAssertEqual(controller.store.orderedTaskIDs(), tasks.map(\.id))
+        XCTAssertLessThan(try titleInk(ofRow: 1), 90, "pay rent is drawn in full again")
+    }
+
+    /// A subtask ticked off fades out under its task, and the rows below close up by a
+    /// subtask row's height.
+    func testATickedSubtaskFadesOutAndTheRowsBelowCloseUp() async throws {
+        let tasks = try await mount(["history essay", "pay rent"])
+        let steps = ["outline", "draft"].compactMap { controller.store.addStep(to: tasks[0].id, title: $0) }
+        controller.store.selectedTaskID = tasks[1].id
+        _ = try await frames(for: .milliseconds(300)) { () }
+        let home = try XCTUnwrap(try tintTop(), "a selected row is tinted")
+
+        let location = try point(x: Theme.rowLeadingPadding + Theme.subtaskIndent + Theme.subtaskCheckboxDiameter / 2,
+                                 contentY: header + row + Theme.subtaskRowHeight / 2)
+        let target = try XCTUnwrap(host.hitTest(host.convert(location, from: nil)))
+        target.mouseDown(with: try mouse(.leftMouseDown, at: location))
+        target.mouseUp(with: try mouse(.leftMouseUp, at: location))
+        XCTAssertNotNil(controller.store.task(id: steps[0].id)?.completedAt, "the click ticked off the outline")
+        let closing = try await frames(for: .milliseconds(500)) { try tintTop() }
+        let tops = closing.map { Int(($0.value ?? -1).rounded()) }
+        XCTAssertEqual(closing.last?.value ?? 0, home - Theme.subtaskRowHeight, accuracy: 1, "up a subtask row: \(tops)")
+        XCTAssertGreaterThanOrEqual(closing.filter { ($0.value ?? 0) < home - 2 && ($0.value ?? 0) > home - Theme.subtaskRowHeight + 2 }.count,
+                                    2, "through the frames between: \(tops)")
+        XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[0].id, steps[1].id, tasks[1].id])
+    }
+
+    /// `Space` after `Space` in the window's contents as the app builds them, drawn by the
+    /// window's own renderer with nothing reading the window in between, and a tick from
+    /// elsewhere while a row fades: each row goes, and the selection walks down the rows
+    /// that take their places.
+    func testTheWindowsOwnRendererRunsOneFadeAfterAnother() async throws {
+        _ = NSApplication.shared
+        let titles = ["call mom", "pay rent", "water the plants", "buy milk"]
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        let made = AppFixtures.store(tasks: tasks)
+        undo = made.undo
+        controller = AppController(store: made.store)
+        controller.perform(.show(.today))
+        controller.perform(.clearCaptureAndBrowse)
+        // The window's contents as the app builds them, animating as the app's do.
+        let host = NSHostingView(rootView: RootContent(controller: controller).background(Color(nsColor: .windowBackgroundColor)))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        func drawThirtyFrames() async {
+            let frames = RenderedFrames()
+            let presented = expectation(description: "the window draws 30 frames")
+            frames.done = { presented.fulfill() }
+            let link = host.displayLink(target: frames, selector: #selector(RenderedFrames.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            await fulfillment(of: [presented], timeout: 5)
+            link.invalidate()
+        }
+        await drawThirtyFrames()
+
+        // Ticked off with Space, one after the other, each fading as the next goes.
+        controller.store.selectedTaskID = tasks[0].id
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        await drawThirtyFrames()
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        controller.toggleComplete(tasks[3].id, shownDone: false)
+        await drawThirtyFrames()
+        XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[2].id])
+        XCTAssertEqual(controller.store.selectedTaskID, tasks[2].id)
+    }
+
+    // MARK: - Reduce Motion
+
+    /// With Reduce Motion on, the ticked row is gone at once and the rows below are in its
+    /// place at once: no frame shows it half faded or them half moved.
+    func testWithReduceMotionATickedRowGoesAtOnce() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk"], reducesMotion: true)
+        controller.store.selectedTaskID = tasks[3].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        let home = try XCTUnwrap(try tintTop(), "a selected row is tinted")
+        let rest = try titleInk(ofRow: 3)
+
+        try clickCheckbox(ofRow: 1)
+        XCTAssertNotNil(controller.store.task(id: tasks[1].id)?.completedAt)
+        let closing = try await frames(for: .milliseconds(400)) { try tintTop() }
+        let tops = closing.map { Int(($0.value ?? -1).rounded()) }
+        XCTAssertEqual(closing.last?.value ?? 0, home - row, accuracy: 1, "buy milk moved up a row: \(tops)")
+        XCTAssertTrue(closing.allSatisfy { abs(($0.value ?? 0) - home) <= 1 || abs(($0.value ?? 0) - (home - row)) <= 1 },
+                      "in one step: \(tops)")
+
+        // The last row, now at place 2, goes without fading.
+        try clickCheckbox(ofRow: 2)
+        XCTAssertNotNil(controller.store.task(id: tasks[3].id)?.completedAt)
+        let going = try await frames(for: .milliseconds(400)) { try titleInk(ofRow: 2) }
+        let readings = going.map { "\(Int($0.ms)) ms: \($0.value)" }.joined(separator: ", ")
+        XCTAssertFalse(going.contains { $0.value > rest + 40 && $0.value < 215 }, "never half faded: \(readings)")
+        XCTAssertGreaterThan(going.last?.value ?? 0, 235, "and gone: \(readings)")
+    }
+}
+
+/// Counts the frames a window's display link fires, and says when there have been 30.
+@MainActor
+private final class RenderedFrames: NSObject {
+    var count = 0
+    var done: (() -> Void)?
+
+    @objc func tick(_ sender: CADisplayLink) {
+        count += 1
+        if count == 30 { done?() }
+    }
+}
+
+/// Compiles only while ``TickAway``'s body is `nonisolated`. SwiftUI asks a transition for
+/// its body on its render thread while an animation runs, where a main-actor body traps on
+/// Swift 6's isolation check: the evidence run's two windows crashed on the first tick.
+/// A test window here never draws on that thread, so the guard is the compiler's.
+nonisolated private func tickAwayBodyOffTheMainActor(_ transition: TickAway, _ content: TickAway.Content) -> some View {
+    transition.body(content: content, phase: .didDisappear)
+}

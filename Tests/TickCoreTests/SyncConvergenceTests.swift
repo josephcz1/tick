@@ -3,7 +3,7 @@ import XCTest
 @testable import TickCore
 
 /// Done means check 2: two Macs driven through seeded random sequences of real store
-/// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
+/// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, page
 /// creation by tag and by name, renames, record deletes and Delete Page, setting and
 /// clearing deadlines, adding, editing, moving, ticking and deleting steps (and deleting
 /// tasks that have them) through their own rows' keys, starting, pausing, resuming and
@@ -348,7 +348,8 @@ struct RandomHistory {
             guard let task = pickTask() else { return }
             store.delete(task.id)
         case 12:
-            store.clearDone()
+            guard let task = pickTask() else { return }
+            store.toggleComplete(task.id)
         case 13:
             store.undo()
         case 14:

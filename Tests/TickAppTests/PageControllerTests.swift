@@ -150,20 +150,6 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.focus, .capturing)
     }
 
-    func testClearDoneIsOnlyOfferedOnToday() {
-        var done = AppFixtures.task("filed taxes", dueAt: AppFixtures.date(2026, 9, 21))
-        done.completedAt = AppFixtures.date(2026, 9, 21, 9)
-        let controller = makeController(tasks: [done, AppFixtures.task("math pset #school")])
-        controller.store.focus = .browsing
-        XCTAssertTrue(controller.canPerform(.clearDone))
-        controller.perform(.show(.page("school")))
-        XCTAssertFalse(controller.canPerform(.clearDone), "Today's Done is not on screen")
-        controller.perform(.clearDone)
-        XCTAssertEqual(controller.store.tasks.count, 2)
-        controller.perform(.show(.scheduled))
-        XCTAssertFalse(controller.canPerform(.clearDone))
-    }
-
     func testConfirmedDeletePageIsOneUndoStep() {
         let controller = makeController(tasks: [AppFixtures.task("math pset #school"), AppFixtures.task("call mom")])
         let store = controller.store

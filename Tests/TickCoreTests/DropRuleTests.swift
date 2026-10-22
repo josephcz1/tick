@@ -31,7 +31,7 @@ final class DropRuleTests: XCTestCase {
     }
 
     /// Today: two deadlines, two rows carried from Friday, one from Monday, three planned for
-    /// today, one ticked off today, and one ticked off yesterday in Done.
+    /// today, and two ticked off, today and yesterday, which no list shows.
     private var todayRows: [TickTask] {
         let friday = Fixtures.date(2026, 9, 18)
         let monday = Fixtures.date(2026, 9, 21)
@@ -115,7 +115,7 @@ final class DropRuleTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(landed, 200, "the sweep moved rows")
-        XCTAssertGreaterThan(refused, 100, "and refused some")
+        XCTAssertGreaterThan(refused, 30, "and refused some")
     }
 
     // MARK: - Today
@@ -135,7 +135,7 @@ final class DropRuleTests: XCTestCase {
         let landing = try places(of: "today 2", in: todayRows)
         for index in 0...5 { XCTAssertEqual(landing[index], 5, "a drop at \(index) lands at the top of today's") }
         XCTAssertEqual(landing[6], 6)
-        XCTAssertEqual(landing[7], 7, "below the last of today's, above the ticked-off one")
+        XCTAssertEqual(landing[7], 7, "below the last of today's")
     }
 
     /// Friday's second row, taken out: Friday's first at 2, Monday's at 3, today's from 4.
@@ -225,7 +225,7 @@ final class DropRuleTests: XCTestCase {
         let inbox = try places(of: "inbox 3", in: inboxRows, showing: .inbox, group: .inbox)
         XCTAssertEqual(inbox[0], 0)
         XCTAssertEqual(inbox[2], 2)
-        XCTAssertEqual(inbox[3], 2, "above the ticked-off row")
+        XCTAssertEqual(inbox.count, 3, "the ticked-off row is no place")
         let page = try places(of: "essay #school", in: pageRows, showing: .page("school"), group: .page("school"))
         XCTAssertEqual((0...3).map { page[$0] }, [0, 1, 2, 3])
     }

@@ -244,10 +244,10 @@ final class SyncScenarioTests: XCTestCase {
         // bisected, so each Mac must renumber the section, and they do it at once.
         for mac in [macs.a, macs.b] {
             for _ in 0..<80 {
-                guard let row = mac.store.openRows(in: .today).last else { break }
+                guard let row = mac.store.rows(in: .today).last else { break }
                 mac.store.move(row.id, toIndex: 1, in: .section(.today))
             }
-            let keys = mac.store.openRows(in: .today).map(\.sortKey)
+            let keys = mac.store.rows(in: .today).map(\.sortKey)
             XCTAssertTrue(zip(keys, keys.dropFirst()).allSatisfy { $1 - $0 > SortKey.minimumGap },
                           "\(mac.name) renumbered: no two neighbours are closer than can be bisected")
         }

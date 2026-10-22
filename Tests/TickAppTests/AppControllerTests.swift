@@ -370,20 +370,44 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.selectedTaskID, order[1])
     }
 
-    func testSpaceTogglesCompletionAndTheRowStaysInItsSection() {
-        let controller = makeController(tasks: [AppFixtures.task("thing", dueAt: AppFixtures.date(2026, 9, 22))])
+    /// `Space` ticks the selected row off, which leaves the list, and the selection moves
+    /// to the row that takes its place, as after `Cmd-Delete`: `Space` again ticks off that
+    /// one, never the row no longer on screen. `Cmd-Z` puts each back where it was.
+    func testSpaceTicksTheSelectedRowAwayAndTheSelectionMovesToTheRowInItsPlace() {
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = ["call mom", "pay rent", "essay", "buy milk"].enumerated().map { index, title in
+            AppFixtures.task(title, dueAt: today, sortKey: Double(index) * 1024)
+        }
+        let controller = makeController(tasks: rows)
         let store = controller.store
-        guard let task = store.tasks.first else { return XCTFail("missing fixture task") }
-        store.selectedTaskID = task.id
+        let (call, rent, essay, milk) = (rows[0], rows[1], rows[2], rows[3])
+        let draft = store.addStep(to: essay.id, title: "draft")
+        undo?.removeAllActions()
+        let before = store.orderedTaskIDs()
+        store.selectedTaskID = rent.id
         store.focus = .browsing
 
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        XCTAssertEqual(store.task(id: task.id)?.isCompleted, true)
-        // Completing does not move the row out of its date section until the boundary.
-        XCTAssertEqual(store.section(of: XCTUnwrapped(store.task(id: task.id))), .today)
+        XCTAssertEqual(store.task(id: rent.id)?.isCompleted, true)
+        XCTAssertFalse(store.orderedTaskIDs().contains(rent.id), "the row has left the list")
+        XCTAssertEqual(store.selectedTaskID, essay.id, "the row below takes its place and the selection")
 
+        // A subtask, the last open one: it ticks off its task, and both go.
+        store.selectedTaskID = draft?.id
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        XCTAssertEqual(store.task(id: task.id)?.isCompleted, false)
+        XCTAssertEqual(store.task(id: essay.id)?.isCompleted, true)
+        XCTAssertEqual(store.orderedTaskIDs(), [call.id, milk.id])
+        XCTAssertEqual(store.selectedTaskID, milk.id)
+
+        // The last row: the one above takes the selection, and the list's last row nothing.
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        XCTAssertEqual(store.selectedTaskID, call.id)
+        XCTAssertTrue(controller.handle(KeyChord(.space)))
+        XCTAssertNil(store.selectedTaskID)
+        XCTAssertEqual(store.orderedTaskIDs(), [])
+
+        for _ in 0..<4 { XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command))) }
+        XCTAssertEqual(store.orderedTaskIDs(), before, "every row is back in its place, its subtask under it")
     }
 
     func testCommandDeleteRemovesTheRowAndUndoBringsItBack() {
@@ -403,56 +427,26 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.tasks.count, 2)
     }
 
-    func testClearDoneDeletesOnlyTheDoneOnScreenAsOneUndo() throws {
-        var doneA = AppFixtures.task("done a", dueAt: AppFixtures.date(2026, 9, 20))
-        doneA.completedAt = AppFixtures.date(2026, 9, 20, 12)
-        var doneC = AppFixtures.task("done c", dueAt: AppFixtures.date(2026, 9, 21), sortKey: 2)
-        doneC.completedAt = AppFixtures.date(2026, 9, 21, 12)
-        // Undated: its history is the Inbox's Done, not Today's.
-        var doneB = AppFixtures.task("done b", sortKey: 1)
-        doneB.completedAt = AppFixtures.date(2026, 9, 21, 9)
-        // Completed today: still dimmed in Today, not yet in Done, so it stays.
-        var finishedToday = AppFixtures.task("finished today", dueAt: AppFixtures.date(2026, 9, 22))
-        finishedToday.completedAt = AppFixtures.date(2026, 9, 22, 9)
-        let open = AppFixtures.task("open", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [doneA, doneB, doneC, finishedToday, open])
+    /// A click on a checkbox ticks its row away; the selection moves only when it was on
+    /// that row, or on one of its subtasks, which go with it.
+    func testACheckboxClickMovesTheSelectionOnlyWhenItsRowWasSelected() {
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = ["call mom", "pay rent", "buy milk"].enumerated().map { index, title in
+            AppFixtures.task(title, dueAt: today, sortKey: Double(index) * 1024)
+        }
+        let controller = makeController(tasks: rows)
         let store = controller.store
-        store.selectedTaskID = doneA.id
+        let step = store.addStep(to: rows[1].id, title: "find the bill")
+        store.selectedTaskID = rows[0].id
         store.focus = .browsing
-        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [doneA.id, doneC.id])
-        XCTAssertTrue(controller.canPerform(.clearDone))
 
-        controller.perform(.clearDone)
+        controller.toggleComplete(rows[2].id, shownDone: false)
+        XCTAssertEqual(store.selectedTaskID, rows[0].id, "another row's tick leaves the selection be")
 
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [doneB.id, finishedToday.id, open.id], "Today's Done only")
-        XCTAssertNil(store.selectedTaskID, "the selection went with its row")
-        XCTAssertFalse(controller.canPerform(.clearDone), "nothing left to clear in Today")
-
-        controller.perform(.show(.inbox))
-        XCTAssertTrue(controller.canPerform(.clearDone), "the Inbox's Done clears as well")
-        controller.perform(.clearDone)
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
-        XCTAssertFalse(controller.canPerform(.clearDone))
-
-        store.undo()
-        XCTAssertEqual(store.task(id: doneB.id), doneB, "one Cmd-Z brings back the Inbox's")
-        XCTAssertNil(store.task(id: doneA.id), "and only the Inbox's")
-        store.undo()
-        XCTAssertEqual(store.task(id: doneA.id), doneA, "one Cmd-Z brings back both of Today's")
-        XCTAssertEqual(store.task(id: doneC.id), doneC)
-    }
-
-    func testClearDoneEndsAnInlineEditOnARowItDeletes() throws {
-        var done = AppFixtures.task("done", dueAt: AppFixtures.date(2026, 9, 21))
-        done.completedAt = AppFixtures.date(2026, 9, 21, 9)
-        let controller = makeController(tasks: [done])
-        controller.beginInlineEdit(for: done.id)
-        XCTAssertEqual(controller.store.focus, .editing(taskID: done.id))
-
-        controller.perform(.clearDone)
-
-        XCTAssertTrue(controller.store.tasks.isEmpty)
-        XCTAssertEqual(controller.store.focus, .browsing)
+        store.selectedTaskID = step?.id
+        controller.toggleComplete(rows[1].id, shownDone: false)
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id])
+        XCTAssertEqual(store.selectedTaskID, rows[0].id, "the selected subtask went with its task")
     }
 
     func testRightClickDeleteRemovesThatRowFromAnyFocus() throws {
@@ -1041,22 +1035,21 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(menu.flatMap { $0 }.filter(\.isDestructive).map(\.action), [.deleteSelection])
     }
 
-    func testTheRowMenuSaysReopenOnACompletedRowAndHidesNoDateOnAnUndatedRow() {
-        var done = AppFixtures.task("done")
-        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
+    func testTheRowMenuCompletesARowAndHidesNoDateOnAnUndatedRow() {
+        let done = AppFixtures.task("done")
         let controller = makeController(tasks: [done])
 
         let menu = controller.rowMenu(for: done)
         let actions = menu.flatMap { $0 }.map(\.action)
 
-        XCTAssertEqual(menu.first?.first?.title, "Reopen")
-        XCTAssertEqual(menu.first?.first?.symbol, "circle")
+        XCTAssertEqual(menu.first?.first?.title, "Complete")
+        XCTAssertEqual(menu.first?.first?.symbol, "checkmark.circle")
         XCTAssertFalse(actions.contains(.schedule(.clear)), "clearing an undated row's date does nothing")
         XCTAssertTrue(actions.contains(.schedule(.today)))
         XCTAssertTrue(actions.contains(.openDatePopover))
 
         controller.perform(.toggleComplete, onRow: done.id)
-        XCTAssertEqual(controller.store.task(id: done.id)?.isCompleted, false)
+        XCTAssertEqual(controller.store.task(id: done.id)?.isCompleted, true)
     }
 
     // MARK: - Notes

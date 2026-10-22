@@ -24,22 +24,19 @@ final class AddSubtaskRowTests: XCTestCase {
 
     private var essay: TickTask!
     private var call: TickTask!
-    private var water: TickTask!
     private var steps: [TickTask] = []
 
-    /// Today: `history essay` with two subtasks, `call mom` with none, a ticked-off
-    /// `water the plants`, and enough other tasks to scroll.
+    /// Today: `history essay` with two subtasks, `call mom` with none, and enough other
+    /// tasks to scroll.
     override func setUp() async throws {
         _ = NSApplication.shared
         let today = AppFixtures.date(2026, 9, 22)
         essay = AppFixtures.task("history essay", dueAt: today, sortKey: 0)
         call = AppFixtures.task("call mom", dueAt: today, sortKey: SortKey.gap)
-        water = AppFixtures.task("water the plants", dueAt: today, sortKey: SortKey.gap * 2)
         let more = (1...24).map { AppFixtures.task("errand \($0)", dueAt: today, sortKey: SortKey.gap * Double(2 + $0)) }
-        let made = AppFixtures.store(tasks: [essay, call, water] + more)
+        let made = AppFixtures.store(tasks: [essay, call] + more)
         undo = made.undo
         steps = ["outline", "draft"].compactMap { made.store.addStep(to: essay.id, title: $0) }
-        made.store.toggleComplete(water.id)
         made.undo.removeAllActions()
         controller = AppController(store: made.store)
         controller.perform(.clearCaptureAndBrowse)
@@ -352,28 +349,6 @@ final class AddSubtaskRowTests: XCTestCase {
 
         // A click where a task's `+` would be, on a subtask's row, opens nothing.
         try await click(at: try plusPoint(on: steps[0].id))
-        XCTAssertNil(controller.subtaskDraft)
-    }
-
-    /// A ticked-off task is reopened before it takes more to do, so it shows no `+`.
-    func testNoPlusOnATickedOffTask() async throws {
-        // Ticked off, it sank below the open rows: scroll down to it.
-        let ticked = try XCTUnwrap(layout().frame(of: water.id))
-        let clip = try scrollView.contentView
-        clip.scroll(to: NSPoint(x: 0, y: ticked.minY - 300))
-        try scrollView.reflectScrolledClipView(clip)
-        await settle()
-        let errand = try XCTUnwrap(controller.store.todayRows().last { !$0.isCompleted })
-        XCTAssertTrue(try isOnScreen(water.id))
-        XCTAssertTrue(try isOnScreen(errand.id))
-        let restTicked = try pixels(around: try plusPoint(on: water.id))
-        let restOpen = try pixels(around: try plusPoint(on: errand.id))
-
-        try await hover(at: try titlePoint(of: water.id))
-        XCTAssertEqual(changed(restTicked, try pixels(around: try plusPoint(on: water.id))), 0, "no + on a ticked-off task")
-        try await move(to: try titlePoint(of: errand.id))
-        XCTAssertGreaterThan(changed(restOpen, try pixels(around: try plusPoint(on: errand.id))), 20, "while the open one above has one")
-        try await click(at: try plusPoint(on: water.id))
         XCTAssertNil(controller.subtaskDraft)
     }
 

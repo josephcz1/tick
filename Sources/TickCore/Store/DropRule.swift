@@ -104,8 +104,8 @@ extension TaskStore {
     /// Within its own group a drop only reorders and never touches the date. Under another
     /// of Scheduled's groups it also takes that group's drop date (``dropDate(for:)``) as
     /// one undo step, and so does a carried row dropped among today's in Today. No drop
-    /// takes a date away, so a row never leaves the list it was dragged in. Completed rows
-    /// are ordered by when they were completed, so moving one does nothing.
+    /// takes a date away, so a row never leaves the list it was dragged in. A ticked-off
+    /// row is in no list, so moving one does nothing.
     public func move(_ id: UUID, toIndex index: Int, in group: ListGroup) {
         guard let task = task(id: id), let resolved = dropRule(for: id, into: [group]).resolve(index, in: group) else { return }
         perform(command(dropping: task, resolved.outcome))
@@ -125,7 +125,7 @@ extension TaskStore {
     ///   its day, and nothing when it is alone on its day. Into another group it takes that
     ///   group's drop date and lands among the rows due that day, or where that day sorts
     ///   when none are.
-    /// - Done, and any group the row cannot reach: nowhere.
+    /// - Any group the row cannot reach: nowhere.
     public func dropRule(for id: UUID, into groups: [ListGroup]) -> DropRule {
         guard let task = task(id: id), !task.isCompleted, isListRow(task) else { return DropRule(taskID: id, targets: [:]) }
         var today: [TodayGroup: [Task]]?
@@ -198,7 +198,7 @@ extension TaskStore {
                 .init(end: deadlines + carried.count, rule: own),
                 .init(end: nil, rule: .among(first: deadlines + carried.count, peers: planned, day: sectionDate)),
             ])
-        case .deadline, .completed, nil:
+        case .deadline, nil:
             return nil
         }
     }
@@ -217,7 +217,7 @@ extension TaskStore {
             let rule = isMonth(group) ? sameDayRule(for: task, among: peers, day: nil) : .among(first: 0, peers: peers, day: nil)
             return DropRule.Target(landsIn: group, zones: [.init(end: nil, rule: rule)])
         }
-        guard group.acceptsDrop, let date = dropDate(for: group) else { return nil }
+        guard let date = dropDate(for: group) else { return nil }
         var moved = task
         moved.dueAt = date
         moved.dueHasTime = false
@@ -255,7 +255,7 @@ extension TaskStore {
     private func openScheduledRows() -> [ListGroup: [Task]] {
         var rows: [ListGroup: [Task]] = [:]
         for (group, tasks) in scheduledGroups(query: .everything) {
-            rows[group] = tasks.filter { !$0.isCompleted }
+            rows[group] = tasks
         }
         return rows
     }

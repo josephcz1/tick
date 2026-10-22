@@ -14,11 +14,10 @@ final class DeadlineRowTests: XCTestCase {
     /// ICU separates the time from its meridiem with a narrow no-break space.
     private let nbsp = "\u{202F}"
 
-    private func row(due: Date? = nil, deadline: ResolvedDate?, completed: Bool = false) -> TickTask {
+    private func row(due: Date? = nil, deadline: ResolvedDate?) -> TickTask {
         var task = AppFixtures.task("essay", dueAt: due)
         task.deadlineAt = deadline?.date
         task.deadlineHasTime = deadline?.hasTime ?? false
-        if completed { task.completedAt = AppFixtures.date(2026, 9, 22, 9) }
         return task
     }
 
@@ -101,12 +100,6 @@ final class DeadlineRowTests: XCTestCase {
         XCTAssertEqual(emphasis(AppFixtures.task("a", dueAt: AppFixtures.date(2026, 9, 24))), .secondary)
     }
 
-    func testATickedOffRowWithADayShowsItsDay() {
-        let done = row(due: AppFixtures.date(2026, 9, 22), deadline: allDay(9, 24), completed: true)
-        XCTAssertEqual(text(done), "Today")
-        XCTAssertEqual(text(row(deadline: allDay(9, 24), completed: true)), "due Thu", "with no day, the deadline is all it has")
-    }
-
     /// The longest texts a deadline gives the 76 pt column fit it, at most shrunk to the
     /// column's minimum scale, in the font the column draws with.
     func testTheLongestDeadlineTextsFitTheColumn() {
@@ -123,13 +116,6 @@ final class DeadlineRowTests: XCTestCase {
             let width = (string as NSString).size(withAttributes: [.font: font]).width
             XCTAssertLessThanOrEqual(width * Theme.dateMinimumScale, Theme.dateColumnWidth, "\(string) is \(width) pt")
         }
-    }
-
-    func testATickedOffRowNoLongerCountsDown() {
-        let done = row(deadline: allDay(9, 18), completed: true)
-        XCTAssertNil(badge(done))
-        XCTAssertFalse(isRed(done))
-        XCTAssertNil(badge(row(deadline: allDay(9, 24), completed: true)))
     }
 }
 

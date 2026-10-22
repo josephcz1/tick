@@ -276,8 +276,6 @@ final class AppController {
         case .clearDeadline: return selectedTask?.deadlineAt != nil && !isSubtaskSelected
         // A subtask has no date, so nothing that dates a row runs on one.
         case .schedule, .openDatePopover: return !isSubtaskSelected
-        // Today's and the Inbox's Done clear; a page's is its history.
-        case .clearDone: return store.hasClearableDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
@@ -414,7 +412,7 @@ final class AppController {
             touch()
             // A task's own row ticks the task; a subtask's row ticks the subtask, the last
             // open one ticking off its task as well.
-            store.toggleComplete(id)
+            tick(id)
 
         case .beginInlineEdit:
             beginInlineEdit()
@@ -467,17 +465,6 @@ final class AppController {
             // Deferred while a drag or an inline edit is open: a menu item is not a
             // reason to yank rows out from under the cursor.
             store.requestRollDayForward()
-
-        case .clearDone:
-            // The row being edited may be one of the rows about to go. The add row's task
-            // is open, so its draft is kept as a subtask.
-            if subtaskDraft != nil {
-                finishInlineEdit()
-            } else if store.focus.editingTaskID != nil {
-                endInlineEdit()
-            }
-            touch()
-            store.clearDone()
 
         case .toggleTimer:
             touch()
@@ -1250,7 +1237,21 @@ final class AppController {
             store.endUndoEntry()
         }
         guard store.task(id: id)?.isCompleted == shownDone else { return }
+        tick(id)
+    }
+
+    /// Tick `id` off, or put it back. A ticked-off row leaves the list, so when it was the
+    /// selected one, or the task of the selected subtask, the selection moves to the row
+    /// that takes its place, as `Cmd-Delete`'s does: `Space` twice ticks off two neighbours
+    /// rather than reaching a row no longer on screen.
+    private func tick(_ id: UUID) {
+        let shown = store.orderedTaskIDs()
         store.toggleComplete(id)
+        guard let selected = store.selectedTaskID, let index = shown.firstIndex(of: selected) else { return }
+        let remaining = Set(store.orderedTaskIDs())
+        guard !remaining.contains(selected) else { return }
+        let next = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
+        store.selectedTaskID = next
     }
 
     /// Start an inline edit on a specific row: a double-click, or the row menu's Edit Title.
@@ -1569,11 +1570,10 @@ struct TickCommands: Commands {
         }
 
         CommandMenu("Task") {
-            item("Toggle Complete  (Space)", .toggleComplete)
+            item("Complete  (Space)", .toggleComplete)
             item("Edit Title  (Return)", .beginInlineEdit)
             item("Notes…", .openNotes, key: "i")
             item("Delete Task", .deleteSelection, key: .delete)
-            item("Clear Done", .clearDone)
             Divider()
             item("Move Up in Section", .moveWithinSection(delta: -1), key: .upArrow)
             item("Move Down in Section", .moveWithinSection(delta: 1), key: .downArrow)

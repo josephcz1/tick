@@ -653,44 +653,45 @@ final class DragGapTests: XCTestCase {
         return frames
     }
 
-    /// A drop the store refuses, as when the row was ticked off while it was carried: the
-    /// block glides to where its row is, its own place, and the rows close back, rather
-    /// than gliding to the gap and the row then popping up at home.
+    /// A drop the store refuses, as when the row took a deadline while it was carried and
+    /// is ordered by it now: the block glides to where its row is, its own place at the
+    /// top, and the rows close back, rather than gliding to the gap and the row then
+    /// popping up at home.
     func testADropTheStoreRefusesGlidesToWhereItsRowIs() async throws {
         let today = AppFixtures.date(2026, 9, 22)
-        let titles = ["call mom", "pay rent", "water the plants", "walk the dog", "buy milk"]
+        let titles = ["buy milk", "call mom", "pay rent", "water the plants", "walk the dog"]
         let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
         try await mount(tasks, animates: true)
-        let milk = tasks[4]
-        let home = header + row * 4
+        let milk = tasks[0]
+        let home = header
         controller.store.selectedTaskID = milk.id
         _ = try await frames(for: .milliseconds(200)) { () }
         let tintInset = try XCTUnwrap(try tintTop(), "a selected row is tinted") - home
         controller.store.selectedTaskID = nil
         _ = try await frames(for: .milliseconds(200)) { () }
 
-        // Carried up three rows, its gap under call mom, at 74.
+        // Carried down three rows, its gap under water the plants.
         let start = try point(x: Theme.separatorInset + 40, contentY: home + row / 2)
         let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
         grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
         for travel in stride(from: 20, through: 100, by: 20).map({ CGFloat($0) }) {
-            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + travel)))
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - travel)))
             _ = try await frames(for: .milliseconds(30)) { () }
         }
         _ = try await frames(for: .milliseconds(300)) { () }
         XCTAssertTrue(controller.store.isInteracting, "the drag is under way")
         let carried = try XCTUnwrap(try tintTop()) - tintInset
-        XCTAssertEqual(carried, home - 100, accuracy: 2, "carried up 100 pt")
+        XCTAssertEqual(carried, home + 100, accuracy: 2, "carried down 100 pt")
 
-        // Ticked off while it is carried: the store takes no drop of a ticked-off row, and
-        // its row stays last, at home.
-        controller.store.toggleComplete(milk.id)
-        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y + 100)))
+        // A deadline today while it is carried: a deadline row is ordered by its deadline,
+        // never by hand, so the store takes no drop of it, and its row stays first, at home.
+        controller.store.setDeadline(milk.id, to: ResolvedDate(date: today, hasTime: false))
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 100)))
         let landing = try await frames(for: .milliseconds(400)) { try tintTop().map { $0 - tintInset } }
         XCTAssertFalse(controller.store.isInteracting, "the drag is over")
-        XCTAssertEqual(controller.store.todayRows().last?.id, milk.id)
+        XCTAssertEqual(controller.store.todayRows().first?.id, milk.id)
         XCTAssertEqual(landing.last?.value ?? 0, home, accuracy: 1, "the block came home")
-        XCTAssertTrue(landing.contains { ($0.value ?? 0) > carried + 8 && ($0.value ?? 0) < home - 8 },
+        XCTAssertTrue(landing.contains { ($0.value ?? 0) < carried - 8 && ($0.value ?? 0) > home + 8 },
                       "gliding there: \(landing.map { Int($0.value ?? -1) })")
     }
 

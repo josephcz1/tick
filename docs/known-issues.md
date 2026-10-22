@@ -9,6 +9,16 @@
   See [Resident memory](performance-contract.md#resident-memory).
 - The Today view, pages, subtasks and deadlines are covered by tests and by `NativeEvidenceTests` snapshots, but no one has used them by hand yet; that is `Tick Preview.app`'s job before they ship.
 
+## Ticked-off tasks fade away, open before it ships
+
+A ticked-off task now fades out of every list and nothing on screen offers it back, only `Cmd-Z` ([Two Lists and Quick Study](plans/2026-10-22-two-lists-and-quick-study.md), slice 1).
+It is covered by tests, frame by frame in a mounted window, and by `NativeEvidenceTests` frames, but no one has ticked off a task by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
+
+- While a row fades, the rows below slide up over it, so for a moment its lower part is covered rather than faded, as in Apple's own lists; the mid-fade evidence frame shows it, and Joseph should say whether it reads as smooth.
+- A page whose tasks are all ticked off stays in the sidebar, saying `Nothing left to do`, until Delete Page: tagged completed rows are never hidden from memory, so their tag keeps the page, as before.
+- Reduce Motion is read from SwiftUI's environment; the tests set it through the environment's underscored `_accessibilityReduceMotion`, since the public value is read-only, and no one has watched a tick with the system setting on.
+- SwiftUI asks the fading row's transition for its body on its render thread only in some windows: the evidence run's two windows do and crashed until it was `nonisolated`, while the regular tests' windows never do, so the regular suite holds the `nonisolated` at compile time rather than by drawing.
+
 ## The study timer, open before it ships
 
 The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests and `NativeEvidenceTests` snapshots, but no one has timed real study with it yet; that is Joseph's verdict on `Tick Preview.app`.

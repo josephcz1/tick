@@ -149,8 +149,7 @@ final class SubtaskRowsControllerTests: XCTestCase {
     /// VoiceOver names the row a checkbox ticks, so a list of subtasks is not a column of
     /// identical "Mark as done" buttons.
     func testACheckboxNamesItsRowForVoiceOver() {
-        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft", isDone: false), "Mark draft as done")
-        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft", isDone: true), "Mark draft as not done")
+        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft"), "Mark draft as done")
     }
 
     /// A task's checkbox says the title its row shows, without the tags drawn beside it; a
@@ -158,12 +157,11 @@ final class SubtaskRowsControllerTests: XCTestCase {
     /// A subtask's row shows its title as typed, and its checkbox says that.
     func testACheckboxNamesARowWhoseTitleIsOnlyTagsByItsTags() {
         func label(_ title: String) -> String {
-            RowCheckbox.accessibilityLabel(title: TaskRowView.shownTitle(of: AppFixtures.task(title)), isDone: false)
+            RowCheckbox.accessibilityLabel(title: TaskRowView.shownTitle(of: AppFixtures.task(title)))
         }
         XCTAssertEqual(label("math pset #school"), "Mark math pset as done")
         XCTAssertEqual(label("#school"), "Mark #school as done")
         XCTAssertEqual(label("#school #math"), "Mark #school #math as done")
-        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "#reading", isDone: true), "Mark #reading as not done")
     }
 
     func testASubtasksRowMenuOffersOnlyWhatASubtaskHas() {
@@ -175,6 +173,6 @@ final class SubtaskRowsControllerTests: XCTestCase {
 
         controller.rowMenuPresenter.perform(.toggleComplete, steps[0].id)
         XCTAssertNotNil(controller.store.task(id: steps[0].id)?.completedAt)
-        XCTAssertEqual(controller.store.selectedTaskID, steps[0].id)
+        XCTAssertEqual(controller.store.selectedTaskID, steps[1].id, "the subtask that took its place")
     }
 }

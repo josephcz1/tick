@@ -112,15 +112,16 @@ final class NativeEvidenceTests: XCTestCase {
         // Today's two timed captures: noon, then tonight, which moved up past noon.
         XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [plants.id, review.id])
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        // Completing slides the row below the open ones.
-        XCTAssertEqual(store.tasks(in: .today).map(\.id).suffix(2), [review.id, plants.id])
+        // Ticked off, the row leaves the list, and the row below takes its place.
+        XCTAssertEqual(store.tasks(in: .today).map(\.id).last, review.id)
+        XCTAssertFalse(store.orderedTaskIDs().contains(plants.id))
         XCTAssertNotNil(store.task(id: plants.id)?.completedAt)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("02-grouped-completed-light.png"))
+        try snapshot(host, to: output.appendingPathComponent("02-ticked-off-light.png"))
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("03-grouped-completed-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("03-ticked-off-dark.png"))
 
         store.selectedTaskID = deck.id
         XCTAssertTrue(controller.handle(KeyChord(.character("m"))))
@@ -321,208 +322,14 @@ final class NativeEvidenceTests: XCTestCase {
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
-    /// Clicks the real Done header `Clear` button against an isolated SQLite database, and
-    /// checks the footer no longer reports tasks done yesterday.
-    func testClearDoneButtonAndFooterWithoutDoneYesterday() async throws {
+    /// Clicks real checkboxes in a Today list and records a ticked-off row mid-fade, its
+    /// checkbox filled, and the list after it, closed up over its place, light and dark;
+    /// then one Cmd-Z puts the row back where it was.
+    func testATickedRowFadesAway() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path).appendingPathComponent("clear-done")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let databaseURL = output.appendingPathComponent("tasks.sqlite")
-        let database = try TaskDatabase.open(at: databaseURL)
-        XCTAssertTrue(try database.loadAll().isEmpty, "Use a fresh evidence directory")
-        func done(_ title: String, _ day: Int, sortKey: Double = 0) -> TickTask {
-            var task = AppFixtures.task(title, dueAt: AppFixtures.date(2026, 9, day), sortKey: sortKey)
-            task.completedAt = AppFixtures.date(2026, 9, day, 9)
-            return task
-        }
-        let yesterday = done("filed the expense report", 21)
-        let lastWeek = done("renewed the passport", 17, sortKey: 1)
-        // Older than the prune window: out of memory, so Clear Done must leave its row alone.
-        let ancient = done("ancient archived chore", 10, sortKey: 2)
-        let finishedToday = done("walked the dog", 22)
-        let open = AppFixtures.task("book dentist", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        try database.apply([yesterday, lastWeek, ancient, finishedToday, open].map { .upsert($0, .created) })
-        let queue = WriteQueue(database: database)
-        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: queue)
-        try await store.load()
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        store.undoManager = undo
-        let controller = AppController(store: store)
-        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [yesterday.id, lastWeek.id])
-        XCTAssertNil(store.task(id: ancient.id), "the boundary pruned the old row from memory")
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.appearance = NSAppearance(named: .aqua)
-        window.orderFrontRegardless()
-        // Synthesised clicks only reach SwiftUI gestures in the key window.
-        window.makeKey()
-        defer { window.close() }
-        await settle(host)
-
-        func click(_ text: String) async throws {
-            try await clickText(text, in: host, window: window, scratch: output)
-        }
-
-        let collapsed = output.appendingPathComponent("01-done-collapsed.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: collapsed)
-        let collapsedText = try recognizedText(collapsed)
-        XCTAssertFalse(collapsedText.localizedCaseInsensitiveContains("yesterday"),
-                       "The footer must not report tasks done yesterday")
-        XCTAssertTrue(collapsedText.contains("Clear"), "The Done header shows Clear even while collapsed")
-        try await click("Done")
-        let before = output.appendingPathComponent("02-done-expanded-before-clear.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: before)
-        let beforeText = try recognizedText(before)
-        XCTAssertTrue(beforeText.contains("filed the expense report"), "Done expanded by clicking its header")
-        XCTAssertFalse(beforeText.localizedCaseInsensitiveContains("done yesterday"))
-        XCTAssertTrue(controller.canPerform(.clearDone))
-
-        try await click("Clear")
-        XCTAssertTrue(store.tasks(in: .done).isEmpty, "The Clear button emptied Done")
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
-        XCTAssertFalse(controller.canPerform(.clearDone), "Clear Done is disabled once Done is empty")
-        try await store.flush()
-        let reopened = try TaskDatabase.open(at: databaseURL)
-        XCTAssertEqual(Set(try reopened.loadAll().map(\.id)), [finishedToday.id, open.id, ancient.id],
-                       "Only the rows Done showed leave SQLite")
-        let after = output.appendingPathComponent("03-after-clear.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: after)
-        XCTAssertFalse(try recognizedText(after).contains("filed the expense report"))
-
-        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
-        await settle(host)
-        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [yesterday.id, lastWeek.id], "One Cmd-Z restores both")
-        try await store.flush()
-        XCTAssertEqual(try reopened.loadAll().count, 5)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("04-undo-restored.png"))
-        window.appearance = NSAppearance(named: .darkAqua)
-        host.rootView = EvidenceSurface(controller: controller, dark: true)
-        await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("05-done-header-dark.png"))
-        window.appearance = NSAppearance(named: .aqua)
-        host.rootView = EvidenceSurface(controller: controller)
-
-        // A search shows only the matches, so it offers no Clear: Clear Done is Today's.
-        controller.perform(.beginFilter)
-        store.filterText = "passport"
-        await settle(host)
-        let filtered = output.appendingPathComponent("06-search-has-no-clear.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: filtered)
-        let filteredText = try recognizedText(filtered)
-        XCTAssertTrue(filteredText.contains("renewed the passport"), filteredText)
-        XCTAssertFalse(filteredText.contains("Clear"), "no Clear on a search's Done: \(filteredText)")
-        XCTAssertFalse(controller.canPerform(.clearDone))
-        controller.perform(.clearDone)
-        controller.perform(.clearFilter)
-        await settle(host)
-        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [yesterday.id, lastWeek.id], "nothing was cleared")
-        let rows = try reopened.loadAll().map(\.title).sorted()
-        try await queue.shutdown()
-        let report = """
-        Footer on launch with a task completed yesterday: no "done yesterday" text.
-        Clicked the Done header: it expanded to show both Done rows and the Clear button.
-        Clicked Clear: deleted both Done rows in the UI and SQLite; walked the dog (completed today),
-        book dentist (open), and ancient archived chore (pruned from memory) stayed.
-        One Cmd-Z: restored both rows in the UI and SQLite.
-        Search "passport": no Clear on its Done, and Clear Done deleted nothing.
-        SQLite rows at the end: \(rows.joined(separator: ", ")).
-        """
-        try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
-    }
-
-    /// Today and the Inbox each with a Done of their own: a task with a day ticked off
-    /// yesterday in Today's, an undated one in the Inbox's and never Today's, each header
-    /// with its Clear, light and dark; then a real click on the Inbox's Clear deletes only
-    /// the Inbox's history, and one Cmd-Z brings it back.
-    func testTodayAndTheInboxEachShowTheirOwnDone() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
-            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
-        }
-        let output = URL(fileURLWithPath: path).appendingPathComponent("today-and-inbox-done")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        var paid = AppFixtures.task("paid the phone bill", dueAt: AppFixtures.date(2026, 9, 21))
-        paid.completedAt = AppFixtures.date(2026, 9, 21, 9)
-        var looked = AppFixtures.task("looked up the bus times", sortKey: 1000)
-        looked.completedAt = AppFixtures.date(2026, 9, 21, 11)
-        let rows = [
-            paid, looked,
-            AppFixtures.task("email TA about regrade", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
-            AppFixtures.task("call the bank", sortKey: 2000),
-        ]
-        let (store, undo) = AppFixtures.store(tasks: rows)
-        _ = undo
-        store.focus = .browsing
-        let controller = AppController(store: store)
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.appearance = NSAppearance(named: .aqua)
-        window.orderFrontRegardless()
-        // Synthesised clicks only reach SwiftUI gestures in the key window.
-        window.makeKey()
-        defer { window.close() }
-        await settle(host)
-
-        func frames(_ name: String) async throws -> String {
-            let light = output.appendingPathComponent("\(name)-light.png")
-            try snapshot(host, to: light)
-            window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true)
-            await settle(host)
-            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
-            window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller)
-            await settle(host)
-            return try recognizedText(light)
-        }
-
-        XCTAssertEqual(store.destination, .today)
-        try await clickText("Done", in: host, window: window, scratch: output)
-        let todayText = try await frames("01-today-done")
-        for text in ["TODAY", "email TA about regrade", "DONE", "Clear"] {
-            XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
-        }
-        XCTAssertEqual(store.groupedTasks().last?.tasks.map(\.id), [paid.id], "Today's Done: the task with a day")
-        XCTAssertFalse(todayText.contains("looked up the bus times"), "an undated task's history is not Today's")
-
-        // Done stays open: the list keeps one fold for Done, whichever list shows it.
-        controller.perform(.show(.inbox))
-        await settle(host)
-        let inboxText = try await frames("02-inbox-done")
-        for text in ["INBOX", "call the bank", "DONE", "Clear"] {
-            XCTAssertTrue(inboxText.contains(text), "\(text) is on screen: \(inboxText)")
-        }
-        XCTAssertEqual(store.groupedTasks().last?.tasks.map(\.id), [looked.id], "the Inbox's Done: the undated task")
-        XCTAssertFalse(inboxText.contains("paid the phone bill"), "a dated task's history is not the Inbox's")
-
-        try await clickText("Clear", in: host, window: window, scratch: output)
-        XCTAssertNil(store.task(id: looked.id), "the Inbox's Clear deleted its own history")
-        XCTAssertNotNil(store.task(id: paid.id), "and left Today's")
-        let cleared = output.appendingPathComponent("03-inbox-cleared.png")
-        try snapshot(host, to: cleared)
-        XCTAssertFalse(try recognizedText(cleared).contains("DONE"), "the Inbox has no Done left")
-        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
-        await settle(host)
-        XCTAssertEqual(store.task(id: looked.id), looked, "one Cmd-Z brings it back")
-    }
-
-    /// Clicks real checkboxes in a Today list and records the window while completed rows
-    /// slide below the open ones, then reopens one to show it return to its old place.
-    func testCompletedRowsSlideBelowTheOpenOnes() async throws {
-        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
-            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
-        }
-        let output = URL(fileURLWithPath: path).appendingPathComponent("completed-rows-sink")
+        let output = URL(fileURLWithPath: path).appendingPathComponent("ticked-rows-fade")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
         let pay = AppFixtures.task("pay invoice", dueAt: today, sortKey: 0)
@@ -530,8 +337,12 @@ final class NativeEvidenceTests: XCTestCase {
         let buy = AppFixtures.task("buy 2 tickets", dueAt: today, sortKey: 2)
         let water = AppFixtures.task("water the plants", dueAt: today, sortKey: 3)
         let call = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 0)
-        let store = AppFixtures.store(tasks: [pay, read, buy, water, call]).store
+        let made = AppFixtures.store(tasks: [pay, read, buy, water, call])
+        let store = made.store
         let controller = AppController(store: store)
+        store.addStep(to: water.id, title: "fill the can")
+        store.addStep(to: water.id, title: "the ferns first")
+        made.undo.removeAllActions()
         store.focus = .browsing
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, animates: true))
@@ -541,25 +352,42 @@ final class NativeEvidenceTests: XCTestCase {
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
         window.orderFrontRegardless()
-        // Synthesised clicks only reach SwiftUI gestures in the key window.
-        window.makeKey()
         defer { window.close() }
         await settle(host)
 
-        func order() -> [String] { store.tasks(in: .today).map(\.title) }
-        var step = 1
-        // Clicks the checkbox at the leading edge of the row whose title OCR finds.
-        func tick(_ title: String) async throws {
-            let shot = output.appendingPathComponent("click-target.png")
-            try snapshot(host, to: shot)
-            defer { try? FileManager.default.removeItem(at: shot) }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            try VNImageRequestHandler(url: shot).perform([request])
-            let row = try XCTUnwrap(request.results?.first { $0.topCandidates(1).first?.string.contains(title) == true },
-                                    "\(title) must be visible")
-            let point = NSPoint(x: Theme.rowLeadingPadding + Theme.checkboxDiameter / 2,
-                                y: (host.isFlipped ? 1 - row.boundingBox.midY : row.boundingBox.midY) * host.bounds.height)
+        /// How dark `rect` of `bitmap` is drawn: its darkest pixel's darkest channel in light
+        /// mode, its brightest pixel's brightest in dark, so a title in full reads far from
+        /// the background and a faded one nearer it.
+        func ink(_ bitmap: NSBitmapImageRep, in rect: NSRect, dark: Bool) throws -> Int {
+            let image = try XCTUnwrap(bitmap.cgImage)
+            let scale = CGFloat(image.width) / host.bounds.width
+            let box = CGRect(x: rect.minX * scale, y: (host.bounds.height - rect.maxY) * scale,
+                             width: rect.width * scale, height: rect.height * scale).integral
+            let crop = try XCTUnwrap(image.cropping(to: box))
+            var bytes = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            try bytes.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: crop.width, height: crop.height,
+                                                      bitsPerComponent: 8, bytesPerRow: crop.width * 4, space: space,
+                                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+            }
+            let channels = stride(from: 0, to: bytes.count, by: 4).map { [Int(bytes[$0]), Int(bytes[$0 + 1]), Int(bytes[$0 + 2])] }
+            return dark ? channels.map { $0.max() ?? 0 }.max() ?? 0 : channels.map { $0.min() ?? 255 }.min() ?? 255
+        }
+
+        /// Ticks `title` off by a real click on its checkbox, found by OCR, and records the
+        /// frame nearest half faded and the list once it has settled.
+        func tickAway(_ title: String, name: String, dark: Bool) async throws {
+            let before = output.appendingPathComponent("\(name)-0-before.png")
+            try snapshot(host, to: before)
+            let box = try XCTUnwrap(try textBox(title, in: before), "\(title) must be visible")
+            let flipped = host.isFlipped
+            let midY = (flipped ? 1 - box.midY : box.midY) * host.bounds.height
+            // The title's band in host coordinates, bottom-up, as `cacheDisplay` draws them.
+            let band = NSRect(x: box.minX * host.bounds.width, y: box.minY * host.bounds.height,
+                              width: box.width * host.bounds.width, height: box.height * host.bounds.height)
+            let point = NSPoint(x: Theme.rowLeadingPadding + Theme.checkboxDiameter / 2, y: midY)
             let location = host.convert(point, to: nil)
             let hit = try XCTUnwrap(host.hitTest(point))
             func event(_ type: NSEvent.EventType) throws -> NSEvent {
@@ -567,38 +395,48 @@ final class NativeEvidenceTests: XCTestCase {
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
             }
-            let down = try event(.leftMouseDown), up = try event(.leftMouseUp)
-            // Capture the slide as it plays, then let it finish.
-            try await recordFrames(of: window, for: .milliseconds(600),
-                                   to: output.appendingPathComponent("frames-\(step)")) {
-                hit.mouseDown(with: down)
-                hit.mouseUp(with: up)
+            let rest = try ink(try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds)).drawn(host), in: band, dark: dark)
+            hit.mouseDown(with: try event(.leftMouseDown))
+            hit.mouseUp(with: try event(.leftMouseUp))
+            let background = dark ? 30 : 255
+            var frames: [(ink: Int, bitmap: NSBitmapImageRep)] = []
+            let clock = ContinuousClock()
+            let start = clock.now
+            while clock.now - start < .milliseconds(450) {
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds)).drawn(host)
+                frames.append((try ink(bitmap, in: band, dark: dark), bitmap))
+                try await _Concurrency.Task.sleep(for: .milliseconds(4))
             }
-            step += 1
-            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+            let half = (rest + background) / 2
+            let between = frames.filter { abs($0.ink - rest) > 40 && abs($0.ink - background) > 25 }
+            let middle = try XCTUnwrap(between.min { abs($0.ink - half) < abs($1.ink - half) },
+                                       "a frame showed the row half faded: \(frames.map(\.ink))")
+            let png = try XCTUnwrap(middle.bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: output.appendingPathComponent("\(name)-1-mid-fade.png"))
             await settle(host)
+            let after = output.appendingPathComponent("\(name)-2-after.png")
+            try snapshot(host, to: after)
+            XCTAssertFalse(try recognizedText(after).contains(title), "\(title) has gone")
         }
 
-        XCTAssertEqual(order(), ["pay invoice", "read chapter 5", "buy 2 tickets", "water the plants"])
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("01-before.png"))
+        XCTAssertEqual(store.orderedTaskIDs().count, 6, "four rows and two subtasks")
+        try await tickAway("read chapter 5", name: "01-light", dark: false)
+        XCTAssertNotNil(store.task(id: read.id)?.completedAt)
+        XCTAssertEqual(store.todayRows().map(\.title), ["pay invoice", "buy 2 tickets", "water the plants"])
 
-        try await tick("read chapter 5")
-        XCTAssertEqual(order(), ["pay invoice", "buy 2 tickets", "water the plants", "read chapter 5"])
-        XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: read.id))), .today)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-read-completed.png"))
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, animates: true)
+        await settle(host)
+        try await tickAway("buy 2 tickets", name: "02-dark", dark: true)
+        XCTAssertEqual(store.todayRows().map(\.title), ["pay invoice", "water the plants"])
 
-        store.clock = FixedClock(now: AppFixtures.now.addingTimeInterval(60), calendar: AppFixtures.calendar)
-        try await tick("pay invoice")
-        XCTAssertEqual(order(), ["buy 2 tickets", "water the plants", "read chapter 5", "pay invoice"],
-                       "The row just ticked off is last")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-pay-completed.png"))
-
-        try await tick("read chapter 5")
-        XCTAssertEqual(order(), ["read chapter 5", "buy 2 tickets", "water the plants", "pay invoice"],
-                       "Reopening restores the old place among the open rows")
-        XCTAssertNil(store.task(id: read.id)?.completedAt)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("04-read-reopened.png"))
-        XCTAssertTrue(store.tasks(in: .done).isEmpty, "Completing today never moves a row to Done")
+        // Cmd-Z puts the last one back where it was; the first stays ticked off.
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        try await _Concurrency.Task.sleep(for: .milliseconds(400))
+        await settle(host)
+        XCTAssertEqual(store.todayRows().map(\.title), ["pay invoice", "buy 2 tickets", "water the plants"])
+        try snapshot(host, to: output.appendingPathComponent("03-dark-undone.png"))
+        XCTAssertNotNil(store.task(id: read.id)?.completedAt, "and stays on record")
     }
 
     /// One window as the screen shows it, from ScreenCaptureKit: the real pixels, window
@@ -652,8 +490,7 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// Renders rows carrying `#tags`, clicks a real `#pset` label found by OCR, and checks
-    /// it opens the pset page. Records light, dark and page frames, with a completed and a
-    /// long row.
+    /// it opens the pset page. Records light, dark and page frames, with a long row.
     func testTagLabelsRenderAndClickingOneOpensItsPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -662,13 +499,11 @@ final class NativeEvidenceTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
         let tomorrow = AppFixtures.date(2026, 9, 23)
-        var done = AppFixtures.task("read chapter 3 #reading", dueAt: today, sortKey: 4000)
-        done.completedAt = AppFixtures.date(2026, 9, 22, 9)
         let rows = [
             AppFixtures.task("math pset #pset", dueAt: today, sortKey: 1000),
             AppFixtures.task("email Dieter about the lab position #email", dueAt: today, sortKey: 2000),
             AppFixtures.task("a very long title that has to truncate before its chips do #email #urgent", dueAt: today, sortKey: 3000),
-            done,
+            AppFixtures.task("read chapter 3 #reading", dueAt: today, sortKey: 4000),
             AppFixtures.task("stats pset #pset", dueAt: tomorrow, sortKey: 1500),
             AppFixtures.task("email the TA #email", dueAt: tomorrow, sortKey: 2000),
             // Enough distinct tags to show all seven palette colours in one frame.
@@ -736,8 +571,8 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("04-today-again.png"))
     }
 
-    /// The Today view with rows carried from earlier days and rows planned for today, a
-    /// row ticked off and a Done section, at the minimum window size with the sidebar
+    /// The Today view with rows carried from earlier days and rows planned for today, and
+    /// two ticked off that it does not show, at the minimum window size with the sidebar
     /// shown and hidden, light and dark; then a real click on Scheduled in the sidebar.
     func testTodayViewWithTheSidebarShownAndHidden() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
@@ -761,10 +596,10 @@ final class NativeEvidenceTests: XCTestCase {
             AppFixtures.task("email TA about regrade #school", dueAt: today, sortKey: 1000),
             AppFixtures.task("math pset 5 #school", dueAt: today, sortKey: 2000),
             AppFixtures.task("read Dune #reading", dueAt: today, sortKey: 3000),
-            ticked,
-            yesterday,
             AppFixtures.task("laundry", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1000),
             AppFixtures.task("book flights #japan-trip", sortKey: 1000),
+            ticked,
+            yesterday,
         ]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
@@ -807,8 +642,11 @@ final class NativeEvidenceTests: XCTestCase {
         }
         XCTAssertFalse(shown.contains("laundry"), "tomorrow is not Today's: \(shown)")
         XCTAssertFalse(shown.contains("book flights"), "an undated page task is not Today's: \(shown)")
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[1].id, rows[2].id, rows[3].id, rows[4].id, rows[5].id, rows[6].id],
-                       "carried by the day planned for, then planned by hand, then ticked off, then Done")
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id, rows[1].id, rows[2].id, rows[3].id, rows[4].id],
+                       "carried by the day planned for, then planned by hand, and nothing ticked off")
+        for text in ["water the plants", "return library books", "DONE"] {
+            XCTAssertFalse(shown.contains(text), "\(text) is not on screen: \(shown)")
+        }
 
         let hidden = try await frames("02-today-no-sidebar", sidebar: false)
         XCTAssertFalse(hidden.contains("Scheduled"), hidden)
@@ -841,8 +679,9 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertFalse(scheduled.contains("math pset 5"), scheduled)
     }
 
-    /// A search from Scheduled whose matches live in Today, the Inbox, Scheduled, a page
-    /// and Done, a task with a matching subtask shown with it under it, light and dark.
+    /// A search from Scheduled whose matches live in Today, the Inbox, Scheduled and a page,
+    /// a task with a matching subtask shown with it under it, and a ticked-off match left
+    /// out, light and dark.
     func testSearchResultsSpanTodayInboxScheduledAndAPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -885,11 +724,13 @@ final class NativeEvidenceTests: XCTestCase {
         let light = output.appendingPathComponent("01-search-light.png")
         try snapshot(host, to: light)
         let text = try recognizedText(light)
-        for expected in ["TODAY", "INBOX", "FRI 25", "NOVEMBER", "READING", "DONE", "essay outline", "essay ideas", "history essay",
+        for expected in ["TODAY", "INBOX", "FRI 25", "NOVEMBER", "READING", "essay outline", "essay ideas", "history essay",
                          "essays by Montaigne", "college essay"] {
             XCTAssertTrue(text.contains(expected), "\(expected) is on screen: \(text)")
         }
         XCTAssertFalse(text.contains("call mom"), text)
+        XCTAssertFalse(text.contains("old essay"), "a ticked-off match is not shown: \(text)")
+        XCTAssertFalse(text.contains("DONE"), "and there is no Done: \(text)")
         XCTAssertTrue(text.contains("draft the essay intro"), "a subtask shows under its task: \(text)")
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
@@ -945,6 +786,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertFalse(text.contains("today's"), "Today's rows are Today's: \(text)")
         XCTAssertFalse(text.contains("call the bank"), "an undated task is the Inbox's: \(text)")
         XCTAssertFalse(text.contains("read Dune"), "an undated task with a tag lives in its page: \(text)")
+        XCTAssertFalse(text.contains("dry cleaning"), "a ticked-off task is not shown: \(text)")
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
         await settle(host)
@@ -1029,14 +871,14 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(controller.handle(.letter("2", .command)))
         XCTAssertEqual(store.destination, .inbox)
         let inboxText = try await frames("02-inbox")
-        // Vision does not read struck-through text; the order below covers the ticked row.
         for text in ["INBOX", "call the bank", "buy a birthday card"] {
             XCTAssertTrue(inboxText.contains(text), "\(text) is on screen: \(inboxText)")
         }
         for text in ["renew passport", "history essay", "read Dune", "laundry"] {
             XCTAssertFalse(inboxText.contains(text), "\(text) is not the Inbox's: \(inboxText)")
         }
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[3].id, rows[4].id, inboxDone.id], "by hand, then what was ticked off")
+        XCTAssertEqual(store.orderedTaskIDs(), [rows[3].id, rows[4].id], "by hand, and nothing ticked off")
+        XCTAssertFalse(inboxText.contains("bus times"), "a ticked-off task is not shown: \(inboxText)")
 
         XCTAssertTrue(controller.handle(.letter("3", .command)))
         XCTAssertEqual(store.destination, .scheduled)
@@ -1050,12 +892,13 @@ final class NativeEvidenceTests: XCTestCase {
 
         // The Inbox emptied, saying so under its header.
         XCTAssertTrue(controller.handle(.letter("2", .command)))
-        for id in [rows[3].id, rows[4].id, inboxDone.id] { store.delete(id) }
+        for id in [rows[3].id, rows[4].id] { store.delete(id) }
         let emptyText = try await frames("04-inbox-empty")
         XCTAssertTrue(emptyText.contains("Nothing in the Inbox"), emptyText)
     }
 
-    /// A page with open, dated and ticked-off tasks under a header of its dot and name; a
+    /// A page with open and dated tasks under a header of its dot and name, and two
+    /// ticked off that it does not show; a
     /// real click on a row; New Page's field with a name and with a refused one; the
     /// numbers `Command` shows; Rename's field; and Delete Page's question, light and dark.
     func testAPageNewPageRenameAndDeletePage() async throws {
@@ -1131,9 +974,11 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let page = try await frames("01-page")
-        for text in ["School", "math pset 5", "history essay", "pick a lab partner",
-                     "read the syllabus", "email TA about regrade", "DONE", "Fri"] {
+        for text in ["School", "math pset 5", "history essay", "pick a lab partner", "read the syllabus", "Fri"] {
             XCTAssertTrue(page.contains(text), "\(text) is on screen: \(page)")
+        }
+        for text in ["email TA about regrade", "math pset 4", "DONE"] {
+            XCTAssertFalse(page.contains(text), "\(text) is not on screen: \(page)")
         }
         XCTAssertFalse(page.contains("4 open"), "the header names the page and counts nothing: \(page)")
         XCTAssertFalse(page.contains("call mom"), page)
@@ -2054,9 +1899,9 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("02-dark.png"))
     }
 
-    /// Subtask rows under their tasks, in Today and on a page: some ticked off, a task
-    /// ticked off with its subtasks dimmed under it, a selected subtask, a subtask being
-    /// edited in place, and the notes box holding only the task's notes; light and dark.
+    /// Subtask rows under their tasks, in Today and on a page, the ticked-off ones gone: a
+    /// selected subtask, a subtask being edited in place, a task dragged with its subtasks,
+    /// and the notes box holding only the task's notes; light and dark.
     func testSubtaskRowsInTodayAndAPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -2065,7 +1910,7 @@ final class NativeEvidenceTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
         let essay = AppFixtures.task("history essay #school", dueAt: today, sortKey: 1000)
-        let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 2000)
+        let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 5000)
         let rows = [essay, pset, AppFixtures.task("call mom", dueAt: today, sortKey: 3000),
                     AppFixtures.task("water the plants", dueAt: today, sortKey: 4000)]
         let (store, undo) = AppFixtures.store(tasks: rows)
@@ -2074,8 +1919,6 @@ final class NativeEvidenceTests: XCTestCase {
         for step in store.steps(of: essay.id).prefix(2) { store.toggleStep(step.id) }
         for title in ["problems 1 to 4", "problems 5 to 8"] { store.addStep(to: pset.id, title: title) }
         if let first = store.steps(of: pset.id).first { store.toggleStep(first.id) }
-        // Ticked off with a subtask still open: every subtask dims with it.
-        store.toggleComplete(pset.id)
         store.editNotes(essay.id, to: "Due to Dr. Lee. Rubric at example.edu/hist101")
         let draft = try XCTUnwrap(store.steps(of: essay.id).first { $0.title == "draft" })
         store.focus = .browsing
@@ -2109,9 +1952,11 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let todayText = try await frames("01-today")
-        for text in ["history essay", "outline", "find sources", "draft", "edit", "math pset", "problems 1 to 4",
-                     "problems 5 to 8", "call mom", "water the plants"] {
+        for text in ["history essay", "draft", "edit", "math pset", "problems 5 to 8", "call mom", "water the plants"] {
             XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
+        }
+        for text in ["outline", "find sources", "problems 1 to 4"] {
+            XCTAssertFalse(todayText.contains(text), "\(text) was ticked off: \(todayText)")
         }
         XCTAssertNil(todayText.range(of: #"[0-9][/1l|][0-9]"#, options: .regularExpression), "no step count: \(todayText)")
         XCTAssertFalse(todayText.contains("\u{203A}"), "no next step: \(todayText)")
@@ -2119,9 +1964,10 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.show(.page("school")))
         XCTAssertEqual(store.selectedTaskID, draft.id, "the subtask is on the page too, so it stays selected")
         let pageText = try await frames("02-page")
-        for text in ["history essay", "outline", "draft", "math pset", "problems 5 to 8"] {
+        for text in ["history essay", "draft", "math pset", "problems 5 to 8"] {
             XCTAssertTrue(pageText.contains(text), "\(text) is on the page: \(pageText)")
         }
+        XCTAssertFalse(pageText.contains("outline"), pageText)
 
         // A subtask edited in place, as Return or a double-click opens it.
         controller.beginInlineEdit(for: draft.id)
@@ -2234,7 +2080,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.todayRows().map(\.title).prefix(3), ["call mom", "water the plants", "history essay #school"],
                        "the essay was dropped where its gap was, below water the plants")
         XCTAssertEqual(store.groupedEntries().first?.entries.dropFirst(2).first?.steps.map(\.title),
-                       ["outline", "find sources", "draft", "edit"], "its subtasks came with it, in order")
+                       ["draft", "edit"], "its open subtasks came with it, in order")
         _ = try await frames("07-after-drag")
 
         // The notes box holds the task's notes and nothing else.
@@ -2412,8 +2258,8 @@ final class NativeEvidenceTests: XCTestCase {
 
     /// The hover `+` on a task with subtasks and on one with a carry badge and none, the
     /// add row it opens with a draft typed into it, the row again after two subtasks were
-    /// added one after another, and a ticked-off task whose open subtask stays readable;
-    /// light and dark. The pointer moves by tracking-area events, the `+` is clicked with
+    /// added one after another, and a task whose ticked-off subtask has gone and whose open
+    /// one stays; light and dark. The pointer moves by tracking-area events, the `+` is clicked with
     /// mouse events and the row typed into with key events.
     func testAddingSubtasksFromTheHoverPlus() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
@@ -2438,8 +2284,6 @@ final class NativeEvidenceTests: XCTestCase {
         if let first = store.steps(of: essay.id).first { store.toggleStep(first.id) }
         for title in ["problems 1 to 4", "problems 5 to 8"] { store.addStep(to: pset.id, title: title) }
         if let first = store.steps(of: pset.id).first { store.toggleStep(first.id) }
-        // Ticked off with a subtask still open: the open one must stay readable.
-        store.toggleComplete(pset.id)
         store.focus = .browsing
         let controller = AppController(store: store)
         _ = NSApplication.shared
@@ -2563,14 +2407,15 @@ final class NativeEvidenceTests: XCTestCase {
         try press(53, "\u{1b}")
         await settle(host)
         XCTAssertNil(controller.subtaskDraft)
-        // Away from the list, so nothing is hovered, for the ticked-off task's block.
+        // Away from the list, so nothing is hovered, for the pset's block.
         host.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
             userData: nil)))
         await settle(host)
-        let tickedText = try await frames("06-ticked-task-keeps-its-open-subtask-readable")
+        let tickedText = try await frames("06-ticked-subtask-gone")
         XCTAssertTrue(tickedText.contains("problems 5 to 8"), tickedText)
+        XCTAssertFalse(tickedText.contains("problems 1 to 4"), tickedText)
     }
 
     /// Opens the real notes box on a row, types a link and an email into it the way the
@@ -3321,7 +3166,7 @@ final class NativeEvidenceTests: XCTestCase {
         try await screenshot(windowA, to: output.appendingPathComponent("05-a-ticked-dark-screen.png"))
         try await screenshot(windowB, to: output.appendingPathComponent("06-b-ticked-dark-screen.png"))
         let darkA = try recognizedText(output.appendingPathComponent("05-a-ticked-dark.png"))
-        XCTAssertTrue(darkA.contains("buy oat milk"), "the ticked row is still on screen in A: \(darkA)")
+        XCTAssertFalse(darkA.contains("buy oat milk"), "the row B ticked off has left A's list too: \(darkA)")
     }
 
     /// Done means check 9's screenshots: each sync message in the production footer, in
@@ -3852,4 +3697,13 @@ private final class MenuPeek: NSObject {
 /// draws a caret only in the key window.
 private final class KeyLookingWindow: NSWindow {
     override var isKeyWindow: Bool { true }
+}
+
+private extension NSBitmapImageRep {
+    /// This bitmap with `view` drawn into it, as the window last drew it.
+    @MainActor
+    func drawn(_ view: NSView) -> NSBitmapImageRep {
+        view.cacheDisplay(in: view.bounds, to: self)
+        return self
+    }
 }

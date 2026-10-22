@@ -57,9 +57,8 @@ final class SearchTests: XCTestCase {
             "month: next month",
             "page japan-trip: essay on Kyoto #japan-trip #reading",
             "page reading: essays by Montaigne #reading",
-            "done: old essay",
         ]
-        XCTAssertEqual(layout(store), expected)
+        XCTAssertEqual(layout(store), expected, "and not the old essay, which was ticked off")
 
         // Whatever list is on screen.
         for destination in [Destination.inbox, .scheduled, .page("school")] {

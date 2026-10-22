@@ -385,9 +385,9 @@ public final class TaskStore {
 
     /// The rows of one section, in display order and filtered by ``filterText``.
     ///
-    /// Within a section, open rows sort by `sortKey`: a new task gets a key placing it
+    /// Within a section, rows sort by `sortKey`: a new task gets a key placing it
     /// chronologically among its peers, and after that any manual drag is authoritative
-    /// forever. Completed rows follow, in the order they were completed.
+    /// forever. A ticked-off row is in no section's rows, as it is in no list.
     public func tasks(in section: Section) -> [Task] {
         let query = filterQuery
         return rows(in: section).filter { matchesFilter($0, query: query) }
@@ -432,7 +432,6 @@ public final class TaskStore {
     /// earlier day and rows planned for today. This is the number the Dock badge shows.
     ///
     /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
-    /// Rows completed today stay in Today, dimmed, but do not count.
     ///
     /// Reads only ``tasks`` and ``sectionContext``, so observing this property tracks
     /// exactly the two things that can change the answer and nothing a keystroke touches.
@@ -470,24 +469,15 @@ public final class TaskStore {
         groupedEntries().flatMap { $0.entries.flatMap { [$0.task.id] + $0.steps.map(\.id) } }
     }
 
-    /// One section's rows, in display order and *not* filtered.
+    /// One section's open rows, in display order and *not* filtered.
     ///
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         return listRows()
-            .filter { window.section(for: $0) == section }
+            .filter { !$0.isCompleted && window.section(for: $0) == section }
             .sorted { Sectioning.isOrderedBefore($0, $1) }
-    }
-
-    /// One section's open rows, in `sortKey` order and *not* filtered.
-    ///
-    /// The only rows a `sortKey` orders, so every placement is computed against these:
-    /// completed rows sit below them by completion time, and bisecting against one would
-    /// produce a key that means nothing.
-    func openRows(in section: Section) -> [Task] {
-        rows(in: section).filter { !$0.isCompleted }
     }
 
     /// ``Task/tags``, from ``tagIndex``.
@@ -495,14 +485,14 @@ public final class TaskStore {
         tagIndex[task.id]?.tags ?? task.tags
     }
 
-    /// Every task that passes the filter, grouped by section and sorted within it.
+    /// Every open task that passes the filter, grouped by section and sorted within it.
     ///
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
     func groupedFilteredTasks() -> [Section: [Task]] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         let query = filterQuery
         var grouped: [Section: [Task]] = [:]
-        for task in listRows() where matchesFilter(task, query: query) {
+        for task in listRows() where !task.isCompleted && matchesFilter(task, query: query) {
             grouped[window.section(for: task), default: []].append(task)
         }
         return grouped.mapValues { $0.sorted { Sectioning.isOrderedBefore($0, $1) } }
@@ -598,9 +588,9 @@ public final class TaskStore {
 
     /// Toggle completion. Completing sets `completedAt` to `now`; clearing sets it to `nil`.
     ///
-    /// The row does not disappear: it dims, strikes through and slides below the open rows
-    /// of its section, where it stays until the next day boundary moves it to Done.
-    /// Reopening it puts it back where it was, because its `sortKey` never changed.
+    /// A ticked-off task leaves every list, its steps with it, while its row stays on disk
+    /// and in sync. Undoing the tick puts it back where it was, because its `sortKey` never
+    /// changed.
     public func toggleComplete(_ id: UUID) {
         guard let task = task(id: id) else { return }
         // A step's tick can complete its task too.
@@ -671,18 +661,6 @@ public final class TaskStore {
         guard let task = task(id: id) else { return }
         if selectedTaskID == id { selectedTaskID = nil }
         perform(CompositeCommand(undoName: "Delete Task", deleting(task)))
-    }
-
-    /// Delete every row the Done on screen shows, Today's or the Inbox's, as one undo
-    /// step (``clearableDoneRows()``). The other list's Done and a page's history stay, and
-    /// rows the day boundary already hid from memory are left alone.
-    public func clearDone() {
-        let done = clearableDoneRows()
-        guard !done.isEmpty else { return }
-        if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
-            self.selectedTaskID = nil
-        }
-        perform(CompositeCommand(undoName: "Clear Done", done.flatMap { deleting($0) }))
     }
 
     /// Commit an inline title edit.
@@ -1211,8 +1189,8 @@ public final class TaskStore {
     ///
     /// A row already gone because sync holds a newer delete - the other Mac deleted it -
     /// changes nothing, so this Mac never stamps a delete over the other Mac's and a later
-    /// redo cannot bring the task back. A row that is merely not in memory, such as hidden
-    /// Done history, is still deleted on disk and sent.
+    /// redo cannot bring the task back. A row that is merely not in memory, such as an old
+    /// completed row the day boundary hid, is still deleted on disk and sent.
     func changes(deleting id: UUID) -> [TaskChange] {
         if remove(id: id) == nil, syncReplica?.state[id]?.isDeleted == true { return [] }
         return [.delete(id: id)]

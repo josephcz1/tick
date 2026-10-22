@@ -132,7 +132,7 @@ enum ShortcutGuide {
     ]
 
     private static let editing: [ShortcutEntry] = [
-        entry(.editing, "Complete or reopen", bind(KeyChord(.space), .toggleComplete)),
+        entry(.editing, "Complete", bind(KeyChord(.space), .toggleComplete)),
         entry(.editing, "Edit title", bind(KeyChord(.return), .beginInlineEdit)),
         entry(.editing, "Save or cancel the edit",
               bind(KeyChord(.return), .commitInlineEdit, in: [.edit]),

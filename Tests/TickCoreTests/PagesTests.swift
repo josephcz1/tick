@@ -151,7 +151,7 @@ final class PagesTests: XCTestCase {
 
     // MARK: - A page's own list
 
-    func testAPageListsItsOpenTasksThenItsDone() {
+    func testAPageListsOnlyItsOpenTasks() {
         let store = store([
             task("draft outline #essay", due: Fixtures.date(2026, 9, 30), sortKey: 2),
             task("pick a topic #essay", sortKey: 1),
@@ -161,10 +161,9 @@ final class PagesTests: XCTestCase {
         ])
         store.destination = .page("essay")
         let groups = store.groupedTasks()
-        XCTAssertEqual(groups.map(\.group), [.page("essay"), .section(.done)])
-        XCTAssertEqual(titles(groups[0].tasks), ["pick a topic #essay", "draft outline #essay", "ticked off today #essay"],
-                       "by sortKey, dated or not, today's ticked-off row sunk below the open ones")
-        XCTAssertEqual(titles(groups[1].tasks), ["ticked off last month #essay"], "a page keeps its history past seven days")
+        XCTAssertEqual(groups.map(\.group), [.page("essay")])
+        XCTAssertEqual(titles(groups[0].tasks), ["pick a topic #essay", "draft outline #essay"],
+                       "by sortKey, dated or not, with nothing ticked off")
         XCTAssertEqual(store.openCountOnScreen, 2)
     }
 
@@ -191,20 +190,6 @@ final class PagesTests: XCTestCase {
 
     // MARK: - History
 
-    func testTodaysDoneAndClearDoneLeaveAPagesHistoryAlone() {
-        let yesterday = Fixtures.date(2026, 9, 21, 9)
-        let store = store([
-            task("filed taxes", due: Fixtures.date(2026, 9, 21), completed: yesterday),
-            task("math pset #school", completed: yesterday),
-        ])
-        XCTAssertEqual(titles(store.todayDoneRows()), ["filed taxes"])
-        XCTAssertEqual(titles(store.groupedTasks().first { $0.group == .section(.done) }?.tasks ?? []), ["filed taxes"])
-        store.clearDone()
-        XCTAssertEqual(titles(store.tasks), ["math pset #school"], "the page's Done is its own")
-        store.destination = .page("school")
-        XCTAssertEqual(titles(store.groupedTasks().last?.tasks ?? []), ["math pset #school"])
-    }
-
     func testAPageKeepsItsWholeHistoryAcrossARelaunchWhileUntaggedHistoryIsTrimmed() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tick-pages-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
@@ -229,15 +214,15 @@ final class PagesTests: XCTestCase {
 
     // MARK: - Search
 
-    func testASearchShowsAPagesOldHistoryUnderThePage() {
+    func testASearchFindsNothingTickedOffInAPage() {
         let store = store([
             task("filed taxes", completed: Fixtures.date(2026, 9, 21, 9)),
             task("filed the essay #school", completed: Fixtures.date(2026, 9, 1, 9)),
+            task("file the reading #school"),
         ])
-        store.filterText = "filed"
+        store.filterText = "fil"
         let groups = store.groupedTasks()
-        XCTAssertEqual(groups.map(\.group), [.page("school"), .section(.done)])
-        XCTAssertEqual(titles(groups[0].tasks), ["filed the essay #school"])
-        XCTAssertEqual(titles(groups[1].tasks), ["filed taxes"])
+        XCTAssertEqual(groups.map(\.group), [.page("school")])
+        XCTAssertEqual(titles(groups[0].tasks), ["file the reading #school"])
     }
 }

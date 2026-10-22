@@ -181,8 +181,9 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 3, "Scheduled's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// The Inbox's read and its sidebar count: every task with no date and no tag, half the
-    /// list here, sorted once, with a tenth of them ticked off on an earlier day in Done.
+    /// The Inbox's read and its sidebar count: every open task with no date and no tag,
+    /// nearly half the list here, sorted once; a tenth of the undated ones are ticked off,
+    /// which no list shows.
     /// About 0.6 sorts; bounded under 3, as the other lists are.
     func testTheInboxAtFiveThousandTasksFitsInAFrame() {
         let seeds: [TickTask] = (0..<5_000).map { index in
@@ -203,7 +204,7 @@ final class PerformanceBudgetTests: XCTestCase {
             rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
             open = store.openInboxCount
         }
-        XCTAssertEqual(rows, 2_500)
+        XCTAssertEqual(rows, 2_250)
         XCTAssertEqual(open, 2_250)
         XCTAssertLessThan(cost.sorts, 3, "the Inbox's read took \(cost.elapsed), \(cost.sorts) sorts")
     }

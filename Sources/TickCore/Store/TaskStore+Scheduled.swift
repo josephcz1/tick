@@ -33,15 +33,13 @@ extension TaskStore {
         }
     }
 
-    /// Scheduled's groups, top to bottom, each in its order, narrowed by `query`. Empty
-    /// groups are left out.
+    /// Scheduled's groups, top to bottom, each in its order, narrowed by `query`: the open
+    /// tasks only. Empty groups are left out.
     func scheduledGroups(query: FilterQuery) -> [(group: ListGroup, tasks: [Task])] {
         let window = ScheduledWindow(today: sectionDate, calendar: sectionCalendar)
-        let start = sectionDate
         var days: [Date: [Task]] = [:]
         var later: [Task] = []
-        for task in listRows() where matchesFilter(task, query: query) {
-            if let completed = task.completedAt, completed < start { continue }
+        for task in listRows() where !task.isCompleted && matchesFilter(task, query: query) {
             guard let due = task.scheduledDate else { continue }
             if let day = window.day(of: due) {
                 days[day, default: []].append(task)
@@ -55,7 +53,7 @@ extension TaskStore {
             if let rows = days[day] { result.append((.day(day), rows.sorted(by: Sectioning.isOrderedBefore))) }
         }
         for (month, rows) in months(of: later) {
-            result.append((.month(month), Self.byDayThenHand(rows, calendar: sectionCalendar)))
+            result.append((.month(month), Lens.byDay(rows, of: \.scheduledDate, calendar: sectionCalendar)))
         }
         return result
     }
@@ -77,19 +75,9 @@ extension TaskStore {
         return result
     }
 
-    /// A month's rows: open ones by the day they are due, then by hand; then the ones
-    /// ticked off today, in the order they were.
-    static func byDayThenHand(_ rows: [Task], calendar: Calendar) -> [Task] {
-        let open = rows.filter { !$0.isCompleted }
-        let completed = rows.filter(\.isCompleted).sorted(by: Sectioning.isOrderedBefore)
-        return Lens.byDay(open, of: \.scheduledDate, calendar: calendar) + completed
-    }
-
     /// The Scheduled group `task` sits in, or `nil` when Scheduled does not show it.
     func scheduledGroup(of task: Task) -> ListGroup? {
-        guard isListRow(task) else { return nil }
-        if let completed = task.completedAt, completed < sectionDate { return nil }
-        guard let due = task.scheduledDate else { return nil }
+        guard isListRow(task), !task.isCompleted, let due = task.scheduledDate else { return nil }
         let window = ScheduledWindow(today: sectionDate, calendar: sectionCalendar)
         if let day = window.day(of: due) { return .day(day) }
         guard due >= window.monthsStart else { return nil }
@@ -99,7 +87,7 @@ extension TaskStore {
     /// The open rows of one of Scheduled's groups, in the order it shows them, not
     /// filtered.
     func openRows(of group: ListGroup) -> [Task] {
-        scheduledGroups(query: .everything).first { $0.group == group }?.tasks.filter { !$0.isCompleted } ?? []
+        scheduledGroups(query: .everything).first { $0.group == group }?.tasks ?? []
     }
 
     // MARK: - Drop dates

@@ -2,9 +2,8 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// The Inbox: every open task with no day, no deadline and no tag, by hand, with what was
-/// ticked off sinking below it and then into Done; where an undated capture goes; and how
-/// the three lists and a page share the same tasks.
+/// The Inbox: every open task with no day, no deadline and no tag, by hand; where an
+/// undated capture goes; and how the three lists and a page share the same tasks.
 ///
 /// Pinned to Tuesday 22 September 2026, 10:00 in Los Angeles.
 @MainActor
@@ -46,131 +45,11 @@ final class InboxTests: XCTestCase {
         }
     }
 
-    // MARK: - Done
-
-    /// A task ticked off on an earlier day shows in exactly one Done: Today's with a day or
-    /// a deadline and no tag, the Inbox's with neither and no tag, a page's with its tag.
-    func testATickedOffTaskShowsInExactlyOneDone() {
-        let yesterday = Fixtures.date(2026, 9, 21, 9)
-        let dated = task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)
-        let deadline = task("sent the form", deadline: Fixtures.date(2026, 9, 21), completed: yesterday)
-        let undated = task("looked up the bus times", completed: yesterday)
-        let tagged = task("read Dune #reading", completed: yesterday)
-        let store = store([dated, deadline, undated, tagged])
-
-        var shown: [UUID: [Destination]] = [:]
-        for destination in [Destination.today, .inbox, .scheduled, .page("reading")] {
-            store.destination = destination
-            let done = store.groupedTasks().first { $0.group == .section(.done) }?.tasks ?? []
-            for row in done { shown[row.id, default: []].append(destination) }
-            for row in [dated, deadline, undated, tagged] {
-                XCTAssertEqual(store.group(of: row) == .section(.done), done.contains { $0.id == row.id },
-                               "\(row.title) in \(destination): group(of:) agrees with the list")
-            }
-        }
-        XCTAssertEqual(shown[dated.id], [.today])
-        XCTAssertEqual(shown[deadline.id], [.today])
-        XCTAssertEqual(shown[undated.id], [.inbox], "an undated task's history is the Inbox's, not also Today's")
-        XCTAssertEqual(shown[tagged.id], [.page("reading")])
-        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [dated.id, deadline.id])
-    }
-
-    /// Clear Done clears the Done on screen, Today's or the Inbox's, and only its own rows,
-    /// as one undo step; elsewhere it clears nothing.
-    func testClearDoneClearsOnlyTheDoneOnScreen() {
-        let yesterday = Fixtures.date(2026, 9, 21, 9)
-        let dated = task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)
-        let undated = task("looked up the bus times", completed: yesterday)
-        let undatedToo = task("sorted the mail", completed: Fixtures.date(2026, 9, 20, 9), sortKey: 1)
-        let tagged = task("read Dune #reading", completed: yesterday)
-        let store = store([dated, undated, undatedToo, tagged])
-        let all = Set([dated.id, undated.id, undatedToo.id, tagged.id])
-
-        for destination in [Destination.scheduled, .page("reading")] {
-            store.destination = destination
-            XCTAssertFalse(store.offersClearDone, "\(destination)")
-            XCTAssertFalse(store.hasClearableDoneRows, "\(destination)")
-            store.clearDone()
-            XCTAssertEqual(Set(store.tasks.map(\.id)), all, "\(destination) clears nothing")
-        }
-
-        store.destination = .inbox
-        XCTAssertTrue(store.offersClearDone)
-        XCTAssertTrue(store.hasClearableDoneRows)
-        store.clearDone()
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [dated.id, tagged.id], "the Inbox clears its own two")
-        XCTAssertFalse(store.hasClearableDoneRows)
-        store.undo()
-        XCTAssertEqual(Set(store.tasks.map(\.id)), all, "one undo step brings both back")
-
-        store.destination = .today
-        XCTAssertTrue(store.hasClearableDoneRows)
-        store.clearDone()
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [undated.id, undatedToo.id, tagged.id], "Today clears only its own")
-        store.undo()
-        XCTAssertEqual(Set(store.tasks.map(\.id)), all)
-
-        store.destination = .inbox
-        store.filterText = "bus"
-        XCTAssertFalse(store.offersClearDone, "a search's Done is only the matches")
-        store.clearDone()
-        XCTAssertEqual(Set(store.tasks.map(\.id)), all)
-    }
-
-    /// What enables Clear Done never drifts from what it deletes: in Today, the Inbox,
-    /// Scheduled, a page and a search, across mixed sets, including a ticked-off step that
-    /// is not a row of its own and an orphan step that is.
-    func testHasClearableDoneRowsAgreesWithTheRowsClearDoneDeletes() {
-        let yesterday = Fixtures.date(2026, 9, 21, 9)
-        let earlier = Fixtures.date(2026, 9, 18, 9)
-        let parent = task("essay", due: today)
-        let sets: [String: [TickTask]] = [
-            "mixed": [
-                task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday),
-                task("sent the form", deadline: Fixtures.date(2026, 9, 21), completed: earlier),
-                task("looked up the bus times", completed: yesterday),
-                task("read Dune #reading", completed: yesterday),
-                task("ticked today", due: today, completed: Fixtures.date(2026, 9, 22, 9)),
-                task("ticked today, undated", completed: Fixtures.date(2026, 9, 22, 9)),
-                task("open", due: today),
-                task("open, undated"),
-                parent,
-                task("outline", completed: yesterday, parent: parent.id),
-                task("orphan step", completed: yesterday, parent: UUID()),
-            ],
-            "only the Inbox's": [task("looked up the bus times", completed: yesterday), task("open", due: today)],
-            "only Today's": [task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)],
-            "only a page's": [task("read Dune #reading", completed: yesterday)],
-            "only a step": [parent, task("outline", completed: yesterday, parent: parent.id)],
-            "nothing": [],
-        ]
-        for (name, tasks) in sets {
-            let store = store(tasks)
-            for destination in [Destination.today, .inbox, .scheduled, .page("reading")] {
-                for search in ["", "e"] {
-                    store.destination = destination
-                    store.filterText = search
-                    XCTAssertEqual(store.hasClearableDoneRows, !store.clearableDoneRows().isEmpty,
-                                   "\(name) in \(destination), search '\(search)'")
-                }
-            }
-        }
-        // The cases above hold both answers, so the agreement is not all `false`.
-        let store = store(sets["mixed"] ?? [])
-        store.destination = .inbox
-        XCTAssertEqual(Set(titles(store.clearableDoneRows())), ["looked up the bus times", "orphan step"])
-        XCTAssertTrue(store.hasClearableDoneRows)
-        store.destination = .today
-        XCTAssertEqual(Set(titles(store.clearableDoneRows())), ["filed the report", "sent the form"])
-        let step = self.store(sets["only a step"] ?? [])
-        XCTAssertFalse(step.hasClearableDoneRows, "a step is cleared with its task, never on its own")
-    }
-
     // MARK: - Membership
 
     /// The Inbox holds every open task with no day, no deadline and no tag, by hand; what
-    /// was ticked off today sinks below the open ones, and what was ticked off on an
-    /// earlier day is its Done. A dated task, a deadline, a tag and a step are not its.
+    /// was ticked off, today or earlier, is not in it. A dated task, a deadline, a tag and
+    /// a step are not its.
     func testTheInboxHoldsEveryTaskWithNoDateAndNoTag() {
         let parent = task("history essay", due: today)
         let store = store([
@@ -187,10 +66,7 @@ final class InboxTests: XCTestCase {
             task("draft, a step", parent: parent.id),
             task("loose step, its task gone", sortKey: 3, parent: UUID()),
         ])
-        XCTAssertEqual(layout(store), [
-            "inbox: buy a card, call the bank, loose step, its task gone, bus times, ticked off today",
-            "done: old thought, ticked off yesterday",
-        ])
+        XCTAssertEqual(layout(store), ["inbox: buy a card, call the bank, loose step, its task gone"])
         XCTAssertEqual(store.openInboxCount, 3, "the sidebar counts what is open")
         XCTAssertEqual(store.openCountOnScreen, 3)
         XCTAssertEqual(store.group(of: store.tasks[0]), .inbox)

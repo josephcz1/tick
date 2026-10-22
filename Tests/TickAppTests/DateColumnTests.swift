@@ -108,7 +108,7 @@ final class DateColumnTests: XCTestCase {
     func testHeaderDates() {
         XCTAssertEqual(DateColumn.headerText(for: .today, now: now, calendar: calendar), "Tue, Sep 22")
         XCTAssertEqual(DateColumn.headerText(for: .tomorrow, now: now, calendar: calendar), "Wed, Sep 23")
-        for section in [TickCore.Section.next7, .later, .undated, .done] {
+        for section in [TickCore.Section.next7, .later, .undated] {
             XCTAssertNil(DateColumn.headerText(for: section, now: now, calendar: calendar))
         }
     }

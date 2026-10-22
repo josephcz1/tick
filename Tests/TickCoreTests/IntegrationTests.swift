@@ -187,15 +187,6 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(store.task(id: second.id)?.dueHasTime, true)
     }
 
-    func testDoneIsNotADropTarget() {
-        let store = Fixtures.store()
-        let task = store.add(store.parser.parse("review at noon", now: store.now))
-
-        store.move(task.id, toIndex: 0, in: .section(.done))
-
-        XCTAssertEqual(store.task(id: task.id), task, "a drop on Done changes nothing at all")
-    }
-
     // MARK: - Inline editing re-runs the parser
 
     func testCommittingAnInlineEditReparsesAndOneUndoPutsTitleAndDateBack() throws {
@@ -296,7 +287,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(store.carriedDays(for: try XCTUnwrap(store.task(id: task.id))), 0)
     }
 
-    func testWorkCompletedOnAnEarlierDayMovesToDoneAndIsCountedInTheFooter() {
+    func testWorkCompletedOnAnEarlierDayIsInNoSectionAndOnlyOldWorkLeavesMemory() {
         let yesterday = Fixtures.date(2026, 9, 21, 16, 0)
         let done = Fixtures.task(
             title: "filed it",
@@ -312,22 +303,12 @@ final class IntegrationTests: XCTestCase {
 
         store.rollDayForward()
 
-        XCTAssertEqual(store.tasks(in: .done).map(\.id), [done.id])
+        XCTAssertNotNil(store.task(id: done.id), "yesterday's work stays in memory")
+        XCTAssertTrue(store.sectionedTasks().allSatisfy { $0.tasks.isEmpty }, "and in no section")
         XCTAssertNil(store.task(id: stale.id), "entries older than seven days are pruned")
     }
 
-    func testCompletingATaskSlidesItBelowTheOpenRowsUntilTheNextBoundary() {
-        let store = Fixtures.store()
-        let first = store.add(title: "sweep", dueAt: Fixtures.date(2026, 9, 22))
-        let second = store.add(title: "review", dueAt: Fixtures.date(2026, 9, 22, 12, 0), hasTime: true)
-
-        store.toggleComplete(first.id)
-
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [second.id, first.id])
-        XCTAssertTrue(store.tasks(in: .done).isEmpty, "completing does not make the row disappear")
-    }
-
-    func testCompletedRowsSitInCompletionOrderAndReopeningRestoresThePlace() {
+    func testCompletingATaskTakesItOutOfItsSectionAndUndoPutsItBack() {
         let store = Fixtures.store()
         let manager = UndoManager()
         manager.groupsByEvent = false
@@ -337,19 +318,14 @@ final class IntegrationTests: XCTestCase {
         let c = store.add(title: "c", dueAt: Fixtures.date(2026, 9, 22, 15, 0), hasTime: true)
 
         store.toggleComplete(b.id)
-        store.clock = Fixtures.clock.advanced(by: 60)
-        store.toggleComplete(a.id)
-
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [c.id, b.id, a.id], "the row just ticked off is last")
-
-        store.toggleComplete(b.id)
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, c.id, a.id], "reopening puts it back by its sort key")
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [a.id, c.id], "the row just ticked off is gone")
+        XCTAssertNotNil(store.task(id: b.id)?.completedAt, "and kept")
 
         store.undo()
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [c.id, b.id, a.id])
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [a.id, b.id, c.id], "undo puts it back by its sort key")
     }
 
-    func testReorderingOnlyMovesOpenRowsAndNeverBelowACompletedOne() throws {
+    func testReorderingOnlyMovesOpenRows() throws {
         let store = Fixtures.store()
         let a = store.add(title: "a", dueAt: Fixtures.date(2026, 9, 22, 13, 0), hasTime: true)
         let b = store.add(title: "b", dueAt: Fixtures.date(2026, 9, 22, 14, 0), hasTime: true)
@@ -362,13 +338,13 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(store.task(id: done.id)?.sortKey, doneKey, "a completed row has nothing to reorder")
 
         store.move(a.id, toIndex: 5, in: .section(.today))
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, done.id], "an index past the open rows clamps above the completed ones")
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id], "an index past the open rows clamps to the end")
 
         store.moveWithinSection(a.id, by: 1)
         XCTAssertEqual(store.section(of: try XCTUnwrap(store.task(id: a.id))), .today, "the Today view has nothing below it to step into")
 
         let added = store.add(title: "new", dueAt: Fixtures.date(2026, 9, 22, 23, 0), hasTime: true)
-        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, added.id, done.id], "a new row lands above the completed ones")
+        XCTAssertEqual(store.tasks(in: .today).map(\.id), [b.id, a.id, added.id], "a new row lands among the open ones")
     }
 
     func testARollArrivingDuringADragIsDeferredUntilTheInteractionEnds() {

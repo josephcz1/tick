@@ -242,20 +242,19 @@ final class DeadlineTests: XCTestCase {
                        ["missed", "today at three", "friday, made first", "friday, made later", "planned"])
     }
 
-    func testRowsEnterTheBlockAtMidnightAndATickedOffOneLeavesIt() {
+    func testRowsEnterTheBlockAtMidnightAndATickedOffOneIsNeverThere() {
         let saturday = task("essay", deadline: allDay(2026, 9, 26))
         var done = task("quiz", deadline: allDay(2026, 9, 23))
         done.completedAt = Fixtures.date(2026, 9, 22, 9)
         let store = store([saturday, done])
         store.lastSeenAt = Fixtures.now
         XCTAssertNil(store.todayGroup(of: saturday), "four days out")
-        XCTAssertEqual(store.todayGroup(of: done), .completed, "ticked off today, still in Today")
+        XCTAssertNil(store.todayGroup(of: done), "ticked off, it has left Today")
 
         store.clock = FixedClock(now: Fixtures.date(2026, 9, 23, 0, 1), calendar: Fixtures.calendar)
         store.rollDayForwardIfNeeded()
         XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: saturday.id))), .deadline, "three days out after midnight")
-        XCTAssertNil(store.todayGroup(of: try XCTUnwrap(store.task(id: done.id))), "yesterday's ticked-off row has left Today")
-        XCTAssertEqual(store.todayDoneRows().map(\.id), [done.id])
+        XCTAssertNil(store.todayGroup(of: try XCTUnwrap(store.task(id: done.id))), "nor does it come back")
     }
 
     func testScheduledFilesADeadlineOnlyRowUnderItsDeadlinesDay() {

@@ -54,10 +54,9 @@ final class TodayLensTests: XCTestCase {
 
         XCTAssertEqual(Set(titles(store.todayRows())), [
             "planned today", "carried from Saturday", "deadline in three days", "missed deadline",
-            "deadline today, planned next week", "ticked off today", "history essay", "orphan step, parent gone",
-        ])
-        XCTAssertEqual(titles(store.groupedTasks().first { $0.group == .section(.done) }?.tasks ?? []), ["ticked off yesterday"],
-                       "an earlier day's ticked-off rows are Done, below Today")
+            "deadline today, planned next week", "history essay", "orphan step, parent gone",
+        ], "nothing ticked off, today or earlier")
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.section(.today)], "and no group below Today")
     }
 
     func testAnUndatedTaskThatCarriesATagIsNeverInToday() {
@@ -99,8 +98,7 @@ final class TodayLensTests: XCTestCase {
             "deadline Wednesday", "deadline Wednesday, made later", "deadline Thursday",
             "carried from Friday, key 5", "carried from Friday, key 50", "carried from Monday, key 9",
             "planned a", "planned b",
-            "ticked off first", "ticked off second",
-        ])
+        ], "and nothing ticked off")
     }
 
     // MARK: - Moving rows

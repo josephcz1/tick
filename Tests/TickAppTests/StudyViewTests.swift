@@ -111,7 +111,6 @@ final class StudyViewTests: XCTestCase {
         XCTAssertNil(store.selectedTaskID, "no hidden row stays selected for Space or a date key")
         XCTAssertFalse(controller.canPerform(.toggleComplete))
         XCTAssertEqual(store.openCountOnScreen, 0)
-        XCTAssertFalse(store.offersClearDone)
 
         controller.perform(.focusCapture)
         controller.captureText = "buy flashcards"

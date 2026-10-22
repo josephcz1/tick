@@ -356,7 +356,7 @@ public final class SyncReplica {
 
     /// Give every task, page and study session sync has not heard in full a record of its
     /// current values, stamped now: what turning sync on does with what is already on
-    /// this Mac, hidden Done history included.
+    /// this Mac, completed rows hidden from memory included.
     ///
     /// Records only, no ops: the first snapshot carries them to the other Mac. A field
     /// sync already holds keeps its value and stamp.

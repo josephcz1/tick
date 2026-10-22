@@ -47,9 +47,8 @@ So each read is timed against a full sort of the same 5,000 rows, alternately in
 What it asserts is the shape - one pass over the array, not one pass per section, which is the difference between about 1 ms and the 232 ms the naive read cost.
 The day sections' read costs about 1.2 sorts and is held under 3.
 The Today view's read with its open count costs about 1.6 and is held under 3: the lens classifies every task with a few date comparisons, and only the rows it shows are sorted, the carried ones bucketed by the day they were planned for with one `Calendar` call per distinct day.
-Building its Done group from every section's sorted rows instead cost about 2.4.
 Scheduled's read costs about 1.2 and is held under 3.
-The Inbox's read with its sidebar count, over 2,500 undated tasks among the 5,000, is held under 3 as well: one walk, then a sort of only the rows it shows.
+The Inbox's read with its sidebar count, over 2,500 undated tasks among the 5,000, a tenth of them ticked off, is held under 3 as well: one walk, then a sort of only the open rows it shows.
 The sidebar's pages cost about half a sort and are held under 2; their tags come from the store's tag index, read once per change, as the old tag bar's did.
 
 ## Resident memory

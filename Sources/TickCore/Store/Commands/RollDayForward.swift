@@ -116,8 +116,8 @@ public struct RollDayForward: Command {
                 task.updatedAt = newUpdatedAt
             }
         }
-        // Pruning only trims the visible Done history. Completed records remain on
-        // disk, so neither pruning nor undoing it produces persistence changes.
+        // Pruning only trims completed rows from memory. Their records remain on disk,
+        // so neither pruning nor undoing it produces persistence changes.
         for task in pruned {
             store.remove(id: task.id)
         }

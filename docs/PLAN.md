@@ -15,6 +15,7 @@ Dates come only from the words you type: a task whose words name no date has non
 No calendar view, no recurrence, no notifications, no iPhone app, no settings window.
 Pages only group a tag's tasks: no notes, headings, tables, images or blocks of their own, no reordering pages by hand, and no changing a page's tag once it exists.
 Subtasks are one level deep and have no dates, notes or tags of their own.
+No history of what was done: a ticked-off task leaves every list, and only `Cmd-Z` brings it back.
 No sync with anything but your own other Mac, and that only through files in iCloud Drive (see [the sync plan](plans/2026-10-08-mac-sync.md)): the `Tick Sync` folder in iCloud Drive, one folder per Mac, merged field by field.
 No network code is linked into the binary at all: Tick only reads and writes files, and macOS's own iCloud daemon moves them.
 
@@ -69,8 +70,8 @@ Beside the ten columns every task had before, `deadline_at` and `deadline_has_ti
 
 A subtask (a step, in the code) is stored as a task row with `parent_id` set, so it reuses completion, ordering (`sort_key` among its siblings), undo and sync.
 It has no day, deadline or notes, shows only as a row under its task (see [Subtasks](#subtasks)), is never in any count, tag index or badge, and the parser never runs on its title.
-Every path that deletes a task deletes its steps in the same undo step: Delete, Clear Done, Delete Page, and a delete from the other Mac, whose cascade this Mac sends back as its own deletes, so a step added on one Mac while the other deleted its task is deleted on both.
-Ticking off a task's last open step ticks off the task in the same undo step; reopening a step leaves the task as it is.
+Every path that deletes a task deletes its steps in the same undo step: Delete, Delete Page, and a delete from the other Mac, whose cascade this Mac sends back as its own deletes, so a step added on one Mac while the other deleted its task is deleted on both.
+Ticking off a task's last open step ticks off the task in the same undo step.
 A step whose task is missing is an orphan and shows as a loose task.
 The `page` table holds what a page has of its own beyond the tasks its tag files into it: its display name and when it was made (`tag`, `title`, `created_at`, `updated_at`).
 A page is its tag, so its row is keyed by the tag, lowercased; a tag with no row is still a page.
@@ -137,7 +138,7 @@ Editing is disabled while saved tasks load and if storage cannot be opened or lo
 
 Sections are a pure function of a task's date and the current clock.
 Nothing about section membership is ever stored.
-They are no longer lists of their own: Today, the Inbox and Scheduled below are drawn from them and from a task's deadline and tags, and Done is the one that still shows as itself.
+They are no longer lists of their own: Today, the Inbox and Scheduled below are drawn from them and from a task's deadline and tags.
 
 | Section | Rule |
 |---|---|
@@ -146,12 +147,11 @@ They are no longer lists of their own: Today, the Inbox and Scheduled below are 
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
 | No date | `due_at IS NULL`; rows still show a clickable dim dash in the date column. |
-| Done | Completed on an earlier day. Collapsed, at the very bottom. See completed-history retention below. |
 
 There is no Overdue section.
 This is the design, not an omission.
 
-Within a section, open tasks sort by `sort_key` only, and completed tasks follow them in the order they were completed.
+Within a section, tasks sort by `sort_key` only; a ticked-off task is in no section's rows, as it is in no list.
 A new task gets a `sort_key` placing it chronologically among its peers, and after that any manual drag is authoritative forever.
 
 ## Today, Inbox, Scheduled and the sidebar
@@ -167,11 +167,11 @@ Study takes no `Cmd` digit, so the pages keep theirs; View ▸ Study and its row
 ### Pages
 
 A page is its tag: every task carrying `#school` is in the School page, and a task with two tags is in both.
-Clicking a page shows it: a header with the page's dot and its name, then the page's study this week and its timer button (see [The study timer in the window](#the-study-timer-in-the-window)), then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
+Clicking a page shows it: a header with the page's dot and its name, then the page's study this week and its timer button (see [The study timer in the window](#the-study-timer-in-the-window)), then its open tasks by `sort_key`, dated ones showing their date.
 The sidebar counts what is open, so the header does not.
 Its rows leave out the page's own tag label, since the header names it, and keep any other.
 The header sits above the list at a fixed height, so rows stay 34 pt.
-A page with nothing in it says `Nothing here yet`, or `Nothing left to do` once it has only done tasks.
+A page with nothing in it says `Nothing here yet`, or `Nothing left to do` once every task in it is ticked off.
 
 New Page (the sidebar's New Page row, File ▸ New Page or `Shift-Cmd-N`) opens a name field in place of the row, which holds the keyboard as the capture field does.
 `Return` makes the page and shows it, `Esc` makes nothing.
@@ -192,10 +192,8 @@ The Today view shows what needs you today, classified against the store's sectio
 
 - Open tasks with a deadline within `Lens.deadlineLeadDays` (3) days, or missed.
 - Open tasks planned for today, and tasks carried from an earlier day.
-- Tasks ticked off today that would otherwise be there.
-- Never a subtask on its own, and never an undated task with no deadline; a subtask shows under its task.
+- Never a ticked-off task, never a subtask on its own, and never an undated task with no deadline; a subtask shows under its task.
 
-Below them sits Done, collapsed: what was ticked off on an earlier day with a day or a deadline and no tag.
 Its header reads `TODAY` with the date and how many rows are left to do.
 
 Top to bottom, Today orders:
@@ -205,7 +203,6 @@ Top to bottom, Today orders:
 2. Rows carried from earlier days, by the day they were planned for, then by `sort_key`.
    A carried row's key was set among the rows planned for its own day, so a day coming round never interleaves keys from different days.
 3. Rows planned for today, by `sort_key`.
-4. Rows ticked off today, in the order they were ticked off.
 
 A drag reorders within the carried rows, among those planned for the same day, or within today's rows.
 A carried row dropped among today's rows is rescheduled to today, as `T` does, which resets its carry, as one undo step with the move.
@@ -218,24 +215,32 @@ The midnight carry is `.local` and changes no `sort_key`, so both Macs order car
 
 The Inbox holds every open task with no day, no deadline and no tag: what was typed with no date words and no page.
 It is one group under an `INBOX` header that counts what is open, its rows by `sort_key`, so captures land at the bottom in the order they were added and a drag or `Cmd-Up` / `Cmd-Down` reorders them, never giving a date.
-Rows ticked off today sink below the open ones, and what was ticked off on an earlier day sits in a collapsed Done below, as in a page, and in no other Done.
 It says `Nothing in the Inbox` when it has nothing.
 A task leaves it by getting a day (`T`, `M`, the date popover, an edit that names one), a deadline, or a tag, and comes back when No Date (`X`) takes the day and the deadline of a task with no tag away.
 An undated task that carries a tag is never the Inbox's: it lives only in its pages, so a reading list never fills the Inbox.
 
 ### Scheduled
 
-Scheduled holds exactly the tasks with a day after today, or with no day and a deadline after today, open or ticked off today.
+Scheduled holds exactly the open tasks with a day after today, or with no day and a deadline after today.
 It has one header per day from tomorrow through seven days out (`Tomorrow` with its date, then `Mon 28` style), then one header per month (`October`, with the year when it is not this one); empty groups are left out, and it says `Nothing scheduled` when it has nothing.
 A task with a day sits under its day, whatever its deadline; a task with only a deadline sits under the deadline's day or month, whatever its tags.
 A task Today shows for a deadline close by is in Scheduled too, under its day, since Scheduled is everything ahead; a search shows it once, under Today.
-A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`; and rows ticked off today sink below the open ones.
+A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`.
 A month collapses to its header past 15 rows, as Later did.
 
 A row dropped under another group takes that group's date, all-day, as one undo step with the move: a day's day; a month's first day, or, for the month the week's days reach into, its first day past them, so the row stays in the group it was dropped on.
 No drop takes a date away, so nothing dragged in Scheduled vanishes from it.
 Within its own group a drop only reorders, and a month's rows reorder only among the rows due the same day.
 `Cmd-Up` / `Cmd-Down` step within the group, and past its edge into the next day or month, whether or not it has rows yet, with the same dates: stepping up lands below that group's rows, stepping down above them; nothing is above tomorrow, and down from a month is always the next month.
+
+### Ticking off
+
+Ticking a task off, by its checkbox, `Space`, its menu's Complete, or ticking off its last open subtask, takes it out of every list at once: Today, the Inbox, Scheduled, its pages and a search.
+Its subtasks go with it, and a ticked-off subtask leaves its task's rows the same way.
+On screen the row fades out over 0.25 s (`easeOut`, `Theme.tickAwayAnimation`), its checkbox filled, while the rows below close up over its place in the same motion; with Reduce Motion on it goes at once (see [Visual spec](#visual-spec)).
+When the row ticked off was the selected one, or held the selected subtask, the selection moves to the row that takes its place, as after `Cmd-Delete`, so `Space` twice ticks off two neighbours.
+`Cmd-Z` puts the row back where it was, because ticking off never touches its `sort_key`; nothing on screen offers to reopen a task.
+The row stays in the database and keeps syncing, and the day boundary's hiding of old completed rows is unchanged (see [Carry-forward](#carry-forward)).
 
 ## Carry-forward
 
@@ -247,7 +252,7 @@ The centrepiece behaviour. At the day boundary, for every open task whose due da
 
 A completed task was carried until the day it was ticked off, so at the boundary one still due before that day is settled on that day, all-day.
 `Away N days · M carried` counts only the open tasks carried into today.
-Reopening a task due before today carries it to today at once, all-day, rather than waiting for the next boundary; undoing the reopen puts back the exact date it had.
+A task that comes back open, by undoing its tick or from the other Mac, and is due before today is carried to today at once, all-day, rather than waiting for the next boundary; redoing the tick puts back the exact date it had.
 `DayBoundary.carryDay(of:now:calendar:)` owns the rule.
 
 The carry counter is derived, never stored:
@@ -265,9 +270,7 @@ There is no glyph: an arrow such as `↻` reads as "repeats", which a carried ta
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
 Completed work is never automatically deleted.
-At the boundary, tasks completed on an earlier day move into a collapsed Done, and each into exactly one: Today's for a task with a day or a deadline and no tag, the Inbox's for one with neither and no tag, its pages' for a tagged one.
-Today's and the Inbox's Done headers carry a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row of the Done on screen from the database as one undo step, and nothing from the other's.
-A page's Done is its history and offers no Clear, nor does a search's, which holds only the matches.
+A ticked-off task is in no list, and its row stays in the database (see [Ticking off](#ticking-off)).
 Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task is never hidden, so a page keeps its whole history, and a step is hidden exactly while its task is.
 Undo restores their visibility.
 For explicit deletion, see [Keyboard](#keyboard).
@@ -440,8 +443,9 @@ Showing the list already on screen keeps the search.
 
 `Cmd-F` (Edit ▸ Search) opens the search field under the capture field and searches every task, whatever list is on screen: titles and notes, and the titles of subtasks, a matching subtask bringing in its task, which shows with all its subtasks under it, as everywhere.
 A search that is exactly one tag, such as `#pset`, matches that tag and only that tag, so it does not also find `#psets`.
-While the search holds text, the list shows the matches grouped by where they live: Today, the Inbox, Scheduled's days and months (less what Today shows), one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag), then Done, what was ticked off on an earlier day with no tag, so no row is on screen twice; empty groups are left out, and no match says `No matching tasks`.
-Nothing folds while searching, no group offers to fold or to `Clear`, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
+While the search holds text, the list shows the open matches grouped by where they live: Today, the Inbox, Scheduled's days and months (less what Today shows), then one group per page for what lives only in its pages, an undated task with a tag (under its first tag), so no row is on screen twice; empty groups are left out, and no match says `No matching tasks`.
+A ticked-off task or subtask is never a match.
+Nothing folds while searching, no group offers to fold, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
 The footer counts the open matches.
 `Return` hands the results the keyboard, the first one selected, and keeps the search; `Esc` clears the text, which shows the list again, and a second `Esc` closes the field.
 The field's clear button clears the text, as the first `Esc` does.
@@ -468,12 +472,12 @@ A long title scrolls under the caret and is clipped at the field's edge.
 The placeholder says `Add to Inbox…` in the Inbox and `Add to School…` in a page, and `What needs doing?` in Today and Scheduled, where the words decide.
 To take a task's day and deadline away, select its row and press `X`.
 
-List: `Up`/`Down` move selection skipping headers, through subtask rows as well; `Space` toggles complete; `Return` or a double-click on the title edits it inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
+List: `Up`/`Down` move selection skipping headers, through subtask rows as well; `Space` ticks the row off (see [Ticking off](#ticking-off)); `Return` or a double-click on the title edits it inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 On a subtask's row the same keys work on the subtask (see [Subtasks](#subtasks)).
 A subtask is added with the mouse, from the `+` on its task's row; the row that opens takes the keyboard as an inline edit does (see [Subtasks](#subtasks)).
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
-A subtask's menu has Complete or Reopen and Edit Title, then Delete, since a subtask has no notes and no date.
+A row's right-click menu is the full mouse path: Complete, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+A subtask's menu has Complete and Edit Title, then Delete, since a subtask has no notes and no date.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.
@@ -525,28 +529,26 @@ Nothing is written while the box is open; closing writes the whole text as one `
 Surrounding whitespace is trimmed, and a box left empty clears the notes.
 While it is open it owns the keyboard like the date popover: no list command runs, so a letter typed into the notes never reschedules a row and `Cmd-Z` edits the text.
 
-A row with notes shows a small tertiary `note.text` icon right after its title, dimmed with the row when completed.
+A row with notes shows a small tertiary `note.text` icon right after its title.
 Hovering it shows the notes; clicking it opens the box, committing any open inline edit first as every row click does.
 
 ## Subtasks
 
 A task can have subtasks: small rows under it, one level deep, each with its own checkbox and title and nothing else.
-They show under their task in every list that shows the task, Today, the Inbox, Scheduled, a page and a search, in their own order (`sort_key` among siblings), and never on their own: a subtask of a task that is not on screen is not on screen.
-A search that matches a subtask's title shows its task, with all its subtasks under it.
+The open ones show under their task in every list that shows the task, Today, the Inbox, Scheduled, a page and a search, in their own order (`sort_key` among siblings), and never on their own: a subtask of a task that is not on screen is not on screen.
+A search that matches an open subtask's title shows its task, with its open subtasks under it.
 
 A subtask's row is a row like any other for the keyboard and the mouse.
 `Up` and `Down` walk through it in order; a click selects it.
-`Space` or a click on its checkbox ticks it off or back on; ticking off a task's last open subtask ticks off the task too, as one undo step, and reopening a subtask leaves the task as it is.
+`Space` or a click on its checkbox ticks it off, and it fades away from under its task; ticking off a task's last open subtask ticks off the task too, which goes with all its subtasks, as one undo step.
 `Return` or a double-click edits its title in place, and its words are kept as typed, never read as a date.
 `Cmd-Delete` or the menu's Delete removes it, one undo step, and the row below takes the selection.
-`Cmd-Up` and `Cmd-Down` move it one place among its task's subtasks, ticked off or not, never past the first or the last, nor out of its task.
+`Cmd-Up` and `Cmd-Down` move it past the subtask above or below it on screen, never past the first or the last, nor out of its task.
 `Cmd-I` opens its task's notes box.
 The date keys, the nudges, `D` and the Date menu do nothing on a subtask, which has no date and no date cell.
 A subtask is never dragged on its own: dragging a task carries its subtasks with it, in order, and a drop lands between tasks, never among a task's subtasks.
 
-A ticked-off subtask dims and strikes through as a task does and keeps its place under its task.
-A ticked-off task keeps its subtasks under it, and they go with it below the open rows and into Done.
-Under it a ticked-off subtask dims and strikes through as anywhere, and an open one keeps its ring and turns its title secondary, quieter than its task's open rows but readable, since it is still to do.
+A ticked-off task takes its subtasks out of the list with it, and `Cmd-Z` brings them back with it.
 Ticking off a task leaves its subtasks as they are.
 
 There is no step count on a task's row, and the Today view shows a task as itself: the subtasks are on screen under it.
@@ -555,7 +557,7 @@ There is no step count on a task's row, and the Today view shows a task as itsel
 
 While the pointer is over an open task's row, a quiet `+` shows on it, at the same place on every task's row, just left of where its badge and date sit; it says `Add a subtask` when hovered.
 It takes no room from the row: while it shows, the end of a long title fades out before it, and while it is hidden the title has the whole row.
-It never shows on a subtask's row, which has no subtasks, nor on a ticked-off task's, which is reopened first, nor while a row is being dragged, nor over a title being edited, whose caret would sit under the fade.
+It never shows on a subtask's row, which has no subtasks, nor while a row is being dragged, nor over a title being edited, whose caret would sit under the fade.
 Only the row under the pointer shows one: leaving the row or the window takes it away, and so does a scroll, since the rows move under a still pointer, until the pointer moves again.
 
 Clicking the `+` selects the task and opens an empty subtask row under its last subtask, or right under the task when it has none, holding the keyboard.
@@ -579,7 +581,7 @@ A tag is a `#` at the start of the title or right after whitespace, then a lette
 Tags compare without regard to case.
 They are part of the title, not a column of their own, so editing the title edits its tags, and storage, undo and search need nothing new. `Tags` in `TickCore` is the one definition.
 
-A row shows its title without its tags and draws each tag as a label after it: `#tag` in the tag's own colour with no box, dimmed with the row when completed.
+A row shows its title without its tags and draws each tag as a label after it: `#tag` in the tag's own colour with no box.
 Hovering a label tints a box in behind it, which says it can be clicked.
 The title truncates before the labels do; while the title is being edited the labels step aside, because the tags are in the text field.
 A tag gets its colour automatically the first time it appears and keeps it for good, across launches.
@@ -818,16 +820,16 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
   It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.
-- Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
+- Checkbox is a 15 pt circle, 1.25 pt stroke. It fills with the accent and a white check while its row fades away after the tick.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
-- A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself, nor on a ticked-off row.
+- A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself.
 - A row speaks of its deadline when it has no day to do it, or the deadline is within three days or missed: the date column reads `due Fri`, `due today` or `due 3 PM` on the day (in primary text, the loudest a date gets short of red), and `was due Sat` in red once missed.
   Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below.
-  They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
+  They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do, which changes at once, as the footer's count does.
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow.
   The parse preview is a 5 pt rounded chip in accent at 9 %, inside the field at its trailing edge, so the capture bar is the field alone, 8 pt above and below it.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
@@ -840,26 +842,23 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's; Homework is told from Study by hatching, never by a colour, and the bar of Homework against Study is grey.
   Nothing else is ever coloured.
 
-Completing a task does not make it disappear.
-It dims, strikes through and slides below the open rows of its section, with its subtasks under it, where it stays until the next day boundary.
-Completed rows sit in the order they were completed, so the one just ticked off is always last.
-Reopening a row puts it back where it was among the open rows, because completing never touches its `sort_key`.
-Only open rows can be dragged or moved with `Cmd-Up`/`Cmd-Down`, and a drop never lands below a completed row.
+A ticked-off row fades out where it is over 0.25 s, `easeOut`, as the rows below move up over its place in the same animation, so the ticked-off row itself never moves and nothing piles up below; a ticked-off subtask's row does the same under its task (see [Ticking off](#ticking-off)).
+With Reduce Motion on, the row is gone and the rows below in its place at once.
+`Cmd-Z` brings it back the same way, fading in as the rows part for it.
 A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and follows the pointer.
 The rows part to show where it will land: its own place closes up and a gap its height opens at the place it would drop, moving as it moves, so nothing is ever drawn across the words being carried.
 The gap opens only where a drop there puts the row, by the one rule the drop itself follows (`TaskStore.dropRule(for:into:)`), in every list.
 So a row planned for today carried over the carried rows or the deadlines keeps its gap at the top of today's rows, a carried row's gap stays among its own day's rows or today's, and a row carried into a month of Scheduled opens its gap only among the rows due the day the drop gives it.
 It lands at the place whose gap is nearest its top, of those, and moves on to the next once its top passes the middle of the row between them, whatever its own height.
-Over Done, which takes no drop, the gap goes back to its own place and the list stands as it did.
 Picking a task up moves no other row: its place closes as its gap opens there, in one motion.
 Let go, it glides onto its row while the rows stay where they are, its shadow fading and the hairline under it coming in, so it turns into its row with nothing popping in.
 A day of Scheduled whose only row was dropped elsewhere folds away as the row glides to its new place.
-Should the drop not land where the gap was, as when the task was ticked off while it was carried, the row glides to where it is and the rows close back around it.
+Should the drop not land where the gap was, as when the task took a deadline while it was carried, the row glides to where it is and the rows close back around it.
 
 ## Dock badge
 
 The Dock icon badge shows how many open rows are left in the Today view: due-soon and missed deadlines, everything carried forward, and everything planned for today.
-Rows completed today stay in Today, dimmed, but do not count.
+A ticked-off task is not in Today and does not count.
 There is no badge at all when the count is 0, and counts of 1,000 or more show as `999+`.
 The badge is the system's own; it is not a notification and has no setting.
 Its red is system chrome drawn by the Dock, not one of the app's colours above.

@@ -62,9 +62,6 @@ enum Theme {
     /// The title's point size. Not in the spec; the macOS control size for a list row.
     static let rowTitleSize: CGFloat = 13
 
-    /// How far a completed row is dimmed. It still occupies its row and keeps its place.
-    static let completedOpacity: Double = 0.45
-
     // MARK: - Selection
 
     /// "Selection is a 5 pt rounded rect in accent at 9 % opacity."
@@ -559,6 +556,12 @@ enum Theme {
     /// A dropped block gliding the last few points into its gap, its shadow going with it.
     static var dropAnimation: Animation { .snappy(duration: 0.16) }
 
+    /// A ticked-off row fading away as the rows below close up over it. See ``TickAway``.
+    static var tickAwayAnimation: Animation { .easeOut(duration: tickAwayDuration) }
+
+    /// How long a ticked-off row takes to fade away, in seconds.
+    static let tickAwayDuration: Double = 0.25
+
     // MARK: - Coordinate spaces
 
     /// The scroll content's coordinate space. Drag maths happens entirely in here, so a
@@ -609,8 +612,7 @@ enum DateColumn {
     }
 
     /// `true` when the row speaks of its deadline rather than its day: it has only a
-    /// deadline, or the deadline is near enough to be in Today, or missed. A ticked-off
-    /// row with a day shows its day: its deadline no longer matters.
+    /// deadline, or the deadline is near enough to be in Today, or missed.
     static func showsDeadline(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
         showsDeadline(task, state: DeadlineState(of: task, now: now, calendar: calendar))
     }
@@ -618,15 +620,13 @@ enum DateColumn {
     private static func showsDeadline(_ task: TickCore.Task, state: DeadlineState?) -> Bool {
         guard let state else { return false }
         guard task.dueAt != nil else { return true }
-        if task.isCompleted { return false }
         if case .ahead(let days) = state { return days <= Lens.deadlineLeadDays }
         return true
     }
 
-    /// The badge for an open row: the countdown or the missed count when the row speaks
-    /// of its deadline, which takes the carry's place; otherwise the carry, from 1 day.
-    /// A ticked-off row's deadline no longer counts down. A deadline due today, or one
-    /// missed earlier today, shows no box: the date says it.
+    /// The badge for a row: the countdown or the missed count when the row speaks of its
+    /// deadline, which takes the carry's place; otherwise the carry, from 1 day. A deadline
+    /// due today, or one missed earlier today, shows no box: the date says it.
     static func badge(for task: TickCore.Task, carriedDays: Int, now: Date, calendar: Calendar) -> Badge? {
         let state = DeadlineState(of: task, now: now, calendar: calendar)
         return badge(for: task, state: showsDeadline(task, state: state) ? state : nil, carriedDays: carriedDays)
@@ -635,7 +635,6 @@ enum DateColumn {
     /// `state` is the deadline's when the row speaks of it, else `nil`.
     private static func badge(for task: TickCore.Task, state: DeadlineState?, carriedDays: Int) -> Badge? {
         if let state {
-            guard !task.isCompleted else { return nil }
             switch state {
             case .ahead(let days): return days <= Lens.deadlineLeadDays ? .countdown(days) : nil
             case .dueToday: return nil
@@ -645,7 +644,7 @@ enum DateColumn {
         return carriedDays > 0 ? .carry(carriedDays) : nil
     }
 
-    /// How loudly an open row's date speaks.
+    /// How loudly a row's date speaks.
     enum Emphasis: Equatable {
         /// Past-due red: a time already passed today, or a missed deadline.
         case pastDue
@@ -664,19 +663,18 @@ enum DateColumn {
 
     private static func emphasis(of task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Emphasis {
         if isPastDue(task, state: state, now: now, calendar: calendar) { return .pastDue }
-        if state == .dueToday, !task.isCompleted { return .primary }
+        if state == .dueToday { return .primary }
         return task.isUndated ? .tertiary : .secondary
     }
 
     /// `true` when the date is past-due red: a time already passed today, or a missed
-    /// deadline on an open row.
+    /// deadline.
     static func isPastDue(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
         let state = DeadlineState(of: task, now: now, calendar: calendar)
         return isPastDue(task, state: showsDeadline(task, state: state) ? state : nil, now: now, calendar: calendar)
     }
 
     private static func isPastDue(_ task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Bool {
-        guard !task.isCompleted else { return false }
         if let state { return state.isMissed }
         return Sectioning.isPastDue(task, now: now, calendar: calendar)
     }

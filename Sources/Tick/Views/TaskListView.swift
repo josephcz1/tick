@@ -6,10 +6,14 @@ import TickCore
 /// them, and drag-to-reorder.
 ///
 /// The headers are whatever ``TaskStore/groupedEntries()`` says for the list the window
-/// shows: Today or the Inbox with Done below it, Scheduled's days and months, or a page.
-/// Each task is drawn as one block with its subtasks under it, so a subtask is on screen
-/// exactly when its task is and moves with it, a drag included. The add row a task's `+`
-/// opens sits at the end of its block, a subtask row's height like the rows above it.
+/// shows: Today, the Inbox, Scheduled's days and months, or a page. Each task is drawn as
+/// one block with its open subtasks under it, so a subtask is on screen exactly when its
+/// task is and moves with it, a drag included. The add row a task's `+` opens sits at the
+/// end of its block, a subtask row's height like the rows above it.
+///
+/// A row ticked off fades away (``Theme/tickAwayAnimation``) and the rows below close up
+/// over it in the same motion; with Reduce Motion on it goes at once. `Cmd-Z` brings it
+/// back the same way.
 ///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every task row is exactly
 /// ``Theme/rowHeight``, every subtask row exactly ``Theme/subtaskRowHeight`` and every
@@ -38,17 +42,18 @@ struct TaskListView: View {
     /// its key's path and undo.
     let rowMenu: RowMenuPresenter
 
-    /// The Done header's Clear button, routed to the controller like the menu item.
-    let onClearDone: () -> Void
-
     /// A click on a row's checkbox, with whether it showed the row ticked off. The
     /// controller moves on from an open edit first. See
     /// ``AppController/toggleComplete(_:shownDone:)``.
     let onToggleComplete: (UUID, Bool) -> Void
 
-    /// Groups the user has explicitly opened or closed, overriding the defaults
-    /// (Done starts collapsed; a month collapses past 15 rows).
+    /// Groups the user has explicitly opened or closed, overriding the default: a month
+    /// collapses past 15 rows.
     @State private var collapseOverrides: [ListGroup: Bool] = [:]
+
+    /// The system's Reduce Motion: a ticked-off row then goes at once, and nothing in the
+    /// list glides.
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     /// The in-flight reorder, or `nil`. Its layout snapshot is taken once, at drag start.
     @State private var drag: DragState?
@@ -74,7 +79,6 @@ struct TaskListView: View {
         notesPopover: RowPopoverPresenter,
         onSelectTag: @escaping (String) -> Void,
         rowMenu: RowMenuPresenter,
-        onClearDone: @escaping () -> Void,
         onToggleComplete: @escaping (UUID, Bool) -> Void
     ) {
         self.store = store
@@ -85,7 +89,6 @@ struct TaskListView: View {
         self.notesPopover = notesPopover
         self.onSelectTag = onSelectTag
         self.rowMenu = rowMenu
-        self.onClearDone = onClearDone
         self.onToggleComplete = onToggleComplete
     }
 
@@ -122,7 +125,10 @@ struct TaskListView: View {
                 .overlay(alignment: .top) { liftedBlock(over: blocks) }
                 .background { ScrollViewBridge(controller: scroll) }
                 .padding(.bottom, Theme.sectionHeaderTopPadding)
-                .animation(Theme.rollAnimation, value: layoutSignature)
+                .animation(reducesMotion ? nil : Theme.rollAnimation, value: layoutSignature)
+                // A tick, or its undo, changes how many rows are open, which a roll never
+                // does, so a tick fades its row away and a roll keeps its own animation.
+                .animation(reducesMotion ? nil : Theme.tickAwayAnimation, value: openRowCount)
             }
             .background(Theme.listBackground)
             .onChange(of: selection) { _, newValue in
@@ -225,6 +231,7 @@ struct TaskListView: View {
                         guard drag?.taskID == task.id else { return }
                         endDrag()
                     }
+                    .transition(TickAway())
             }
         }
         // The gap at the group's end, after its last row, its folded header or its
@@ -302,7 +309,7 @@ struct TaskListView: View {
                 onSelect: { select(task.id) },
                 onToggleComplete: { onToggleComplete(task.id, task.isCompleted) },
                 // Nor over its title's own edit, whose caret would go under the `+`'s fade.
-                showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !task.isCompleted && !hasAddRow
+                showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !hasAddRow
                     && focus.editingTaskID != task.id,
                 onHover: { inside in hover(task.id, inside: inside, isLifted: isLifted) },
                 onAddSubtask: { addSubtask(to: task.id) }
@@ -317,7 +324,6 @@ struct TaskListView: View {
                 SubtaskRowView(
                     store: store,
                     step: step,
-                    isTaskDone: task.isCompleted,
                     isSelected: selection == step.id,
                     showsSeparator: isLastStep && !hasAddRow && !isLast && selection != step.id && !nextIsSelected,
                     focus: $focus,
@@ -329,6 +335,7 @@ struct TaskListView: View {
                 .onTapGesture { select(step.id) }
                 // A subtask is never dragged on its own: it moves with its task.
                 .contextMenu { rowMenuContent(for: step) }
+                .transition(TickAway())
             }
 
             if hasAddRow {
@@ -419,14 +426,11 @@ struct TaskListView: View {
             title: header.title,
             tint: block.group.pageTag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) },
             resolvedDate: header.date,
-            // What is left to do, as the sidebar and the badge count; Done counts its rows.
-            count: block.section == .done ? block.rows.count : block.rows.lazy.filter { !$0.isCompleted }.count,
+            // What is left to do, as the sidebar and the badge count.
+            count: block.rows.count,
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
-            onToggleCollapse: { toggleCollapse(block) },
-            // Today's and the Inbox's Done clear, each only its own rows: a page's Done is
-            // its history, and a search's is only the matches.
-            onClear: block.section == .done && store.offersClearDone ? onClearDone : nil
+            onToggleCollapse: { toggleCollapse(block) }
         )
     }
 
@@ -447,7 +451,7 @@ struct TaskListView: View {
         case .scheduled: return "Nothing scheduled"
         // The Study view shows the list only for a search, which says so above.
         case .study: return "No matching tasks"
-        // A page with only done tasks left has had something in it.
+        // A page whose tasks are all ticked off has had something in it.
         case .page(let tag): return store.tasks(inPage: tag).isEmpty ? "Nothing here yet" : "Nothing left to do"
         }
     }
@@ -490,8 +494,8 @@ struct TaskListView: View {
     /// `true` while `Cmd-F` is narrowing the list.
     private var isFiltering: Bool { store.isNarrowed }
 
-    /// Done starts collapsed; a month collapses past its 15-row threshold. An active
-    /// search opens everything, because a hidden match is a broken search.
+    /// A month collapses past its 15-row threshold. An active search opens everything,
+    /// because a hidden match is a broken search.
     /// `count` is an autoclosure because only a month's threshold ever needs it, and
     /// asking the store for a section count is a full pass over every task.
     /// A page's group never collapses: it is the thing the user asked to see.
@@ -502,7 +506,7 @@ struct TaskListView: View {
     }
 
     private func isCollapsible(_ group: ListGroup, count: @autoclosure () -> Int) -> Bool {
-        group.isCollapsible(rowCount: group.isCollapsedByDefault || group.collapseThreshold == nil ? 0 : count())
+        group.isCollapsible(rowCount: group.collapseThreshold == nil ? 0 : count())
     }
 
     private func toggleCollapse(_ block: SectionBlock) {
@@ -520,11 +524,15 @@ struct TaskListView: View {
         hasher.combine(store.filterText)
         hasher.combine(store.destination)
         hasher.combine(collapseOverrides)
-        // Ticking a row off re-sorts it below the open rows, which is a shape change too.
-        hasher.combine(store.tasks.lazy.filter(\.isCompleted).count)
         // So is the add row opening or closing.
         hasher.combine(editor.addRowTask())
         return hasher.finalize()
+    }
+
+    /// How many tasks and subtasks are open: what a tick, and the undo of one, change and
+    /// nothing else does on its own, so the row's fade has a value of its own to follow.
+    private var openRowCount: Int {
+        store.tasks.lazy.filter { !$0.isCompleted }.count
     }
 
     /// Where the add row is: its task and the subtasks above it, or `nil` when it is
@@ -538,7 +546,7 @@ struct TaskListView: View {
     /// Scroll a row back into view, opening its section first if it is closed.
     ///
     /// `Up`/`Down` walk `store.orderedTaskIDs()`, which does not know about collapsed
-    /// sections, so selection can land on a row inside a closed Done or month. Silently
+    /// sections, so selection can land on a row inside a closed month. Silently
     /// selecting something invisible is worse than opening the section. A subtask's
     /// section is its task's.
     ///
@@ -655,8 +663,8 @@ struct TaskListView: View {
         // of being subtly wrong.
         guard !isFiltering else { return }
         if drag == nil {
-            // Completed rows are ordered by when they were completed, and due-soon
-            // deadlines by their deadline, not by hand, so there is nowhere to drag one to.
+            // Due-soon deadlines are ordered by their deadline, not by hand, so there is
+            // nowhere to drag one to.
             guard let task = store.task(id: taskID), !task.isCompleted else { return }
             if store.destination == .today, store.todayGroup(of: task) == .deadline { return }
         }
@@ -812,7 +820,7 @@ struct TaskListView: View {
 
 // MARK: - Section block
 
-/// One rendered group - Today, the Inbox, a day, a month, a page or Done - with its rows and
+/// One rendered group - Today, the Inbox, a day, a month or a page - with its rows and
 /// whether it is showing them. Each entry is a task with its subtasks under it.
 struct SectionBlock: Identifiable {
     let group: ListGroup
@@ -996,8 +1004,6 @@ struct ListLayout {
         let headerMinY: CGFloat
         let rowsMinY: CGFloat
         let entries: [Entry]
-        /// How many of ``entries`` are open. They come first; completed ones follow.
-        let openCount: Int
         /// The gap a drag has opened in this group, or `nil`.
         let gap: Span?
         let maxY: CGFloat
@@ -1085,7 +1091,6 @@ struct ListLayout {
                     headerMinY: headerMinY,
                     rowsMinY: rowsMinY,
                     entries: entries,
-                    openCount: block.isCollapsed ? 0 : block.entries.prefix { !$0.task.isCompleted }.count,
                     gap: gap,
                     maxY: cursor
                 )
@@ -1137,29 +1142,19 @@ struct ListLayout {
     /// and cannot flicker between two.
     ///
     /// A gap at a place opens with its top where that place starts here, so each place is
-    /// that one y. A drop lands between tasks' blocks, never among a task's subtasks, and
-    /// above the completed rows of its group. Of those, only the places `lands` says a drop
-    /// puts the row at are offered, so the gap never opens where the row would not land;
-    /// the block's own place always is, since a drop there leaves it where it was.
-    ///
-    /// A group that takes no drops is a place too, where its header is drawn while the
-    /// block's own place keeps its gap: the block passes to it once it is nearer that
-    /// header than the gap it would leave, and lands nowhere.
+    /// that one y. A drop lands between tasks' blocks, never among a task's subtasks. Of
+    /// those, only the places `lands` says a drop puts the row at are offered, so the gap
+    /// never opens where the row would not land; the block's own place always is, since a
+    /// drop there leaves it where it was.
     func dropPlaces(honouring lands: (DropPlan) -> Bool = { _ in true }) -> DropPlaces {
         guard let taken = blocks.enumerated().lazy.compactMap({ index, block in
-            block.entries.firstIndex(where: \.isTakenOut).map { (block: index, place: $0, height: block.entries[$0].blockHeight) }
+            block.entries.firstIndex(where: \.isTakenOut).map { (block: index, place: $0) }
         }).first else { return DropPlaces(places: []) }
 
         var places: [DropPlaces.Place] = []
         for (index, block) in blocks.enumerated() {
-            guard block.group.acceptsDrop else {
-                places.append(.init(y: block.headerMinY + (index > taken.block ? taken.height : 0), plan: nil))
-                continue
-            }
             let others = block.entries.filter { !$0.isTakenOut }
-            // A dragged row is always open, and open rows always sit above completed ones.
-            let open = block.openCount - (index == taken.block ? 1 : 0)
-            for place in 0...max(0, min(others.count, open)) {
+            for place in 0...others.count {
                 let plan = DropPlan(group: block.group, index: place)
                 guard (index == taken.block && place == taken.place) || lands(plan) else { continue }
                 places.append(.init(y: others.indices.contains(place) ? others[place].minY : block.maxY, plan: plan))
@@ -1176,8 +1171,8 @@ struct DropPlaces {
     struct Place {
         /// Where the gap's top would be, in the list with the block taken out.
         let y: CGFloat
-        /// Where a drop there lands, or `nil` for nowhere, over a group that takes none.
-        let plan: DropPlan?
+        /// Where a drop there lands.
+        let plan: DropPlan
     }
 
     /// By `y`, and in list order among places at the same `y`.
@@ -1192,8 +1187,7 @@ struct DropPlaces {
     /// Where a block whose top is drawn at `liftedMinY` would land: the place whose gap
     /// would sit nearest it, the upper of two as near, so the block lands where it is
     /// drawn and moves on to the next place once its top is past the middle of the row
-    /// between them. `nil` when that is over a group that takes no drops, or there is
-    /// nowhere at all.
+    /// between them. `nil` when there is nowhere at all.
     func plan(liftedMinY y: CGFloat) -> DropPlan? {
         // The first place at or below `y`, and the last above it.
         var low = 0

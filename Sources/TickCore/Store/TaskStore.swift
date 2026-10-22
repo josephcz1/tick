@@ -92,6 +92,21 @@ public final class TaskStore {
     /// when none was running.
     private(set) var runningHereIDs: Set<UUID> = []
 
+    /// The study timer's break, or `nil` when it is not on one: what Resume starts the
+    /// next session with. Written through to ``session``, so a break survives a quit.
+    ///
+    /// Changed only by the timer's intents and their undo, through ``setStudyBreak(_:)``,
+    /// and by the clock being set (see ``followClockSetting()``). Never synced.
+    public private(set) var studyBreak: StudyBreak? {
+        didSet { session?.studyBreak = studyBreak }
+    }
+
+    /// The last reading of the wall clock beside the clock that is never set, which
+    /// ``followClockSetting()`` compares the next reading with to tell the time that really
+    /// passed from the Mac's clock being set.
+    @ObservationIgnored
+    var clockReading: (wall: Date, uptime: TimeInterval)
+
     /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
     public private(set) var tagColors: TagColors
@@ -262,6 +277,8 @@ public final class TaskStore {
         self.session = session
         self.tasks = tasks
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
+        self.studyBreak = session?.studyBreak
+        self.clockReading = (clock.now, clock.uptime)
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
         self.lastBoundaryContext = context
@@ -293,6 +310,8 @@ public final class TaskStore {
         // Seeded *before* the roll decision: `lastSeenAt` is how the roll knows how many
         // days were missed, and a launch that forgets it can never show `Away N days`.
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
+        // Before the roll, which moves `lastSeenAt` on to now.
+        settleClockSetBackWhileAway()
         rollDayForwardIfNeeded()
         applyHeldIncoming()
     }
@@ -742,7 +761,12 @@ public final class TaskStore {
     /// Defers to ``hasPendingRoll`` when ``isInteracting`` is `true`.
     /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
     /// an entire day.
+    ///
+    /// The clock-change, wake and day-change notifications the app watches all land here,
+    /// so it first keeps the study timer true to a clock that was set
+    /// (``followClockSetting()``).
     public func rollDayForwardIfNeeded() {
+        followClockSetting()
         // A `nil` `lastSeenAt` means this is the first look of the session, so the rows
         // just read from disk may have been sitting there for days: `needsRoll` says yes.
         // `awayDays` still returns 0 for that case, so no `Away N days` footer is invented.
@@ -1227,6 +1251,12 @@ public final class TaskStore {
         let removed = sessions.removeValue(forKey: id)
         noteRunningHere(id, false)
         return removed
+    }
+
+    /// Set or clear the study timer's break. Only the timer's commands call this.
+    func setStudyBreak(_ studyBreak: StudyBreak?) {
+        guard self.studyBreak != studyBreak else { return }
+        self.studyBreak = studyBreak
     }
 
     /// Replace every study session in memory, as a load does.

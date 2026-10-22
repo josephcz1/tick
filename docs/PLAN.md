@@ -81,6 +81,7 @@ At most one session runs on a Mac: starting one first ends the one this Mac is r
 A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so a session is only ever ended by the Mac that timed it.
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
 Starting, ending, editing and deleting a session are `Command`s with undo, like page changes; an edit never puts a session's end before its start, and never starts or ends one, which only the timer does.
+The timer, its break and the totals are under [The study timer](#the-study-timer).
 
 The `v3_pages` migration added those columns and the `page` table, and renamed the table from `task` to `tasks`.
 The rename is what makes a Tick from before it refuse the migrated database: its first read, `SELECT * FROM task`, fails, so it loads nothing, disables editing and writes nothing, rather than rewriting rows without the new columns.
@@ -585,6 +586,57 @@ Every tag is a page in the sidebar (see [Today, Inbox, Scheduled and the sidebar
 
 The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
 A tag is never read as a date: `call mom #tomorrow` stays exactly that.
+
+## The study timer
+
+The timer times study as sessions (see [Data model](#data-model) and [Study Timer](plans/2026-10-21-study-timer.md)).
+It is idle, running a session this Mac started, or on a break, and `TaskStore.studyTimer` works that out from the session running here and the break, never storing it as itself.
+A session the other Mac is timing is that Mac's, and never makes this Mac's timer run.
+
+- Start takes a class (a page's tag, or none) and a kind, Homework or Study, and starts a session now; a session running here ends first, as Stop ends it, and a break is over.
+- Pause ends the running session and begins a break that keeps its class and kind.
+- Resume ends the break and starts a new session now with the break's class and kind, so the time on the break counts for nothing.
+- Stop ends the running session, or the break, and the timer is idle.
+
+Each is one undo step, named `Start Timer`, `Pause Timer`, `Resume Timer` and `Stop Timer`, and each does nothing where the timer cannot take it, such as Pause while idle, recording nothing, nor before the saved sessions have loaded.
+Every one that ends a session discards it when it ran less than 30 seconds, and Pause still begins its break.
+They are the only way a session starts or ends.
+
+A break is this Mac's alone: it is never synced, and lives in `UserDefaults` beside the list the window shows (`tick.studyBreak`, through `SessionState`), so a break taken before a quit is still there to resume after it.
+Should a crash leave a break beside a session running here, the running session is what shows, and the next Start, Pause or Stop replaces or clears the break.
+
+The timer never pauses or stops by itself: not on sleep, idle, a new day, or after any time at all.
+Its sessions keep the time that really passed when the Mac's clock is set.
+`TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
+When the two disagree by 2 seconds or more, the clock was set, and the running session's start and the break's start move by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
+The move is no undo step, and reaches the other Mac like any change of a start; sessions already ended stay where they were recorded.
+So a clock set back past a running session's start no longer has its end come before its start: Stop keeps it with the time that passed.
+A clock set back past a running session's start while Tick was not running gives itself away at launch, as a start after now; how long the session ran while Tick was away cannot be known, so it keeps the time it had run when Tick was last seen running and counts on from the launch.
+
+### Study time
+
+Every total is worked out from the sessions in memory on read, with the injected clock and calendar, as the sidebar's counts are; nothing about it is stored.
+A session's length is its end less its start, and a running session's is now less its start, so it grows with the clock; it is never less than zero.
+The time a session gives a period is the part of it inside the period, so a session across midnight counts on both days, and a period's study time is the sum over every session, the other Mac's included.
+Days are calendar days in the Mac's current timezone, so the day DST starts is 23 hours, the day it ends is 25, and a timezone hop moves midnight and with it which day a late session counts on.
+A week runs Monday to Sunday, whatever the calendar's first weekday, and a month is a calendar month.
+
+`StudyTime` in `TickCore` holds the rules, and `TaskStore` reads them over its sessions:
+
+- `studyTime(in:)` for a day, a week, a month or all time, and `studyTotals()` for today, this week, this month and all time at once.
+- `studyTime(ofPage:in:)`, a page's own sessions only: what its header shows for its week.
+- `studyTimeByClass(in:)`, largest first, equal times by tag with unfiled time last, and classes with no time left out.
+- `studyTimeByKind(in:)`, Homework against Study.
+- `studySessions(on:)`, the sessions with time in a day, and one running that started in it this very second, newest start first.
+- `studyWeek(containing:)`, the week graphic's layout.
+
+The week graphic's layout has the seven days, Monday first, each with a block for every session's part inside it, so a session across midnight is two blocks clipped at midnight.
+A session started this very second is already a block, with no length yet, and grows with the clock.
+A block names its whole session and places its start and end at hours of the day on the clock, 0 at midnight and 24 at the next, so 3 AM is at 3 on the days DST starts and ends; on the night the clocks go back, the repeated hour is drawn once, and a block inside it never ends before it starts.
+The hour axis spans the earliest start to the latest end of the week's blocks, rounded out to whole hours and at least one hour long, and a week with no study has none.
+
+A time is written `1h 25m`, `2h` on the hour, `25m` under an hour, and `<1m` under a minute, so a session kept for being 30 seconds or more never reads `0m`; only no time at all reads `0m` (`StudyTime.text`).
+Whole minutes are counted down, as a running clock counts, so a time never claims study that has not happened yet.
 
 ## Visual spec
 

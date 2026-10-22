@@ -136,13 +136,13 @@ final class SessionSyncTests: XCTestCase {
     func testEachIntentSendsExactlyWhatItChanged() async throws {
         let (store, database, undo) = try await syncingStore()
         defer { withExtendedLifetime(undo) {} }
-        let started = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         try await store.flush()
         XCTAssertEqual(try sessionOps(database), SessionField.sendOrder.map(\.rawValue), "a start sends the whole session")
 
         var mark = try database.loadOutbox().count
         store.clock = Fixtures.clock.advanced(by: 3_600)
-        store.endRunningSession()
+        store.stopTimer()
         try await store.flush()
         XCTAssertEqual(try sessionOps(database, from: mark), ["endedAt"])
 
@@ -173,7 +173,7 @@ final class SessionSyncTests: XCTestCase {
         let database = try TaskDatabase.inMemory()
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
         try await store.load()
-        let session = try XCTUnwrap(store.startSession(page: "history", kind: .homework))
+        let session = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
         try await store.flush()
 
         try await store.startSync(SyncReplica(device: device))
@@ -187,7 +187,7 @@ final class SessionSyncTests: XCTestCase {
 
     func testEachMacTimesItsOwnWorkAndBothCount() async throws {
         let macs = try await TwoMacs.make()
-        let history = try XCTUnwrap(macs.a.store.startSession(page: "history", kind: .study))
+        let history = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
         try await macs.sync()
         let seen = try XCTUnwrap(macs.b.store.sessions[history.id])
         XCTAssertTrue(seen.isRunning)
@@ -195,7 +195,7 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertNil(macs.b.store.runningSession)
 
         // B starts its own while A's runs: A's is not B's to end.
-        let math = try XCTUnwrap(macs.b.store.startSession(page: "math", kind: .homework))
+        let math = try XCTUnwrap(macs.b.store.startTimer(page: "math", kind: .homework))
         try await macs.sync()
         for mac in [macs.a, macs.b] {
             XCTAssertEqual(Set(mac.store.sessions.values.filter(\.isRunning).map(\.id)), [history.id, math.id], "\(mac.name): both run")
@@ -204,7 +204,7 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertEqual(macs.b.store.runningSession?.id, math.id)
 
         advance(macs.a, by: 50 * 60)
-        macs.a.store.endRunningSession()
+        macs.a.store.stopTimer()
         try await macs.sync()
         XCTAssertEqual(macs.b.store.sessions[history.id]?.endedAt, Fixtures.now.addingTimeInterval(50 * 60))
         XCTAssertTrue(macs.b.store.sessions[math.id]?.isRunning ?? false)
@@ -213,7 +213,7 @@ final class SessionSyncTests: XCTestCase {
 
     func testAnEditFromTheOtherMacKeepsThisMacsSessionRunningHere() async throws {
         let macs = try await TwoMacs.make()
-        let running = try XCTUnwrap(macs.a.store.startSession(page: "history", kind: .study))
+        let running = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
         try await macs.sync()
         var edited = try XCTUnwrap(macs.b.store.sessions[running.id])
         edited.kind = .homework
@@ -226,7 +226,7 @@ final class SessionSyncTests: XCTestCase {
 
     func testARunningSessionDeletedOnTheOtherMacStopsTheTimerAndStaysDeleted() async throws {
         let macs = try await TwoMacs.make()
-        let running = try XCTUnwrap(macs.a.store.startSession(page: "history", kind: .study))
+        let running = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
         try await macs.sync()
         macs.b.store.deleteSession(running.id)
         try await macs.sync()
@@ -255,9 +255,9 @@ final class SessionSyncTests: XCTestCase {
 
         // At the same time: B deletes History, A starts timing it.
         macs.b.store.deletePage("history")
-        let session = try XCTUnwrap(macs.a.store.startSession(page: "history", kind: .homework))
+        let session = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .homework))
         advance(macs.a, by: 40 * 60)
-        macs.a.store.endRunningSession()
+        macs.a.store.stopTimer()
         try await macs.sync()
         try await macs.sync()
 
@@ -278,9 +278,9 @@ final class SessionSyncTests: XCTestCase {
     /// shows the winner in memory and on disk, not the edit sync overruled.
     func testAnOverruledSessionEditShowsTheWinnerInMemoryAndOnDisk() async throws {
         let macs = try await TwoMacs.make(clockB: Fixtures.clock.advanced(byDays: 2))
-        let session = try XCTUnwrap(macs.a.store.startSession(page: "history", kind: .study))
+        let session = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
         advance(macs.a, by: 45 * 60)
-        macs.a.store.endRunningSession()
+        macs.a.store.stopTimer()
         try await macs.sync()
 
         var homework = try XCTUnwrap(macs.b.store.sessions[session.id])
@@ -323,11 +323,11 @@ final class SessionSyncTests: XCTestCase {
     func testTheRunningSessionStaysInStepOnEveryPath() async throws {
         let macs = try await TwoMacs.make()
         let a = macs.a
-        let first = try XCTUnwrap(a.store.startSession(page: "history", kind: .study))
+        let first = try XCTUnwrap(a.store.startTimer(page: "history", kind: .study))
         assertRunningHere(a, first.id, "start")
 
         advance(a, by: 10 * 60)
-        let second = try XCTUnwrap(a.store.startSession(page: "math", kind: .homework))
+        let second = try XCTUnwrap(a.store.startTimer(page: "math", kind: .homework))
         assertRunningHere(a, second.id, "a start that ends the one running")
         a.store.undo()
         assertRunningHere(a, first.id, "undoing it")
@@ -335,7 +335,7 @@ final class SessionSyncTests: XCTestCase {
         assertRunningHere(a, second.id, "redoing it")
 
         advance(a, by: 10 * 60)
-        a.store.endRunningSession()
+        a.store.stopTimer()
         assertRunningHere(a, nil, "end")
         a.store.undo()
         assertRunningHere(a, second.id, "undoing the end")
@@ -355,7 +355,7 @@ final class SessionSyncTests: XCTestCase {
         try await macs.sync()
         assertRunningHere(a, nil, "deleted on the other Mac")
 
-        let third = try XCTUnwrap(a.store.startSession(page: nil, kind: .study))
+        let third = try XCTUnwrap(a.store.startTimer(page: nil, kind: .study))
         try await a.store.flush()
         let relaunched = try await SimulatedMac("mac-a", clock: Fixtures.clock.advanced(by: 3_600), database: a.database)
         assertRunningHere(relaunched, third.id, "relaunch")

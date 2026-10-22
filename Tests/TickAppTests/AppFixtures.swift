@@ -89,4 +89,5 @@ final class RememberedSession: SessionState {
     var tagColorSlots: [String: Int] = [:]
     var destination: Destination?
     var isSidebarHidden = false
+    var studyBreak: StudyBreak?
 }

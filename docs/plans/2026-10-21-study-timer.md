@@ -209,4 +209,29 @@ Evidence: a day's session list and the edit sheet, light and dark.
   receipt for 4(b), again: the `22f397a` build, in a temporary checkout, read all 34 lines, the snapshot and the `device.json` of `Tests/Fixtures/format3` as `unsupported("format version 3")`, a format 2 Mac pulling them said "Update Tick on this Mac to sync." and showed no task or page, and on a v4 database it loaded its 5 tasks and 2 pages and threw `sync_record for session … is not a record` and `sync_outbox row 77 is not an op`;
   the convergence suites lost the notes box, goal and Turn into Page intents with the app, and keep the subtask row keys beside the session intents.
 
+- 2026-10-22, slice 1, decisions the plan left open:
+  the timer's four intents, `startTimer(page:kind:)`, `pauseTimer()`, `resumeTimer()` and `stopTimer()`, replace slice 0's `startSession` and `endRunningSession`, so the timer is the only way a session starts or ends, and no start can leave a break behind to come back after the next Stop;
+  `StudyTimer` is never stored: `TaskStore.studyTimer` works it out from the session running here and the break, so it cannot disagree with the sessions, and a running session wins over a break a crash left beside it;
+  the break lives in `UserDefaults` through `SessionState` (`tick.studyBreak`), beside the list the window shows, rather than in the database or worked out from the last session, because it is this Mac's alone and never synced, because the last session cannot tell a Pause from a Stop, and because `sync_meta` is sync's bookkeeping, which the preview's seed empties;
+  the break holds no session id, so a session deleted on either Mac leaves it whole, and it is never ended by itself;
+  Pause on a session under 30 seconds discards the session, as Stop would, and still begins its break;
+  each intent does nothing, recording nothing, where the timer cannot take it, such as Pause while idle or Resume while running.
+  The slice 0 review's question, a session whose end comes before its start because the clock was set back, is settled by keeping the time that really passed:
+  `TickClock` gains `uptime`, `CLOCK_MONOTONIC` in the app, and before every timer action and every request for the day roll (which the app makes on clock, timezone and day changes and on wake) the store compares it with the wall clock, and when they disagree by 2 seconds or more moves the running session's start and the break's start by as much as the clock moved, as no undo step, sending the new start to the other Mac;
+  receipt that `CLOCK_MONOTONIC` counts sleep on this Mac, which is what keeps sleep from ever reading as the clock being set: it read 447.44 hours against 447.44 hours of wall time since boot, while `CLOCK_UPTIME_RAW` read 293.82, the difference being the time the Mac slept;
+  rejected: discarding it (loses real study), keeping it at zero length or ending it at its start plus `max(0, now - start)` (zero again, and the length is lost), and following only clocks set back (a clock set back a day by mistake and then forward again would add the day);
+  a clock set back while Tick was quit is seen at launch only when it passes a running session's start, and then the session keeps the time it had run when Tick was last seen running (`lastSeenAt`) and counts on from the launch, since the time it ran while Tick was away cannot be known;
+  `FixedClock` gains `timeSetting` and `settingTime(by:)`, and moving its `now` is time passing, so the clocks every older test moves keep both readings together.
+  The day maths is `StudyTime`, `StudyPeriod` and `StudyWeek` in `TickCore`, read through `TaskStore`:
+  a week runs Monday to Sunday whatever the calendar's first weekday, since Joseph's locale may start weeks on Sunday and the week graphic is Monday first;
+  time by class and Homework against Study take a period, since the plan leaves which period the Study view shows them for to slice 4;
+  equal times by class go by tag with unfiled time last, and a day's sessions are newest start first, then by id, so neither order ever shuffles;
+  the week graphic places a block at hours of the day on the clock, so 3 AM sits at 3 on both DST days, and on the night the clocks go back the repeated hour is drawn once, a block inside it clamped so it never ends before it starts;
+  an empty week has no hours, and slice 4 decides what it draws.
+  A time reads `1h 25m`, `2h` on the hour rather than `2h 0m`, `25m` under an hour, and `<1m` under a minute, so a kept session of 30 to 59 seconds never reads `0m`; whole minutes are counted down, as a running clock counts.
+  The Study view's reads at 5,000 sessions cost about 0.4 sorts of the sessions, held under 1.5, and the week graphic about 0.04, held under 0.5; `docs/performance-contract.md` gained their row ahead of slice 6.
+  The slice 1 review found no blocker; after it, Pause and Stop also wait for the saved sessions to load, as Start and Resume do, so a Stop at launch cannot clear a break while the session running since the last launch is out of sight; a session started this very second is listed in its day and drawn as a block of no length yet, rather than missing until the clock moves; and a test holds that DST and a timezone hop never read as the clock being set.
+  Known and accepted: an undo or redo kept from before the clock was set puts back the start it saw, so undoing a Stop made before a clock was set, or redoing a Start, can bring back a start off by as much as the clock moved; it needs the clock set between a timer action and its undo, and slice 5's edit fixes the record.
+  Left for slice 2: how the menu bar writes its running and break clocks, `● 0:42` and `Break 5:10`, which count seconds where totals count minutes.
+
 ## Learnings

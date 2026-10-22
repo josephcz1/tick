@@ -288,6 +288,78 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(reads / walk, 1, "ten reads took \(reads), one walk of the sessions \(walk)")
     }
 
+    // MARK: - The Study view at 5,000 sessions
+
+    /// Five thousand sessions, seven a day back from today for about two years, in twenty
+    /// classes and none, both kinds, the latest of each day running past midnight, and one
+    /// running now: far more than anyone times.
+    private func studySeeds() -> TaskStore {
+        let store = Fixtures.store()
+        let hours: [Double] = [8, 10.5, 13, 15.25, 17, 20.5, 23.5]
+        for index in 0..<4_999 {
+            let day = index / hours.count
+            let start = Fixtures.date(2026, 9, 21).addingTimeInterval(Double(-day) * 86_400 + hours[index % hours.count] * 3_600)
+            let tag = index % 21 == 0 ? nil : "course\(index % 21)"
+            store.upsertSession(StudySession(pageTag: tag, kind: index.isMultiple(of: 3) ? .homework : .study, startedAt: start,
+                                             endedAt: start.addingTimeInterval(Double(25 + index % 70) * 60), createdAt: start,
+                                             updatedAt: start, timedHere: true))
+        }
+        store.upsertSession(StudySession(pageTag: "course1", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-1_800),
+                                         createdAt: Fixtures.now, updatedAt: Fixtures.now, timedHere: true))
+        XCTAssertEqual(store.sessions.count, 5_000)
+        return store
+    }
+
+    /// How many sorts of `store`'s sessions by start `work` costs, and how long it took, as
+    /// ``costInSorts(of:_:)`` does for tasks.
+    private func costInSessionSorts(of store: TaskStore, _ work: () -> Void) -> (sorts: Double, elapsed: Duration) {
+        var elapsed = Duration.seconds(1_000)
+        var sort = Duration.seconds(1_000)
+        for _ in 0..<9 {
+            elapsed = min(elapsed, time(work))
+            sort = min(sort, time { _ = store.sessions.values.sorted { $0.startedAt < $1.startedAt } })
+        }
+        return (elapsed / sort, elapsed)
+    }
+
+    /// Done means 7: everything the Study view reads at 5,000 sessions - its four totals,
+    /// time by class and by kind, a page's week, and the selected day's sessions - is a few
+    /// walks of the sessions with a handful of comparisons each, never a calendar call per
+    /// session.
+    /// It costs about 0.4 sorts of the sessions; held under 1.5.
+    func testTheStudyViewsTotalsAtFiveThousandSessionsCostAFewSorts() {
+        let store = studySeeds()
+        var totals: StudyTotals?
+        var classes = 0
+        var day = 0
+        let week = StudyPeriod.week(containing: Fixtures.now)
+        let cost = costInSessionSorts(of: store) {
+            totals = store.studyTotals()
+            classes = store.studyTimeByClass(in: .allTime).count
+            _ = store.studyTimeByClass(in: week)
+            _ = store.studyTimeByKind(in: .allTime)
+            _ = store.studyTimeByKind(in: week)
+            _ = store.studyTime(ofPage: "course1", in: week)
+            day = store.studySessions(on: Fixtures.now).count
+        }
+        XCTAssertEqual(totals?.today, 1_860, "the half hour running and the minute past midnight")
+        XCTAssertEqual(classes, 21)
+        XCTAssertEqual(day, 2, "the one running, and the night before's past midnight")
+        XCTAssertLessThan(cost.sorts, 1.5, "the Study view's totals took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
+    /// Done means 7: the week graphic at 5,000 sessions walks them once, and asks the
+    /// calendar only about the week's own few.
+    /// It costs about 0.04 sorts of the sessions; held under 0.5.
+    func testTheWeekGraphicAtFiveThousandSessionsCostsAFewSorts() {
+        let store = studySeeds()
+        var week: StudyWeek?
+        let cost = costInSessionSorts(of: store) { week = store.studyWeek(containing: Fixtures.now) }
+        XCTAssertEqual(week?.days.count, 7)
+        XCTAssertEqual(week?.hours, Optional(0..<24))
+        XCTAssertLessThan(cost.sorts, 0.5, "the week graphic took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
     // MARK: - Importing a batch from the other Mac
 
     /// A thousand changes from the other Mac arriving at once into a 5,000-task list are

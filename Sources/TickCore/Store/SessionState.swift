@@ -1,8 +1,8 @@
 import Foundation
 
 /// The facts about the app that have to outlive the process but are not task data: when
-/// it was last running, which colour each `#tag` wears, which list the window shows and
-/// whether the sidebar is hidden.
+/// it was last running, which colour each `#tag` wears, which list the window shows,
+/// whether the sidebar is hidden, and the study timer's break.
 ///
 /// None belongs in the task table, whose columns are the task and nothing else. They
 /// are small values the window remembers between launches, which is what `UserDefaults`
@@ -27,6 +27,10 @@ public protocol SessionState: AnyObject {
 
     /// `true` once the user hid the sidebar.
     var isSidebarHidden: Bool { get set }
+
+    /// The study timer's break, or `nil` when it is not on one. This Mac's alone, so it
+    /// lives here rather than in the synced tables. See ``StudyBreak``.
+    var studyBreak: StudyBreak? { get set }
 }
 
 /// ``SessionState`` in `UserDefaults`. The app's implementation.
@@ -37,19 +41,22 @@ public final class UserDefaultsSessionState: SessionState {
     private let tagColorsKey: String
     private let destinationKey: String
     private let sidebarKey: String
+    private let studyBreakKey: String
 
     public init(
         defaults: UserDefaults = .standard,
         key: String = "tick.lastSeenAt",
         tagColorsKey: String = "tick.tagColors",
         destinationKey: String = "tick.destination",
-        sidebarKey: String = "tick.sidebarHidden"
+        sidebarKey: String = "tick.sidebarHidden",
+        studyBreakKey: String = "tick.studyBreak"
     ) {
         self.defaults = defaults
         self.key = key
         self.tagColorsKey = tagColorsKey
         self.destinationKey = destinationKey
         self.sidebarKey = sidebarKey
+        self.studyBreakKey = studyBreakKey
     }
 
     public var lastSeenAt: Date? {
@@ -81,5 +88,20 @@ public final class UserDefaultsSessionState: SessionState {
     public var isSidebarHidden: Bool {
         get { defaults.bool(forKey: sidebarKey) }
         set { defaults.set(newValue, forKey: sidebarKey) }
+    }
+
+    /// Kept as JSON. A value this build cannot read, such as one a later Tick wrote, reads
+    /// as no break rather than failing the launch.
+    public var studyBreak: StudyBreak? {
+        get {
+            guard let data = defaults.data(forKey: studyBreakKey) else { return nil }
+            return try? JSONDecoder().decode(StudyBreak.self, from: data)
+        }
+        set {
+            guard let newValue, let data = try? JSONEncoder().encode(newValue) else {
+                return defaults.removeObject(forKey: studyBreakKey)
+            }
+            defaults.set(data, forKey: studyBreakKey)
+        }
     }
 }

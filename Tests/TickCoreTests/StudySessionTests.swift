@@ -37,7 +37,7 @@ final class StudySessionTests: XCTestCase {
     func testStartingRecordsASessionRunningFromNowAsThisMacs() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startSession(page: "history", kind: .homework))
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
         XCTAssertEqual(started.pageTag, "history")
         XCTAssertEqual(started.kind, .homework)
         XCTAssertEqual(started.startedAt, Fixtures.now)
@@ -48,10 +48,10 @@ final class StudySessionTests: XCTestCase {
         try await store.flush()
         XCTAssertEqual(try onDisk(database), [started.id: started])
 
-        XCTAssertNil(store.startSession(page: "History", kind: .study), "a class is a page's tag")
-        XCTAssertNil(store.startSession(page: "#history", kind: .study))
+        XCTAssertNil(store.startTimer(page: "History", kind: .study), "a class is a page's tag")
+        XCTAssertNil(store.startTimer(page: "#history", kind: .study))
         XCTAssertEqual(store.sessions.count, 1)
-        let unfiled = try XCTUnwrap(store.startSession(page: nil, kind: .study))
+        let unfiled = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
         XCTAssertNil(unfiled.pageTag, "no class")
     }
 
@@ -60,9 +60,9 @@ final class StudySessionTests: XCTestCase {
     func testStartingWhileOneRunsEndsItFirstAsOneUndoStep() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let first = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let first = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 25 * 60)
-        let second = try XCTUnwrap(store.startSession(page: "math", kind: .homework))
+        let second = try XCTUnwrap(store.startTimer(page: "math", kind: .homework))
 
         XCTAssertEqual(store.sessions[first.id]?.endedAt, Fixtures.now.addingTimeInterval(25 * 60), "ended where the next began")
         XCTAssertEqual(store.runningSession?.id, second.id)
@@ -89,10 +89,10 @@ final class StudySessionTests: XCTestCase {
                                    timedHere: true)
         try database.apply([.upsertSession(earlier, .local)])
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
-        XCTAssertNil(store.startSession(page: "math", kind: .study), "the running session is not in memory yet")
+        XCTAssertNil(store.startTimer(page: "math", kind: .study), "the running session is not in memory yet")
 
         try await store.load()
-        let next = try XCTUnwrap(store.startSession(page: "math", kind: .study))
+        let next = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
         XCTAssertEqual(store.sessions[earlier.id]?.endedAt, Fixtures.now, "the one running since last launch ends first")
         XCTAssertEqual(store.sessions.values.filter(\.isRunning).map(\.id), [next.id])
     }
@@ -105,10 +105,10 @@ final class StudySessionTests: XCTestCase {
         store.upsertSession(theirs)
         XCTAssertNil(store.runningSession, "the other Mac's timer, not this one's")
 
-        let mine = try XCTUnwrap(store.startSession(page: "math", kind: .study))
+        let mine = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
         advance(store, by: 600)
         XCTAssertEqual(store.sessions[theirs.id], theirs, "both run: each Mac times its own work")
-        store.endRunningSession()
+        store.stopTimer()
         XCTAssertNotNil(store.sessions[mine.id]?.endedAt)
         XCTAssertEqual(store.sessions[theirs.id], theirs)
     }
@@ -118,9 +118,9 @@ final class StudySessionTests: XCTestCase {
     func testAViewReadingTheRunningSessionHearsItStartAndStop() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        XCTAssertTrue(heardChange(to: store) { _ = store.startSession(page: "history", kind: .study) }, "a start")
+        XCTAssertTrue(heardChange(to: store) { _ = store.startTimer(page: "history", kind: .study) }, "a start")
         advance(store, by: 600)
-        XCTAssertTrue(heardChange(to: store) { store.endRunningSession() }, "an end")
+        XCTAssertTrue(heardChange(to: store) { store.stopTimer() }, "an end")
     }
 
     /// Whether `work` changed something a read of `store.runningSession` depends on.
@@ -140,9 +140,9 @@ final class StudySessionTests: XCTestCase {
     func testASessionShorterThanThirtySecondsIsDiscardedWhenItEnds() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let misClick = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let misClick = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 29.9)
-        store.endRunningSession()
+        store.stopTimer()
         XCTAssertEqual(store.sessions, [:], "no trace")
         try await store.flush()
         XCTAssertEqual(try onDisk(database), [:])
@@ -157,9 +157,9 @@ final class StudySessionTests: XCTestCase {
     func testASessionOfThirtySecondsIsKept() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let session = try XCTUnwrap(store.startSession(page: nil, kind: .homework))
+        let session = try XCTUnwrap(store.startTimer(page: nil, kind: .homework))
         advance(store, by: StudySession.shortest)
-        store.endRunningSession()
+        store.stopTimer()
         XCTAssertEqual(store.sessions[session.id]?.endedAt, Fixtures.now.addingTimeInterval(30))
         XCTAssertNil(store.runningSession)
         XCTAssertEqual(store.undoManager?.undoActionName, "Stop Timer")
@@ -168,9 +168,9 @@ final class StudySessionTests: XCTestCase {
     func testStartingAgainWithinSecondsDiscardsTheSessionItEnds() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let misClick = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let misClick = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 5)
-        let meant = try XCTUnwrap(store.startSession(page: "history", kind: .homework))
+        let meant = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
         XCTAssertEqual(Array(store.sessions.keys), [meant.id])
         store.undo()
         XCTAssertEqual(store.sessions, [misClick.id: misClick])
@@ -189,7 +189,7 @@ final class StudySessionTests: XCTestCase {
         var store = TaskStore(clock: FixedClock(now: evening, calendar: Fixtures.calendar), database: database,
                               writeQueue: WriteQueue(database: database))
         try await store.load()
-        let started = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         try await store.flush()
         try database.close()
 
@@ -203,7 +203,7 @@ final class StudySessionTests: XCTestCase {
         let running = try XCTUnwrap(store.runningSession, "still running")
         XCTAssertEqual(running, started, "the same session, from the same start")
 
-        store.endRunningSession()
+        store.stopTimer()
         let ended = try XCTUnwrap(store.sessions[started.id])
         XCTAssertEqual(ended.endedAt, later)
         XCTAssertEqual(ended.endedAt?.timeIntervalSince(ended.startedAt), 2 * 3_600 + 5 * 60, "every second of it, across midnight")
@@ -216,9 +216,9 @@ final class StudySessionTests: XCTestCase {
     func testAnEditChangesOnlyWhatChangedAsOneUndoStep() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 45 * 60)
-        store.endRunningSession()
+        store.stopTimer()
         let ended = try XCTUnwrap(store.sessions[started.id])
 
         var edited = ended
@@ -245,11 +245,11 @@ final class StudySessionTests: XCTestCase {
     func testAnEditCannotEndBeforeItStartsNorStartOrEndASession() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 3_600)
-        store.endRunningSession()
+        store.stopTimer()
         let ended = try XCTUnwrap(store.sessions[started.id])
-        let running = try XCTUnwrap(store.startSession(page: nil, kind: .study))
+        let running = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
 
         var backwards = ended
         backwards.endedAt = ended.startedAt.addingTimeInterval(-60)
@@ -271,7 +271,7 @@ final class StudySessionTests: XCTestCase {
     func testDeletingASessionIsOneUndoStepAndTheRunningOneComesBackRunning() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let running = try XCTUnwrap(store.startSession(page: "history", kind: .study))
+        let running = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
         advance(store, by: 600)
         store.deleteSession(running.id)
         XCTAssertNil(store.runningSession)

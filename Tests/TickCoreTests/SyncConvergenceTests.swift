@@ -327,17 +327,17 @@ struct RandomHistory {
             }
         case 33, 34:
             // Start the timer, which ends a session this Mac is running first.
-            store.startSession(page: pickClass(), kind: pickKind())
+            store.startTimer(page: pickClass(), kind: pickKind())
         case 35:
             // Stop, now and then within seconds of the start, which discards the session.
             if Bool.random(using: &random) { mac.advance(by: TimeInterval(Int.random(in: 0...90, using: &random))) }
-            store.endRunningSession()
+            store.stopTimer()
         case 36:
-            // Pause, or resume with the class and kind of the last session.
+            // Pause, or resume with the class and kind of the session the break ended.
             if store.runningSession != nil {
-                store.endRunningSession(undoName: "Pause Timer")
-            } else if let last = store.sessions.values.max(by: { $0.startedAt < $1.startedAt }) {
-                store.startSession(page: last.pageTag, kind: last.kind, undoName: "Resume Timer")
+                store.pauseTimer()
+            } else {
+                store.resumeTimer()
             }
         case 37:
             // Fix the record: a session's class, kind, start or end.

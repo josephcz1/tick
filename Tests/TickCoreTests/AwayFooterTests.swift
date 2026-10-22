@@ -121,6 +121,7 @@ final class RememberedSession: SessionState {
     var tagColorSlots: [String: Int]
     var destination: Destination?
     var isSidebarHidden = false
+    var studyBreak: StudyBreak?
 
     init(lastSeenAt: Date? = nil, tagColorSlots: [String: Int] = [:], destination: Destination? = nil) {
         self.lastSeenAt = lastSeenAt

@@ -77,7 +77,8 @@ extension TaskStore {
     }
 
     /// Change a session's class, kind, start or end, as one undo step that sends only the
-    /// fields that changed, and return `nil`; or return why not, changing nothing.
+    /// fields that changed, a start or an end sending both (``SessionField/interval``), and
+    /// return `nil`; or return why not, changing nothing.
     ///
     /// `edited.updatedAt`, `createdAt` and `timedHere` are ignored: the store keeps its own.
     @discardableResult

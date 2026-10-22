@@ -811,7 +811,8 @@ struct StudySessionRow: View {
     let day: DateInterval
     let isPicked: Bool
     /// `true` for a session running with no Mac timing it (``TaskStore/isTimedByNoMac(_:)``),
-    /// which is marked so it is found and given an end.
+    /// which is marked so it is found and given an end. A session whose times conflict
+    /// (``StudySession/hasConflictingTimes``) is marked too, and says so for its length.
     var isTimedByNoMac = false
 
     var body: some View {
@@ -832,12 +833,12 @@ struct StudySessionRow: View {
                     .lineLimit(1)
                     .fixedSize()
                 Spacer(minLength: Theme.carryTrailingGap)
-                if isTimedByNoMac {
+                if let warning = Self.warning(session, isTimedByNoMac: isTimedByNoMac) {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: Theme.studyTimeFontSize))
                         .foregroundStyle(.secondary)
                         .padding(.trailing, 5)
-                        .help("No Mac is timing this session. Edit it to give it an end.")
+                        .help(warning)
                 }
                 Group {
                     if session.isRunning && session.timedHere {
@@ -878,6 +879,14 @@ struct StudySessionRow: View {
                             + (isTimedByNoMac ? ", not running on any Mac" : ""))
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("study-session")
+    }
+
+    /// What the row's quiet mark says, or `nil` for a row with no mark: a session running
+    /// with no Mac timing it, or one whose end is not after its start.
+    static func warning(_ session: StudySession, isTimedByNoMac: Bool) -> String? {
+        if isTimedByNoMac { return "No Mac is timing this session. Edit it to give it an end." }
+        if session.hasConflictingTimes { return "Its end is not after its start, so it counts for no time. Edit its times, or delete it." }
+        return nil
     }
 }
 

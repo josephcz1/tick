@@ -12,8 +12,8 @@ import XCTest
 /// partial, late and repeated. After a final full delivery both Macs hold the same synced
 /// state, it equals the reference model of Joseph's rules over every op either Mac made,
 /// every row on screen and on disk is the carry rule applied to that state, every session
-/// on screen and on disk is that state's, and neither Mac runs more than one session of
-/// its own.
+/// on screen and on disk is that state's, no session in it ends before it starts, and
+/// neither Mac runs more than one session of its own.
 ///
 /// Until slice 3a, deliveries cross in memory (``TwoMacs``); slice 3a runs the same
 /// histories through a shared folder.
@@ -94,6 +94,11 @@ final class SyncConvergenceTests: XCTestCase {
         var expectedSessions: [UUID: StudySession] = [:]
         for (id, record) in state.sessions {
             if let session = record.syncedSession(id: id, updatedAt: .distantPast, timedHere: false) { expectedSessions[id] = session }
+        }
+        // Every Mac's edits keep a session's end after its start, and the merge takes one
+        // Mac's whole interval, so no merged session ever ends before it starts.
+        for (id, session) in expectedSessions where session.hasConflictingTimes {
+            XCTFail("\(label): session \(id) ends at \(String(describing: session.endedAt)), not after its start \(session.startedAt)")
         }
         // A session is timed on the Mac that started it, and on no other.
         let timedOnA = Set(macs.a.store.sessions.values.filter(\.timedHere).map(\.id))
@@ -204,6 +209,36 @@ struct RandomHistory {
     private static let pageTags = ["pset", "email", "home", "reading"]
     private static let stepTitles = ["outline", "draft", "edit", "find sources"]
     private static let pageTitles: [String?] = [nil, "Problem sets", "Inbox zero", "Books to read"]
+
+    /// Both Macs fix one ended session's times at once, before either hears the other: `mac`
+    /// moves its start later and `other` its end earlier, each by two fifths to nine tenths
+    /// of its length, so each edit is valid where it is made and the two often pass each
+    /// other. Merged field by field, such a pair once made a session ending before it
+    /// started. The session is one both hold as it is and at least ten minutes long, or,
+    /// when there is none, an hour `mac` adds now and hands `other` first.
+    private mutating func raceTheTimes(of mac: SimulatedMac, against other: SimulatedMac,
+                                       using random: inout StoreRandom) async throws {
+        func shared() -> [StudySession] {
+            mac.store.sessions.values.sorted { $0.id.uuidString < $1.id.uuidString }.filter { mine in
+                guard let end = mine.endedAt, let theirs = other.store.sessions[mine.id] else { return false }
+                return theirs.startedAt == mine.startedAt && theirs.endedAt == end && end.timeIntervalSince(mine.startedAt) >= 10 * 60
+            }
+        }
+        if shared().isEmpty {
+            let end = mac.store.now.addingTimeInterval(-TimeInterval(Int.random(in: 60...600, using: &random)) * 60)
+            mac.store.addSession(page: nil, kind: .study, start: end.addingTimeInterval(-3_600), end: end)
+            try await macs.deliver(from: mac, to: other)
+        }
+        guard var mine = shared().randomElement(using: &random), let end = mine.endedAt,
+              var theirs = other.store.sessions[mine.id] else { return }
+        let length = end.timeIntervalSince(mine.startedAt)
+        func part() -> TimeInterval { (length * Double(Int.random(in: 40...90, using: &random)) / 100).rounded() }
+        mine.startedAt = mine.startedAt.addingTimeInterval(part())
+        theirs.endedAt = end.addingTimeInterval(-part())
+        trace.append("\(mac.name) moves the start of \(mine.id) to \(mine.startedAt); \(other.name) its end to \(String(describing: theirs.endedAt))")
+        mac.store.editSession(mine)
+        other.store.editSession(theirs)
+    }
 
     mutating func step(using random: inout StoreRandom) async throws {
         let mac = Bool.random(using: &random) ? macs.a : macs.b
@@ -342,11 +377,17 @@ struct RandomHistory {
         case 37:
             // Fix the record: a session's class, kind, start or end, which also gives a
             // session running on the other Mac an end.
+            let change = Int.random(in: 0..<6, using: &random)
+            if change == 4 {
+                try await raceTheTimes(of: mac, against: other, using: &random)
+                return
+            }
             guard var session = pickSession() else { return }
-            switch Int.random(in: 0..<4, using: &random) {
+            switch change {
             case 0: session.pageTag = pickClass()
             case 1: session.kind = pickKind()
             case 2: session.startedAt = session.startedAt.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
+            case 3: session.startedAt = session.startedAt.addingTimeInterval(TimeInterval(Int.random(in: 1...90, using: &random)) * 60)
             default: session.endedAt = (session.endedAt ?? store.now).addingTimeInterval(TimeInterval(Int.random(in: -60...60, using: &random)) * 60)
             }
             store.editSession(session)

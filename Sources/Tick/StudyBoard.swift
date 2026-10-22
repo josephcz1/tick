@@ -35,9 +35,16 @@ enum StudyText {
     /// A session as its row and its block's callout show it: its start time and its length,
     /// `2:10 PM · 45m`. A session that started on an earlier day than `day` says which,
     /// `Sun 11:30 PM · 1h`, so the part of it after midnight is not read as starting then.
+    ///
+    /// A session whose end is not after its start says so in place of a length,
+    /// `2:10 PM · times conflict`, since it counts for no time.
     static func line(_ session: StudySession, in day: DateInterval, now: Date, calendar: Calendar) -> String {
-        start(of: session, in: day, calendar: calendar) + " · " + StudyTime.text(session.length(now: now))
+        start(of: session, in: day, calendar: calendar) + " · "
+            + (session.hasConflictingTimes ? conflict : StudyTime.text(session.length(now: now)))
     }
+
+    /// What a session whose end is not after its start shows for its length.
+    static let conflict = "times conflict"
 
     /// A time of day, `2:10 PM`, or `14:10` where the locale has no AM/PM.
     static func time(_ date: Date, calendar: Calendar) -> String {
@@ -59,7 +66,7 @@ enum StudyText {
     /// What VoiceOver says for a session: `World History, Homework, 2:10 PM, 45 minutes`.
     static func spoken(_ session: StudySession, _ studyClass: StudyClass, in day: DateInterval, now: Date, calendar: Calendar) -> String {
         [studyClass.name, session.kind.title, start(of: session, in: day, calendar: calendar),
-         SpokenTime.length(session.length(now: now))].joined(separator: ", ")
+         session.hasConflictingTimes ? conflict : SpokenTime.length(session.length(now: now))].joined(separator: ", ")
     }
 
     /// The day list's header: `Today`, `Yesterday` or the weekday, and the date beside it,

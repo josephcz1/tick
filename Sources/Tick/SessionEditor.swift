@@ -130,11 +130,21 @@ struct SessionDraft: Equatable {
 
     /// The first instant at the time of day of `time` that is not before `start`: on the
     /// start's day, or the next day when that time has passed by the start.
+    ///
+    /// On the night the clocks go back a time of day happens twice, and the end is the
+    /// first of those not before the start: a start in the repeated hour's second pass with
+    /// an end later in that pass ends the same night, not the next day.
     static func end(at time: Date, after start: Date, calendar: Calendar) -> Date {
-        let sameDay = at(time, on: start, calendar: calendar)
-        guard sameDay < start, let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: start))
-        else { return sameDay }
-        return at(time, on: nextDay, calendar: calendar)
+        let parts = calendar.dateComponents([.hour, .minute, .second], from: time)
+        let startDay = calendar.startOfDay(for: start)
+        let days = [startDay, calendar.date(byAdding: .day, value: 1, to: startDay)].compactMap { $0 }
+        let candidates = days.flatMap { day in
+            [Calendar.RepeatedTimePolicy.first, .last].compactMap { policy in
+                calendar.date(bySettingHour: parts.hour ?? 0, minute: parts.minute ?? 0, second: parts.second ?? 0, of: day,
+                              matchingPolicy: .nextTime, repeatedTimePolicy: policy, direction: .forward)
+            }
+        }
+        return candidates.filter { $0 >= start }.min() ?? at(time, on: start, calendar: calendar)
     }
 
     /// `date` with its seconds dropped.
@@ -259,6 +269,15 @@ extension SessionRefusal {
 struct SessionEditorSheet: View {
     let controller: AppController
 
+    /// The field holding the keyboard. The editor opens on Start, the time a correction
+    /// most often moves and the first field that takes typing; Return still saves and Esc
+    /// still cancels from it, as the sheet's buttons hold those keys.
+    @FocusState private var focusedField: Field?
+
+    enum Field: Hashable {
+        case start
+    }
+
     var body: some View {
         let store = controller.store
         if let draft = controller.sessionDraft {
@@ -287,6 +306,13 @@ struct SessionEditorSheet: View {
             .environment(\.timeZone, store.calendar.timeZone)
             .environment(\.locale, store.calendar.locale ?? .autoupdatingCurrent)
             .accessibilityIdentifier("session-editor")
+            .defaultFocus($focusedField, .start)
+            .onAppear { focusedField = .start }
+            // VoiceOver hears why it cannot save the moment that changes, as a sighted
+            // person sees the line change under the fields.
+            .onChange(of: controller.sessionDraftRefusal?.message(in: store)) { _, line in
+                if let line { controller.announce(line) }
+            }
         }
     }
 
@@ -356,6 +382,7 @@ struct SessionEditorSheet: View {
             .datePickerStyle(.stepperField)
             .labelsHidden()
             .fixedSize()
+            .focused($focusedField, equals: .start)
             .accessibilityIdentifier("session-editor-start")
     }
 
@@ -430,7 +457,8 @@ struct SessionEditorSheet: View {
                     : "Its own Mac's timer ends it, or set its end here."
             }
         }
-        var line = StudyTime.text(max(0, end.timeIntervalSince(draft.start)))
+        guard end > draft.start else { return "The times conflict: the end is not after the start. Set its end, or delete it." }
+        var line = StudyTime.text(end.timeIntervalSince(draft.start))
         if !calendar.isDate(end, inSameDayAs: draft.start) { line += " · ends the next day" }
         if draft.running == .elsewhere(timedByNoMac: false) { line += "\nSaving stops its timer on the other Mac." }
         return line

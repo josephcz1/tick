@@ -395,7 +395,10 @@ final class StudyTimeTests: XCTestCase {
 
         let nine = date(2026, 9, 23, 21)
         let sameStart = session("calc", from: nine, to: date(2026, 9, 23, 22))
-        XCTAssertEqual(lanes(of: [running, sameStart], now: nine).sorted(), ["calc: 1 of 2", "history: 0 of 2"].sorted())
+        // Equal starts go by id, which is random here, so which takes the first lane is not
+        // fixed; that the two sit side by side is.
+        let sideBySide = lanes(of: [running, sameStart], now: nine).map { String($0.drop { $0 != ":" }) }
+        XCTAssertEqual(sideBySide.sorted(), [": 0 of 2", ": 1 of 2"])
         let endedAtNine = session("calc", from: date(2026, 9, 23, 20), to: nine)
         XCTAssertEqual(lanes(of: [running, endedAtNine], now: nine), ["calc: 0 of 1", "history: 0 of 1"])
     }

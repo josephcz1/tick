@@ -211,6 +211,14 @@ extension TaskStore {
     ///
     /// Whether this Mac's timer started a session is this Mac's own and never synced, so
     /// a session keeps it here, and one arriving from the other Mac is never this Mac's.
+    ///
+    /// The other Mac's newer interval can bring back running a session this Mac's timer
+    /// timed and has since ended, such as an edit of its start made there before it heard
+    /// of the Stop, or the undo of an end it gave. While this Mac's timer runs no other
+    /// session it takes the session back, so the menu bar shows it running and Stop ends
+    /// it; once the timer has moved on to another, it runs with no Mac timing it
+    /// (``isTimedByNoMac(_:)``), marked so it is given an end, and this Mac never runs two
+    /// sessions of its own.
     func settleSessions(_ ids: Set<UUID>) -> [TaskChange] {
         guard let replica = syncReplica, !ids.isEmpty else { return [] }
         var rowChanges: [TaskChange] = []
@@ -221,7 +229,10 @@ extension TaskStore {
                 if removeSession(id: id) != nil { rowChanges.append(.deleteSession(id: id)) }
                 continue
             }
-            guard var shown = record.syncedSession(id: id, updatedAt: row?.updatedAt ?? now, timedHere: row?.timedHere ?? false)
+            let reopened = row.map { !$0.isRunning && record.fields[.endedAt]?.value == .null } ?? false
+            let timerIsFree = runningHereIDs.subtracting([id]).isEmpty
+            let timedHere = (row?.timedHere ?? false) && (!reopened || timerIsFree)
+            guard var shown = record.syncedSession(id: id, updatedAt: row?.updatedAt ?? now, timedHere: timedHere)
             else { continue }
             if let row, shown == row { continue }
             shown.updatedAt = now

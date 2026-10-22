@@ -11,6 +11,10 @@
 // The copy then forgets everything sync knew: its records, outbox, read positions and
 // device identity, keeping only the tag colour choices. The preview never syncs, and a
 // copy carrying the real Mac's device id must never be able to speak for it.
+// It also forgets which study sessions the real Tick's timer is timing (`timed_here`), so a
+// session running there is not the preview's own running timer: in the preview it runs
+// with no Mac timing it, marked, as a copy of a database should. Every other column of
+// every row is copied as it is.
 //
 // Only the tag colours are copied from the real Tick's defaults; window frames, the list
 // on screen and `lastSeenAt` stay the preview's own.
@@ -90,6 +94,15 @@ guard stepped == SQLITE_DONE, finished == SQLITE_OK else {
     fail("the copy failed: \(String(cString: sqlite3_errmsg(stagingHandle)))")
 }
 
+// A database from before the study timer has no `study_session` table to clear.
+var probe: OpaquePointer?
+let sessionsQuery = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'study_session'"
+guard sqlite3_prepare_v2(stagingHandle, sessionsQuery, -1, &probe, nil) == SQLITE_OK else {
+    fail("could not read the copy's tables: \(String(cString: sqlite3_errmsg(stagingHandle)))")
+}
+let hasSessions = sqlite3_step(probe) == SQLITE_ROW
+sqlite3_finalize(probe)
+
 // One file with nothing pending beside it, so the swap below moves the whole list.
 let forget = """
     BEGIN;
@@ -97,6 +110,7 @@ let forget = """
     DELETE FROM sync_outbox;
     DELETE FROM sync_position;
     DELETE FROM sync_meta WHERE key <> 'tagColors';
+    \(hasSessions ? "UPDATE study_session SET timed_here = 0;" : "")
     COMMIT;
     PRAGMA journal_mode = DELETE;
     """

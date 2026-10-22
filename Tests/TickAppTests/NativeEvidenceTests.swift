@@ -1616,7 +1616,8 @@ final class NativeEvidenceTests: XCTestCase {
     /// with the running one, on the running session, adding time and adding time past
     /// midnight, then Return in the sheet adding it; a block's right-click menu in the week
     /// graphic; a session no Mac is timing, marked in the list, and its editor before and
-    /// after Set End; and the list after `Cmd-Delete`. Light and dark.
+    /// after Set End; the list after `Cmd-Delete`; and a session whose times conflict, in the
+    /// list and in its editor. Light and dark.
     func testFixingTheRecord() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -1779,8 +1780,12 @@ final class NativeEvidenceTests: XCTestCase {
             controller.sessionDraft?.pageTag = "spanish"
         }
         XCTAssertTrue(pastMidnight.contains("ends the next day"), pastMidnight)
-        // Return in the sheet is its Add.
+        // The real sheet opened with the keyboard in its Start field, and Return there is
+        // its Add.
         let sheet = try XCTUnwrap(window.attachedSheet)
+        let field = try XCTUnwrap(sheet.firstResponder as? NSDatePicker, "a time field holds the keyboard")
+        XCTAssertEqual(field.datePickerElements, .hourMinute)
+        XCTAssertEqual(field.dateValue, AppFixtures.date(2026, 9, 23, 23, 15), "the Start field")
         let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
             characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
@@ -1851,6 +1856,21 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertNil(store.sessions[afternoon.id])
         let deleted = try await frames("13-after-cmd-delete")
         XCTAssertFalse(deleted.contains("2:20"), deleted)
+
+        // A session whose end is not after its start, as two Macs' edits merged field by
+        // field could once leave: listed by its start with a quiet mark and `times
+        // conflict` for its length, counting nothing, and its editor says so.
+        let conflictStart = AppFixtures.date(2026, 9, 24, 10, 40)
+        let conflicted = StudySession(pageTag: "chem", kind: .study, startedAt: conflictStart,
+                                      endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: conflictStart, updatedAt: conflictStart)
+        store.upsertSession(conflicted)
+        controller.showStudyToday()
+        let conflict = try await frames("14-a-session-whose-times-conflict")
+        XCTAssertTrue(conflict.contains("times conflict") && conflict.contains("10:40"), conflict)
+        let conflictEditor = try await sheetFrames("15-its-editor-says-the-times-conflict") {
+            controller.perform(.editStudySession, onSession: conflicted.id, on: conflictStart)
+        }
+        XCTAssertTrue(conflictEditor.contains("times conflict") && conflictEditor.contains("Delete Session"), conflictEditor)
     }
 
     /// Resident memory at 5,000 tasks, now that a page keeps its whole history in memory.

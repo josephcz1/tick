@@ -198,6 +198,12 @@ final class AppController {
         }
     }
 
+    /// Says `line` to VoiceOver, as the session editor says why it cannot save the moment
+    /// that changes. A test listens in its place.
+    @ObservationIgnored var announce: @MainActor (String) -> Void = { line in
+        AccessibilityNotification.Announcement(line).post()
+    }
+
     /// `true` while the Study view's `This Week` graphic is open. It starts closed and is
     /// remembered on this Mac.
     var isStudyWeekOpen: Bool {

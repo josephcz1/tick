@@ -71,4 +71,13 @@ public struct StudySession: Identifiable, Hashable, Sendable {
 
     /// `true` while the session has no end.
     public var isRunning: Bool { endedAt == nil }
+
+    /// `true` for a session whose end is not after its start: one no edit makes, kept only
+    /// from a database written before a session's start and end synced as one unit, a
+    /// damaged line, or for a moment a pull that read one Mac's new start but not yet the
+    /// end sent with it. It counts for no time, and its day lists it, by its start, marked,
+    /// so it can still be found, edited and deleted.
+    public var hasConflictingTimes: Bool {
+        endedAt.map { $0 <= startedAt } ?? false
+    }
 }

@@ -184,13 +184,18 @@ public enum StudyTime {
         return times
     }
 
-    /// The sessions with time in the day holding `day`, and one running that started in it,
-    /// newest first: a session across midnight is in both days. Equal starts go by id, so the order never shuffles.
+    /// The sessions with time in the day holding `day`, one running that started in it, and
+    /// one whose times conflict (``StudySession/hasConflictingTimes``) that started in it,
+    /// newest first: a session across midnight is in both days. Equal starts go by id, so the
+    /// order never shuffles.
     public static func sessions(
         of sessions: some Sequence<StudySession>, on day: Date, now: Date, calendar: Calendar
     ) -> [StudySession] {
         let interval = Self.interval(of: .day, containing: day, in: calendar)
-        return sessions.filter { $0.isIn(interval, now: now) }.sorted(by: newestFirst)
+        return sessions.filter { session in
+            session.isIn(interval, now: now)
+                || (session.hasConflictingTimes && session.startedAt >= interval.start && session.startedAt < interval.end)
+        }.sorted(by: newestFirst)
     }
 
     /// Newest start first, then by id.

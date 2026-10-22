@@ -224,6 +224,12 @@ public enum SessionField: String, SyncFieldKind {
     /// whole on one Mac and nothing about it has a default.
     public static let required: Set<SessionField> = Set(allCases)
 
+    /// The session's interval, its start and its end, which sync as one unit: a change to
+    /// either sends both under one stamp, so the merge takes one Mac's whole interval and
+    /// never puts one Mac's start with the other's end, which could end a session before
+    /// it starts though each Mac's own edit was valid.
+    public static let interval: Set<SessionField> = [.startedAt, .endedAt]
+
     /// Every field in the order a whole session is sent: any optional ones first, as for
     /// tasks and pages, so a session is whole on the other Mac only once all are there.
     public static let sendOrder: [SessionField] =

@@ -66,6 +66,64 @@ final class FixingTheRecordTests: XCTestCase {
         XCTAssertEqual(store.sessions.count, 1)
     }
 
+    // MARK: - A session whose times conflict
+
+    /// A session whose end is not after its start, which no edit makes, is still found:
+    /// one saved before a session's start and end synced as one unit, when two Macs'
+    /// edits merged into one, or from a damaged line. Its day lists it by its start, it
+    /// counts for no time, and it can be picked, given a class, given times that fit, and
+    /// deleted, each one undo step.
+    func testASessionWhoseTimesConflictIsListedCountsNothingAndCanBeFixedOrDeleted() async throws {
+        let database = try TaskDatabase.inMemory()
+        let tenForty = Fixtures.now.addingTimeInterval(-3 * 3_600)
+        let inverted = StudySession(pageTag: "history", kind: .study, startedAt: tenForty,
+                                    endedAt: tenForty.addingTimeInterval(-20 * 60), createdAt: tenForty, updatedAt: tenForty)
+        let noLength = StudySession(pageTag: "math", kind: .homework, startedAt: tenForty.addingTimeInterval(-3_600),
+                                    endedAt: tenForty.addingTimeInterval(-3_600), createdAt: tenForty, updatedAt: tenForty)
+        try database.apply([.upsertSession(inverted, .local), .upsertSession(noLength, .local)])
+        let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
+        store.undoManager = undo
+        try await store.load()
+
+        for session in [inverted, noLength] {
+            XCTAssertTrue(session.hasConflictingTimes)
+            XCTAssertTrue(store.studySessions(on: tenForty).contains { $0.id == session.id }, "listed on the day of its start")
+            XCTAssertEqual(session.length(now: store.now), 0)
+        }
+        XCTAssertEqual(store.studyTime(in: .day(containing: tenForty)), 0, "it counts for no time")
+        XCTAssertEqual(store.studyTime(in: .allTime), 0)
+        XCTAssertFalse(store.studySessions(on: tenForty.addingTimeInterval(-86_400)).contains { $0.id == inverted.id },
+                       "and on no other day")
+
+        // Its class changes, the times left alone.
+        var renamed = inverted
+        renamed.pageTag = "chem"
+        XCTAssertNil(store.editSession(renamed))
+        XCTAssertEqual(store.sessions[inverted.id]?.pageTag, "chem")
+        XCTAssertTrue(store.sessions[inverted.id]?.hasConflictingTimes ?? false, "a class change never moves its times")
+        // Its end moved after its start fixes it, as one undo step.
+        var fixed = try XCTUnwrap(store.sessions[inverted.id])
+        fixed.endedAt = tenForty.addingTimeInterval(20 * 60)
+        XCTAssertNil(store.editSession(fixed))
+        XCTAssertEqual(undo.undoActionName, "Edit Session")
+        XCTAssertEqual(store.studyTime(in: .day(containing: tenForty)), 20 * 60)
+        store.undo()
+        XCTAssertTrue(store.sessions[inverted.id]?.hasConflictingTimes ?? false)
+        // A move that keeps it backwards is refused, as any edit that ends before it starts.
+        var stillBackwards = try XCTUnwrap(store.sessions[inverted.id])
+        stillBackwards.endedAt = tenForty.addingTimeInterval(-10 * 60)
+        XCTAssertEqual(store.editSession(stillBackwards), .endsBeforeStart)
+
+        store.deleteSession(noLength.id)
+        XCTAssertNil(store.sessions[noLength.id])
+        XCTAssertEqual(undo.undoActionName, "Delete Session")
+        store.undo()
+        XCTAssertEqual(store.sessions[noLength.id], noLength)
+        store.redo()
+        try await store.flush()
+        XCTAssertEqual(Set(try database.loadSessions().map(\.id)), [inverted.id], "deleted on disk too")
+    }
+
     // MARK: - Never overlapping the running session
 
     func testAnEditOrAddedTimeNeverOverlapsTheRunningSession() async throws {

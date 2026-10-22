@@ -140,7 +140,9 @@ public final class SyncReplica {
     /// The ops a batch of row changes means, stamped at `now` and already folded into
     /// ``state``.
     ///
-    /// - A user change sends the new value of each field it touched, and only those.
+    /// - A user change sends the new value of each field it touched, and only those; but a
+    ///   study session's start and end are one unit, so a change to either sends both,
+    ///   under one stamp (``SessionField/interval``).
     /// - A local change, such as the day roll, sends nothing.
     /// - A reinsert sends an `undelete` only when this Mac made the newest delete, so a
     ///   delete made on the other Mac still wins.
@@ -179,15 +181,26 @@ public final class SyncReplica {
                 send(page: page.tag, .set(field, field.value(of: page)))
             }
         }
-        func send(session id: UUID, _ action: SessionOp.Action) {
-            let op = SessionOp(sessionID: id, action: action, stamp: clock.tick(now: now))
+        func send(session id: UUID, _ action: SessionOp.Action, stamp: SyncStamp? = nil) {
+            let op = SessionOp(sessionID: id, action: action, stamp: stamp ?? clock.tick(now: now))
             if !state.apply(op) { overruledSessions.insert(id) }
             ops.append(.session(op))
         }
-        func sendEveryField(of session: StudySession) {
-            for field in SessionField.sendOrder {
-                send(session: session.id, .set(field, field.value(of: session)))
+        /// `fields` of `session`, its start and end always together under one stamp
+        /// (``SessionField/interval``), whichever of them changed.
+        func send(_ fields: Set<SessionField>, of session: StudySession) {
+            var sent = fields
+            if !sent.isDisjoint(with: SessionField.interval) { sent.formUnion(SessionField.interval) }
+            var intervalStamp: SyncStamp?
+            for field in SessionField.sendOrder where sent.contains(field) {
+                let inInterval = SessionField.interval.contains(field)
+                let stamp = (inInterval ? intervalStamp : nil) ?? clock.tick(now: now)
+                if inInterval { intervalStamp = stamp }
+                send(session: session.id, .set(field, field.value(of: session)), stamp: stamp)
             }
+        }
+        func sendEveryField(of session: StudySession) {
+            send(Set(SessionField.allCases), of: session)
         }
 
         for change in changes {
@@ -250,9 +263,7 @@ public final class SyncReplica {
                     sendEveryField(of: session)
                     continue
                 }
-                for field in SessionField.allCases where fields.contains(field) {
-                    send(session: session.id, .set(field, field.value(of: session)))
-                }
+                send(fields, of: session)
             case .upsertSession(_, .local):
                 continue
             case .upsertSession(let session, .reinsert):
@@ -346,8 +357,13 @@ public final class SyncReplica {
         }
         var sessionRecords: [UUID: SessionRecord] = [:]
         for session in sessions where !(state[session: session.id]?.isComplete ?? false) {
+            // The start and the end it lacks share one stamp, as every change of them does.
+            var intervalStamp: SyncStamp?
             for field in SessionField.allCases where state[session: session.id]?.fields[field] == nil {
-                state.apply(SessionOp(sessionID: session.id, action: .set(field, field.value(of: session)), stamp: clock.tick(now: now)))
+                let inInterval = SessionField.interval.contains(field)
+                let stamp = (inInterval ? intervalStamp : nil) ?? clock.tick(now: now)
+                if inInterval { intervalStamp = stamp }
+                state.apply(SessionOp(sessionID: session.id, action: .set(field, field.value(of: session)), stamp: stamp))
             }
             sessionRecords[session.id] = state[session: session.id]
         }

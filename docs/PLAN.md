@@ -58,6 +58,7 @@ Its bundle id is `com.josephchen.tick.preview`, its name and executable are "Tic
 - The study timer's menu bar item calls itself "Tick Preview study timer" in its tooltip and to VoiceOver, its menu begins with "Tick Preview", and its marks are its own, so the two items tell apart at a glance (see [The menu bar](#the-menu-bar)).
 
 `--seed` (with `--preview`) copies the real database into the preview's folder through SQLite's backup API on a read-only connection, then deletes every row of `sync_record`, `sync_outbox` and `sync_position` and every `sync_meta` key except `tagColors`.
+It also clears `study_session.timed_here` on every session, where the table exists, so a session the real Tick's timer is running is never the preview's own running timer, and keeps every other column of every row.
 It copies the `tick.tagColors` default from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
 `Scripts/seed-preview.swift` does the copying.
 
@@ -81,6 +82,7 @@ The running session is a row like any other, so a quit, a crash or a relaunch ke
 At most one session runs on a Mac: starting one first ends the one this Mac is running, in the same undo step, and a session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
 A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so only the Mac that timed a session ends it with its timer, while giving a session an end in its editor reaches the Mac timing it (see [Fixing the record](#fixing-the-record)).
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
+A session's start and end sync as one unit, its interval: every change to either sends both under one stamp, so where the two Macs change one session's times at once the later change's whole interval wins, and the merge never puts one Mac's start with the other's end, which could end a session before it starts though each Mac's own edit was valid; its class and kind still merge field by field.
 Starting, ending, editing, adding and deleting a session are `Command`s with undo, like page changes; the rules an edit keeps are under [Fixing the record](#fixing-the-record).
 The timer, its break and the totals are under [The study timer](#the-study-timer).
 
@@ -692,6 +694,7 @@ Top to bottom it shows:
   The session this Mac is timing shows its running clock, `9:00 PM · 40:00`, in the accent colour.
   Clicking a row picks it, as the selection is drawn.
   A session running with no Mac timing it carries a quiet `exclamationmark.circle` before its time (see [Fixing the record](#fixing-the-record)).
+  So does a session whose end is not after its start, listed on the day of its start with `times conflict` in place of its length, `10:40 AM · times conflict`.
   Under the sessions, or under the line saying the day has none, a quiet `Add Time…` row, a plus in the dots' column, records time studied without the timer on the day listed.
 
 The week graphic draws Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, under an hour axis fitted to the week (see [Study time](#study-time)): every hour a hairline, labelled every hour, or every second when the axis is long.
@@ -719,6 +722,8 @@ A session is changed or deleted from the Study view, and time studied without th
   The fields are the system's, in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
   Add Time… opens on the hour before now on the day listed, or before the start of the session this Mac is timing, so it overlaps nothing at first.
   While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
+  It opens with the keyboard in its Start field, the time a correction most often moves; Return saves and Esc cancels from there as from anywhere in it.
+  On the night the clocks go back, an end's time of day that happens twice is the first of the two not before the start, so a session inside the repeated hour ends that night.
 - The running session's End reads `Running`, `Pause or Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
 
 The rules, which `TaskStore` keeps however the change is asked for, refusing with a reason (`SessionRefusal`) and changing nothing:
@@ -730,16 +735,23 @@ The rules, which `TaskStore` keeps however the change is asked for, refusing wit
 
 The time rules look only at a start or an end that changes, so a session's class and kind can always be changed.
 The editor says why it cannot save as the fields change, such as `Overlaps the session the timer is running, since 9:00 PM.`, and its Save waits; it never moves a time by itself to fit.
+VoiceOver hears that line the moment the reason changes, and nothing while it can save.
+
+A session whose end is not after its start is one no edit makes, since a session's start and end sync as one unit (see [Data model](#data-model)).
+It can still be found in a database written before they did, where two Macs' edits once merged into one, or from a damaged line, and it is never hidden: it counts for no time, has no block in the week graphic, and is listed on the day of its start, marked, with `times conflict` for its length.
+It can be picked, given a class or a kind as it is, and deleted; its editor says `The times conflict: the end is not after the start. Set its end, or delete it.`, and setting its end, or its start, gives it times that fit.
 
 A session left running with no Mac timing it happens when the other Mac deletes the session this Mac is timing, which stops this Mac's timer, and then undoes the delete after this Mac has moved on: the session comes back running, and no timer will ever end it.
 The Mac whose timer made it knows, since it stamped the session's `createdAt` and is not timing it (`TaskStore.isTimedByNoMac`), and without sync every session was made here, so any running session this Mac is not timing is such a one, as after a database is put back from a copy.
 That Mac marks it in the day list and its editor says `Not running on any Mac`; the other Mac cannot tell it from a session the first is timing.
 Either Mac ends it by giving it an end in its editor, which reaches the other; the same gives a timer left running on the other Mac an end, and stops that Mac's timer.
+The other Mac's later interval can bring back running a session this Mac's timer timed and has since ended, such as an edit of its start made there before it heard of the Stop, or the undo of an end it gave.
+While this Mac's timer runs no other session it takes the session back, so the menu bar shows it running and Stop ends it; once the timer has moved on to another, the session runs with no Mac timing it, marked so it is given an end, and no Mac ever runs two sessions of its own.
 
 ### Study time
 
 Every total is worked out from the sessions in memory on read, with the injected clock and calendar, as the sidebar's counts are; nothing about it is stored.
-A session's length is its end less its start, and a running session's is now less its start, so it grows with the clock; it is never less than zero.
+A session's length is its end less its start, and a running session's is now less its start, so it grows with the clock; it is never less than zero, so a session whose end is not after its start counts for no time.
 The time a session gives a period is the part of it inside the period, so a session across midnight counts on both days, and a period's study time is the sum over every session, the other Mac's included.
 Days are calendar days in the Mac's current timezone, so the day DST starts is 23 hours, the day it ends is 25, and a timezone hop moves midnight and with it which day a late session counts on.
 A week runs Monday to Sunday, whatever the calendar's first weekday, and a month is a calendar month.

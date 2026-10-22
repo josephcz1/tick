@@ -217,6 +217,34 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(calendar.component(.hour, from: forward), 3)
     }
 
+    /// On the night the clocks go back, 1 November 2026 in Los Angeles, 1 AM to 2 AM
+    /// happens twice, and the end is the first time it names that is not before the start:
+    /// a session inside the second 1 AM hour ends that night, never the next day.
+    func testOnTheNightTheClocksGoBackTheEndIsTheRepeatedHourAfterTheStart() {
+        func utc(_ hour: Int, _ minute: Int) -> Date {
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(identifier: "UTC") ?? .current
+            return utc.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: hour, minute: minute)) ?? .distantPast
+        }
+        // 1:10 AM PDT is 08:10 UTC; 1:10 AM PST, an hour later, is 09:10 UTC.
+        let firstPass = utc(8, 10)
+        let secondPass = utc(9, 10)
+        XCTAssertEqual(calendar.component(.hour, from: secondPass), 1, "the repeated hour")
+        let twentyPast = AppFixtures.date(2026, 11, 1, 1, 20)
+        let fortyPast = AppFixtures.date(2026, 11, 1, 1, 40)
+
+        let inTheSecondPass = SessionDraft.end(at: fortyPast, after: secondPass, calendar: calendar)
+        XCTAssertEqual(inTheSecondPass, utc(9, 40), "1:10 to 1:40 AM PST, half an hour that night")
+        let draft = SessionDraft(target: .newTime, pageTag: nil, kind: .study, start: secondPass, end: inTheSecondPass, running: nil)
+        XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar), "30m", "not the next day")
+
+        XCTAssertEqual(SessionDraft.end(at: fortyPast, after: firstPass, calendar: calendar), utc(8, 40), "within the first pass")
+        let fromTheFirstPass = SessionDraft.end(at: twentyPast, after: utc(8, 50), calendar: calendar)
+        XCTAssertEqual(fromTheFirstPass, utc(9, 20), "1:50 AM PDT to 1:20 AM PST is half an hour, the same night")
+        let fromLateThatNight = SessionDraft.end(at: twentyPast, after: utc(9, 50), calendar: calendar)
+        XCTAssertEqual(fromLateThatNight.timeIntervalSince(utc(9, 50)), 23 * 3_600 + 30 * 60, "past both passes: the next day")
+    }
+
     /// Add Time opens on the hour before now on the day listed, or before the running
     /// session's start, so it overlaps nothing; Add records it as one undo step and picks it.
     func testAddTimeOpensOnTheHourBeforeTheRunningSessionAndAddsAsOneUndoStep() throws {
@@ -298,6 +326,132 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(saved.endedAt, StudyFixtures.now.addingTimeInterval(60), "Stop's end kept")
         XCTAssertEqual(saved.pageTag, "spanish")
         XCTAssertEqual(saved.startedAt, AppFixtures.date(2026, 9, 24, 20, 45))
+    }
+
+    // MARK: - A session whose times conflict
+
+    /// A session whose end is not after its start, as an older build's merge could leave,
+    /// is listed with a quiet mark and `times conflict` for its length, and its editor says
+    /// so; setting its end fixes it, and Delete Session deletes it.
+    func testASessionWhoseTimesConflictIsMarkedAndItsEditorFixesIt() throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let start = AppFixtures.date(2026, 9, 24, 10, 40)
+        let conflicted = StudySession(pageTag: "chem", kind: .study, startedAt: start,
+                                      endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: start, updatedAt: start)
+        store.upsertSession(conflicted)
+        let listed = try XCTUnwrap(store.studySessions(on: start).first { $0.id == conflicted.id }, "listed on its day")
+        let day = try XCTUnwrap(StudyPeriod.day(containing: start).interval(in: calendar))
+        XCTAssertEqual(StudyText.line(listed, in: day, now: store.now, calendar: calendar),
+                       StudyText.time(start, calendar: calendar) + " · times conflict")
+        XCTAssertTrue(StudyText.spoken(listed, .of("chem", pages: store.takenPageTags, in: store), in: day, now: store.now,
+                                       calendar: calendar).hasSuffix(", times conflict"))
+        XCTAssertNotNil(StudySessionRow.warning(listed, isTimedByNoMac: false), "marked")
+        XCTAssertNil(StudySessionRow.warning(try afternoon(store), isTimedByNoMac: false), "a session that is fine is not")
+
+        controller.perform(.editStudySession, onSession: conflicted.id, on: start)
+        let draft = try XCTUnwrap(controller.sessionDraft)
+        XCTAssertNil(controller.sessionDraftRefusal, "its class can change as it is")
+        XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar),
+                       "The times conflict: the end is not after the start. Set its end, or delete it.")
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 11, 25), calendar: calendar)
+        XCTAssertEqual(controller.sessionDraft?.end, AppFixtures.date(2026, 9, 24, 11, 25))
+        XCTAssertNil(controller.sessionDraftRefusal)
+        controller.saveSessionDraft()
+        XCTAssertEqual(store.sessions[conflicted.id]?.endedAt, AppFixtures.date(2026, 9, 24, 11, 25))
+        XCTAssertFalse(store.sessions[conflicted.id]?.hasConflictingTimes ?? true)
+        XCTAssertEqual(controller.selectedSessionID, conflicted.id)
+
+        store.undo()
+        XCTAssertTrue(store.sessions[conflicted.id]?.hasConflictingTimes ?? false)
+        controller.perform(.editStudySession, onSession: conflicted.id, on: start)
+        controller.deleteSessionInDraft()
+        XCTAssertNil(store.sessions[conflicted.id], "deleted from its editor")
+        XCTAssertFalse(store.studySessions(on: start).contains { $0.id == conflicted.id })
+    }
+
+    // MARK: - The editor's keyboard and VoiceOver
+
+    /// The editor, mounted in a window of its own as the sheet is, with its draft open.
+    private func mountEditor(_ controller: AppController) async -> (NSWindow, NSView) {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: SessionEditorSheet(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 320),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        await settle(host)
+        return (window, host)
+    }
+
+    private func settle(_ view: NSView) async {
+        for _ in 0..<8 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+        }
+    }
+
+    private func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    /// The editor opens with the keyboard in its Start field, the time a correction most
+    /// often moves; Return there still saves, and Esc still cancels.
+    func testTheEditorOpensOnItsStartFieldAndReturnAndEscStillWork() async throws {
+        for (name, keyCode, characters) in [("Return", UInt16(36), "\r"), ("Esc", UInt16(53), "\u{1b}")] {
+            let store = fixture()
+            let controller = studyView(store)
+            let session = try afternoon(store)
+            controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+            let (window, host) = await mountEditor(controller)
+            defer { window.close() }
+            let picker = try XCTUnwrap(window.firstResponder as? NSDatePicker, "\(name): a time field holds the keyboard")
+            XCTAssertEqual(picker.datePickerElements, .hourMinute, "\(name): a time, not the day")
+            XCTAssertEqual(picker.dateValue, session.startedAt, "\(name): the Start field")
+
+            controller.sessionDraft?.kind = .homework
+            await settle(host)
+            window.sendEvent(try key(characters, code: keyCode, in: window))
+            await settle(host)
+            XCTAssertNil(controller.sessionDraft, "\(name) closed the editor")
+            XCTAssertEqual(store.sessions[session.id]?.kind, name == "Return" ? .homework : .study,
+                           name == "Return" ? "Return saved" : "Esc changed nothing")
+        }
+    }
+
+    /// VoiceOver hears why the editor cannot save the moment that changes, and nothing
+    /// while it can.
+    func testVoiceOverHearsWhyItCannotSaveWhenThatChanges() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        var heard: [String] = []
+        controller.announce = { heard.append($0) }
+        let session = try afternoon(store)
+        let running = try XCTUnwrap(store.runningSession)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountEditor(controller)
+        defer { window.close() }
+        XCTAssertEqual(heard, [], "nothing while it can save")
+
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 21, 10), calendar: calendar)
+        await settle(host)
+        let overlap = "Overlaps the session the timer is running, since \(StudyText.time(running.startedAt, calendar: calendar))."
+        XCTAssertEqual(heard, [overlap])
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 21, 20), calendar: calendar)
+        await settle(host)
+        XCTAssertEqual(heard, [overlap], "the same reason is not said again")
+        controller.sessionDraft?.setEndTime(session.startedAt.addingTimeInterval(10), calendar: calendar)
+        await settle(host)
+        XCTAssertEqual(heard, [overlap, "Too short to keep: a session lasts 30 seconds or more."])
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 16, 0), calendar: calendar)
+        await settle(host)
+        XCTAssertEqual(heard.count, 2, "nothing once it can save again")
     }
 
     // MARK: - A session no Mac is timing

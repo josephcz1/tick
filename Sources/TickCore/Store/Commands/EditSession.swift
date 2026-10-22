@@ -4,13 +4,15 @@ import Foundation
 ///
 /// Carries the session before and after: `previous == nil` starts it, `new == nil`
 /// deletes it, and both set changes the fields in ``fields``, which is also how a running
-/// session ends. A start sends every field; a change sends only ``fields``.
+/// session ends. A start sends every field; a change sends only ``fields``, except that a
+/// session's start and end always go together (``SessionField/interval``).
 public struct EditSession: Command {
     public let id: UUID
     public let previous: StudySession?
     public let new: StudySession?
 
-    /// The fields the user changed, which are all sync sends for a change.
+    /// The fields the user changed, which are all sync sends for a change, the start and the
+    /// end counting as one.
     public let fields: Set<SessionField>
 
     public let undoName: String

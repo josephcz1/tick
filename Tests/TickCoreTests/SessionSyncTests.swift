@@ -437,9 +437,6 @@ final class SessionSyncTests: XCTestCase {
 
     // MARK: - Fixing the record on two Macs
 
-    /// Each edit is one undo step on its Mac and reaches the other: A changes a session's
-    /// class while B moves its start and end, B adds time, then A deletes it; both Macs end
-    /// with the same sessions, in memory and on disk, and the same merged state.
     /// Two Macs change two independent things about one session at once, its class on one
     /// and its end on the other, and both survive on both; a delete on one against an edit
     /// on the other leaves it deleted on both, since edits never undo a delete.
@@ -476,6 +473,9 @@ final class SessionSyncTests: XCTestCase {
         }
     }
 
+    /// Each edit is one undo step on its Mac and reaches the other: A changes a session's
+    /// class while B moves its start and end, B adds time, then A deletes it; both Macs end
+    /// with the same sessions, in memory and on disk, and the same merged state.
     func testEditsAndAddedTimeConvergeOnBothMacs() async throws {
         let macs = try await TwoMacs.make()
         let session = try XCTUnwrap(macs.a.store.startTimer(page: "history"))

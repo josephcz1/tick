@@ -205,6 +205,13 @@ final class AppController {
     /// What is typed in the class picker's find field.
     var classPickerQuery = ""
 
+    /// The classes the picker lists, worked out once as it opens.
+    var classPickerChoices: [StudyClassChoice] = []
+
+    /// One more each time the window's list should take the keyboard back from a popover
+    /// of the window's own, which the window observes.
+    var listKeyboardRequests = 0
+
     /// Which of the picker's matches is highlighted, which `Return` picks.
     var classPickerHighlight = 0
 
@@ -288,6 +295,8 @@ final class AppController {
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
+        // `Cmd-K`, Choose Class…, also closes the picker it opened.
+        if action == .openClassPicker, isClassPickerOpen { return acceptsInput }
         guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
               !isClassPickerOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }

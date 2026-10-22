@@ -79,6 +79,11 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
+        // A popover of the window's own, the clock's class picker, gives the keyboard back
+        // as it closes, though the focus machine never left browsing.
+        .onChange(of: controller.listKeyboardRequests) { _, _ in
+            if store.focus == .browsing { listHasKeyboard = true }
+        }
         // A capture bar that goes away while it holds the keyboard, as when the Study view
         // is shown with the field holding it, hands it to the list, so `Return` and `Space`
         // reach the card.

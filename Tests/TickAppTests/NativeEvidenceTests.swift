@@ -1753,11 +1753,11 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(timer.contains("0:45:00") && timer.contains("45 min"), timer)
 
         let open = try await pickerFrames("03-picker-open")
-        for text in ["Find a class", "Recent", "World History", "Calculus", "Spanish", "No class"] {
+        for text in ["Find a class", "World History", "Calculus", "Spanish", "No class"] {
             XCTAssertTrue(open.contains(text), "\(text) is in the picker: \(open)")
         }
         let filtered = try await pickerFrames("04-picker-filtered", typing: "is")
-        XCTAssertTrue(filtered.contains("Matches") && filtered.contains("World History"), filtered)
+        XCTAssertTrue(filtered.contains("World History"), filtered)
         XCTAssertEqual(controller.classPickerMatches.map(\.name), ["World History", "Spanish", "Organic Chemistry"],
                        "any part of a name: hIStory, SpanISh, ChemIStry")
         controller.closeClassPicker()
@@ -3874,6 +3874,10 @@ final class NativeEvidenceTests: XCTestCase {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
+        let size = NSImage(contentsOf: url)?.size ?? .zero
+        guard size.width > 0, size.height > 0 else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent) holds no image"])
+        }
         try VNImageRequestHandler(url: url).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
@@ -4055,24 +4059,70 @@ private final class MenuPeek: NSObject {
     let screenshot: URL
     var error: (any Error)?
     private var trackedMenu: NSMenu?
+    private var hasEnded = false
+    private var looks = 0
 
     init(window: NSWindow, screenshot: URL) {
         self.window = window
         self.screenshot = screenshot
+        // A capture that never ran must not leave the last run's file to be read instead.
+        try? FileManager.default.removeItem(at: screenshot)
     }
 
     @objc func menuOpened(_ notification: Notification) {
-        guard let menu = notification.object as? NSMenu else { return }
+        guard let menu = notification.object as? NSMenu, trackedMenu == nil else { return }
         trackedMenu = menu
-        let timer = Timer(timeInterval: 0.25, repeats: false) { [self] _ in
+        NotificationCenter.default.addObserver(self, selector: #selector(menuClosed(_:)),
+                                               name: NSMenu.didEndTrackingNotification, object: menu)
+        look(after: 0.25)
+    }
+
+    @objc func menuClosed(_ notification: Notification) {
+        hasEnded = true
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
+    }
+
+    /// The window server's number for this process's menu window that is on screen and
+    /// fully opaque, the newest of them: never the last menu's still fading away.
+    private static func openMenuWindowNumber() -> Int? {
+        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.filter { info in
+            (info[kCGWindowOwnerPID as String] as? Int32) == ProcessInfo.processInfo.processIdentifier
+                && (info[kCGWindowLayer as String] as? Int) == level
+                && ((info[kCGWindowAlpha as String] as? Double) ?? 0) >= 1
+                && ((info[kCGWindowBounds as String] as? [String: Double])?["Height"] ?? 0) > 10
+        }.compactMap { $0[kCGWindowNumber as String] as? Int }.max()
+    }
+
+    /// Capture the menu once its window is up, opaque and drawn, looking again every 50 ms,
+    /// and again if a capture came back empty; never acting on a menu that has closed.
+    private func look(after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [self] _ in
             MainActor.assumeIsolated {
-                do {
-                    let menuWindow = NSApp.windows.first { $0.isVisible && $0.level == .popUpMenu }
-                    try ContextMenuEvidenceDriver.snapshot(menuWindow ?? window, to: screenshot)
-                } catch {
-                    self.error = error
+                guard !hasEnded else { return }
+                looks += 1
+                if let number = Self.openMenuWindowNumber() {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    process.arguments = ["-x", "-o", "-l\(number)", screenshot.path]
+                    do {
+                        try process.run()
+                        process.waitUntilExit()
+                    } catch {
+                        self.error = error
+                    }
+                    let drawn = NSImage(contentsOf: screenshot).map { $0.size.width > 0 && $0.size.height > 0 } ?? false
+                    if drawn || looks >= 60 {
+                        trackedMenu?.cancelTracking()
+                        return
+                    }
+                } else if looks >= 60 {
+                    error = CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "the menu's window never appeared"])
+                    trackedMenu?.cancelTracking()
+                    return
                 }
-                trackedMenu?.cancelTracking()
+                look(after: 0.05)
             }
         }
         RunLoop.main.add(timer, forMode: .eventTracking)

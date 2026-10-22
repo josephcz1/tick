@@ -134,9 +134,17 @@ extension AppController {
 
     /// The classes the picker lists for what is typed in its find field: every class
     /// whose name, or tag, holds the words anywhere in it, ignoring case, in the picker's
-    /// order; all of them while nothing is typed.
+    /// order; all of them while nothing is typed. Read from the classes the picker took as
+    /// it opened, so typing and moving the highlight work them out no more.
     var classPickerMatches: [StudyClassChoice] {
-        StudyClassChoice.matching(classPickerQuery, in: studyClassChoices)
+        StudyClassChoice.matching(classPickerQuery, in: classPickerChoices)
+    }
+
+    /// The order `Left` and `Right` step the class in: the sidebar's, then No class. Not
+    /// the picker's, which moves with every start, so `Right` from a class means the same
+    /// class tomorrow as today.
+    var studyClassStepOrder: [String?] {
+        store.sidebarPages().map { Optional($0.tag) } + [nil]
     }
 
     // MARK: The class picker
@@ -149,8 +157,9 @@ extension AppController {
         guard acceptsInput, !isShowingShortcuts, isStudyViewShown, studyCardFace.takesChoices else { return }
         settleStudyLength()
         classPickerQuery = ""
+        classPickerChoices = studyClassChoices
         let picked = studyCardSetup.pageTag
-        classPickerHighlight = studyClassChoices.firstIndex { $0.tag == picked } ?? 0
+        classPickerHighlight = classPickerChoices.firstIndex { $0.tag == picked } ?? 0
         isClassPickerOpen = true
     }
 
@@ -161,6 +170,10 @@ extension AppController {
         isClassPickerOpen = false
         classPickerQuery = ""
         classPickerHighlight = 0
+        classPickerChoices = []
+        // The window's list takes the keyboard back from the popover's find field, so
+        // `Return` and `Space` reach the clock at once.
+        listKeyboardRequests &+= 1
     }
 
     /// The find field's text changed: the list filters, and the first match is highlighted.
@@ -197,22 +210,24 @@ extension AppController {
         closeClassPicker()
     }
 
-    /// `Left` or `Right` on the Study view while the picker is closed: the class before or
-    /// after the one picked, in the picker's order, stopping at either end.
+    /// `Left` or `Right` on the Study view while the picker is closed and nothing in the
+    /// list is picked: the class before or after the one picked, in
+    /// ``studyClassStepOrder``, stopping at either end.
     func stepStudyClass(by delta: Int) {
         guard let next = steppedStudyClass(by: delta) else { return }
-        pickStudyClass(next.tag)
+        pickStudyClass(studyClassStepOrder[next])
     }
 
-    /// The class `Left` or `Right` would pick, or `nil` at that end of the list or while
-    /// the clock takes no choices.
-    func steppedStudyClass(by delta: Int) -> StudyClassChoice? {
-        guard studyCardFace.takesChoices else { return nil }
-        let choices = studyClassChoices
+    /// Where in ``studyClassStepOrder`` `Left` or `Right` would land, or `nil` at that end,
+    /// while the clock takes no choices, or while a session in the list is picked, whose
+    /// keys they would otherwise steal.
+    func steppedStudyClass(by delta: Int) -> Int? {
+        guard studyCardFace.takesChoices, selectedSessionID == nil, store.selectedTaskID == nil else { return nil }
+        let order = studyClassStepOrder
         let picked = studyCardSetup.pageTag
-        let index = choices.firstIndex { $0.tag == picked } ?? 0
+        let index = order.firstIndex { $0 == picked } ?? 0
         let next = index + delta
-        return choices.indices.contains(next) && next != index ? choices[next] : nil
+        return order.indices.contains(next) && next != index ? next : nil
     }
 
     // MARK: Choosing
@@ -262,8 +277,10 @@ extension AppController {
     private func changeStudySetup(_ change: (inout StudySetup) -> Void) {
         guard acceptsInput, !isShowingShortcuts, studyCardFace.takesChoices else { return }
         settleStudyLength()
-        var setup = studyCardSetup
+        let before = studyCardSetup
+        var setup = before
         change(&setup)
+        guard setup != before else { return }
         store.studySetup = setup
         // A choice after a timer reached zero is for the next run: the clock shows it.
         store.clearFinishedRun()

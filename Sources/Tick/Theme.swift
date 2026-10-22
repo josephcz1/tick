@@ -380,7 +380,6 @@ enum Theme {
     static let studyPickerRowRadius: CGFloat = 5
     static let studyPickerMaxRows = 10
     static let studyPickerCheckWidth: CGFloat = 12
-    static let studyPickerHeaderFontSize: CGFloat = 10.5
 
     // The session editor, Edit Session… and Add Time…: a sheet on the window.
     static let sessionEditorWidth: CGFloat = 340

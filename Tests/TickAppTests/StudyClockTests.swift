@@ -86,7 +86,6 @@ final class StudyClockTests: XCTestCase {
         XCTAssertEqual(names(controller.classPickerMatches), ["No class"])
         controller.typeInClassPicker("zzz")
         XCTAssertEqual(controller.classPickerMatches, [])
-        controller.perform(.openClassPicker)
     }
 
     // MARK: - Its keys
@@ -191,7 +190,8 @@ final class StudyClockTests: XCTestCase {
         XCTAssertFalse(controller.isClassPickerOpen)
     }
 
-    /// Showing another list closes the picker, as it closes every popover.
+    /// Quick Capture's summon shows the Inbox through `show(_:)`, which closes the picker,
+    /// as it closes every popover, and hands the keyboard to the capture field.
     func testShowingAnotherListClosesThePicker() {
         let store = makeStore()
         let controller = onTheClock(store)
@@ -200,26 +200,44 @@ final class StudyClockTests: XCTestCase {
         controller.closeClassPicker()
         controller.toggleClassPicker()
         XCTAssertEqual(controller.classPickerQuery, "", "it opens empty")
+        XCTAssertTrue(controller.isClassPickerOpen)
         controller.perform(.show(.inbox))
         XCTAssertTrue(controller.isClassPickerOpen, "no command runs while it is open")
-        controller.closeClassPicker()
-        controller.perform(.show(.inbox))
+        controller.summonCapture()
+        XCTAssertFalse(controller.isClassPickerOpen, "showing the Inbox closed it")
+        XCTAssertEqual(store.destination, .inbox)
+        XCTAssertEqual(store.focus, .capturing)
+
         controller.perform(.show(.study))
         controller.toggleClassPicker()
         controller.startStudySetup()
         XCTAssertFalse(controller.isClassPickerOpen, "a start from elsewhere, such as the menu bar, closes it")
     }
 
+    /// `Cmd-K`, and Study ▸ Choose Class…, close the picker they opened.
+    func testCmdKClosesThePickerItOpened() {
+        let store = makeStore()
+        let controller = onTheClock(store)
+        controller.perform(.openClassPicker)
+        XCTAssertTrue(controller.isClassPickerOpen)
+        XCTAssertTrue(controller.canPerform(.openClassPicker), "enabled while it is open")
+        controller.perform(.openClassPicker)
+        XCTAssertFalse(controller.isClassPickerOpen)
+    }
+
     // MARK: - Left and Right
 
-    /// While the picker is closed, `Left` and `Right` step to the class before or after
-    /// the one picked, in the picker's order, stopping at either end, where the key goes
-    /// through; while it is open or a run goes on they do nothing.
-    func testLeftAndRightStepTheClassWhileThePickerIsClosed() {
+    /// While the picker is closed and nothing in the list is picked, `Left` and `Right`
+    /// step to the class before or after the one picked, in the sidebar's order then No
+    /// class, which no start changes, stopping at either end, where the key goes through;
+    /// while it is open or a run goes on they do nothing.
+    func testLeftAndRightStepTheClassInTheSidebarsOrder() {
         let store = makeStore()
-        store.studySetup = StudySetup(pageTag: "chem")
+        store.studySetup = StudySetup(pageTag: "art")
         let controller = onTheClock(store)
-        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "Organic Chemistry is first")
+        XCTAssertEqual(controller.studyClassStepOrder, ["art", "math", "chem", "history", nil],
+                       "Art, Calculus, Organic Chemistry, World History, as the sidebar lists them")
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "Art is first")
         XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
         XCTAssertEqual(store.studySetup.pageTag, "math")
         XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
@@ -230,6 +248,13 @@ final class StudyClockTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.leftArrow)))
         XCTAssertEqual(store.studySetup.pageTag, "history")
 
+        // A start makes a class the most recent in the picker, and moves nothing here.
+        controller.startStopwatch(page: "history")
+        controller.perform(.stopTimer)
+        store.studySetup = StudySetup(pageTag: "chem")
+        XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
+        XCTAssertEqual(store.studySetup.pageTag, "history", "the same next class as before")
+
         controller.toggleClassPicker()
         XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "the picker is open")
         XCTAssertEqual(store.studySetup.pageTag, "history")
@@ -239,6 +264,61 @@ final class StudyClockTests: XCTestCase {
         XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "running: the setup cannot change")
         XCTAssertFalse(controller.handle(KeyChord(.rightArrow)), "either way")
         XCTAssertEqual(store.studySetup.pageTag, "history")
+    }
+
+    /// With a session picked in the list, `Left` and `Right` leave the class alone and go
+    /// through; once nothing is picked they step it again.
+    func testLeftAndRightLeaveTheClassAloneWhileASessionIsPicked() throws {
+        let store = makeStore()
+        store.studySetup = StudySetup(pageTag: "chem")
+        let controller = onTheClock(store)
+        let session = try XCTUnwrap(store.sessions.values.first)
+        controller.selectStudySession(session.id, on: session.startedAt)
+        XCTAssertFalse(controller.handle(KeyChord(.rightArrow)), "a session is picked")
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)))
+        XCTAssertEqual(store.studySetup.pageTag, "chem")
+        controller.letGoOfSession(session.id)
+        XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
+        XCTAssertEqual(store.studySetup.pageTag, "history")
+    }
+
+    // MARK: - The keyboard after the picker
+
+    /// The picker opened with `Cmd-K` in a mounted window, a class typed and picked with
+    /// `Return`, then `Return` pressed in the window starts the timer: the list has the
+    /// keyboard back. The same after `Esc`.
+    func testTheWindowTakesTheKeyboardBackAsThePickerCloses() async throws {
+        for closing in ["Return", "Esc"] {
+            let store = makeStore()
+            store.studySetup = StudySetup(pageTag: "chem")
+            let controller = onTheClock(store)
+            _ = NSApplication.shared
+            let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
+            let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            await settle(host)
+
+            window.sendEvent(try key("k", code: 40, modifiers: .command, in: window))
+            let (popover, field) = try await pickerField(besides: window, host: host)
+            field.currentEditor()?.insertText("hist")
+            await settle(host)
+            popover.sendEvent(try key(closing == "Return" ? "\r" : "\u{1b}", code: closing == "Return" ? 36 : 53, in: popover))
+            await settle(host)
+            XCTAssertFalse(controller.isClassPickerOpen, closing)
+            XCTAssertEqual(store.studySetup.pageTag, closing == "Return" ? "history" : "chem", closing)
+
+            window.sendEvent(try key("\r", code: 36, in: window))
+            await settle(host)
+            guard case .running(let session) = store.studyTimer else {
+                window.close()
+                return XCTFail("\(closing): Return in the window started nothing")
+            }
+            XCTAssertEqual(session.pageTag, closing == "Return" ? "history" : "chem", closing)
+            window.close()
+        }
     }
 
     // MARK: - The length stepper
@@ -295,9 +375,54 @@ final class StudyClockTests: XCTestCase {
         store.clock = AppFixtures.clock.advanced(by: minutes(30))
         controller.studyTicker.tick()
         XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .done, digits: "0:00:00"))
+        controller.pickStudyClass("chem")
+        controller.pickStudyMode(.timer)
+        XCTAssertEqual(controller.studyCardFace.phase, .done, "a choice that changes nothing keeps Done")
         controller.stepStudyClass(by: 1)
         XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .ready, digits: "0:25:00"))
         XCTAssertNotNil(store.sessions.values.first { $0.pageTag == "chem" && $0.endedAt != nil }, "the record stays")
+    }
+
+    /// Idle, running and at `Done` the clock is one height, and its round button sits at
+    /// one place, so starting and stopping never moves the digits or the button.
+    func testTheClockKeepsItsHeightAndItsButtonInEveryState() async throws {
+        let store = makeStore()
+        store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: minutes(25))
+        let controller = onTheClock(store)
+        for width in [Theme.windowMinWidth, 900] {
+            func measure() async throws -> (height: CGFloat, buttonFoot: Int) {
+                let host = NSHostingView(rootView: StudyClockView(controller: controller).frame(width: width))
+                host.frame = NSRect(origin: .zero, size: host.fittingSize)
+                await settle(host)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                // Down the middle, the last strongly coloured pixel: the foot of the button's
+                // ring, below the digits, which are coloured too while running.
+                let column = bitmap.pixelsWide / 2
+                let foot = (0..<bitmap.pixelsHigh).last { row in
+                    guard let color = bitmap.colorAt(x: column, y: row)?.usingColorSpace(.sRGB) else { return false }
+                    return color.saturationComponent > 0.5 && color.brightnessComponent > 0.4
+                }
+                return (host.fittingSize.height, try XCTUnwrap(foot, "the button is drawn"))
+            }
+            let idle = try await measure()
+            controller.perform(.toggleStudy)
+            let running = try await measure()
+            store.clock = AppFixtures.clock.advanced(by: minutes(30))
+            controller.studyTicker.tick()
+            XCTAssertEqual(controller.studyCardPhase, .done)
+            let done = try await measure()
+            XCTAssertEqual(running.height, idle.height, "\(width): running is the height idle is")
+            XCTAssertEqual(done.height, idle.height, "\(width): and so is Done")
+            XCTAssertEqual(running.buttonFoot, idle.buttonFoot, "\(width): Stop sits where Start does")
+            XCTAssertEqual(done.buttonFoot, idle.buttonFoot, "\(width)")
+            store.clock = AppFixtures.clock
+            controller.pickStudyClass("chem")
+            controller.pickStudyMode(.stopwatch)
+            controller.pickStudyMode(.timer)
+        }
+        XCTAssertEqual(StudyClockHint.text(for: .running), "Return or Space stops", "the line under Stop says how")
+        XCTAssertEqual(StudyClockHint.text(for: .ready), "Return starts  ·  ⌘K picks a class")
     }
 
     // MARK: - A long class name
@@ -322,16 +447,17 @@ final class StudyClockTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// The popover's window and its find field, once the popover is up: a condition met
+    /// within turns of the main queue, never a time waited out.
     private func pickerField(besides window: NSWindow, host: NSView) async throws -> (NSWindow, NSTextField) {
-        for _ in 0..<40 {
+        for _ in 0..<50 {
             await settle(host)
             for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
                 if let field = descendants(candidate.contentView ?? NSView()).compactMap({ $0 as? NSTextField })
-                    .first(where: { $0.placeholderString == "Find a class" }) {
+                    .first(where: { $0.placeholderString == "Find a class" }), field.currentEditor() != nil {
                     return (candidate, field)
                 }
             }
-            try await _Concurrency.Task.sleep(for: .milliseconds(25))
         }
         XCTFail("the picker never opened")
         throw CancellationError()
@@ -341,8 +467,8 @@ final class StudyClockTests: XCTestCase {
         [view] + view.subviews.flatMap { descendants($0) }
     }
 
-    private func key(_ characters: String, code: UInt16, in window: NSWindow) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    private func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
     }

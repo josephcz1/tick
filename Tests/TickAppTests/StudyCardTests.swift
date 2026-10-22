@@ -83,6 +83,10 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(store.sessions[session.id]?.endedAt, AppFixtures.now + minutes(10))
         XCTAssertEqual(undo.undoActionName, "Stop Timer")
         XCTAssertEqual(store.sessions.count, 1)
+        store.undo()
+        XCTAssertEqual(store.studyTimer, .running(session), "one undo step puts it back running")
+        store.undo()
+        XCTAssertEqual(store.sessions, [:], "and the next takes back the start")
     }
 
     /// A class whose page has gone is let go: the card shows No class picked, and starts it.

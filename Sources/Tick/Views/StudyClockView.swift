@@ -23,7 +23,9 @@ struct StudyClockView: View {
         let _ = RedrawProbe.note("study.card")
         let phase = controller.studyCardPhase
         VStack(spacing: 0) {
-            ZStack {
+            // The running line sits where the controls' last row is, so the digits and the
+            // button never move between idle and running.
+            ZStack(alignment: .bottom) {
                 StudyClockSetup(controller: controller)
                     .opacity(phase == .running ? 0 : 1)
                     .allowsHitTesting(phase != .running)
@@ -422,9 +424,9 @@ struct StudyRoundButtonStyle: ButtonStyle {
     }
 }
 
-/// The line under the button: the keys while idle, `Done` first once a timer reached
-/// zero, and nothing while running, keeping its height.
-private struct StudyClockHint: View {
+/// The line under the button: the keys that start while idle, `Done` first once a timer
+/// reached zero, and the keys that stop while running.
+struct StudyClockHint: View {
     let phase: StudyCardFace.Phase
 
     var body: some View {
@@ -433,26 +435,36 @@ private struct StudyClockHint: View {
             case .ready:
                 Text(Self.keys)
             case .done:
-                Text("Done").fontWeight(.semibold).foregroundStyle(.secondary) + Text("  ·  " + Self.keys)
+                Text("Done").fontWeight(.semibold).foregroundStyle(.primary) + Text("  ·  " + Self.keys)
             case .running:
-                Text(" ")
+                Text(Self.stopKeys)
             }
         }
         .font(.system(size: Theme.studyClockHintFontSize))
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(.secondary)
         .lineLimit(1)
         .frame(height: Theme.studyClockHintHeight)
         .accessibilityIdentifier("study-keys")
     }
 
     static let keys = "Return starts  ·  ⌘K picks a class"
+    static let stopKeys = "Return or Space stops"
+
+    /// What the line says for `phase`, as plain text.
+    static func text(for phase: StudyCardFace.Phase) -> String {
+        switch phase {
+        case .ready: keys
+        case .done: "Done  ·  " + keys
+        case .running: stopKeys
+        }
+    }
 }
 
 // MARK: - The class picker
 
 /// The class picker, in a popover under the class button: a `Find a class` field holding
 /// the keyboard, then every class with this week's time on it, the most recently started
-/// first and No class last, the class picked now ticked. Typing filters by any part of a
+/// first and No class last, the class picked now ticked, under no header of its own. Typing filters by any part of a
 /// name; `Up` and `Down` move the highlight, `Return` picks it, `Esc` closes, and a click
 /// picks a row. A long name gives way at its end.
 struct StudyClassPicker: View {
@@ -482,12 +494,7 @@ struct StudyClassPicker: View {
             .background(StudyFindFieldBezel())
             .accessibilityIdentifier("study-class-find")
 
-            Text(controller.classPickerQuery.trimmingCharacters(in: .whitespaces).isEmpty ? "Recent" : "Matches")
-                .font(.system(size: Theme.studyPickerHeaderFontSize, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.top, 8)
-                .padding(.bottom, 3)
+            Color.clear.frame(height: Theme.studyPickerPadding)
 
             if matches.isEmpty {
                 Text("No class by that name")

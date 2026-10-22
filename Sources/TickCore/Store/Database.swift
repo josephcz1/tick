@@ -28,7 +28,7 @@ enum TaskDatabaseError: LocalizedError, Equatable, CustomStringConvertible {
         case .malformedPage(let tag): "page \(tag) cannot be read"
         case .malformedSession(let id): "study session \(id) cannot be read"
         case .staleStudySessions:
-            "the database was written by an earlier build of Tick whose study sessions had a kind, which this build cannot save"
+            "the database was written by an earlier build of Tick whose study sessions had a kind, which this build cannot save; reseed Tick Preview with a fresh copy to replace it"
         }
     }
 }

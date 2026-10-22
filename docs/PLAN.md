@@ -745,17 +745,17 @@ The top of the Study view is one clock, centred and alone above a hairline, that
 3. **The digits**: large, light, every digit the same width, hours, minutes and seconds, `0:00:00`, counting up for a stopwatch and down for a timer.
 4. **Start or Stop**: one round button, accent with `Start` while idle and red with `Stop` while running.
    `Return` or `Space` on the Study view presses it, and Study ▸ Start or Stop does too.
-   Under it, one quiet line while idle: `Return starts · ⌘K picks a class`.
+   Under it, one quiet line: `Return starts · ⌘K picks a class` while idle, `Return or Space stops` while running.
 
 Where the window is too narrow for the class, the switch and the length on one row, the class takes a row of its own above the other two; the decision counts the length's room while the stopwatch is picked, so switching between them never moves the clock.
-While a run goes on the controls give way to one line of text, `Organic Chemistry · 45 min timer` or `Organic Chemistry · Stopwatch`, keeping their height, so the clock is the same height idle and running.
+While a run goes on the controls give way to one line of text, `Organic Chemistry · 45 min timer` or `Organic Chemistry · Stopwatch`, where their last row was, so the digits and the button never move between idle and running.
 
-The class picker has a `Find a class` field that holds the keyboard as it opens, then every class with this week's time on it: the pages timed most recently first, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`AppController.studyClassChoices`).
+The class picker has a `Find a class` field that holds the keyboard as it opens, then, under no header, every class with this week's time on it: the pages timed most recently first, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`AppController.studyClassChoices`).
 The class picked now is ticked and highlighted as the picker opens.
 Typing filters by any part of a name, or of a page's tag, ignoring case, and highlights the first match; `Up` and `Down` move the highlight, stopping at either end; `Return` picks the highlighted class and closes the picker; `Esc` or a click outside closes it and changes nothing; a click on a row picks it, and the pointer over a row highlights it, as a menu's.
 A long name gives way at its end in a row, its time kept, and the list scrolls past ten rows.
-While the picker is open no command runs on the window; showing another list, or a timer starting from the menu bar, closes it.
-With the picker closed, `Left` and `Right` on the Study view, and Study ▸ Previous Class and Next Class, step to the class before or after the one picked, in the picker's order, stopping at either end, where the key goes through.
+While the picker is open no command runs on the window but `Cmd-K`, which closes it; showing another list, or a timer starting from the menu bar, closes it, and the window's list takes the keyboard back, so `Return` then starts.
+With the picker closed and no session picked in the list, `Left` and `Right` on the Study view, and Study ▸ Previous Class and Next Class, step to the class before or after the one picked in the sidebar's order, then No class, stopping at either end, where the key goes through; the sidebar's order, not the picker's, since a start moves a class to the top of the picker and `Right` from a class should mean the same class tomorrow.
 
 The setup, the class, mode and length, is remembered on this Mac (`tick.studySetup`, through `SessionState`) and never synced, so opening Study and pressing `Return` starts it again.
 Every start records it: the clock's, and a page's play button or the menu bar's Start, which start a stopwatch and keep the timer's length for next time.
@@ -769,7 +769,7 @@ A running session the run does not hold, such as one started before runs were ke
 
 - **Ready:** the controls, and the digits at `0:00:00` for the stopwatch, or the timer's length, `0:45:00`, in the text's colour.
 - **Running:** the setup as one line of text, which cannot change until the run ends; the digits in the accent colour, the stopwatch's counting up its session and the timer's counting down the time it has left, whole seconds rounded up, so it reads `0:00:00` only at zero; then Stop.
-- **Done:** when a timer reaches zero, the digits read `0:00:00` in secondary and the line under the button begins with `Done`, until the next start or a change of the setup, which shows what the clock will start.
+- **Done:** when a timer reaches zero, the digits read `0:00:00` in secondary and the line under the button begins with `Done`, until the next start or a change of the setup, which shows what the clock will start; a choice that changes nothing, such as the class already picked, keeps `Done`.
 
 It reaches zero at its session's start plus its length, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
 A finished timer is a record: the end is no undo step, since the user did not make it, and it takes every study timer step off both undo stacks, this run's Start and Stop, every earlier run's, and every edit, Set End or delete of a session made while it ran, which are all filed under one target of their own (`TaskStore.timerUndo`), so no `Cmd-Z` deletes time a run recorded and no undo or redo brings a session back running past zero; `Cmd-Z` then reaches the last task edit, or fix to a session already ended, before it, which keep their undo.
@@ -872,9 +872,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Clock: 22 pt above and below, centred, over a hairline at the separator's 5.5 % inset as the rows' are; 16 pt between the controls, the digits and the button, and 14 pt before the line of keys.
   The class button and the length stepper share one bezel, 22 pt high as the segmented switch between them, with a 6 pt radius, white over a hairline at 16 % black in light and #3a3a3d over 13 % white in dark, and the faintest shadow; the class button has 11 pt before its 13 pt name and ends 4 pt after a 16 pt accent square holding a white 8.5 pt bold double chevron, 8 pt after the name; the stepper is a 10 pt semibold `-` and `+` in secondary, primary when hovered, 24 pt wide either side of an 86 pt value in 13 pt, its border the accent while it is typed in; controls are 10 pt apart, and 8 pt between their rows when they wrap.
   The digits are 64 pt light with every digit the same width, primary when ready, accent while running, secondary at `Done`.
-  The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt tertiary keys under it, its `Done` semibold secondary.
+  The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt secondary keys under it, its `Done` semibold primary.
   While a run goes on, the controls give way to one 22 pt line, the class's name in 13 pt semibold and its mode in secondary.
-- Class picker: a popover 260 pt wide with 6 pt of padding; a 26 pt find field on the text background with a 6 pt radius and an accent border; a 10.5 pt semibold secondary `Recent` or `Matches`; rows 26 pt high, a 12 pt column for an accent tick, the name in 13 pt and this week's time in 11.5 pt secondary tabular figures at the trailing edge, the highlighted row filled with the accent in a 5 pt radius with white words.
+- Class picker: a popover 260 pt wide with 6 pt of padding; a 26 pt find field on the text background with a 6 pt radius and an accent border, 6 pt above the rows; rows 26 pt high, a 12 pt column for an accent tick, the name in 13 pt and this week's time in 11.5 pt secondary tabular figures at the trailing edge, the highlighted row filled with the accent in a 5 pt radius with white words.
 - Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, and stepper date and time fields.
   Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
 - Row height 34 pt.

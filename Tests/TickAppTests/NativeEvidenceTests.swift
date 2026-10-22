@@ -1616,6 +1616,138 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
     }
 
+    /// Dragging in Today among a deadline and carried rows: a row planned for today carried
+    /// up toward the carried rows and over them keeps its gap at the top of today's rows,
+    /// where a drop there lands it, and lands there; a carried row moves among its own day's
+    /// rows, and dropped among today's joins them rescheduled. Window captures, light and
+    /// dark, mid-drag and after each drop, and the frames of the first drop's glide.
+    func testDraggingInTodayAmongCarriedRows() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("drag-today-carried")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        func task(_ title: String, planned: Date? = nil, deadline: Date? = nil, sortKey: Double) -> TickTask {
+            var task = AppFixtures.task(title, dueAt: deadline == nil ? today : nil, sortKey: sortKey)
+            task.plannedFor = deadline == nil ? planned ?? today : nil
+            task.deadlineAt = deadline
+            return task
+        }
+        let friday = AppFixtures.date(2026, 9, 18)
+        let rows = [task("hand in the essay", deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+                    task("call the bank", planned: friday, sortKey: 1), task("renew passport", planned: friday, sortKey: 2),
+                    task("book the dentist", planned: AppFixtures.date(2026, 9, 21), sortKey: 1),
+                    task("pay rent", sortKey: 1), task("water the plants", sortKey: 2), task("buy milk", sortKey: 3)]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.addStep(to: rows[1].id, title: "find the account number")
+        store.addStep(to: rows[1].id, title: "ask about the fee")
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, animates: true, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+        XCTAssertEqual(store.todayRows().map(\.title), rows.map(\.title))
+
+        // The window as the screen shows it, light and dark. A dark frame is the same window
+        // drawn dark: a drag, held by the list's state, carries on through it.
+        func frames(_ name: String) async throws {
+            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-light.png"))
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, animates: true, sidebar: true)
+            await settle(host)
+            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, animates: true, sidebar: true)
+            await settle(host)
+        }
+        try await frames("01-rest")
+
+        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
+            $0.convert($0.bounds, to: nil).minX >= Theme.sidebarWidth
+        }, "the list scrolls")
+        let document = try XCTUnwrap(scrollView.documentView)
+        func layout() -> ListLayout {
+            ListLayout(blocks: store.groupedEntries().map {
+                SectionBlock(group: $0.group, entries: $0.entries, isCollapsed: false, isCollapsible: false)
+            })
+        }
+        func windowPoint(contentY: CGFloat) -> NSPoint {
+            let x = Theme.separatorInset + 20
+            return document.convert(NSPoint(x: x, y: document.isFlipped ? contentY : document.bounds.height - contentY), to: nil)
+        }
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        /// Grabs `title`'s row and carries it by `travel` points, a step at a time.
+        func grab(_ title: String) throws -> (view: NSView, rowY: CGFloat) {
+            let id = try XCTUnwrap(store.tasks.first { $0.title == title }?.id)
+            let frame = try XCTUnwrap(layout().frame(of: id))
+            let rowY = frame.minY + frame.height / 2
+            let view = try XCTUnwrap(host.hitTest(host.convert(windowPoint(contentY: rowY), from: nil)))
+            view.mouseDown(with: try mouse(.leftMouseDown, at: windowPoint(contentY: rowY)))
+            return (view, rowY)
+        }
+        func carry(_ grabbed: (view: NSView, rowY: CGFloat), to travel: CGFloat) async throws {
+            let steps = Int((abs(travel) / 10).rounded(.up))
+            for step in 1...max(1, steps) {
+                let point = windowPoint(contentY: grabbed.rowY + travel * CGFloat(step) / CGFloat(max(1, steps)))
+                grabbed.view.mouseDragged(with: try mouse(.leftMouseDragged, at: point))
+                await settle(host)
+            }
+        }
+
+        // Buy milk, carried up toward the carried rows, then over them and over the
+        // deadline: its gap stays at the top of today's rows the whole way.
+        let milk = try grab("buy milk")
+        try await carry(milk, to: -Theme.rowHeight * 2)
+        XCTAssertTrue(store.isInteracting, "the drag is under way")
+        try await frames("02-planned-row-toward-the-carried-rows")
+        try await carry(milk, to: -Theme.rowHeight * 4)
+        try await frames("03-planned-row-over-the-carried-rows")
+        try await carry(milk, to: -Theme.rowHeight * 7)
+        try await frames("04-planned-row-over-the-deadline")
+        try await carry(milk, to: -Theme.rowHeight * 5)
+        try await recordFrames(of: window, for: .milliseconds(500), to: output.appendingPathComponent("05-drop-glide")) {
+            milk.view.mouseUp(with: try mouse(.leftMouseUp, at: windowPoint(contentY: milk.rowY - Theme.rowHeight * 5)))
+        }
+        XCTAssertFalse(store.isInteracting, "the drag is over")
+        XCTAssertEqual(store.todayRows().map(\.title),
+                       ["hand in the essay", "call the bank", "renew passport", "book the dentist", "buy milk", "pay rent",
+                        "water the plants"], "it landed at the top of today's rows")
+        try await frames("06-after-the-drop")
+
+        // Renew passport, carried up among Friday's rows, above call the bank and its subtasks.
+        let passport = try grab("renew passport")
+        try await carry(passport, to: -(Theme.rowHeight + Theme.subtaskRowHeight * 2))
+        try await frames("07-carried-row-among-its-days-rows")
+        // And down past Monday's row, where it joins today's.
+        try await carry(passport, to: Theme.rowHeight * 2)
+        try await frames("08-carried-row-joining-todays-rows")
+        passport.view.mouseUp(with: try mouse(.leftMouseUp, at: windowPoint(contentY: passport.rowY + Theme.rowHeight * 2)))
+        await settle(host)
+        XCTAssertFalse(store.isInteracting, "the drag is over")
+        let moved = try XCTUnwrap(store.tasks.first { $0.title == "renew passport" })
+        XCTAssertEqual(store.todayGroup(of: moved), .planned, "rescheduled to today")
+        XCTAssertEqual(store.todayRows().map(\.title),
+                       ["hand in the essay", "call the bank", "book the dentist", "buy milk", "renew passport", "pay rent",
+                        "water the plants"])
+        try await frames("09-after-joining-todays-rows")
+    }
+
     /// The hover `+` on a task with subtasks and on one with a carry badge and none, the
     /// add row it opens with a draft typed into it, the row again after two subtasks were
     /// added one after another, and a ticked-off task whose open subtask stays readable;

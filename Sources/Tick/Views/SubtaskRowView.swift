@@ -210,12 +210,29 @@ struct RowSelection: View {
 struct RowSeparator: View {
     let isShown: Bool
 
+    /// How much of the hairline shows: all of it but on a dropped block gliding onto its
+    /// row, whose hairline comes in as it lands.
+    @Environment(\.rowSeparatorStrength) private var strength
+
     var body: some View {
         if isShown {
             Rectangle()
                 .fill(Theme.separatorColor)
                 .frame(height: Theme.separatorHeight)
                 .padding(.leading, Theme.separatorInset)
+                .opacity(strength)
         }
+    }
+}
+
+private struct RowSeparatorStrengthKey: EnvironmentKey {
+    static let defaultValue: Double = 1
+}
+
+extension EnvironmentValues {
+    /// How much of a row's hairline shows, from nothing to all of it. See ``RowSeparator``.
+    var rowSeparatorStrength: Double {
+        get { self[RowSeparatorStrengthKey.self] }
+        set { self[RowSeparatorStrengthKey.self] = newValue }
     }
 }

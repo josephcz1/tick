@@ -34,7 +34,8 @@ final class DragGapTests: XCTestCase {
         controller = nil
     }
 
-    private func mount(_ tasks: [TickTask], steps: [(UUID, String)] = [], showing destination: Destination = .today) async throws {
+    private func mount(_ tasks: [TickTask], steps: [(UUID, String)] = [], showing destination: Destination = .today,
+                       animates: Bool = false) async throws {
         _ = NSApplication.shared
         let made = AppFixtures.store(tasks: tasks)
         undo = made.undo
@@ -44,7 +45,7 @@ final class DragGapTests: XCTestCase {
         controller.perform(.show(destination))
         controller.perform(.clearCaptureAndBrowse)
         controller.store.selectedTaskID = nil
-        host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
+        host = NSHostingView(rootView: FocusHandoffSurface(controller: controller, animates: animates))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
                           styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -459,5 +460,308 @@ final class DragGapTests: XCTestCase {
         controller.store.rollDayForwardIfNeeded()
         XCTAssertFalse(controller.store.hasPendingRoll, "nothing holds a day roll back")
         XCTAssertEqual(controller.store.todayRows().count, tasks.count, "every row is still there")
+    }
+
+    // MARK: - Only where the row lands
+
+    /// A task due today, planned for `planned` and with an optional deadline.
+    private func task(_ title: String, planned: Date? = nil, deadline: Date? = nil, sortKey: Double) -> TickTask {
+        var task = AppFixtures.task(title, dueAt: deadline == nil ? AppFixtures.date(2026, 9, 22) : nil, sortKey: sortKey)
+        task.plannedFor = deadline == nil ? planned ?? task.dueAt : nil
+        task.deadlineAt = deadline
+        return task
+    }
+
+    /// Today: a deadline, two rows carried from Friday, then three planned for today. A row
+    /// planned for today carried up over the carried rows and the deadline keeps its gap at
+    /// the top of today's rows, where a drop there lands it: the deadline and the carried
+    /// rows never move, and let go over them it lands at the top of today's, nothing moving.
+    func testARowPlannedForTodayCarriedOverTheCarriedRowsKeepsItsGapBelowThem() async throws {
+        let friday = AppFixtures.date(2026, 9, 18)
+        let tasks = [task("hand in the essay", deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+                     task("call the bank", planned: friday, sortKey: 1), task("renew passport", planned: friday, sortKey: 2),
+                     task("pay rent", sortKey: 1), task("water the plants", sortKey: 2), task("buy milk", sortKey: 3)]
+        try await mount(tasks)
+        XCTAssertEqual(controller.store.todayRows().map(\.title), tasks.map(\.title))
+        let (deadline, carried, planned, milk) = (tasks[0], Array(tasks[1...2]), Array(tasks[3...4]), tasks[5])
+
+        // At rest a row every 34 pt from 40: the deadline, Friday's two, then today's three.
+        var rest: [UUID: [[Int]]] = [:]
+        for (index, task) in tasks.enumerated() { rest[task.id] = try band(contentY: header + row * CGFloat(index) + row / 2) }
+        controller.store.selectedTaskID = milk.id
+        await settle()
+        let tintInset = try XCTUnwrap(try tintTop(), "a selected row is tinted") - (header + row * 5)
+        controller.store.selectedTaskID = nil
+        await settle()
+
+        // With `buy milk` taken out its places are only today's: 3 at 142, the top of
+        // today's rows, 4 at 176 and its own, 5 at 210. Never 0 to 2, among the deadline and
+        // the carried rows, where a drop would land it at 3 anyway.
+        let places: [CGFloat] = [142, 176, 210]
+        let start = try point(x: Theme.separatorInset + 40, contentY: header + row * 5 + row / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        var landing: Int?
+        var lastTravel: CGFloat = 0
+        var overCarried = false
+        for travel in [20, 40, 60, 80, 100, 120, 140, 160, 180, 200, 170, 150] as [CGFloat] {
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + travel)))
+            lastTravel = travel
+            await settle()
+            guard controller.store.isInteracting else { continue }
+            guard let tint = await liftedTint() else {
+                XCTFail("travel \(travel): the drag is under way and its block is never drawn")
+                continue
+            }
+            let liftedTop = tint - tintInset
+            overCarried = overCarried || liftedTop < 142 - row
+            landing = nearest(liftedTop, among: places)
+            guard let place = landing else { continue }
+            func clear(_ top: CGFloat) -> Bool { top + row <= liftedTop - 4 || top >= liftedTop + row + 10 }
+            for (index, still) in ([deadline] + carried).enumerated() where clear(header + row * CGFloat(index)) {
+                XCTAssertEqual(changed(try band(contentY: header + row * CGFloat(index) + row / 2), try XCTUnwrap(rest[still.id])), 0,
+                               "travel \(travel): \(still.title) never moves")
+            }
+            for (index, other) in planned.enumerated() {
+                let top = 142 + row * CGFloat(index) + (index >= place ? row : 0)
+                guard clear(top) else { continue }
+                XCTAssertEqual(changed(try band(contentY: top + row / 2), try XCTUnwrap(rest[other.id])), 0,
+                               "travel \(travel): \(other.title) is drawn at \(top), with the gap at \(places[place])")
+            }
+        }
+        XCTAssertTrue(overCarried, "the block was carried up over the carried rows")
+        XCTAssertEqual(landing, 0, "and its gap stayed at the top of today's")
+
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y + lastTravel)))
+        await settle()
+        XCTAssertFalse(controller.store.isInteracting, "the drag is over")
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [deadline.id] + carried.map(\.id) + [milk.id] + planned.map(\.id),
+                       "it landed at the top of today's rows")
+        for (index, task) in ([deadline] + carried).enumerated() {
+            XCTAssertEqual(changed(try band(contentY: header + row * CGFloat(index) + row / 2), try XCTUnwrap(rest[task.id])), 0,
+                           "\(task.title) is where it was")
+        }
+        for (index, task) in planned.enumerated() {
+            XCTAssertEqual(changed(try band(contentY: 176 + row * CGFloat(index) + row / 2), try XCTUnwrap(rest[task.id])), 0,
+                           "\(task.title) is where the gap had it: nothing moved as the block landed")
+        }
+        XCTAssertGreaterThan(inkPixels(try band(contentY: 142 + row / 2)), 50, "buy milk is drawn at the top of today's")
+    }
+
+    // MARK: - With animations on
+
+    /// Where the first ink is in a one-point column at `x`, from content `top` down `height`.
+    private func firstInk(x: CGFloat, top: CGFloat, height: CGFloat) throws -> CGFloat? {
+        let column = try pixels(x: x, width: 1, contentY: top + height / 2, height: height)
+        for index in 0..<(column.pixels.count / column.wide) where column.pixels[index * column.wide].contains(where: { $0 < 160 }) {
+            return top + CGFloat(index) / column.scale
+        }
+        return nil
+    }
+
+    /// The darkest of a one-point column at `x` from content `top` down `height`, out of 255
+    /// in its darkest channel: a hairline over white is about 241.
+    private func darkest(x: CGFloat, top: CGFloat, height: CGFloat) throws -> Int {
+        let column = try pixels(x: x, width: 1, contentY: top + height / 2, height: height)
+        return stride(from: 0, to: column.pixels.count, by: column.wide).map { column.pixels[$0].min() ?? 255 }.min() ?? 255
+    }
+
+    /// `measure` about every 4 ms for `duration`, as the window draws: the frames of an
+    /// animation, with the milliseconds since sampling began. The window draws between
+    /// samples, so each sees whatever frame was last drawn.
+    private func frames<Value>(for duration: Duration, _ measure: () throws -> Value) async throws -> [(ms: Double, value: Value)] {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var frames: [(ms: Double, value: Value)] = []
+        while clock.now - start < duration {
+            let elapsed = (clock.now - start).components
+            frames.append((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15, try measure()))
+            try await _Concurrency.Task.sleep(for: .milliseconds(4))
+        }
+        return frames
+    }
+
+    /// Picking a block up moves no row below it: its room closes as its gap opens in its
+    /// place, in one animation, so the total height above them never changes and they never
+    /// jump up and ease back down. Measured frame by frame with animations on: a long title
+    /// two rows under a block with subtasks stays within 1 pt from the moment the drag
+    /// starts until the block is carried into another place, and then the same probe sees
+    /// that title glide up between its two places, so it does watch frames mid-animation.
+    func testPickingUpABlockMovesNoRowBelowIt() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let titles = ["history essay", "call mom", "a much longer title that reaches far", "pay rent"]
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        try await mount(tasks, steps: [(tasks[0].id, "outline"), (tasks[0].id, "draft")], animates: true)
+        // At rest the essay's block runs 40 to 130, call mom to 164, the long title from 164.
+        let essayBlock = row + Theme.subtaskRowHeight * 2
+        let longTop = header + essayBlock + row
+        let probe: CGFloat = 200
+        _ = try await frames(for: .milliseconds(300)) { () }
+        let rest = try XCTUnwrap(try firstInk(x: probe, top: header, height: 220), "the probe finds the long title")
+        XCTAssertGreaterThan(rest, longTop)
+        XCTAssertLessThan(rest, longTop + row)
+
+        // Carried upward, over the header, its own place stays the nearest one.
+        let start = try point(x: Theme.separatorInset + 40, contentY: header + row / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        var travel: CGFloat = 0
+        while !controller.store.isInteracting, travel < 100 {
+            travel += 20
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + travel)))
+        }
+        XCTAssertTrue(controller.store.isInteracting, "the drag started")
+        let lifting = try await frames(for: .milliseconds(300)) { try firstInk(x: probe, top: header, height: 220) }
+        XCTAssertGreaterThan(lifting.count, 20, "frames were sampled through the lift")
+        for frame in lifting {
+            XCTAssertLessThanOrEqual(abs((frame.value ?? .infinity) - rest), 1,
+                                     "\(Int(frame.ms)) ms after the drag started the long title is at \(frame.value ?? -1), not \(rest)")
+        }
+        let lifted = await liftedTint()
+        XCTAssertNotNil(lifted, "the block was lifted all along")
+
+        // Carried down until its top is nearest place 2, under the long title, which glides
+        // up into the block's room.
+        grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - row * 2)))
+        let carrying = try await frames(for: .milliseconds(300)) { try firstInk(x: probe, top: header, height: 220) }
+        let moved = rest - essayBlock
+        XCTAssertEqual(carrying.last?.value ?? 0, moved, accuracy: 1, "the long title ends a block higher")
+        XCTAssertTrue(carrying.contains { ($0.value ?? 0) > moved + 4 && ($0.value ?? 0) < rest - 4 },
+                      "and is seen gliding: \(carrying.map { Int($0.value ?? -1) })")
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - row * 2)))
+        _ = try await frames(for: .milliseconds(300)) { () }
+        XCTAssertFalse(controller.store.isInteracting, "the drag is over")
+    }
+
+    /// A drop the store refuses, as when the row was ticked off while it was carried: the
+    /// block glides to where its row is, its own place, and the rows close back, rather
+    /// than gliding to the gap and the row then popping up at home.
+    func testADropTheStoreRefusesGlidesToWhereItsRowIs() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let titles = ["call mom", "pay rent", "water the plants", "walk the dog", "buy milk"]
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        try await mount(tasks, animates: true)
+        let milk = tasks[4]
+        let home = header + row * 4
+        controller.store.selectedTaskID = milk.id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        let tintInset = try XCTUnwrap(try tintTop(), "a selected row is tinted") - home
+        controller.store.selectedTaskID = nil
+        _ = try await frames(for: .milliseconds(200)) { () }
+
+        // Carried up three rows, its gap under call mom, at 74.
+        let start = try point(x: Theme.separatorInset + 40, contentY: home + row / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        for travel in stride(from: 20, through: 100, by: 20).map({ CGFloat($0) }) {
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + travel)))
+            _ = try await frames(for: .milliseconds(30)) { () }
+        }
+        _ = try await frames(for: .milliseconds(300)) { () }
+        XCTAssertTrue(controller.store.isInteracting, "the drag is under way")
+        let carried = try XCTUnwrap(try tintTop()) - tintInset
+        XCTAssertEqual(carried, home - 100, accuracy: 2, "carried up 100 pt")
+
+        // Ticked off while it is carried: the store takes no drop of a ticked-off row, and
+        // its row stays last, at home.
+        controller.store.toggleComplete(milk.id)
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y + 100)))
+        let landing = try await frames(for: .milliseconds(400)) { try tintTop().map { $0 - tintInset } }
+        XCTAssertFalse(controller.store.isInteracting, "the drag is over")
+        XCTAssertEqual(controller.store.todayRows().last?.id, milk.id)
+        XCTAssertEqual(landing.last?.value ?? 0, home, accuracy: 1, "the block came home")
+        XCTAssertTrue(landing.contains { ($0.value ?? 0) > carried + 8 && ($0.value ?? 0) < home - 8 },
+                      "gliding there: \(landing.map { Int($0.value ?? -1) })")
+    }
+
+    /// The landing block turns into its row with nothing popping in: the hairline under the
+    /// last subtask, which the carried block has none of, comes in as it lands, so whenever
+    /// it is drawn over its row the hairline is there, and stays when the row takes over.
+    func testALandingBlockHasItsRowsHairlineWhenItArrives() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let titles = ["history essay", "call mom", "pay rent", "buy milk"]
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        try await mount(tasks, steps: [(tasks[0].id, "outline"), (tasks[0].id, "draft")], animates: true)
+        let essay = tasks[0]
+        let essayBlock = row + Theme.subtaskRowHeight * 2
+        controller.store.selectedTaskID = essay.id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        let tintInset = try XCTUnwrap(try tintTop(), "a selected row is tinted") - header
+        // At rest, under the selected essay, its last subtask's hairline at 129 to 130.
+        let probe: CGFloat = 300
+        XCTAssertLessThan(try darkest(x: probe, top: header + essayBlock - 3, height: 6), 250, "the probe finds a hairline at rest")
+        controller.store.selectedTaskID = nil
+        _ = try await frames(for: .milliseconds(200)) { () }
+
+        // Carried down 40 pt: its place is 1, under call mom, at 74.
+        let start = try point(x: Theme.separatorInset + 40, contentY: header + row / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        var travel: CGFloat = 0
+        while !controller.store.isInteracting, travel < 100 {
+            travel += 20
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - travel)))
+            _ = try await frames(for: .milliseconds(30)) { () }
+        }
+        grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - 40)))
+        _ = try await frames(for: .milliseconds(300)) { () }
+        let landed = header + row
+        let hairline = landed + essayBlock
+        XCTAssertTrue(controller.store.isInteracting, "the drag is under way")
+
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 40)))
+        let landing = try await frames(for: .milliseconds(400)) { () -> (top: CGFloat?, line: Int) in
+            let top = try tintTop().map { $0 - tintInset }
+            return (top, try darkest(x: probe, top: hairline - 3, height: 6))
+        }
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [tasks[1].id, essay.id, tasks[2].id, tasks[3].id])
+        let over = landing.filter { abs(($0.value.top ?? 0) - landed) <= 0.5 }
+        XCTAssertFalse(over.isEmpty, "the block was seen over its row: \(landing.map { $0.value.top ?? -1 })")
+        for frame in over {
+            XCTAssertLessThan(frame.value.line, 250, "\(Int(frame.ms)) ms after the drop the block is over its row with no hairline")
+        }
+        XCTAssertLessThan(try darkest(x: probe, top: hairline - 3, height: 6), 250, "and the row has it")
+    }
+
+    /// A block deleted while it glides onto its row is let go: put back with Undo, its row
+    /// is drawn, and when the rows above it change it moves with them, with no copy of it
+    /// left over the row that takes its place.
+    func testABlockDeletedWhileItLandsLeavesNothingBehind() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let titles = ["call mom", "pay rent", "water the plants", "walk the dog", "buy milk"]
+        let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
+        try await mount(tasks, animates: true)
+        let (call, pay, water, walk) = (tasks[0], tasks[1], tasks[2], tasks[3])
+        let milkRest = try band(contentY: header + row * 4 + row / 2)
+
+        // Carried down two rows, under water the plants, and let go.
+        let start = try point(x: Theme.separatorInset + 40, contentY: header + row / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        for travel in [20, 40, 60] as [CGFloat] {
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - travel)))
+            _ = try await frames(for: .milliseconds(30)) { () }
+        }
+        _ = try await frames(for: .milliseconds(300)) { () }
+        XCTAssertTrue(controller.store.isInteracting, "the drag is under way")
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 60)))
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [pay.id, water.id, call.id, walk.id, tasks[4].id])
+        // Deleted before the block has glided onto its row, then put back.
+        controller.store.delete(call.id)
+        _ = try await frames(for: .milliseconds(400)) { () }
+        controller.store.undo()
+        _ = try await frames(for: .milliseconds(400)) { () }
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [pay.id, water.id, call.id, walk.id, tasks[4].id])
+        XCTAssertGreaterThan(inkPixels(try band(contentY: header + row * 2 + row / 2)), 50, "call mom's row is drawn")
+
+        // The rows above it go: call mom moves up with them, walk the dog into its place.
+        controller.store.delete(pay.id)
+        controller.store.delete(water.id)
+        _ = try await frames(for: .milliseconds(500)) { () }
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [call.id, walk.id, tasks[4].id])
+        XCTAssertGreaterThan(inkPixels(try band(contentY: header + row / 2)), 50, "call mom moved up")
+        XCTAssertEqual(changed(try band(contentY: header + row * 2 + row / 2), milkRest), 0,
+                       "buy milk is in call mom's old place, with nothing drawn over it")
+        XCTAssertEqual(inkPixels(try band(contentY: header + row * 3 + row / 2)), 0, "nothing is drawn below the rows")
     }
 }

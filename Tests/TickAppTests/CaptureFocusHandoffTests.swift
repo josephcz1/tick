@@ -341,6 +341,9 @@ struct FocusHandoffSurface: View {
     let controller: AppController
     /// The window's width: a test can make it narrower or wider, as a resize does.
     var width: CGFloat = 420
+    /// Off by default, so every frame a test reads is the end of its change; on, the
+    /// window animates as the app's does, for a test that judges the frames in between.
+    var animates = false
     @FocusState private var listHasKeyboard: Bool
 
     private var store: TaskStore { controller.store }
@@ -383,6 +386,6 @@ struct FocusHandoffSurface: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
-        .transaction { $0.disablesAnimations = true }
+        .transaction { if !animates { $0.disablesAnimations = true } }
     }
 }

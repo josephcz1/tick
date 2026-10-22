@@ -68,10 +68,10 @@ final class ListLayoutTests: XCTestCase {
         XCTAssertEqual(layout.blocks[1].headerMinY, octoberTop)
         XCTAssertEqual(layout.blocks[2].headerMinY, octoberTop + headerHeight, "a folded month is its header alone")
 
-        XCTAssertEqual(layout.dropPlan(liftedMinY: octoberTop - 4), DropPlan(group: tomorrow, index: 1))
-        XCTAssertEqual(layout.dropPlan(liftedMinY: octoberTop + headerHeight - 4), DropPlan(group: october, index: 0),
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: octoberTop - 4), DropPlan(group: tomorrow, index: 1))
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: octoberTop + headerHeight - 4), DropPlan(group: october, index: 0),
                        "a folded month still takes a drop")
-        XCTAssertEqual(layout.dropPlan(liftedMinY: octoberTop + headerHeight * 2 + rowHeight - 4),
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: octoberTop + headerHeight * 2 + rowHeight - 4),
                        DropPlan(group: november, index: 1))
     }
 
@@ -113,7 +113,7 @@ final class ListLayoutTests: XCTestCase {
         }
         let blocks = [SectionBlock(group: .section(.today), entries: rows.map { ListEntry(task: $0, steps: []) },
                                    isCollapsed: false, isCollapsible: false)]
-        let plan = closedUp(blocks, dragging: rows[0].id).dropPlan(liftedMinY: headerHeight + rowHeight * 3)
+        let plan = closedUp(blocks, dragging: rows[0].id).dropPlaces().plan(liftedMinY: headerHeight + rowHeight * 3)
         XCTAssertEqual(plan, DropPlan(group: .section(.today), index: 1), "after the other open row")
         let drawn = parted(blocks, dragging: rows[0].id, at: DropPlan(group: .section(.today), index: 1))
         XCTAssertEqual(drawn.gap, .init(minY: headerHeight + rowHeight, height: rowHeight))
@@ -122,7 +122,7 @@ final class ListLayoutTests: XCTestCase {
 
     func testDropAboveTheFirstRowIsPlaceZero() {
         let blocks = [block(.today, 3)]
-        let plan = closedUp(blocks, dragging: id(blocks, 0, 2)).dropPlan(liftedMinY: 0)
+        let plan = closedUp(blocks, dragging: id(blocks, 0, 2)).dropPlaces().plan(liftedMinY: 0)
         XCTAssertEqual(plan, DropPlan(group: .section(.today), index: 0))
         XCTAssertEqual(parted(blocks, dragging: id(blocks, 0, 2), at: DropPlan(group: .section(.today), index: 0)).gap?.minY,
                        headerHeight, "the gap opens under the header")
@@ -135,11 +135,11 @@ final class ListLayoutTests: XCTestCase {
         let layout = closedUp(blocks, dragging: id(blocks, 0, 0))
         let rowsTop = headerHeight
 
-        XCTAssertEqual(layout.dropPlan(liftedMinY: rowsTop + rowHeight * 0.49)?.index, 0, "its own place")
-        XCTAssertEqual(layout.dropPlan(liftedMinY: rowsTop + rowHeight * 0.51)?.index, 1)
-        XCTAssertEqual(layout.dropPlan(liftedMinY: rowsTop + rowHeight * 1.51)?.index, 2)
-        XCTAssertEqual(layout.dropPlan(liftedMinY: rowsTop + rowHeight * 2.51)?.index, 3)
-        XCTAssertEqual(layout.dropPlan(liftedMinY: rowsTop + rowHeight * 2.49)?.index, 2)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: rowsTop + rowHeight * 0.49)?.index, 0, "its own place")
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: rowsTop + rowHeight * 0.51)?.index, 1)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: rowsTop + rowHeight * 1.51)?.index, 2)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: rowsTop + rowHeight * 2.51)?.index, 3)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: rowsTop + rowHeight * 2.49)?.index, 2)
     }
 
     /// Dropping into a later section resolves to that section, which is reschedule
@@ -150,8 +150,8 @@ final class ListLayoutTests: XCTestCase {
         let layout = closedUp(blocks, dragging: id(blocks, 0, 0))
         // Taken out, Today's end is at 74 and Tomorrow's first place at 114.
         let todayEnd = headerHeight + rowHeight
-        XCTAssertEqual(layout.dropPlan(liftedMinY: todayEnd + headerHeight / 2 - 1), DropPlan(group: .section(.today), index: 1))
-        XCTAssertEqual(layout.dropPlan(liftedMinY: todayEnd + headerHeight / 2 + 1), DropPlan(group: .section(.tomorrow), index: 0))
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: todayEnd + headerHeight / 2 - 1), DropPlan(group: .section(.today), index: 1))
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: todayEnd + headerHeight / 2 + 1), DropPlan(group: .section(.tomorrow), index: 0))
     }
 
     // MARK: - Refusals
@@ -164,9 +164,9 @@ final class ListLayoutTests: XCTestCase {
         let layout = closedUp(blocks, dragging: id(blocks, 0, 0))
         let todayEnd = headerHeight + rowHeight
         let doneHeader = todayEnd + rowHeight
-        XCTAssertEqual(layout.dropPlan(liftedMinY: (todayEnd + doneHeader) / 2 - 1), DropPlan(group: .section(.today), index: 1))
-        XCTAssertNil(layout.dropPlan(liftedMinY: (todayEnd + doneHeader) / 2 + 1))
-        XCTAssertNil(layout.dropPlan(liftedMinY: layout.contentHeight + 500), "below Done too")
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: (todayEnd + doneHeader) / 2 - 1), DropPlan(group: .section(.today), index: 1))
+        XCTAssertNil(layout.dropPlaces().plan(liftedMinY: (todayEnd + doneHeader) / 2 + 1))
+        XCTAssertNil(layout.dropPlaces().plan(liftedMinY: layout.contentHeight + 500), "below Done too")
     }
 
     /// Past the end of the content the block still belongs to the last section, so a
@@ -175,19 +175,19 @@ final class ListLayoutTests: XCTestCase {
         let october = ListGroup.month(AppFixtures.date(2026, 10, 1))
         let blocks = [block(ListGroup.day(AppFixtures.date(2026, 9, 23)), 2), block(october, 2)]
         let layout = closedUp(blocks, dragging: id(blocks, 0, 0))
-        XCTAssertEqual(layout.dropPlan(liftedMinY: layout.contentHeight + 500), DropPlan(group: october, index: 2))
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: layout.contentHeight + 500), DropPlan(group: october, index: 2))
     }
 
     func testAnEmptyListHasNoDropPlan() {
         let layout = ListLayout(blocks: [])
-        XCTAssertNil(layout.dropPlan(liftedMinY: 0))
+        XCTAssertNil(layout.dropPlaces().plan(liftedMinY: 0))
         XCTAssertEqual(layout.contentHeight, 0)
     }
 
     /// A drop is aimed against the list with the block taken out, so a list with nothing
     /// taken out offers none.
     func testNothingTakenOutHasNoDropPlan() {
-        XCTAssertNil(ListLayout(blocks: [block(.today, 3)]).dropPlan(liftedMinY: headerHeight))
+        XCTAssertNil(ListLayout(blocks: [block(.today, 3)]).dropPlaces().plan(liftedMinY: headerHeight))
     }
 
     // MARK: - The gap
@@ -241,7 +241,7 @@ final class ListLayoutTests: XCTestCase {
         let block = rowHeight + subtask * 2
         let layout = closedUp(blocks, dragging: tasks[0].id)
         // Taken out, the other two rows run from the header down, 40 to 74 to 108.
-        XCTAssertEqual(layout.dropPlan(liftedMinY: headerHeight + rowHeight * 0.51), DropPlan(group: .section(.today), index: 1))
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: headerHeight + rowHeight * 0.51), DropPlan(group: .section(.today), index: 1))
         let drawn = parted(blocks, dragging: tasks[0].id, at: DropPlan(group: .section(.today), index: 1))
         XCTAssertEqual(drawn.gap, .init(minY: headerHeight + rowHeight, height: block))
         XCTAssertEqual(drawn.frame(of: tasks[1].id)?.minY, headerHeight)
@@ -286,17 +286,16 @@ final class ListLayoutTests: XCTestCase {
     /// stands as it did.
     func testADragThatWouldLandNowhereKeepsItsOwnPlaceOpen() {
         let blocks = [block(.today, 2), block(.done, 1)]
-        let layout = ListLayout(blocks: blocks)
         var drag = DragState(taskID: id(blocks, 0, 0), originGroup: .section(.today), originIndex: 0, blocks: blocks,
-                             layout: layout, closedUp: closedUp(blocks, dragging: id(blocks, 0, 0)),
+                             places: closedUp(blocks, dragging: id(blocks, 0, 0)).dropPlaces(), gapHeight: rowHeight,
                              originMinY: headerHeight, startContentY: headerHeight + 17,
                              contentY: headerHeight + 17, viewportY: 0, plan: nil)
         drag.contentY += rowHeight * 3
-        drag.plan = drag.closedUp.dropPlan(liftedMinY: drag.liftedMinY)
+        drag.plan = drag.places.plan(liftedMinY: drag.liftedMinY)
         XCTAssertNil(drag.plan, "over Done")
         XCTAssertEqual(drag.gap, DropPlan(group: .section(.today), index: 0))
         drag.contentY -= rowHeight * 2
-        drag.plan = drag.closedUp.dropPlan(liftedMinY: drag.liftedMinY)
+        drag.plan = drag.places.plan(liftedMinY: drag.liftedMinY)
         XCTAssertEqual(drag.gap, DropPlan(group: .section(.today), index: 1))
     }
 
@@ -335,8 +334,8 @@ final class ListLayoutTests: XCTestCase {
         let block = rowHeight + subtask * 2
         let layout = closedUp(blocks, dragging: tasks[2].id)
         // The first block's midpoint is inside its subtasks.
-        XCTAssertEqual(layout.dropPlan(liftedMinY: headerHeight + block * 0.49)?.index, 0)
-        XCTAssertEqual(layout.dropPlan(liftedMinY: headerHeight + block * 0.51)?.index, 1)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: headerHeight + block * 0.49)?.index, 0)
+        XCTAssertEqual(layout.dropPlaces().plan(liftedMinY: headerHeight + block * 0.51)?.index, 1)
         let drawn = parted(blocks, dragging: tasks[2].id, at: DropPlan(group: .section(.today), index: 1))
         XCTAssertEqual(drawn.gap?.minY, headerHeight + block, "the gap opens under the last subtask")
     }
@@ -361,5 +360,195 @@ final class ListLayoutTests: XCTestCase {
             XCTAssertNil(open.frameOfAddRow(under: tasks[2].id))
         }
         XCTAssertNil(closed.frameOfAddRow(under: tasks[0].id))
+    }
+
+    // MARK: - Only where the row lands
+
+    /// A task as the store keeps it, planned for `planned` and due on `due`, with an
+    /// optional deadline.
+    private func task(_ title: String, due: Date?, planned: Date? = nil, deadline: Date? = nil, sortKey: Double) -> TickTask {
+        var task = AppFixtures.task(title, dueAt: due, sortKey: sortKey)
+        task.plannedFor = planned ?? due
+        task.deadlineAt = deadline
+        return task
+    }
+
+    /// Today: two deadlines, two rows carried from Friday (the first with two subtasks),
+    /// one from Monday, three planned for today, and Done below.
+    private func todayTasks() -> [TickTask] {
+        let today = AppFixtures.date(2026, 9, 22)
+        let friday = AppFixtures.date(2026, 9, 18)
+        var done = task("ticked off yesterday", due: AppFixtures.date(2026, 9, 21), sortKey: 0)
+        done.completedAt = AppFixtures.date(2026, 9, 21, 9)
+        let tasks = [
+            task("deadline thursday", due: nil, deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+            task("deadline missed", due: nil, deadline: AppFixtures.date(2026, 9, 20), sortKey: 0),
+            task("friday 1", due: today, planned: friday, sortKey: 1),
+            task("friday 2", due: today, planned: friday, sortKey: 2),
+            task("monday", due: today, planned: AppFixtures.date(2026, 9, 21), sortKey: 1),
+            task("today 1", due: today, sortKey: 1),
+            task("today 2", due: today, sortKey: 2),
+            task("today 3", due: today, sortKey: 3),
+            done,
+        ]
+        return tasks
+    }
+
+    /// A store holding `tasks`, by default Today's above, `friday 1` with two subtasks.
+    private func todayStore(_ tasks: [TickTask]? = nil) -> TaskStore {
+        let tasks = tasks ?? todayTasks()
+        let store = AppFixtures.store(tasks: tasks).store
+        if let friday = tasks.first(where: { $0.title == "friday 1" }) {
+            store.addStep(to: friday.id, title: "outline")
+            store.addStep(to: friday.id, title: "draft")
+        }
+        return store
+    }
+
+    /// The list's blocks for what `store` shows, at rest, as the list builds them.
+    private func blocks(of store: TaskStore) -> [SectionBlock] {
+        store.groupedEntries().map { group, entries in
+            SectionBlock(group: group, entries: entries, isCollapsed: group == .section(.done),
+                         isCollapsible: group == .section(.done), hasHeader: group.pageTag == nil)
+        }
+    }
+
+    private func id(_ title: String, in store: TaskStore) throws -> UUID {
+        try XCTUnwrap(store.tasks.first { $0.title == title }?.id, title)
+    }
+
+    /// The places a drag of `taskID` offers, as the list finds them: the store's rule asked
+    /// of the list with the block taken out.
+    private func offered(_ taskID: UUID, in store: TaskStore) -> (places: DropPlaces, closedUp: ListLayout) {
+        let blocks = blocks(of: store)
+        let rule = store.dropRule(for: taskID, into: blocks.map(\.group))
+        let closedUp = closedUp(blocks, dragging: taskID)
+        return (closedUp.dropPlaces { rule.landing(at: $0.index, in: $0.group) == $0 }, closedUp)
+    }
+
+    /// Every place a drag of `taskID` reaches with its block's top anywhere from above the
+    /// list to below it, a point at a time.
+    private func swept(_ taskID: UUID, in store: TaskStore) -> [DropPlan?] {
+        let (places, closedUp) = offered(taskID, in: store)
+        var seen: [DropPlan?] = []
+        for y in stride(from: -60, through: closedUp.contentHeight + 60, by: 1) {
+            let plan = places.plan(liftedMinY: y)
+            if !seen.contains(plan) { seen.append(plan) }
+        }
+        return seen
+    }
+
+    /// With `today 2` taken out the open rows are the deadlines at 0 and 1, Friday's at 2
+    /// and 3, Monday's at 4 and today's from 5: dragged anywhere, its gap opens only among
+    /// today's, never among the deadlines nor above the carried rows, where it would not
+    /// land.
+    func testARowPlannedForTodayOpensItsGapOnlyAmongTodays() throws {
+        let store = todayStore()
+        let plans = swept(try id("today 2", in: store), in: store)
+        XCTAssertEqual(Set(plans.compactMap { $0?.index }), [5, 6, 7], "\(plans)")
+        XCTAssertTrue(plans.contains(nil), "over Done it lands nowhere")
+    }
+
+    /// Friday's second row opens its gap among Friday's rows or today's, never among the
+    /// deadlines, nor among another day's carried rows.
+    func testACarriedRowOpensItsGapAmongItsDaysRowsOrTodays() throws {
+        let store = todayStore()
+        let plans = swept(try id("friday 2", in: store), in: store)
+        XCTAssertEqual(Set(plans.compactMap { $0?.index }), [2, 3, 4, 5, 6, 7], "\(plans)")
+        let monday = swept(try id("monday", in: store), in: store)
+        XCTAssertEqual(Set(monday.compactMap { $0?.index }), [4, 5, 6, 7],
+                       "alone on its day, Monday's row has only its own place and today's: \(monday)")
+    }
+
+    /// Every place a drag offers, in Today, Scheduled and the Inbox, for every row that
+    /// can be dragged: the gap it opens there is exactly where the row is drawn once it is
+    /// dropped there.
+    func testEveryGapIsWhereTheRowIsDrawnOnceDropped() throws {
+        let tomorrow = AppFixtures.date(2026, 9, 23)
+        let scheduled = [task("tomorrow 1", due: tomorrow, sortKey: 1), task("tomorrow 2", due: tomorrow, sortKey: 2),
+                         task("friday", due: AppFixtures.date(2026, 9, 25), sortKey: 1),
+                         task("october 1a", due: AppFixtures.date(2026, 10, 1), sortKey: 1),
+                         task("october 1b", due: AppFixtures.date(2026, 10, 1), sortKey: 2),
+                         task("october 15", due: AppFixtures.date(2026, 10, 15), sortKey: 1),
+                         task("november 3", due: AppFixtures.date(2026, 11, 3), sortKey: 1)]
+        let inbox = (1...4).map { task("inbox \($0)", due: nil, sortKey: Double($0)) }
+        let today = todayTasks()
+        let lists: [(Destination, () -> TaskStore)] = [
+            (.today, { self.todayStore(today) }),
+            (.scheduled, { AppFixtures.store(tasks: scheduled).store }),
+            (.inbox, { AppFixtures.store(tasks: inbox).store }),
+        ]
+        var checked = 0
+        for (destination, make) in lists {
+            let shown = make()
+            shown.destination = destination
+            for entry in shown.groupedEntries().flatMap(\.entries) where !entry.task.isCompleted {
+                if destination == .today, shown.todayGroup(of: entry.task) == .deadline { continue }
+                let dragged = entry.task.id
+                for plan in swept(dragged, in: shown).compactMap({ $0 }) {
+                    let store = make()
+                    store.destination = destination
+                    let before = blocks(of: store)
+                    let home = try XCTUnwrap(before.firstIndex { $0.entries.contains { $0.task.id == dragged } })
+                    let homeIndex = try XCTUnwrap(before[home].entries.firstIndex { $0.task.id == dragged })
+                    if plan != DropPlan(group: before[home].group, index: homeIndex) {
+                        store.move(dragged, toIndex: plan.index, in: plan.group)
+                    }
+                    let after = blocks(of: store)
+                    // A day of Scheduled whose only row was dropped elsewhere has nothing left
+                    // to show and goes, header and all, which the list animates; nothing else
+                    // may differ from the list drawn under the block.
+                    let gone = before.filter { block in !after.contains { $0.group == block.group } }
+                    for block in gone {
+                        XCTAssertEqual(block.entries.map(\.task.id), [dragged], "only a group the drop emptied goes")
+                    }
+                    let kept = before.filter { block in after.contains { $0.group == block.group } }
+                    let gap = try XCTUnwrap(parted(kept, dragging: dragged, at: plan).gap)
+                    XCTAssertEqual(ListLayout(blocks: after).frame(of: dragged)?.minY, gap.minY,
+                                   "\(entry.task.title) dropped at \(plan) is drawn where its gap was")
+                    checked += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 40)
+    }
+
+    // MARK: - A drag step
+
+    /// The places are found once when a drag begins; each move of the pointer after that is
+    /// a binary search, so a drag step at 5,000 rows costs a small fraction of one walk of
+    /// them, which is what every step cost while each one asked the whole list again.
+    ///
+    /// Timed against such a walk in the same process, the fastest of several rounds each,
+    /// so a busy machine slows both alike; and in a debug build, the pessimistic case.
+    func testADragStepAtFiveThousandRowsIsABinarySearch() {
+        let rows = (0..<5_000).map { ListEntry(task: AppFixtures.task("row \($0)", sortKey: Double($0)), steps: []) }
+        let blocks = [SectionBlock(group: .inbox, entries: rows, isCollapsed: false, isCollapsible: false)]
+        let places = closedUp(blocks, dragging: rows[2_500].task.id).dropPlaces()
+        XCTAssertEqual(places.places.count, 5_000)
+        let height = Theme.rowHeight * 5_000
+
+        func fastest(_ work: () -> Void) -> Duration {
+            (0..<7).map { _ in
+                let start = ContinuousClock.now
+                work()
+                return ContinuousClock.now - start
+            }.min() ?? .zero
+        }
+        let steps = 1_000
+        var landed = 0
+        let step = fastest {
+            for index in 0..<steps {
+                landed &+= places.plan(liftedMinY: CGFloat(index) * height / CGFloat(steps))?.index ?? 0
+            }
+        } / steps
+        var nearest = CGFloat.infinity
+        let walk = fastest {
+            for place in places.places { nearest = min(nearest, abs(place.y - height / 2)) }
+        }
+        XCTAssertGreaterThan(landed, 0)
+        XCTAssertLessThan(nearest, Theme.rowHeight)
+        XCTAssertLessThan(step * 20, walk, "a drag step took \(step), a walk of the places \(walk)")
+        XCTAssertLessThan(step, .microseconds(50), "a drag step took \(step), against a frame of 8 ms")
     }
 }

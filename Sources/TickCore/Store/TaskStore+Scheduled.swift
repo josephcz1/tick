@@ -148,24 +148,6 @@ extension TaskStore {
 
     // MARK: - Moving rows in Scheduled
 
-    /// Drop an open row of Scheduled at `index` among `group`'s open rows, counted after
-    /// taking it out.
-    ///
-    /// Within its own group a drop only reorders; a month's rows reorder among the rows due
-    /// the same day, since a month orders its rows by day first. Dropped under another
-    /// group, the row takes that group's drop date, all-day, as one undo step with the move.
-    func moveInScheduled(_ id: UUID, toIndex index: Int, in group: ListGroup) {
-        guard let task = task(id: id), !task.isCompleted else { return }
-        if group == scheduledGroup(of: task) {
-            let peers = openRows(of: group).filter { $0.id != id }
-            guard let move = reorder(task, among: peers, at: index, sameDayOnly: isMonth(group)) else { return }
-            perform(move)
-            return
-        }
-        guard group.acceptsDrop, let date = dropDate(for: group) else { return }
-        moveAcross(task, to: date, index: index, intended: group)
-    }
-
     /// `Cmd-Up` / `Cmd-Down` in Scheduled: one step within the row's group, and across a
     /// group edge into the next day or month (``neighbour(of:by:among:)``), taking its drop
     /// date: stepping up lands below that group's rows, stepping down above them.
@@ -177,73 +159,22 @@ extension TaskStore {
         if rows.indices.contains(target) {
             // A month steps only among the rows due the same day.
             guard !isMonth(origin) || sameDueDay(rows[target], task) else { return }
-            if let move = reorder(task, among: rows.filter { $0.id != id }, at: target, sameDayOnly: false) { perform(move) }
+            perform(reorder(task, among: rows.filter { $0.id != id }, at: target))
             return
         }
-        guard let neighbour = neighbour(of: origin, by: delta), let date = dropDate(for: neighbour) else { return }
-        moveAcross(task, to: date, index: delta < 0 ? Int.max : 0, intended: neighbour)
+        // Into the next group, as a drop at its end or its top would land there.
+        guard let neighbour = neighbour(of: origin, by: delta) else { return }
+        move(id, toIndex: delta < 0 ? Int.max : 0, in: neighbour)
     }
 
-    /// `task` given `date`, all-day, and placed at `index` among the open rows of the group
-    /// it lands in, as one undo step. Every drop date lands in its own group; should one
-    /// ever land elsewhere, the row goes below that group's rows rather than at an index
-    /// meant for another.
-    private func moveAcross(_ task: Task, to date: Date, index: Int, intended: ListGroup) {
-        var moved = task
-        moved.dueAt = date
-        moved.dueHasTime = false
-        moved.plannedFor = date
-        let landing = scheduledGroup(of: moved) ?? intended
-        let peers = openRows(of: landing).filter { $0.id != task.id }
-        let reschedule = Reschedule(
-            taskID: task.id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(date, hasTime: false),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: "Move Task"
-        )
-        let placeAt = landing == intended ? index : Int.max
-        guard let move = reorder(moved, among: peers, at: placeAt, sameDayOnly: isMonth(landing)) else {
-            perform(reschedule)
-            return
-        }
-        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
-    }
-
-    private func isMonth(_ group: ListGroup) -> Bool {
+    func isMonth(_ group: ListGroup) -> Bool {
         if case .month = group { return true }
         return false
     }
 
-    private func sameDueDay(_ lhs: Task, _ rhs: Task) -> Bool {
+    func sameDueDay(_ lhs: Task, _ rhs: Task) -> Bool {
         guard let left = lhs.scheduledDate, let right = rhs.scheduledDate else { return lhs.scheduledDate == rhs.scheduledDate }
         return sectionCalendar.isDate(left, inSameDayAs: right)
-    }
-
-    /// `task` given the key that puts it at `index` among `peers`. With `sameDayOnly`, the
-    /// index is clamped to the run of peers due the task's own day, since a month orders by
-    /// day first; `nil` when there is no such run to reorder within and nothing to place.
-    private func reorder(_ task: Task, among peers: [Task], at index: Int, sameDayOnly: Bool) -> MoveTask? {
-        var candidates = peers
-        var position = min(max(0, index), peers.count)
-        if sameDayOnly {
-            let sameDay = peers.indices.filter { sameDueDay(peers[$0], task) }
-            // Alone on its day, there is nothing to order it against.
-            guard let first = sameDay.first, let last = sameDay.last else { return nil }
-            candidates = Array(peers[first...last])
-            position = min(max(position, first), last + 1) - first
-        }
-        let placed = placement(atIndex: position, among: candidates)
-        return MoveTask(
-            taskID: task.id,
-            previousSortKey: task.sortKey,
-            newSortKey: placed.sortKey,
-            rebalance: placed.keys,
-            previousKeys: placed.previousKeys,
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now
-        )
     }
 
     // MARK: - Where a reschedule puts a row

@@ -25,12 +25,17 @@ A self-sizing row - a two-line title, a notes subtitle - would destroy this, whi
 **A drag can snapshot the whole layout.**
 `ListLayout(blocks:)` walks the visible sections and produces every header's and every row's y position by adding fixed heights.
 It runs once, on the first `onChanged` of the gesture, and nothing recomputes it until the gesture ends.
-Hit-testing a drop is then a comparison against numbers that cannot move under the pointer mid-gesture.
-No `GeometryReader` per row, no anchor preferences, no layout pass per frame.
+From it, once, come the places the block may land (`ListLayout.dropPlaces(honouring:)`), sorted by where each gap would open, so each pointer event is a binary search among numbers that cannot move under the pointer mid-gesture.
+No `GeometryReader` per row, no anchor preferences, no layout pass per frame, and no walk of the rows per event: at 5,000 rows a step costs a small fraction of one walk (`ListLayoutTests.testADragStepAtFiveThousandRowsIsABinarySearch`).
 
 **The gap a drag opens is layout too.**
 `ListLayout(blocks:parting:)` takes the dragged block out and opens a gap its height where it would land, so the rows below the gap are a gap lower and nothing is drawn over anything.
 The drop is aimed against the same list with the block taken out and no gap, taken once at drag start, so where the gap was a moment ago can never change where it goes next.
+
+**Where a row lands is the store's to say, once.**
+`TaskStore.dropRule(for:into:)` is the rule `TaskStore.move(_:toIndex:in:)` performs: for each group and each place, where a drop there lands the row, or nowhere.
+In Today a row planned for today stays below the deadlines and the carried rows, and a carried row among its own day's rows or today's; a month of Scheduled lands a row among the rows due its day.
+The list asks it once at drag start and offers only the places a drop puts the row at, so the gap is always where the row will be drawn; `ListLayoutTests.testEveryGapIsWhereTheRowIsDrawnOnceDropped` drops every row at every place it offers, in Today, Scheduled and the Inbox, and finds it drawn where its gap was.
 
 **The rows themselves are frozen for the gesture too.**
 `sectionBlocks()` returns `drag.blocks` while a drag is running.
@@ -110,7 +115,7 @@ Every one of those needs a pointer or the keyboard, and the remaining numbers ab
 Current test and instrumentation coverage, including unmeasured budgets, is owned by [performance-contract.md](performance-contract.md).
 
 What *is* covered by tests, since the merge gave the app target one:
-`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - the drop place, the gap a drag opens and the rows it moves, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops), and a drag in a mounted window, judged by its pixels (`Tests/TickAppTests/DragGapTests.swift`).
+`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - the drop place, the places the store's rule offers, the gap a drag opens and the rows it moves, the empty-Today placeholder's reserved row, collapsed sections, Done refusing drops, and the cost of a drag step at 5,000 rows), the drop rule itself (`Tests/TickCoreTests/DropRuleTests.swift`, every row dropped at every place of every list), and drags in a mounted window, judged by their pixels (`Tests/TickAppTests/DragGapTests.swift`), some with animations on and read frame by frame.
 Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
@@ -138,9 +143,14 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
   The dragged block keeps its place in the stack at zero height, so the view its gesture runs on is never taken away, and the gap is top padding on the row under it, or a zero-height view at the end of each group that is always there, so it opens rather than appears.
   Neither is an `if`, so nothing a gesture runs on is rebuilt as the gap moves, and the dragged row's opacity is kept out of the gap's animation, or a fading copy of it shows the task twice.
   A drop line was tried first, drawn across the carried title and then under the lifted block; under it, the place a one-row drag would land was almost always hidden.
-- The place is the one whose gap would sit nearest the lifted block's top, in the list with the block taken out, so a tall block and a short one both move on once they cover half of the next row.
-  A group that takes no drops, Done, counts as a place where its header is drawn while the block's own place keeps its gap, and the gap goes home while the block is nearer it.
+- The place is the one whose gap would sit nearest the lifted block's top, of the places the store's rule says a drop lands at, in the list with the block taken out, so a tall block and a short one both move on once they cover half of the next row.
+  The block's own place is always one; a group that takes no drops, Done, counts as a place where its header is drawn while the block's own place keeps its gap, and the gap goes home while the block is nearer it.
+- Picking a block up moves no other row: its zero height and the gap at its own place come from the one change of `drag`, in one transaction, so the height above every row below is the same in every frame.
+  Measured with animations on, frame by frame, a row under a block with subtasks moved 0 pt over the first 300 ms; `DragGapTests.testPickingUpABlockMovesNoRowBelowIt` holds it within 1 pt, and fails if the gap opens even one update after the block closes up.
 - On a drop the list after it is the list that was drawn under the block, so the store's move is drawn without animation and nothing moves; the lifted block glides the rest of the way onto its row, its shadow fading.
+  It glides to where the row is in the list as the store has it after the move, not to where the gap was: where the two differ, as when a day of Scheduled the drop emptied folds away or the store refused a row ticked off mid-drag, the rows animate with the gap's animation while the block glides to its row.
+  While it glides, its row is drawn at no opacity, so the row never shows beside or under it; the block is that row as the list draws it, its hairline included and coming in as its shadow goes, so taking it away changes no pixel.
+  A block whose row is deleted or leaves the list mid-glide is let go at once, so it cannot hide its row if Undo brings it back.
   The glide is an implicit animation of an `Animatable` progress, so a window drawn without animation lands it at once, and the block is taken away when the progress arrives rather than on a completion callback that might never come.
 - Nothing a drag may have begun on is rebuilt mid-gesture: a mask wrapped in an `if` around a row's title, toggled when the drag started and hid the `+`, rebuilt the title and the drag never ended.
   The `+`'s fade is an overlay for that reason.

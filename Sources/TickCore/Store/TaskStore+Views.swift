@@ -260,31 +260,6 @@ extension TaskStore {
 
     // MARK: - Moving rows
 
-    /// Move a task to `index` among `group`'s open rows, counted after taking it out.
-    ///
-    /// Within its own group a drop only reorders and never touches the date. Under another
-    /// of Scheduled's groups it also takes that group's drop date (``dropDate(for:)``) as
-    /// one undo step. No drop takes a date away, so a row never leaves the list it was
-    /// dragged in. Completed rows are ordered by when they were completed, so moving one
-    /// does nothing. See ``moveInToday(_:toIndex:)`` for the Today view's own rules.
-    public func move(_ id: UUID, toIndex index: Int, in group: ListGroup) {
-        guard let task = task(id: id), !task.isCompleted else { return }
-        switch group {
-        case .section(.today):
-            moveInToday(id, toIndex: index)
-        case .inbox, .page:
-            // Only the Inbox's own rows and the page's own tasks reorder here.
-            let rows = openRowsByHand(of: group)
-            guard rows.contains(where: { $0.id == id }) else { return }
-            let peers = rows.filter { $0.id != id }
-            perform(reorder(task, among: peers, at: min(max(0, index), peers.count)))
-        case .day, .month:
-            moveInScheduled(id, toIndex: index, in: group)
-        case .section:
-            return
-        }
-    }
-
     /// `Cmd-Up` / `Cmd-Down`: move a row one step within its group in the list on screen,
     /// re-dating it when it crosses into the group next to it in Scheduled. Only open rows
     /// move. A subtask moves one place among its task's subtasks instead, ticked off or
@@ -305,7 +280,7 @@ extension TaskStore {
     }
 
     /// The open rows of the Inbox or of a page, in the order it shows them, not filtered.
-    private func openRowsByHand(of group: ListGroup) -> [Task] {
+    func openRowsByHand(of group: ListGroup) -> [Task] {
         switch group {
         case .inbox:
             return inboxGroups().rows.filter { !$0.isCompleted }
@@ -317,39 +292,6 @@ extension TaskStore {
     }
 
     // MARK: - Moving rows in Today
-
-    /// Drop an open row of the Today view at `index` among its open rows, counted after
-    /// taking it out.
-    ///
-    /// - A due-soon or missed deadline row is ordered by its deadline and never moves.
-    /// - A carried row reorders among the rows carried from the same day, since carried
-    ///   rows are ordered by the day they were planned for first. Dropped among the rows
-    ///   planned for today, it is rescheduled to today, as `T` does, which resets its carry.
-    /// - A row planned for today reorders among those; dropped above them, it lands at the
-    ///   top of its group rather than among the carried rows.
-    func moveInToday(_ id: UUID, toIndex index: Int) {
-        guard let task = task(id: id), let group = todayGroup(of: task) else { return }
-        let groups = todayGroups()
-        let deadlines = groups[.deadline] ?? []
-        let carried = (groups[.carried] ?? []).filter { $0.id != id }
-        let planned = (groups[.planned] ?? []).filter { $0.id != id }
-        let afterDeadlines = index - deadlines.count
-
-        switch group {
-        case .carried where afterDeadlines < carried.count:
-            let position = max(0, afterDeadlines)
-            let sameDay = carried.indices.filter { isSamePlannedDay(carried[$0], task) }
-            guard let first = sameDay.first, let last = sameDay.last else { return }
-            let clamped = min(max(position, first), last + 1)
-            perform(reorder(task, among: Array(carried[first...last]), at: clamped - first))
-        case .carried:
-            moveIntoToday(task, among: planned, at: afterDeadlines - carried.count)
-        case .planned:
-            perform(reorder(task, among: planned, at: min(max(0, afterDeadlines - carried.count), planned.count)))
-        case .deadline, .completed:
-            return
-        }
-    }
 
     /// `Cmd-Up` / `Cmd-Down` in the Today view: one step within the row's group. A row
     /// carried from the latest carried day stepping down past it joins the top of today's,
@@ -379,29 +321,20 @@ extension TaskStore {
         }
     }
 
-    private func isSamePlannedDay(_ lhs: Task, _ rhs: Task) -> Bool {
+    func isSamePlannedDay(_ lhs: Task, _ rhs: Task) -> Bool {
         guard let left = lhs.plannedFor, let right = rhs.plannedFor else { return lhs.plannedFor == rhs.plannedFor }
         return sectionCalendar.isDate(left, inSameDayAs: right)
     }
 
     /// A carried row rescheduled to today and placed among the rows planned for today, as
-    /// one undo step.
+    /// one undo step, as a drop there does.
     private func moveIntoToday(_ task: Task, among planned: [Task], at position: Int) {
-        let reschedule = Reschedule(
-            taskID: task.id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(sectionDate, hasTime: false),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: "Move Task"
-        )
-        let move = reorder(task, among: planned, at: min(max(0, position), planned.count))
-        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
+        perform(command(dropping: task, .reorder(peers: planned, position: min(max(0, position), planned.count), day: sectionDate)))
     }
 
     /// `task` given the key that puts it at `position` among `peers`, which do not include
     /// it, renumbering them first when there is no room between neighbours.
-    private func reorder(_ task: Task, among peers: [Task], at position: Int) -> MoveTask {
+    func reorder(_ task: Task, among peers: [Task], at position: Int) -> MoveTask {
         let placed = placement(atIndex: position, among: peers)
         return MoveTask(
             taskID: task.id,

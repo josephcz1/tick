@@ -248,6 +248,17 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   `SyncAppWiringTests.testARowMenuItemOnARowTheOtherMacDeletedDoesNothing` runs every row menu item on a row the other Mac deleted while an edit was open, and each does nothing;
   `AppController.toggleComplete(_:shownDone:)` says, and `testACheckboxClickDoesNothingWhileTickTakesNoInput` proves, that a click does nothing at all while Tick takes no input, not even move on from an open edit;
   whether a tag reaches the `+`'s fade does not go stale: `onGeometryChange` measures it again when a resize moves the fade though the tag stays put, and when a rename moves the tag with the `+` showing, which `testWhatTheFadeTakesFollowsAResizeAndATitleEdit` proves by clicks, so nothing was changed there.
+- 2026-10-22, drag review, from the review of the drag feedback:
+  where a dropped row lands has one source of truth, `TaskStore.dropRule(for:into:)`, which `TaskStore.move(_:toIndex:in:)` performs and the list asks once when a drag begins;
+  the list offers only the places a drop puts the row at, so the gap is always where the row will be drawn: in Today a row planned for today carried over the carried rows or the deadlines keeps its gap at the top of today's rows, a carried row's gap stays among its own day's rows or today's, and a carried row alone on its day has only its own place and today's;
+  Scheduled's days and months, the Inbox and pages go through the same rule, so a row carried into a month opens its gap only among the rows due the day the drop gives it;
+  `moveInToday(_:toIndex:)`, `moveInScheduled(_:toIndex:in:)` and `moveAcross` became the rule, `Cmd-Down` across a group edge in Scheduled is a drop at the next group's top, and `DropPlan` moved into `TickCore` with it;
+  the landing block glides to where its row is in the list after the move, and where that is not where the gap was, as when a day of Scheduled the drop emptied folds away or the store refused a row ticked off while it was carried, the rows animate back while it glides, where the rows used to jump and the row pop back after the glide;
+  the suspected hop at drag start was measured with animations on, frame by frame, over the first 300 to 400 ms for a one-row block, a block with two subtasks and the last row above Done: the rows below moved 0 pt in every frame, since the block's zero height and the gap at its own place come from one change of `drag` in one transaction, so nothing was changed there and `DragGapTests.testPickingUpABlockMovesNoRowBelowIt` now holds it within 1 pt;
+  while a block glides onto its row the row is drawn at no opacity, and the block draws the row's own hairline, coming in as its shadow goes, so nothing pops in when the block is taken away, where the hairline under its last subtask did;
+  the places are found once per drag (`ListLayout.dropPlaces(honouring:)`) and each pointer event is a binary search among them, and the drag keeps the block's height rather than looking it up in the layout for every row drawn;
+  a block whose task is deleted or leaves the list while it glides is let go, where it used to stay and hide its row once Undo brought the task back.
+  For Joseph to judge: a carried row carried among today's rows keeps its carry badge until it is let go, when the reschedule takes the badge away.
 
 ## Learnings
 
@@ -283,3 +294,10 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 - Drag feedback, `withAnimation` is not stopped by a test surface's `disablesAnimations`, so a mounted test caught a landing block mid-flight; an implicit animation of an `Animatable` progress lands at once without animation, and its arrival is a completion that always comes.
 - Drag feedback, `cacheDisplay` drew the parted rows and the lifted overlay just as `screencapture -l` did, unlike slice 4's rows offset in the stack, so gate-run pixel tests can judge a drag; read the bitmap's bytes through an sRGB `CGContext`, since `colorAt` per pixel took seconds.
 - Drag feedback, a title typed into an inline edit is parsed again on commit, so a word such as `today` in a test's new title is taken as a date and vanishes from it.
+- Drag review, one rule for a drop: a list that offers places by its own geometry and a store that resolves them by its own rules disagree somewhere.
+  Make the store's rule a value the list asks once and the move performs, and a sweep that drops every row at every place finds every disagreement.
+- Drag review, frames with animations on: in a mounted window with animations on, `cacheDisplay` between 4 ms sleeps sees animation frames mid-flight, so a test can read positions frame by frame.
+  Have the same probe see motion where motion is expected, or "nothing moved" can pass for nothing.
+- Drag review, layout animation: rows below one view that collapses while another opens cannot hop when both changes come from one state change, since the layout animates from one result to the next.
+  A hop needs the two changes in separate updates; that is the mutation the drag-start test was checked against, and a mutation that only strips the collapse's animation left the rows still.
+- Drag review, a day group that a drop empties goes with its header, so the list after a drop can differ from the list drawn under the block by that header: land the block on the row's frame after the move, not on the gap.

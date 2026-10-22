@@ -193,6 +193,7 @@ Top to bottom, Today orders:
 A drag reorders within the carried rows, among those planned for the same day, or within today's rows.
 A carried row dropped among today's rows is rescheduled to today, as `T` does, which resets its carry, as one undo step with the move.
 A row planned for today dropped above today's rows lands at the top of its own group.
+A carried row alone on its day has nothing among the carried rows to be ordered against, so dropped there it stays where it was; it moves only by joining today's.
 `Cmd-Up` / `Cmd-Down` step within the group; a carried row stepping down past its day's rows joins the top of today's, rescheduled; nothing steps up into the carried rows or out of Today.
 The midnight carry is `.local` and changes no `sort_key`, so both Macs order carried rows the same way.
 
@@ -623,9 +624,14 @@ Reopening a row puts it back where it was among the open rows, because completin
 Only open rows can be dragged or moved with `Cmd-Up`/`Cmd-Down`, and a drop never lands below a completed row.
 A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and follows the pointer.
 The rows part to show where it will land: its own place closes up and a gap its height opens at the place it would drop, moving as it moves, so nothing is ever drawn across the words being carried.
-It lands at the place whose gap is nearest its top, and moves on to the next once its top passes the middle of the row between them, whatever its own height.
+The gap opens only where a drop there puts the row, by the one rule the drop itself follows (`TaskStore.dropRule(for:into:)`), in every list.
+So a row planned for today carried over the carried rows or the deadlines keeps its gap at the top of today's rows, a carried row's gap stays among its own day's rows or today's, and a row carried into a month of Scheduled opens its gap only among the rows due the day the drop gives it.
+It lands at the place whose gap is nearest its top, of those, and moves on to the next once its top passes the middle of the row between them, whatever its own height.
 Over Done, which takes no drop, the gap goes back to its own place and the list stands as it did.
-Let go, it glides into its gap while the rows stay where they are.
+Picking a task up moves no other row: its place closes as its gap opens there, in one motion.
+Let go, it glides onto its row while the rows stay where they are, its shadow fading and the hairline under it coming in, so it turns into its row with nothing popping in.
+A day of Scheduled whose only row was dropped elsewhere folds away as the row glides to its new place.
+Should the drop not land where the gap was, as when the task was ticked off while it was carried, the row glides to where it is and the rows close back around it.
 
 ## Dock badge
 

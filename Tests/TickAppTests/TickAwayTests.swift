@@ -479,6 +479,10 @@ final class TickAwayTests: XCTestCase {
         let datedY = header + row / 2
         let dated = try pixels(x: columnX, width: Theme.dateColumnWidth, contentY: datedY, height: row - 8)
         XCTAssertLessThan(dated.pixels.map { $0.min() ?? 255 }.min() ?? 255, 200, "while call mom's says Today")
+        // Right-aligned: its last inked column is within a couple of points of the edge.
+        let inked = dated.pixels.indices.filter { (dated.pixels[$0].min() ?? 255) < 200 }.map { $0 % dated.wide }
+        let lastInk = CGFloat(inked.max() ?? 0) / dated.scale
+        XCTAssertGreaterThan(lastInk, Theme.dateColumnWidth - 3, "Today ends at the column's right edge")
 
         // Near the row's top edge: the column is the row's full height, empty or not.
         let location = try point(x: 420 - Theme.rowTrailingPadding - 8, contentY: undatedY - row / 2 + 3)

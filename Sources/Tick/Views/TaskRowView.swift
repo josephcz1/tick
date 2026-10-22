@@ -351,8 +351,8 @@ struct TaskRowView: View {
                 .minimumScaleFactor(Theme.dateMinimumScale)
                 // The row's full height, so the column is as easy to hit with no date in
                 // it, when it draws nothing, as with one.
-                .frame(width: Theme.dateColumnWidth)
-                .frame(maxHeight: .infinity, alignment: .trailing)
+                .frame(width: Theme.dateColumnWidth, alignment: .trailing)
+                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

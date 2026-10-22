@@ -560,3 +560,18 @@ Evidence: an ideas page and a page with a timeframe chip, light and dark.
   No event loop runs, so posted `flagsChanged` events never reach a local monitor; state a monitor sets belongs on the controller, where a test can set it.
   Vision drops apostrophes and misreads ⌘ and small grey text; compare letters and digits only.
 - Slice 6, memory: `phys_footprint` of a process that has just written 5,000 rows is inflated by that write; seed in one run and measure in a fresh process.
+- Slices 8 and 10, more hand-over: a view must never write `false` to its own SwiftUI focus once its field is active, since SwiftUI carries the write out after the field has the keyboard and resigns it; only ever claim focus.
+  A callback that reports "I took the keyboard" from inside AppKit's hand-over must not write state that is already true: the unchanged write re-renders mid hand-over and loops.
+  A popover's text view is not its window's first key view; set `window.initialFirstResponder` to it, or AppKit gives the keyboard to the first control.
+- Slice 10, the harness again: fetch `field.currentEditor()` afresh after each hand-over, since a held field editor goes stale; settle the popover's own window as well as the main one; log with `NSLog`, since buffered `print` output is lost when a hung test is killed.
+- Slice 12: SwiftUI builds no accessibility tree in a test process until an assistive client asks, so a rendering rule (a bullet in place of a checkbox) is proved by diffing pixels of the same rows in two states, restricted to the column that should change.
+  A test that sets up state through the controller must also set the focus mode the user would be in: a check of `Space` on an idea passed for the wrong reason because the focus was not browsing; a mutation of the guard caught it.
+- Slice 12: write the parser test from what a person means, not from what the first implementation did; `next summer` in late September first shipped as the summer after next, and the test written beside it locked that in.
+- Gates and tooling:
+  `swift package clean` empties `.build`, so helper scripts kept under `.build/scratch` vanish when a verifier cleans; keep anything a later slice needs in the scratchpad or recreate it from the plan.
+  `swift test --filter` on one test prints `Executed 1 test`, not `tests`, so a grep for `Executed .* tests` prints nothing and looks like a hang.
+  In zsh `status` is read-only; the gate script runs under bash.
+  The project-boundary hook refuses Bash commands containing backslash sequences it reads as Windows paths, writes outside the repo (a `git worktree add` into the scratchpad included) and `osascript -e`; write scripts with the Write tool, keep throwaway checkouts in the git-ignored `.build`, and quit an app with `pkill -TERM -x`.
+  Scripts that edit docs must be idempotent: two early ones, re-run, duplicated a `PLAN.md` section and dropped an amendment; assert each anchor occurs exactly once and guard additions on their absence.
+- Flake watch: one full evidence run took 96 seconds and failed once in slice 9; three later runs and every run since passed, and it was not reproduced.
+  If it recurs, keep its output: the run time suggests a settle loop waiting on a display that slept.

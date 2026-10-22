@@ -440,6 +440,42 @@ final class SessionSyncTests: XCTestCase {
     /// Each edit is one undo step on its Mac and reaches the other: A changes a session's
     /// class while B moves its start and end, B adds time, then A deletes it; both Macs end
     /// with the same sessions, in memory and on disk, and the same merged state.
+    /// Two Macs change two independent things about one session at once, its class on one
+    /// and its end on the other, and both survive on both; a delete on one against an edit
+    /// on the other leaves it deleted on both, since edits never undo a delete.
+    func testConcurrentClassAndEndEditsBothSurviveAndADeleteBeatsAnEdit() async throws {
+        let macs = try await TwoMacs.make()
+        let session = try XCTUnwrap(macs.a.store.startTimer(page: "history"))
+        advance(macs.a, by: 50 * 60)
+        macs.a.store.stopTimer()
+        advance(macs.b, by: 50 * 60)
+        let other = try macs.a.store.addSession(page: "math", start: Fixtures.now.addingTimeInterval(-3 * 3_600),
+                                                end: Fixtures.now.addingTimeInterval(-2 * 3_600)).get()
+        try await macs.sync()
+
+        try edit(macs.a, session.id) { $0.pageTag = "chem" }
+        let end = session.startedAt.addingTimeInterval(35 * 60)
+        try edit(macs.b, session.id) { $0.endedAt = end }
+        macs.a.store.deleteSession(other.id)
+        // B's edit is the later, and still never brings the session back.
+        advance(macs.b, by: 60)
+        try edit(macs.b, other.id) { $0.pageTag = "art" }
+        try await macs.sync()
+
+        XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
+        for mac in [macs.a, macs.b] {
+            let merged = try XCTUnwrap(mac.store.sessions[session.id], mac.name)
+            XCTAssertEqual(merged.pageTag, "chem", "\(mac.name): A's class")
+            XCTAssertEqual(merged.startedAt, session.startedAt, "\(mac.name): the start as it was")
+            XCTAssertEqual(merged.endedAt, end, "\(mac.name): B's end")
+            XCTAssertNil(mac.store.sessions[other.id], "\(mac.name): the delete holds against the edit")
+            let onDisk = try mac.database.loadSessions()
+            XCTAssertEqual(onDisk.map(\.id), [session.id], "\(mac.name): on disk too")
+            XCTAssertEqual(onDisk.first?.pageTag, "chem", mac.name)
+            XCTAssertEqual(onDisk.first?.endedAt, end, mac.name)
+        }
+    }
+
     func testEditsAndAddedTimeConvergeOnBothMacs() async throws {
         let macs = try await TwoMacs.make()
         let session = try XCTUnwrap(macs.a.store.startTimer(page: "history"))

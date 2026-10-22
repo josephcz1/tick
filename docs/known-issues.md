@@ -55,8 +55,9 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
 - A timer reaching zero takes every study timer step off the undo stacks, its own run's and every earlier run's Start and Stop, and every edit, Set End or delete of a session made while it ran, so none of them can be undone or redone after it; task edits and fixes to sessions already ended keep their undo.
 - The menu bar's `Open Study…` asks the scene to open Tick's window again when it is closed, and a test holds that, its environment's window closed, it asks and shows the Study view, but SwiftUI's `openWindow` itself runs only in a running app, so the window coming back is for Joseph to see in `Tick Preview.app`.
 - Format 3 stops a Mac still on format 2: once this ships, Joseph's MacBook Air says "Update Tick on this Mac to sync." until it updates, as it did for format 2.
-- Format 3 and the `study_session` table lost a session's kind in place, since neither has shipped, so a preview database an earlier build of this branch wrote has a `kind` column this build never fills, so saving a session there fails.
-  `Tick Preview.app` must be reseeded with `--seed --fresh` before this build opens it, as [One Clock](plans/2026-10-22-one-clock.md) slice 5 does, and an earlier preview's format 3 lines naming `kind` stop this build reading them.
+- Format 3 and the `study_session` table lost a session's kind in place, since neither has shipped, so a preview database an earlier build of this branch wrote still has a `kind` column this build cannot fill.
+  This build refuses such a database at launch and writes nothing to it: the window says `Task storage is unavailable` and why, and editing is disabled.
+  `Tick Preview.app` must therefore be reseeded with `--seed --fresh` before this build opens it, as [One Clock](plans/2026-10-22-one-clock.md) slice 5 does, and an earlier preview's format 3 lines naming `kind` stop this build reading them.
 
 ## Fixed
 

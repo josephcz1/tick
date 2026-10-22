@@ -405,6 +405,12 @@ final class StudyRunTests: XCTestCase {
         UserDefaultsSessionState(defaults: defaults).studyRun = nil
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyRun)
 
+        // An earlier build of this branch wrote a kind into the setup; it still reads, the
+        // kind ignored, so the remembered class and length survive the update.
+        defaults.set(Data(#"{"pageTag":"chem","kind":"homework","mode":"timer","length":2700}"#.utf8), forKey: "tick.studySetup")
+        XCTAssertEqual(UserDefaultsSessionState(defaults: defaults).studySetup,
+                       StudySetup(pageTag: "chem", mode: .timer, length: minutes(45)))
+
         defaults.set(Data("not a setup".utf8), forKey: "tick.studySetup")
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studySetup, "unreadable reads as none")
     }

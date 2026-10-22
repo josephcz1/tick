@@ -314,6 +314,51 @@ final class StudySessionTests: XCTestCase {
         XCTAssertEqual(columns, ["id", "page_tag", "started_at", "ended_at", "created_at", "updated_at", "timed_here"])
     }
 
+    /// A database an earlier, unreleased build of this branch wrote has `v4_sessions`
+    /// applied with a `kind TEXT NOT NULL` column this build never fills, so every session
+    /// it saved would fail, and take the task edits written beside it down with it. Such a
+    /// database is refused at open, with a reason, and nothing is written to it: no
+    /// migration, no backup, no row.
+    func testADatabaseWhoseSessionsHaveAKindIsRefusedAndLeftUntouched() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tick-stale-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("tasks.sqlite")
+        do {
+            let database = try TaskDatabase.open(at: url, now: Fixtures.now)
+            try database.apply([.upsert(Fixtures.task(title: "read chapter 5"), .created)])
+            // The shape the earlier build wrote, with a session in it.
+            try database.writer.write { db in
+                try db.execute(sql: "DROP TABLE study_session")
+                try db.execute(sql: """
+                    CREATE TABLE study_session (
+                        id TEXT PRIMARY KEY NOT NULL, page_tag TEXT, kind TEXT NOT NULL, started_at REAL NOT NULL,
+                        ended_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL, timed_here INTEGER NOT NULL DEFAULT 0
+                    ) STRICT
+                    """)
+                try db.execute(sql: "INSERT INTO study_session VALUES ('x', NULL, 'homework', 1, 2, 1, 2, 0)")
+            }
+        }
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        func schema() throws -> [String] {
+            try DatabaseQueue(path: url.path).read {
+                try String.fetchAll($0, sql: "SELECT type || ' ' || name FROM sqlite_master ORDER BY name")
+                    + String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+            }
+        }
+        let schemaBefore = try schema()
+
+        XCTAssertThrowsError(try TaskDatabase.open(at: url, now: Fixtures.now)) { error in
+            XCTAssertEqual(error as? TaskDatabaseError, .staleStudySessions)
+            XCTAssertTrue("\(error)".contains("earlier build"), "\(error)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), before, "no backup or other file")
+        XCTAssertEqual(try schema(), schemaBefore, "no table, index or migration changed")
+        let queue = try DatabaseQueue(path: url.path)
+        let kinds = try queue.read { try String.fetchAll($0, sql: "SELECT kind FROM study_session") }
+        XCTAssertEqual(kinds, ["homework"], "the session is left as it was")
+        XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM tasks") }, 1, "and the tasks too")
+    }
+
     func testTheSessionTableIsStrict() throws {
         let database = try TaskDatabase.inMemory()
         XCTAssertThrowsError(try database.writer.write { db in

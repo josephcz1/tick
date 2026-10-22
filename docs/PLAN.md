@@ -82,6 +82,7 @@ Page changes are `Command`s with undo like task changes, and a command that chan
 
 The `study_session` table holds every stretch of timed study (see [Study Timer](plans/2026-10-21-study-timer.md)): its id, its class as a page's tag or none, when it started and when it ended, with no end while it runs, `created_at`, `updated_at`, and `timed_here`, which says this Mac's timer started it.
 A session is a class, a start and an end, and nothing more: "a timer for length of time spent on a class" ([One Clock](plans/2026-10-22-one-clock.md)).
+A database whose `study_session` table still has the `kind` column an earlier, unreleased build gave it is refused when it is opened, before anything is written to it, and the window says storage is unavailable, since this build could save no session there.
 The running session is a row like any other, so a quit, a crash or a relaunch keeps it running from the same start.
 At most one session runs on a Mac: starting one first ends the one this Mac is running, in the same undo step, and a session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
 A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so only the Mac that timed a session ends it with its timer, while giving a session an end in its editor reaches the Mac timing it (see [Fixing the record](#fixing-the-record)).

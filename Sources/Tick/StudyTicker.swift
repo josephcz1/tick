@@ -45,7 +45,8 @@ final class ProcessTimerActivity: TimerActivity {
 /// (``TaskStore/followClockSetting()``) and end a countdown whose zero has passed
 /// (``TaskStore/finishCountdownIfDue()``), and once a minute it notes the timer as seen
 /// (``TaskStore/noteTimerSeen()``). It beats at once when the Mac's clock is set, rather
-/// than on the next second, and when the timer starts or stops, from anywhere, which it hears by observing ``TaskStore/studyTimer`` alone.
+/// than on the next second, and when the timer starts or stops, from anywhere, which it
+/// hears by observing ``TaskStore/studyTimer`` alone.
 ///
 /// A beat writes ``beat``, and ``minute`` when a new minute of the running session
 /// begins, and nothing else a view observes: a view showing a running clock reads the

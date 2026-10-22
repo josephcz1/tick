@@ -22,6 +22,27 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertNotNil(controller.persistenceMessage)
     }
 
+    /// A database an earlier, unreleased build wrote, its sessions with a `kind`, is the
+    /// app's storage being unavailable: the window says so, takes no edit, and writes
+    /// nothing to the file.
+    func testADatabaseWithStaleStudySessionsIsUnavailableAndUntouched() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tick-stale-app-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("tasks.sqlite")
+        do {
+            let database = try TaskDatabase.open(at: url)
+            try await database.writer.write { db in
+                try db.execute(sql: "ALTER TABLE study_session ADD COLUMN kind TEXT NOT NULL DEFAULT 'study'")
+            }
+        }
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: url) }, session: nil)
+        await environment.load()
+        let message = try XCTUnwrap(environment.controller.persistenceMessage)
+        XCTAssertTrue(message.contains("Task storage is unavailable") && message.contains("earlier build"), message)
+        XCTAssertFalse(environment.controller.acceptsInput)
+        XCTAssertNil(environment.store.database, "never opened for writing")
+    }
+
     func testLoadFailureBlocksEditingAndPreservesTheDraft() async throws {
         let database = try TaskDatabase.inMemory()
         try database.close()

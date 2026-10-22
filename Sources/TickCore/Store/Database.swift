@@ -5,7 +5,7 @@ import GRDB
 ///
 /// Only reachable if the file was edited outside Tick, since every write goes through
 /// ``TaskDatabase/apply(_:)``.
-enum TaskDatabaseError: Error, CustomStringConvertible {
+enum TaskDatabaseError: LocalizedError, Equatable, CustomStringConvertible {
     /// A stored `id` or `parent_id` is not a UUID string.
     case malformedIdentifier(String)
 
@@ -15,11 +15,20 @@ enum TaskDatabaseError: Error, CustomStringConvertible {
     /// A stored study session's id is not a UUID, or its class is not a tag.
     case malformedSession(String)
 
+    /// The `study_session` table has the `kind` column an earlier, unreleased build of
+    /// Tick gave it, which this build never fills, so it could save no session there.
+    case staleStudySessions
+
+    /// What the window says after `Task storage is unavailable.`: the description itself.
+    var errorDescription: String? { description }
+
     var description: String {
         switch self {
         case .malformedIdentifier(let raw): "a task id is not a UUID: \(raw)"
         case .malformedPage(let tag): "page \(tag) cannot be read"
         case .malformedSession(let id): "study session \(id) cannot be read"
+        case .staleStudySessions:
+            "the database was written by an earlier build of Tick whose study sessions had a kind, which this build cannot save"
         }
     }
 }
@@ -82,11 +91,20 @@ public struct TaskDatabase: Sendable {
     /// `tasks-backup-pre-v4-<day>.sqlite` when `v4_sessions` is the first to run, `day`
     /// being `now`'s date here: that copy is the way back to the older Tick, which refuses
     /// a database after `v3_pages`. The copy is skipped when that file already exists.
+    ///
+    /// A database whose `study_session` table still has the `kind` column an earlier,
+    /// unreleased build gave it is refused with ``TaskDatabaseError/staleStudySessions``
+    /// before anything is written to it, since this build could save no session there and
+    /// a failed write would take the task edits saved beside it down too.
     public static func open(at url: URL, now: Date = Date()) throws -> TaskDatabase {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let pool = try DatabasePool(path: url.path, configuration: configuration())
+        if try pool.read(Migrations.hasStaleStudySessions) {
+            TickLog.database.error("refused a database whose study sessions have a kind")
+            throw TaskDatabaseError.staleStudySessions
+        }
         try pool.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode = WAL")
         }

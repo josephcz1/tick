@@ -126,6 +126,7 @@ Evidence: a hovered task with its `+`, and the open subtask row, light and dark.
 
 - Every gate and the full evidence suite fresh; the verifier judges every "Done means" check.
 - Ask Joseph before rebuilding `Tick Preview.app` and reseeding it with `--seed --fresh`, since he may be using it.
+  The reseed must replace the preview's database outright: a preview database written by an earlier build of this branch holds page sync keys and outbox rows this build no longer reads, so the new build must never open it.
 - A short "what to try" list.
 
 ## Execution protocol
@@ -140,5 +141,6 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   the notes text view's wait-to-be-clicked mode existed only for the page's notes box and went with it, while the capture field's wait for another text view's keyboard hand-over stays, since a click from a checklist line into a task's notes box rests on it until slice 4 removes the checklist;
   a ticked-off task that carries a tag is still never hidden after seven days, since a page's Done and Delete Page still need its whole history;
   the page evidence now also shows Rename's field and the renamed header, so New Page, Rename and Delete Page all have frames.
+- 2026-10-21, slice 1 review: the preview database an earlier build of this branch wrote holds page sync keys and outbox rows this build no longer reads, so Slice 6's reseed must replace it outright and the new build must never open it; the notes text view's `onMoveUpFromTop` is now always given, so Slice 4, which rewrites the notes box, makes it non-optional.
 
 ## Learnings

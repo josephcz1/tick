@@ -98,8 +98,8 @@ final class SyncWireTests: XCTestCase {
     // MARK: - Lines from a newer Tick
 
     func testANewerFormatVersionStopsTheReader() {
-        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":3,"wall":1,"field":"title","value":"x"}"#
-        XCTAssertEqual(decode(line), .unsupported("format version 3"))
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":\#(newerSyncFormat),"wall":1,"field":"title","value":"x"}"#
+        XCTAssertEqual(decode(line), .unsupported("format version \(newerSyncFormat)"))
     }
 
     func testAFormatOneLineCarryingAFormatTwoFieldIsNoLineAnyTickWrote() {

@@ -161,12 +161,12 @@ final class SyncSafetyTests: XCTestCase {
     func testALineFromANewerTickStopsThatDeviceWithoutSkippingAndIsAppliedOnceReadable() async throws {
         let a = try await mac("mac-a")
         let id = UUID()
-        let newer = Data(#"{"v":3,"device":"mac-b","gen":"aaaa","seq":\#(linesPerTask + 1),"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
+        let newer = Data(#"{"v":\#(newerSyncFormat),"device":"mac-b","gen":"aaaa","seq":\#(linesPerTask + 1),"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
         let rename = try line(.set(.title, .text("renamed after the newer line")), task: id, device: "mac-b", seq: linesPerTask + 2, wall: 1_790_000_009_000)
         try write(try newTask(id, title: "buy milk", device: "mac-b") + newer + rename, toLog: "ops-aaaa-1.jsonl", of: "mac-b")
 
         let read = try await XCTUnwrap(a.engine).pull()
-        XCTAssertEqual(read.stopped[SyncDeviceID(rawValue: "mac-b")], "format version 3")
+        XCTAssertEqual(read.stopped[SyncDeviceID(rawValue: "mac-b")], "format version \(newerSyncFormat)")
         XCTAssertEqual(a.store.task(id: id)?.title, "buy milk", "everything before the newer line is applied")
         try await a.store.flush()
         XCTAssertEqual(try a.database.loadPositions()[SyncLogPosition(device: SyncDeviceID(rawValue: "mac-b"), generation: "aaaa")], linesPerTask,
@@ -203,13 +203,13 @@ final class SyncSafetyTests: XCTestCase {
         XCTAssertEqual(Set(b.replica.tagColors.keys), ["gym", "home"], line: line)
         let url = root.appendingPathComponent("devices/mac-b/\(file)")
         let readable = try Data(contentsOf: url)
-        try Data(#"{"v":3,"device":"mac-b"}"#.utf8).write(to: url)
+        try Data(#"{"v":\#(newerSyncFormat),"device":"mac-b"}"#.utf8).write(to: url)
 
         let a = try await mac("mac-a")
         let engine = try XCTUnwrap(a.engine)
         try await engine.pull()
         try await a.store.flush()
-        XCTAssertEqual(engine.stopped[b.device], "format version 3", line: line)
+        XCTAssertEqual(engine.stopped[b.device], "format version \(newerSyncFormat)", line: line)
         XCTAssertNil(a.store.task(id: inSnapshot.id), "nothing from B's snapshot", line: line)
         XCTAssertNil(a.store.task(id: inLog.id), "nor from its log", line: line)
         XCTAssertTrue(a.replica.tagColors.isEmpty, "nor its tag colours", line: line)
@@ -228,7 +228,7 @@ final class SyncSafetyTests: XCTestCase {
     /// contents, versions included, are handed to the reader directly.
     func testConflictVersionsStayUnresolvedWhenALineFromANewerTickStopsTheirDevice() throws {
         let owner = SyncDeviceID(rawValue: "mac-b")
-        let newer = Data(#"{"v":3,"device":"mac-b","gen":"aaaa","seq":99,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
+        let newer = Data(#"{"v":\#(newerSyncFormat),"device":"mac-b","gen":"aaaa","seq":99,"op":"set","field":"colour","value":"teal"}"#.utf8) + Data("\n".utf8)
         let folder = root.appendingPathComponent("devices/mac-b", isDirectory: true)
         let files = (1...3).map { (number: $0, copy: 0, url: folder.appendingPathComponent("ops-aaaa-\($0).jsonl")) }
         let versions = files.map { Set([container.appendingPathComponent("versions/\($0.number)")]) }
@@ -246,12 +246,12 @@ final class SyncSafetyTests: XCTestCase {
         }
 
         let stoppedInFile = read([clean(0), SyncLogContents(data: [newer, lines[1]], versions: versions[1]), clean(2)])
-        XCTAssertEqual(stoppedInFile.stopped[owner], "format version 3")
+        XCTAssertEqual(stoppedInFile.stopped[owner], "format version \(newerSyncFormat)")
         XCTAssertEqual(stoppedInFile.resolvable, [files[0].url: versions[0]],
                        "a stop in the file itself leaves its versions, and every later file's, unresolved")
 
         let stoppedInVersion = read([clean(0), SyncLogContents(data: [lines[1], newer + lines[1]], versions: versions[1]), clean(2)])
-        XCTAssertEqual(stoppedInVersion.stopped[owner], "format version 3")
+        XCTAssertEqual(stoppedInVersion.stopped[owner], "format version \(newerSyncFormat)")
         XCTAssertEqual(stoppedInVersion.resolvable, [files[0].url: versions[0]],
                        "so does a stop in one of its conflict versions")
 

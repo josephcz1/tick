@@ -11,6 +11,9 @@ public struct SyncFolderRead: Hashable, Sendable {
     /// Every page op found past the positions, likewise.
     public var pageOps: [PageOp] = []
 
+    /// Every study session op found past the positions, likewise.
+    public var sessionOps: [SessionOp] = []
+
     /// How far each log has now been read without a gap.
     public var positions: [SyncLogPosition: Int64] = [:]
 
@@ -428,6 +431,7 @@ public actor SyncFolder {
                             switch envelope.entry {
                             case .task(let op): result.ops.append(op)
                             case .page(let op): result.pageOps.append(op)
+                            case .session(let op): result.sessionOps.append(op)
                             }
                         case .unsupported(let reason):
                             result.stopped[owner] = reason
@@ -533,6 +537,9 @@ public actor SyncFolder {
                     }
                     for (tag, record) in snapshot.pages {
                         into.pages[tag, default: PageRecord()].merge(record)
+                    }
+                    for (id, record) in snapshot.sessions {
+                        into.sessions[id, default: SessionRecord()].merge(record)
                     }
                     into.covers.merge(snapshot.covers) { max($0, $1) }
                     merged = into

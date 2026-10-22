@@ -27,6 +27,12 @@ public struct SyncIncoming: Hashable, Sendable {
     /// Whole page records read from another device's snapshot.
     public var pages: [String: PageRecord]
 
+    /// Study session ops read from other devices' logs.
+    public var sessionOps: [SessionOp]
+
+    /// Whole study session records read from another device's snapshot.
+    public var sessions: [UUID: SessionRecord]
+
     /// How far each log has now been read, saved in the same transaction as what was
     /// read, so a crash re-reads rather than skips.
     public var positions: [SyncLogPosition: Int64]
@@ -39,6 +45,8 @@ public struct SyncIncoming: Hashable, Sendable {
         records: [UUID: SyncRecord] = [:],
         pageOps: [PageOp] = [],
         pages: [String: PageRecord] = [:],
+        sessionOps: [SessionOp] = [],
+        sessions: [UUID: SessionRecord] = [:],
         positions: [SyncLogPosition: Int64] = [:],
         tagColors: [String: Stamped<Int>] = [:]
     ) {
@@ -46,17 +54,22 @@ public struct SyncIncoming: Hashable, Sendable {
         self.records = records
         self.pageOps = pageOps
         self.pages = pages
+        self.sessionOps = sessionOps
+        self.sessions = sessions
         self.positions = positions
         self.tagColors = tagColors
     }
 
-    /// Ops about either kind of subject, split into ``ops`` and ``pageOps``.
+    /// Ops about any kind of subject, split into ``ops``, ``pageOps`` and ``sessionOps``.
     public init(entries: [SyncEntry], positions: [SyncLogPosition: Int64] = [:]) {
-        self.init(ops: entries.compactMap(\.taskOp), pageOps: entries.compactMap(\.pageOp), positions: positions)
+        self.init(
+            ops: entries.compactMap(\.taskOp), pageOps: entries.compactMap(\.pageOp),
+            sessionOps: entries.compactMap(\.sessionOp), positions: positions)
     }
 
     public var isEmpty: Bool {
-        ops.isEmpty && records.isEmpty && pageOps.isEmpty && pages.isEmpty && positions.isEmpty && tagColors.isEmpty
+        ops.isEmpty && records.isEmpty && pageOps.isEmpty && pages.isEmpty && sessionOps.isEmpty && sessions.isEmpty
+            && positions.isEmpty && tagColors.isEmpty
     }
 
     /// A later batch folded in, for batches held back while the user is mid-edit.
@@ -68,6 +81,10 @@ public struct SyncIncoming: Hashable, Sendable {
         pageOps += later.pageOps
         for (tag, record) in later.pages {
             pages[tag, default: PageRecord()].merge(record)
+        }
+        sessionOps += later.sessionOps
+        for (id, record) in later.sessions {
+            sessions[id, default: SessionRecord()].merge(record)
         }
         positions.merge(later.positions) { max($0, $1) }
         tagColors.merge(later.tagColors) { current, newer in newer.stamp > current.stamp ? newer : current }
@@ -95,6 +112,31 @@ extension PageRecord {
             field.assign(stamped.value, to: &page)
         }
         return page
+    }
+}
+
+extension SessionRecord {
+    /// `true` once every field is there: a session has no defaults.
+    public var isComplete: Bool {
+        SessionField.required.allSatisfy { fields[$0] != nil }
+    }
+
+    /// The session with every field at its merged value, or `nil` while it does not exist
+    /// or is not whole yet. `updatedAt` and `timedHere` are this Mac's own.
+    public func syncedSession(id: UUID, updatedAt: Date, timedHere: Bool) -> StudySession? {
+        guard exists, isComplete else { return nil }
+        return session(id: id, updatedAt: updatedAt, timedHere: timedHere)
+    }
+
+    /// The session with every field this record holds, deleted or not; a field it lacks
+    /// keeps a placeholder: no class, Study, and `updatedAt` for its dates.
+    public func session(id: UUID, updatedAt: Date, timedHere: Bool) -> StudySession {
+        var session = StudySession(
+            id: id, kind: .study, startedAt: updatedAt, createdAt: updatedAt, updatedAt: updatedAt, timedHere: timedHere)
+        for (field, stamped) in fields {
+            field.assign(stamped.value, to: &session)
+        }
+        return session
     }
 }
 

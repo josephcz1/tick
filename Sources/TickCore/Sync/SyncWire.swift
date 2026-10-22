@@ -4,13 +4,16 @@ import Foundation
 ///
 /// ```
 /// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","seq":17,
-///  "task":"6F9A…","v":2,"value":"buy milk","wall":1791234567123}
+///  "task":"6F9A…","v":3,"value":"buy milk","wall":1791234567123}
 /// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","page":"school",
-///  "seq":18,"subject":"page","v":2,"value":"School","wall":1791234567456}
+///  "seq":18,"subject":"page","v":3,"value":"School","wall":1791234567456}
+/// {"count":0,"device":"9f2c…","field":"kind","gen":"4b1e…","op":"set","seq":19,
+///  "session":"3C1D…","subject":"session","v":3,"value":"homework","wall":1791234567789}
 /// ```
 ///
 /// A line with no `subject` is about a task, named by `task`; format 1 wrote only those.
-/// A page's line says `"subject":"page"` and names the page by its tag in `page`.
+/// A page's line says `"subject":"page"` and names the page by its tag in `page`; a study
+/// session's says `"subject":"session"` and names the session by its id in `session`.
 ///
 /// Every line carries the format version `v`. A reader that meets a version, an op or a
 /// field it does not know stops reading that device there, without skipping the line, so
@@ -21,10 +24,11 @@ public enum SyncWire {
     ///
     /// - 1: tasks.
     /// - 2: deadlines and steps (`deadlineAt`, `deadlineHasTime`, `parent`), and pages
-    ///   (`title`, `createdAt`, delete and undelete). Every
-    ///   file this build writes says 2, so a Tick that reads only 1 stops reading this
-    ///   Mac rather than half understanding it; format 1 input still reads as before.
-    public static let version = 2
+    ///   (`title`, `createdAt`, delete and undelete).
+    /// - 3: study sessions. Every file this build writes says 3, so a Tick that reads
+    ///   only 2 stops reading this Mac rather than half understanding it; format 1 and 2
+    ///   input still reads as before.
+    public static let version = 3
 
     /// What one line turned out to be.
     public enum Line: Hashable, Sendable {
@@ -45,6 +49,23 @@ public enum SyncWire {
     /// What a page's line says in its `subject` key. A task's line has none.
     static let pageSubject = "page"
 
+    /// What a study session's line says in its `subject` key.
+    static let sessionSubject = "session"
+
+    /// What a line is about, as its `subject` key says.
+    private enum Subject {
+        case task, page, session
+
+        /// The oldest format that has this subject.
+        var format: Int {
+            switch self {
+            case .task: 1
+            case .page: 2
+            case .session: 3
+            }
+        }
+    }
+
     /// `envelope` as one line, newline included.
     public static func encode(_ envelope: SyncEnvelope) throws -> Data {
         let stamp = envelope.entry.stamp
@@ -58,6 +79,7 @@ public enum SyncWire {
             subject: nil,
             task: nil,
             page: nil,
+            session: nil,
             op: "",
             field: nil,
             value: nil
@@ -73,6 +95,10 @@ public enum SyncWire {
             guard Tags.isName(op.tag) else { throw EncodingFailure(description: "page \(op.tag) is not a tag") }
             wire.subject = pageSubject
             wire.page = op.tag
+            try fill(&wire, with: op.action)
+        case .session(let op):
+            wire.subject = sessionSubject
+            wire.session = op.sessionID.uuidString
             try fill(&wire, with: op.action)
         }
         var data = try encoder.encode(wire)
@@ -117,17 +143,22 @@ public enum SyncWire {
             return .malformed("missing or mistyped op")
         }
         // A subject this build does not know, an op or a field: a newer Tick wrote it.
-        let isPage: Bool
+        let subject: Subject
         switch opProbe.subject {
-        case nil: isPage = false
-        case pageSubject?: isPage = true
+        case nil: subject = .task
+        case pageSubject?: subject = .page
+        case sessionSubject?: subject = .session
         case let other?: return .unsupported("subject \(other)")
         }
         switch opProbe.op {
         case "set":
-            if let rawField = opProbe.field,
-               isPage ? PageField(rawValue: rawField) == nil : SyncField(rawValue: rawField) == nil {
-                return .unsupported("field \(rawField)")
+            if let rawField = opProbe.field {
+                let known = switch subject {
+                case .task: SyncField(rawValue: rawField) != nil
+                case .page: PageField(rawValue: rawField) != nil
+                case .session: SessionField(rawValue: rawField) != nil
+                }
+                if !known { return .unsupported("field \(rawField)") }
             }
         case "delete", "undelete":
             break
@@ -145,17 +176,28 @@ public enum SyncWire {
             return .malformed("device, generation, seq or stamp")
         }
         let stamp = SyncStamp(wall: wire.wall, counter: wire.count, device: SyncDeviceID(rawValue: wire.device))
+        // No Tick wrote a subject into a line of a format older than the subject.
+        guard wire.v >= subject.format else { return .malformed("a \(opProbe.subject ?? "task") in a format \(wire.v) line") }
         let entry: SyncEntry
-        if isPage {
-            // Pages came with format 2.
-            guard wire.v >= 2 else { return .malformed("a page in a format \(wire.v) line") }
-            guard wire.task == nil, let tag = wire.page, Tags.isName(tag) else { return .malformed("page \(wire.page ?? "missing")") }
+        switch subject {
+        case .page:
+            guard wire.task == nil, wire.session == nil, let tag = wire.page, Tags.isName(tag) else {
+                return .malformed("page \(wire.page ?? "missing")")
+            }
             switch action(PageField.self, wire) {
             case .success(let action): entry = .page(PageOp(tag: tag, action: action, stamp: stamp))
             case .failure(let refusal): return refusal.line
             }
-        } else {
-            guard wire.page == nil, let rawID = wire.task, let taskID = UUID(uuidString: rawID) else {
+        case .session:
+            guard wire.task == nil, wire.page == nil, let rawID = wire.session, let sessionID = UUID(uuidString: rawID) else {
+                return .malformed("session id \(wire.session ?? "missing")")
+            }
+            switch action(SessionField.self, wire) {
+            case .success(let action): entry = .session(SessionOp(sessionID: sessionID, action: action, stamp: stamp))
+            case .failure(let refusal): return refusal.line
+            }
+        case .task:
+            guard wire.page == nil, wire.session == nil, let rawID = wire.task, let taskID = UUID(uuidString: rawID) else {
                 return .malformed("task id \(wire.task ?? "missing")")
             }
             switch action(SyncField.self, wire) {
@@ -253,24 +295,26 @@ public enum SyncWire {
         var seq: Int64
         var wall: Int64
         var count: Int64
-        /// Absent on a task's line; `page` on a page's.
+        /// Absent on a task's line; `page` on a page's, `session` on a study session's.
         var subject: String?
         /// The task's id, on a task's line.
         var task: String?
         /// The page's tag, on a page's line.
         var page: String?
+        /// The study session's id, on a study session's line.
+        var session: String?
         var op: String
         var field: String?
         /// Present, possibly as `null`, exactly when ``op`` is `set`.
         var value: SyncValue?
 
         enum CodingKeys: String, CodingKey {
-            case v, device, gen, seq, wall, count, subject, task, page, op, field, value
+            case v, device, gen, seq, wall, count, subject, task, page, session, op, field, value
         }
 
         init(
             v: Int, device: String, gen: String, seq: Int64, wall: Int64, count: Int64,
-            subject: String?, task: String?, page: String?, op: String, field: String?, value: SyncValue?
+            subject: String?, task: String?, page: String?, session: String?, op: String, field: String?, value: SyncValue?
         ) {
             self.v = v
             self.device = device
@@ -281,6 +325,7 @@ public enum SyncWire {
             self.subject = subject
             self.task = task
             self.page = page
+            self.session = session
             self.op = op
             self.field = field
             self.value = value
@@ -302,6 +347,7 @@ public enum SyncWire {
             subject = try container.decodeIfPresent(String.self, forKey: .subject)
             task = try container.decodeIfPresent(String.self, forKey: .task)
             page = try container.decodeIfPresent(String.self, forKey: .page)
+            session = try container.decodeIfPresent(String.self, forKey: .session)
             op = try container.decode(String.self, forKey: .op)
             field = try container.decodeIfPresent(String.self, forKey: .field)
             // A JSON `null` is a value (no notes, no date); only a missing key is no value.
@@ -319,6 +365,7 @@ public enum SyncWire {
             try container.encodeIfPresent(subject, forKey: .subject)
             try container.encodeIfPresent(task, forKey: .task)
             try container.encodeIfPresent(page, forKey: .page)
+            try container.encodeIfPresent(session, forKey: .session)
             try container.encode(op, forKey: .op)
             try container.encodeIfPresent(field, forKey: .field)
             if let value { try container.encode(value, forKey: .value) }

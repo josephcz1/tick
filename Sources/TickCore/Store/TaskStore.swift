@@ -76,6 +76,10 @@ public final class TaskStore {
     /// Every page record, by tag. A tag with no record is still a page; see ``Page``.
     public private(set) var pages: [String: Page] = [:]
 
+    /// Every study session, by id, the running ones included. Never hidden from memory:
+    /// sessions are small, and every total reads them all.
+    public private(set) var sessions: [UUID: StudySession] = [:]
+
     /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
     public private(set) var tagColors: TagColors
@@ -270,7 +274,7 @@ public final class TaskStore {
         if let database {
             try await hydrate {
                 try await _Concurrency.Task.detached(priority: .userInitiated) {
-                    (try database.loadAll(), try database.loadPages())
+                    (try database.loadAll(), try database.loadPages(), try database.loadSessions())
                 }.value
             }
         }
@@ -291,21 +295,25 @@ public final class TaskStore {
     /// cannot wipe them.
     var isHydrating: Bool { hydrationChanges != nil }
 
-    func hydrate(using read: () async throws -> (tasks: [Task], pages: [Page])) async throws {
+    func hydrate(using read: () async throws -> (tasks: [Task], pages: [Page], sessions: [StudySession])) async throws {
         if hydrationChanges == nil { hydrationChanges = [:] }
         let loaded = try await read()
         var merged = Dictionary(loaded.tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var mergedPages = Dictionary(loaded.pages.map { ($0.tag, $0) }, uniquingKeysWith: { _, last in last })
+        var mergedSessions = Dictionary(loaded.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for change in (hydrationChanges ?? [:]).values {
             switch change {
             case .upsert(let task, _): merged[task.id] = task
             case .delete(let id): merged[id] = nil
             case .upsertPage(let page, _): mergedPages[page.tag] = page
             case .deletePage(let tag): mergedPages[tag] = nil
+            case .upsertSession(let session, _): mergedSessions[session.id] = session
+            case .deleteSession(let id): mergedSessions[id] = nil
             }
         }
         replaceAll(Array(merged.values))
         pages = mergedPages
+        sessions = mergedSessions
         colorPageTags(Array(mergedPages.keys))
         hydrationChanges = nil
         leaveVanishedPage()
@@ -918,7 +926,8 @@ public final class TaskStore {
         let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
         // An edit that lost to a newer stamp already merged shows the winner instead,
         // saved after the edit it replaces.
-        persist(changes + settle(sync.overruled) + settlePages(sync.overruledPages), sync: sync)
+        let winners = settle(sync.overruled) + settlePages(sync.overruledPages) + settleSessions(sync.overruledSessions)
+        persist(changes + winners, sync: sync)
         if !sync.ops.isEmpty { didQueueSyncWork?() }
         // An undo or redo can delete a task the other Mac has since given steps.
         deleteStepsOfDeletedParents()
@@ -1187,6 +1196,22 @@ public final class TaskStore {
     @discardableResult
     public func removePage(tag: String) -> Page? {
         pages.removeValue(forKey: tag)
+    }
+
+    // MARK: - Study session primitives
+    //
+    // Session commands change ``sessions`` through these, as task commands use the task
+    // ones.
+
+    /// Insert or replace a study session in memory.
+    public func upsertSession(_ session: StudySession) {
+        sessions[session.id] = session
+    }
+
+    /// Remove a study session from memory, returning it.
+    @discardableResult
+    public func removeSession(id: UUID) -> StudySession? {
+        sessions.removeValue(forKey: id)
     }
 
     func applySectionContext(_ context: Sectioning.DayContext) {

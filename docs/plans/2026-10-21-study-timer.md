@@ -182,5 +182,18 @@ Evidence: a day's session list and the edit sheet, light and dark.
 ## Amendments
 
 - 2026-10-21, before Slice 0, Joseph's review: no studied days or streaks; no pause on sleep, since he stops the timer himself and deletes a session that ran on; sessions show start time and length; a week graphic of when he worked, opened on demand; build now on a branch cut from Today and Pages.
+- 2026-10-21, slice 0, decisions the plan left open:
+  the model is `StudySession`, since `Session` reads as the existing `SessionState`;
+  `study_session` gains a column the plan did not list, `timed_here`, never synced, which marks the session this Mac's timer started, because "one running session per Mac" needs to tell this Mac's running session from the other Mac's, which runs beside it;
+  only the Mac that timed a session ends it, and an edit can neither start nor end a session nor put its end before its start (slice 5 adds the rest of its rules);
+  a session is whole once it holds all five synced fields, since one Mac makes it whole and nothing about it has a default;
+  a session of exactly 30 seconds is kept, and the discard also applies when Start ends the previous session, its undo bringing the discarded one back running;
+  Start does nothing until the saved sessions have loaded, since the session running since the last launch would otherwise run on beside the new one;
+  Delete Page changes no session: a session keeps its tag and is unfiled while no page has that tag, so one arriving from the other Mac after its page was deleted needs no cascade, and a page made again with that tag takes its time back;
+  `v4_sessions` changes nothing a format 2 Tick reads, so a format 2 Tick still opens the database and its sync refuses the session rows (receipt: the c9ee402 build on a v4 database loaded its task and page and threw `sync_record for session … is not a record` and `sync_outbox row 14 is not an op`), and its backup is `tasks-backup-pre-v4-<date>.sqlite`, while a format 1 database, which runs both migrations, takes only the pre-v3 copy;
+  the format 2 log, snapshot and `device.json` fixtures, which the Today and Pages build held to its own bytes, are now frozen input like format 1's, joined by a format 2 database captured from c9ee402, and `Tests/Fixtures/format3` is held to this build's bytes instead;
+  receipt for 4(b): the c9ee402 build, in a temporary checkout, read all 41 lines, the snapshot and the `device.json` of `Tests/Fixtures/format3` as `unsupported("format version 3")`, and a format 2 Mac pulling them said "Update Tick on this Mac to sync." and read nothing;
+  older tests that wrote the next format as a literal 3 now say `SyncWire.version + 1`, so the next format bump leaves them alone.
+  Left for slice 5: a session left running with no Mac timing it, such as one whose delete the other Mac undid after this Mac had started another, runs on until it is deleted, and slice 5 decides whether an edit may end it.
 
 ## Learnings

@@ -20,6 +20,9 @@ public enum Migrations {
     /// The page table: what a page holds beyond the tasks its tag files into it.
     public static let pageTableName = "page"
 
+    /// The study session table: every stretch of timed study, the running one included.
+    public static let sessionTableName = "study_session"
+
     /// Column names shared by migrations and row encoding.
     public enum Column {
         public static let id = "id"
@@ -39,6 +42,14 @@ public enum Migrations {
 
     /// The migration that adds deadlines, steps and pages, and renames the task table.
     public static let pagesMigration = "v3_pages"
+
+    /// The migration that adds study sessions.
+    public static let sessionsMigration = "v4_sessions"
+
+    /// The migrations that change a database an older Tick wrote, each run only after a
+    /// whole copy of that database is saved beside it: the way back to the older Tick.
+    /// `v2_sync` came before Tick took backups, and only added empty tables.
+    static let backedUpMigrations = [pagesMigration, sessionsMigration]
 
     /// The index over open tasks by due date.
     static let openByDueIndexName = "task_open_by_due"
@@ -159,13 +170,33 @@ public enum Migrations {
             try db.execute(sql: "ALTER TABLE \(Sync.outboxTable) RENAME COLUMN task_id TO subject_id")
             try db.execute(sql: "ALTER TABLE \(Sync.outboxTable) ADD COLUMN subject TEXT NOT NULL DEFAULT '\(Sync.taskSubject)'")
         }
+        migrator.registerMigration(sessionsMigration) { db in
+            // A table of its own: nothing an older Tick reads changes, so a Tick from
+            // before it still opens the database and simply never sees the sessions, and
+            // its sync refuses the session rows of `sync_record` and `sync_outbox` rather
+            // than sending anything without them. `timed_here` is this Mac's own, never
+            // synced: it marks the session this Mac's timer started.
+            try db.execute(sql: """
+                CREATE TABLE \(sessionTableName) (
+                    id         TEXT    PRIMARY KEY NOT NULL,
+                    page_tag   TEXT,
+                    kind       TEXT    NOT NULL,
+                    started_at REAL    NOT NULL,
+                    ended_at   REAL,
+                    created_at REAL    NOT NULL,
+                    updated_at REAL    NOT NULL,
+                    timed_here INTEGER NOT NULL DEFAULT 0
+                ) STRICT
+                """)
+        }
         return migrator
     }
 
     /// The sync tables.
     public enum Sync {
-        /// Each task's merged sync record: every field's value and stamp, and its newest
-        /// delete or undelete, as ``SyncRecord`` JSON. Deleted tasks keep theirs.
+        /// Each task's, page's and study session's merged sync record: every field's value
+        /// and stamp, and its newest delete or undelete, as ``SubjectRecord`` JSON. Deleted
+        /// ones keep theirs.
         public static let recordTable = "sync_record"
 
         /// Ops made on this Mac and not yet written to its folder in iCloud Drive,
@@ -185,16 +216,22 @@ public enum Migrations {
 
         /// What `subject` says for a page's row, whose `subject_id` is the page's tag.
         public static let pageSubject = "page"
+
+        /// What `subject` says for a study session's row, whose `subject_id` is the
+        /// session's id.
+        public static let sessionSubject = "session"
     }
 
-    /// `true` when `writer` holds a database written before `v3_pages`, which opening it
-    /// will migrate: the case that takes a backup first. A new, empty database has
-    /// nothing to back up.
-    static func needsPagesMigration(_ writer: any DatabaseWriter) throws -> Bool {
+    /// The first of ``backedUpMigrations`` that opening the database in `writer` will
+    /// run, when it holds a database an older Tick wrote: the case that takes a backup
+    /// first. `nil` for a new, empty database, which has nothing to back up, and for one
+    /// already migrated.
+    static func pendingBackedUpMigration(_ writer: any DatabaseWriter) throws -> String? {
         try writer.read { db in
-            guard try db.tableExists("grdb_migrations") else { return false }
+            guard try db.tableExists("grdb_migrations") else { return nil }
             let applied = try migrator.appliedIdentifiers(db)
-            return applied.contains("v1_task") && !applied.contains(pagesMigration)
+            guard applied.contains("v1_task") else { return nil }
+            return backedUpMigrations.first { !applied.contains($0) }
         }
     }
 

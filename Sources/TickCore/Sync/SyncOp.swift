@@ -157,7 +157,7 @@ public enum SyncValue: Hashable, Sendable {
     }
 }
 
-/// The fields of one kind of sync subject: a task's or a page's.
+/// The fields of one kind of sync subject: a task's, a page's or a study session's.
 public protocol SyncFieldKind: RawRepresentable<String>, CaseIterable, Hashable, Sendable {
     /// `true` when `value` has the shape this field stores.
     func accepts(_ value: SyncValue) -> Bool
@@ -205,6 +205,70 @@ public enum PageField: String, SyncFieldKind {
     }
 }
 
+/// A study session field that syncs between Macs, each with its own stamp, as a task's
+/// do, so a change of class on one Mac and of the end on the other both survive.
+///
+/// `updatedAt` is absent, as for tasks, and so is whether this Mac's timer started the
+/// session: a session the other Mac is timing is the other Mac's. The id is not a field:
+/// it is the session.
+public enum SessionField: String, SyncFieldKind {
+    /// The class: a page's tag, or `null` for none.
+    case page
+    case kind
+    case startedAt
+    /// `null` while the session runs.
+    case endedAt
+    case createdAt
+
+    /// The fields a session needs before it can show: all of them, since a session is made
+    /// whole on one Mac and nothing about it has a default.
+    public static let required: Set<SessionField> = Set(allCases)
+
+    /// Every field in the order a whole session is sent: any optional ones first, as for
+    /// tasks and pages, so a session is whole on the other Mac only once all are there.
+    public static let sendOrder: [SessionField] =
+        allCases.filter { !required.contains($0) } + allCases.filter { required.contains($0) }
+
+    public func accepts(_ value: SyncValue) -> Bool {
+        switch (self, value) {
+        case (.page, .text(let tag)):
+            return Tags.isName(tag)
+        case (.page, .null):
+            return true
+        case (.kind, .text(let raw)):
+            return StudySession.Kind(rawValue: raw) != nil
+        case (.startedAt, .number), (.createdAt, .number),
+             (.endedAt, .number), (.endedAt, .null):
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// This field's value in `session`.
+    public func value(of session: StudySession) -> SyncValue {
+        switch self {
+        case .page: session.pageTag.map(SyncValue.text) ?? .null
+        case .kind: .text(session.kind.rawValue)
+        case .startedAt: .number(session.startedAt.timeIntervalSince1970)
+        case .endedAt: SyncValue(date: session.endedAt)
+        case .createdAt: .number(session.createdAt.timeIntervalSince1970)
+        }
+    }
+
+    /// Write `value` into `session`. Does nothing when ``accepts(_:)`` would say no.
+    public func assign(_ value: SyncValue, to session: inout StudySession) {
+        guard accepts(value) else { return }
+        switch self {
+        case .page: session.pageTag = value.text
+        case .kind: session.kind = value.text.flatMap(StudySession.Kind.init(rawValue:)) ?? session.kind
+        case .startedAt: session.startedAt = value.date ?? session.startedAt
+        case .endedAt: session.endedAt = value.date
+        case .createdAt: session.createdAt = value.date ?? session.createdAt
+        }
+    }
+}
+
 /// One change to one subject: a `set` changes one field; a `delete` removes the subject,
 /// and an `undelete` brings it back with whatever its fields hold by then. Edits never
 /// undo a delete: only an `undelete` newer than the delete does.
@@ -214,10 +278,11 @@ public enum SyncAction<Field: SyncFieldKind>: Hashable, Sendable {
     case undelete
 }
 
-/// What a sync op is about: a task, by id, or a page, by tag.
+/// What a sync op is about: a task, by id, a page, by tag, or a study session, by id.
 public enum SyncSubject: Hashable, Sendable {
     case task(UUID)
     case page(String)
+    case session(UUID)
 }
 
 /// One change to one task, as it travels between Macs.
@@ -253,16 +318,34 @@ public struct PageOp: Hashable, Sendable {
     }
 }
 
-/// One op about either kind of subject, as the log and the outbox hold them: in the
-/// order they were made, whatever each is about.
+/// One change to one study session, as it travels between Macs.
+public struct SessionOp: Hashable, Sendable {
+    public typealias Action = SyncAction<SessionField>
+
+    /// The session's id.
+    public var sessionID: UUID
+    public var action: Action
+    public var stamp: SyncStamp
+
+    public init(sessionID: UUID, action: Action, stamp: SyncStamp) {
+        self.sessionID = sessionID
+        self.action = action
+        self.stamp = stamp
+    }
+}
+
+/// One op about any kind of subject, as the log and the outbox hold them: in the order
+/// they were made, whatever each is about.
 public enum SyncEntry: Hashable, Sendable {
     case task(SyncOp)
     case page(PageOp)
+    case session(SessionOp)
 
     public var stamp: SyncStamp {
         switch self {
         case .task(let op): op.stamp
         case .page(let op): op.stamp
+        case .session(let op): op.stamp
         }
     }
 
@@ -270,18 +353,25 @@ public enum SyncEntry: Hashable, Sendable {
         switch self {
         case .task(let op): .task(op.taskID)
         case .page(let op): .page(op.tag)
+        case .session(let op): .session(op.sessionID)
         }
     }
 
-    /// The task op, or `nil` for a page's.
+    /// The task op, or `nil` for another subject's.
     public var taskOp: SyncOp? {
         if case .task(let op) = self { return op }
         return nil
     }
 
-    /// The page op, or `nil` for a task's.
+    /// The page op, or `nil` for another subject's.
     public var pageOp: PageOp? {
         if case .page(let op) = self { return op }
+        return nil
+    }
+
+    /// The session op, or `nil` for another subject's.
+    public var sessionOp: SessionOp? {
+        if case .session(let op) = self { return op }
         return nil
     }
 }

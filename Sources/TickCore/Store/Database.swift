@@ -12,10 +12,15 @@ enum TaskDatabaseError: Error, CustomStringConvertible {
     /// A stored page's tag is not a tag.
     case malformedPage(String)
 
+    /// A stored study session's id is not a UUID, its class is not a tag, or its kind is
+    /// not one Tick knows.
+    case malformedSession(String)
+
     var description: String {
         switch self {
         case .malformedIdentifier(let raw): "a task id is not a UUID: \(raw)"
         case .malformedPage(let tag): "page \(tag) cannot be read"
+        case .malformedSession(let id): "study session \(id) cannot be read"
         }
     }
 }
@@ -73,10 +78,11 @@ public struct TaskDatabase: Sendable {
 
     /// Open (creating if absent) the database at `url` and run every migration.
     ///
-    /// A database written before `v3_pages` is first copied whole, with `VACUUM INTO`,
-    /// to `tasks-backup-pre-v3-<day>.sqlite` beside it, `day` being `now`'s date here:
-    /// once migrated, an older Tick refuses it, so that copy is the way back. The copy
-    /// is skipped when that file already exists.
+    /// A database an older Tick wrote is first copied whole, with `VACUUM INTO`, to
+    /// `tasks-backup-pre-v3-<day>.sqlite` beside it when `v3_pages` will run, or
+    /// `tasks-backup-pre-v4-<day>.sqlite` when `v4_sessions` is the first to run, `day`
+    /// being `now`'s date here: that copy is the way back to the older Tick, which refuses
+    /// a database after `v3_pages`. The copy is skipped when that file already exists.
     public static func open(at url: URL, now: Date = Date()) throws -> TaskDatabase {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -85,20 +91,23 @@ public struct TaskDatabase: Sendable {
         try pool.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode = WAL")
         }
-        if try Migrations.needsPagesMigration(pool) {
-            let backup = pagesBackupURL(beside: url, now: now)
+        if let migration = try Migrations.pendingBackedUpMigration(pool) {
+            let backup = backupURL(beside: url, before: migration, now: now)
             try TaskDatabase(writer: pool).backUp(to: backup)
-            TickLog.database.notice("backed up the database to \(backup.path, privacy: .public) before v3_pages")
+            TickLog.database.notice("backed up the database to \(backup.path, privacy: .public) before \(migration, privacy: .public)")
         }
         try Migrations.migrate(pool)
         TickLog.database.info("opened database at \(url.path, privacy: .public)")
         return TaskDatabase(writer: pool)
     }
 
-    /// Where ``open(at:now:)`` copies a database before `v3_pages` migrates it.
-    public static func pagesBackupURL(beside url: URL, now: Date) -> URL {
+    /// Where ``open(at:now:)`` copies a database before `migration` migrates it:
+    /// `tasks-backup-pre-v3-<day>.sqlite` before `v3_pages`, named for the migration's
+    /// version.
+    public static func backupURL(beside url: URL, before migration: String, now: Date) -> URL {
         let day = ISO8601DateFormatter.string(from: now, timeZone: .current, formatOptions: [.withFullDate])
-        return url.deletingLastPathComponent().appendingPathComponent("tasks-backup-pre-v3-\(day).sqlite")
+        let version = migration.prefix { $0 != "_" }
+        return url.deletingLastPathComponent().appendingPathComponent("tasks-backup-pre-\(version)-\(day).sqlite")
     }
 
     /// An empty, migrated, in-memory database. For tests and previews only.
@@ -128,6 +137,13 @@ public struct TaskDatabase: Sendable {
         }
     }
 
+    /// Every study session, in one unordered `SELECT *`.
+    public func loadSessions() throws -> [StudySession] {
+        try writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.sessionTableName)").map(Self.session(from:))
+        }
+    }
+
     /// Apply a batch of row changes, and what they mean for sync, in one transaction.
     ///
     /// Safe to call with duplicates for the same id; later entries win. If any part
@@ -150,6 +166,10 @@ public struct TaskDatabase: Sendable {
                     try Self.upsert(page, in: db)
                 case .deletePage(let tag):
                     try db.execute(sql: "DELETE FROM \(Migrations.pageTableName) WHERE tag = ?", arguments: [tag])
+                case .upsertSession(let session, _):
+                    try Self.upsert(session, in: db)
+                case .deleteSession(let id):
+                    try db.execute(sql: "DELETE FROM \(Migrations.sessionTableName) WHERE id = ?", arguments: [id.uuidString])
                 }
             }
             try Self.write(sync, in: db)
@@ -242,6 +262,43 @@ public struct TaskDatabase: Sendable {
             arguments: [
                 page.tag, page.title,
                 page.createdAt.timeIntervalSince1970, page.updatedAt.timeIntervalSince1970,
+            ]
+        )
+    }
+
+    /// Decode one row of the study session table.
+    private static func session(from row: Row) throws -> StudySession {
+        let rawID: String = row["id"]
+        let pageTag: String? = row["page_tag"]
+        let rawKind: String = row["kind"]
+        guard let id = UUID(uuidString: rawID), pageTag.map(Tags.isName) ?? true, let kind = StudySession.Kind(rawValue: rawKind) else {
+            throw TaskDatabaseError.malformedSession(rawID)
+        }
+        return StudySession(
+            id: id,
+            pageTag: pageTag,
+            kind: kind,
+            startedAt: date(row["started_at"]) ?? Date(timeIntervalSince1970: 0),
+            endedAt: date(row["ended_at"]),
+            createdAt: date(row["created_at"]) ?? Date(timeIntervalSince1970: 0),
+            updatedAt: date(row["updated_at"]) ?? Date(timeIntervalSince1970: 0),
+            timedHere: row["timed_here"]
+        )
+    }
+
+    /// Insert or replace one study session row.
+    private static func upsert(_ session: StudySession, in db: GRDB.Database) throws {
+        try db.execute(
+            sql: """
+                INSERT OR REPLACE INTO \(Migrations.sessionTableName)
+                (id, page_tag, kind, started_at, ended_at, created_at, updated_at, timed_here)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                session.id.uuidString, session.pageTag, session.kind.rawValue,
+                session.startedAt.timeIntervalSince1970, session.endedAt?.timeIntervalSince1970,
+                session.createdAt.timeIntervalSince1970, session.updatedAt.timeIntervalSince1970,
+                session.timedHere,
             ]
         )
     }

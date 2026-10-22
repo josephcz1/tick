@@ -128,11 +128,12 @@ extension TaskDatabase {
         }
     }
 
-    /// Every task's and every page's merged sync record.
+    /// Every task's, page's and study session's merged sync record.
     public func loadSyncState() throws -> SyncState {
         try writer.read { db in
             var records: [UUID: SyncRecord] = [:]
             var pages: [String: PageRecord] = [:]
+            var sessions: [UUID: SessionRecord] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT subject, subject_id, record FROM \(Migrations.Sync.recordTable)") {
                 let subject: String = row["subject"]
                 let rawID: String = row["subject_id"]
@@ -146,11 +147,15 @@ extension TaskDatabase {
                     guard Tags.isName(rawID), let record = try? SyncJSON.decoder.decode(PageRecord.self, from: json)
                     else { throw SyncStorageError.malformedRecord(rawID) }
                     pages[rawID] = record
+                case Migrations.Sync.sessionSubject:
+                    guard let id = UUID(uuidString: rawID), let record = try? SyncJSON.decoder.decode(SessionRecord.self, from: json)
+                    else { throw SyncStorageError.malformedRecord(rawID) }
+                    sessions[id] = record
                 default:
                     throw SyncStorageError.malformedRecord("\(subject) \(rawID)")
                 }
             }
-            return SyncState(records: records, pages: pages)
+            return SyncState(records: records, pages: pages, sessions: sessions)
         }
     }
 
@@ -191,6 +196,9 @@ extension TaskDatabase {
         }
         for (tag, record) in sync.pages {
             try saveRecord(record, subject: Migrations.Sync.pageSubject, id: tag, in: db)
+        }
+        for (id, record) in sync.sessions {
+            try saveRecord(record, subject: Migrations.Sync.sessionSubject, id: id.uuidString, in: db)
         }
         for (position, seq) in sync.positions {
             // Positions only move forward, whatever order two writes land in.
@@ -238,6 +246,9 @@ extension TaskDatabase {
         case .page(let page):
             (subject, id) = (Migrations.Sync.pageSubject, page.tag)
             action = try columns(of: page.action)
+        case .session(let session):
+            (subject, id) = (Migrations.Sync.sessionSubject, session.sessionID.uuidString)
+            action = try columns(of: session.action)
         }
         let stamp = op.stamp
         try db.execute(
@@ -275,6 +286,11 @@ extension TaskDatabase {
                 throw SyncStorageError.malformedOutboxRow(rowID)
             }
             return .page(PageOp(tag: rawID, action: action, stamp: stamp))
+        case Migrations.Sync.sessionSubject:
+            guard let sessionID = UUID(uuidString: rawID), let action = action(SessionField.self, row) else {
+                throw SyncStorageError.malformedOutboxRow(rowID)
+            }
+            return .session(SessionOp(sessionID: sessionID, action: action, stamp: stamp))
         default:
             throw SyncStorageError.malformedOutboxRow(rowID)
         }

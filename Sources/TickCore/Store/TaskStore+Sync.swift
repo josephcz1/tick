@@ -34,7 +34,7 @@ extension TaskStore {
         let inMemory = Set(tasks.map(\.id))
         let hiddenIDs = DayBoundary.hiddenIDs(in: onDisk, now: sectionDate, calendar: sectionCalendar)
         let hidden = onDisk.filter { !inMemory.contains($0.id) && hiddenIDs.contains($0.id) }
-        var seed = replica.seed(tasks + hidden, pages: Array(pages.values), now: now)
+        var seed = replica.seed(tasks + hidden, pages: Array(pages.values), sessions: Array(sessions.values), now: now)
         if seedingTagColors {
             let unchosen = tagColors.slots.filter { replica.tagColors[$0.key] == nil }
             seed.absorb(replica.chooseTagColors(unchosen, now: now))
@@ -96,7 +96,8 @@ extension TaskStore {
     }
 
     /// Merge `incoming` and bring every row it changed in line with the merged state, as
-    /// one change to ``tasks`` and one transaction on disk.
+    /// one change to ``tasks`` and one transaction on disk, pages and study sessions
+    /// included.
     private func apply(_ incoming: SyncIncoming) {
         guard let replica = syncReplica else { return }
         let colorsBefore = replica.tagColors
@@ -105,7 +106,7 @@ extension TaskStore {
         // to this Mac shows the colour the other Mac chose for it.
         let colorsChanged = replica.tagColors != colorsBefore
         if colorsChanged { refreshTagColors() }
-        let rowChanges = settle(changed.tasks) + settlePages(changed.pages)
+        let rowChanges = settle(changed.tasks) + settlePages(changed.pages) + settleSessions(changed.sessions)
         var records: [UUID: SyncRecord] = [:]
         for id in changed.tasks {
             records[id] = replica.state[id]
@@ -114,8 +115,12 @@ extension TaskStore {
         for tag in changed.pages {
             pageRecords[tag] = replica.state[page: tag]
         }
+        var sessionRecords: [UUID: SessionRecord] = [:]
+        for id in changed.sessions {
+            sessionRecords[id] = replica.state[session: id]
+        }
         persist(rowChanges, sync: SyncWrite(
-            records: records, pages: pageRecords, clock: replica.clock, positions: incoming.positions,
+            records: records, pages: pageRecords, sessions: sessionRecords, clock: replica.clock, positions: incoming.positions,
             tagColors: colorsChanged ? replica.tagColors : nil))
         deleteStepsOfDeletedParents()
         // A page or a tag that left frees its colour for the next new one.
@@ -199,6 +204,54 @@ extension TaskStore {
             rowChanges.append(.upsertPage(shown, .local))
         }
         return rowChanges
+    }
+
+    /// Bring the study sessions of `ids` in line with the merged state, and return the
+    /// row changes to save. Nothing is sent.
+    ///
+    /// Whether this Mac's timer started a session is this Mac's own and never synced, so
+    /// a session keeps it here, and one arriving from the other Mac is never this Mac's.
+    func settleSessions(_ ids: Set<UUID>) -> [TaskChange] {
+        guard let replica = syncReplica, !ids.isEmpty else { return [] }
+        var rowChanges: [TaskChange] = []
+        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard let record = replica.state[session: id] else { continue }
+            let row = sessions[id]
+            if record.isDeleted {
+                if removeSession(id: id) != nil { rowChanges.append(.deleteSession(id: id)) }
+                continue
+            }
+            guard var shown = record.syncedSession(id: id, updatedAt: row?.updatedAt ?? now, timedHere: row?.timedHere ?? false)
+            else { continue }
+            if let row, shown == row { continue }
+            shown.updatedAt = now
+            upsertSession(shown)
+            rowChanges.append(.upsertSession(shown, .local))
+        }
+        return rowChanges
+    }
+
+    /// Bring a deleted study session back, for undoing its delete or redoing its start.
+    ///
+    /// With sync on it comes back as the merged state says, so the other Mac's edits made
+    /// after the delete survive; when the other Mac made the newest delete, it stays
+    /// deleted.
+    func changes(reinsertingSession session: StudySession) -> [TaskChange] {
+        guard let replica = syncReplica, let record = replica.state[session: session.id], record.isComplete else {
+            upsertSession(session)
+            return [.upsertSession(session, .reinsert)]
+        }
+        if let deletion = record.deletion, deletion.value, deletion.stamp.device != replica.device { return [] }
+        let row = record.session(id: session.id, updatedAt: session.updatedAt, timedHere: session.timedHere)
+        upsertSession(row)
+        return [.upsertSession(row, .reinsert)]
+    }
+
+    /// ``removeSession(id:)`` reported as the delete to persist and send. A session the
+    /// other Mac already deleted changes nothing.
+    func changes(deletingSession id: UUID) -> [TaskChange] {
+        if removeSession(id: id) == nil, syncReplica?.state[session: id]?.isDeleted == true { return [] }
+        return [.deleteSession(id: id)]
     }
 
     /// Bring a deleted page back, for undoing its delete or redoing its creation.

@@ -6,12 +6,14 @@ import XCTest
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
 /// creation by tag and by name, renames, record deletes and Delete Page, setting and
 /// clearing deadlines, adding, editing, moving, ticking and deleting steps (and deleting
-/// tasks that have them) through their own rows' keys, undo, redo, clocks
-/// running on and rolling past midnight - with deliveries between them at
-/// random points, partial, late and repeated. After a final full delivery both Macs
-/// hold the same synced state, it equals the reference model of Joseph's rules over
-/// every op either Mac made, and every row on screen and on disk is the carry rule
-/// applied to that state.
+/// tasks that have them) through their own rows' keys, starting, pausing, resuming and
+/// stopping the study timer, editing and deleting study sessions, undo, redo, clocks
+/// running on and rolling past midnight - with deliveries between them at random points,
+/// partial, late and repeated. After a final full delivery both Macs hold the same synced
+/// state, it equals the reference model of Joseph's rules over every op either Mac made,
+/// every row on screen and on disk is the carry rule applied to that state, every session
+/// on screen and on disk is that state's, and neither Mac runs more than one session of
+/// its own.
 ///
 /// Until slice 3a, deliveries cross in memory (``TwoMacs``); slice 3a runs the same
 /// histories through a shared folder.
@@ -82,6 +84,31 @@ final class SyncConvergenceTests: XCTestCase {
             if let page = record.syncedPage(tag: tag, updatedAt: .distantPast) { expectedPages[tag] = page }
         }
 
+        for (id, session) in reference.sessions {
+            XCTAssertEqual(state[session: id]?.exists ?? false, session.exists, "\(label): existence of session \(id)")
+            for field in SessionField.allCases {
+                XCTAssertEqual(state[session: id]?.fields[field]?.value, session.fields[field], "\(label): \(field) of session \(id)")
+            }
+        }
+        XCTAssertEqual(Set(state.sessions.keys), Set(reference.sessions.keys), "\(label): sessions sync heard of")
+        var expectedSessions: [UUID: StudySession] = [:]
+        for (id, record) in state.sessions {
+            if let session = record.syncedSession(id: id, updatedAt: .distantPast, timedHere: false) { expectedSessions[id] = session }
+        }
+        // A session is timed on the Mac that started it, and on no other.
+        let timedOnA = Set(macs.a.store.sessions.values.filter(\.timedHere).map(\.id))
+        let timedOnB = Set(macs.b.store.sessions.values.filter(\.timedHere).map(\.id))
+        XCTAssertTrue(timedOnA.isDisjoint(with: timedOnB), "\(label): a session is timed on both Macs")
+
+        for mac in [macs.a, macs.b] {
+            let running = mac.store.sessions.values.filter { $0.timedHere && $0.isRunning }
+            XCTAssertLessThanOrEqual(running.count, 1, "\(label): \(mac.name) runs \(running.count) sessions of its own")
+            let shownSessions = mac.store.sessions.mapValues { ignoringLocalState($0) }
+            XCTAssertEqual(shownSessions, expectedSessions, "\(label): \(mac.name) shows other sessions")
+            let sessionsOnDisk = try Dictionary(uniqueKeysWithValues: mac.database.loadSessions().map { ($0.id, $0) })
+            XCTAssertEqual(sessionsOnDisk, mac.store.sessions, "\(label): \(mac.name)'s disk holds other sessions than it shows")
+        }
+
         for mac in [macs.a, macs.b] {
             // No step outlives its task: every path that deletes a task, here or on the
             // other Mac, by undo or redo, takes its steps.
@@ -147,6 +174,14 @@ final class SyncConvergenceTests: XCTestCase {
         page.updatedAt = .distantPast
         return page
     }
+
+    /// `updatedAt` and whether this Mac's timer started a session are each Mac's own.
+    private func ignoringLocalState(_ session: StudySession) -> StudySession {
+        var session = session
+        session.updatedAt = .distantPast
+        session.timedHere = false
+        return session
+    }
 }
 
 /// Random steps of real intents on two Macs, and deliveries between them.
@@ -187,7 +222,17 @@ struct RandomHistory {
             Self.pageTags[Int.random(in: 0..<Self.pageTags.count, using: &random)]
         }
 
-        let kind = Int.random(in: 0..<33, using: &random)
+        func pickSession() -> StudySession? {
+            store.sessions.values.sorted { $0.id.uuidString < $1.id.uuidString }.randomElement(using: &random)
+        }
+        func pickClass() -> String? {
+            Bool.random(using: &random) ? nil : pickTag()
+        }
+        func pickKind() -> StudySession.Kind {
+            Bool.random(using: &random) ? .study : .homework
+        }
+
+        let kind = Int.random(in: 0..<39, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -280,6 +325,33 @@ struct RandomHistory {
             case 2: store.moveWithinSection(step.id, by: Bool.random(using: &random) ? 1 : -1)
             default: store.delete(step.id)
             }
+        case 33, 34:
+            // Start the timer, which ends a session this Mac is running first.
+            store.startSession(page: pickClass(), kind: pickKind())
+        case 35:
+            // Stop, now and then within seconds of the start, which discards the session.
+            if Bool.random(using: &random) { mac.advance(by: TimeInterval(Int.random(in: 0...90, using: &random))) }
+            store.endRunningSession()
+        case 36:
+            // Pause, or resume with the class and kind of the last session.
+            if store.runningSession != nil {
+                store.endRunningSession(undoName: "Pause Timer")
+            } else if let last = store.sessions.values.max(by: { $0.startedAt < $1.startedAt }) {
+                store.startSession(page: last.pageTag, kind: last.kind, undoName: "Resume Timer")
+            }
+        case 37:
+            // Fix the record: a session's class, kind, start or end.
+            guard var session = pickSession() else { return }
+            switch Int.random(in: 0..<4, using: &random) {
+            case 0: session.pageTag = pickClass()
+            case 1: session.kind = pickKind()
+            case 2: session.startedAt = session.startedAt.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
+            default: session.endedAt = session.endedAt.map { $0.addingTimeInterval(TimeInterval(Int.random(in: 1...60, using: &random)) * 60) }
+            }
+            store.editSession(session)
+        case 38:
+            guard let session = pickSession() else { return }
+            store.deleteSession(session.id)
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

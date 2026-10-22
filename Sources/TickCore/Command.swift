@@ -20,6 +20,13 @@ public enum TaskChange: Hashable, Sendable {
     /// changes.
     case deletePage(tag: String)
 
+    /// Insert the study session, or replace the row with the same `id`, saying what sync
+    /// should send for it.
+    case upsertSession(StudySession, SessionProvenance)
+
+    /// Remove the study session's row, if present. Sync sends a delete.
+    case deleteSession(id: UUID)
+
     /// The row this change touches. The write queue coalesces by this key: only the
     /// newest change per row survives a debounce window.
     public var key: SyncSubject {
@@ -28,8 +35,26 @@ public enum TaskChange: Hashable, Sendable {
         case .delete(let id): .task(id)
         case .upsertPage(let page, _): .page(page.tag)
         case .deletePage(let tag): .page(tag)
+        case .upsertSession(let session, _): .session(session.id)
+        case .deleteSession(let id): .session(id)
         }
     }
+}
+
+/// What sync sends for a study session row a command wrote. See ``SyncProvenance``.
+public enum SessionProvenance: Hashable, Sendable {
+    /// The user changed these fields: send each one's new value, and nothing else.
+    case user(Set<SessionField>)
+
+    /// A change this Mac makes for itself: send nothing.
+    case local
+
+    /// A session coming back whole, from undoing its delete or redoing its start: send
+    /// an `undelete`, and only when this Mac made the newest delete.
+    case reinsert
+
+    /// Every synced field: what a new session sends.
+    public static let created = SessionProvenance.user(Set(SessionField.allCases))
 }
 
 /// What sync sends for a page row a command wrote. See ``SyncProvenance``.

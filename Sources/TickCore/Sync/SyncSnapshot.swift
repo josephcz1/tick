@@ -3,12 +3,15 @@ import Foundation
 /// One device's whole merged state, as `devices/<id>/snapshot.json`.
 ///
 /// ```
-/// {"v":2,"device":"9f2c…","covers":{"4b1e…":120},
+/// {"v":3,"device":"9f2c…","covers":{"4b1e…":120},
 ///  "records":{"6F9A…":{"fields":{…},"deletion":{…}}},
-///  "pages":{"school":{"fields":{…}}}}
+///  "pages":{"school":{"fields":{…}}},
+///  "sessions":{"3C1D…":{"fields":{…}}}}
 /// ```
 ///
-/// `records` are tasks'; `pages`, which format 1 never wrote, are pages' by tag.
+/// `records` are tasks'; `pages`, which format 1 never wrote, are pages' by tag; and
+/// `sessions`, which formats 1 and 2 never wrote, are study sessions' by id. Each of
+/// `pages` and `sessions` is left out when there are none.
 ///
 /// A new Mac starts from it instead of every op ever written, and once it is written the
 /// log files it covers are deleted, so the folder stays small. Every record is kept,
@@ -21,21 +24,26 @@ public struct SyncSnapshot: Hashable, Sendable {
     public var covers: [String: Int64]
     public var records: [UUID: SyncRecord]
     public var pages: [String: PageRecord]
+    public var sessions: [UUID: SessionRecord]
 
-    public init(device: SyncDeviceID, covers: [String: Int64], records: [UUID: SyncRecord], pages: [String: PageRecord] = [:]) {
+    public init(
+        device: SyncDeviceID, covers: [String: Int64], records: [UUID: SyncRecord], pages: [String: PageRecord] = [:],
+        sessions: [UUID: SessionRecord] = [:]
+    ) {
         self.device = device
         self.covers = covers
         self.records = records
         self.pages = pages
+        self.sessions = sessions
     }
 }
 
 /// `devices/<id>/device.json`: who a device is, and the tag colours it holds.
 ///
 /// ```
-/// {"v":2,"device":"9f2c…","name":"Joseph's MacBook Air","hardware":"FEB554…",
+/// {"v":3,"device":"9f2c…","name":"Joseph's MacBook Air","hardware":"FEB554…",
 ///  "tagColors":{"pset":{"value":3,"wall":1791234567123,"count":0,"device":"9f2c…"}},
-///  "heartbeat":1791234567123,"reads":2}
+///  "heartbeat":1791234567123,"reads":3}
 /// ```
 public struct SyncDeviceInfo: Hashable, Sendable {
     public var device: SyncDeviceID
@@ -84,9 +92,13 @@ public enum SyncFiles {
         for tag in snapshot.pages.keys where !Tags.isName(tag) {
             throw SyncWire.EncodingFailure(description: "page \(tag) is not a tag")
         }
+        var sessions: [String: SessionRecord] = [:]
+        for (id, record) in snapshot.sessions {
+            sessions[id.uuidString] = record
+        }
         return try SyncJSON.encoder.encode(SnapshotFile(
             v: SyncWire.version, device: snapshot.device.rawValue, covers: snapshot.covers, records: records,
-            pages: snapshot.pages.isEmpty ? nil : snapshot.pages))
+            pages: snapshot.pages.isEmpty ? nil : snapshot.pages, sessions: sessions.isEmpty ? nil : sessions))
     }
 
     public static func decodeSnapshot(_ data: Data) -> Decoded<SyncSnapshot> {
@@ -105,7 +117,14 @@ public enum SyncFiles {
             let pages = file.pages ?? [:]
             if let bad = pages.keys.first(where: { !Tags.isName($0) }) { return .malformed("page \(bad)") }
             if file.v < 2, !pages.isEmpty { return .malformed("pages in a format \(file.v) snapshot") }
-            return .value(SyncSnapshot(device: SyncDeviceID(rawValue: file.device), covers: file.covers, records: records, pages: pages))
+            var sessions: [UUID: SessionRecord] = [:]
+            for (rawID, record) in file.sessions ?? [:] {
+                guard let id = UUID(uuidString: rawID) else { return .malformed("session id \(rawID)") }
+                sessions[id] = record
+            }
+            if file.v < 3, !sessions.isEmpty { return .malformed("sessions in a format \(file.v) snapshot") }
+            return .value(SyncSnapshot(
+                device: SyncDeviceID(rawValue: file.device), covers: file.covers, records: records, pages: pages, sessions: sessions))
         } catch let error as DecodingError {
             // A record with a field this build does not know: a newer Tick wrote it.
             if case .dataCorrupted(let context) = error, context.debugDescription.hasPrefix("unknown field") {
@@ -189,6 +208,8 @@ public enum SyncFiles {
         var records: [String: SyncRecord]
         /// Absent when there are none, as format 1 always had.
         var pages: [String: PageRecord]?
+        /// Absent when there are none, as formats 1 and 2 always had.
+        var sessions: [String: SessionRecord]?
     }
 
     private struct DeviceFile: Codable {

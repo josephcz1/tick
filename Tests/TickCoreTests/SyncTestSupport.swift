@@ -189,3 +189,6 @@ extension TaskChange {
         return nil
     }
 }
+
+/// A sync format newer than this build's: what a file a newer Tick wrote says.
+let newerSyncFormat = SyncWire.version + 1

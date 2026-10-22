@@ -16,6 +16,9 @@ public struct SyncWrite: Hashable, Sendable {
     /// The merged record of every page the ops touched, after them.
     public var pages: [String: PageRecord] = [:]
 
+    /// The merged record of every study session the ops touched, after them.
+    public var sessions: [UUID: SessionRecord] = [:]
+
     /// The clock after stamping the ops, so a restart never reuses a stamp.
     public var clock: HybridLogicalClock?
 
@@ -33,10 +36,14 @@ public struct SyncWrite: Hashable, Sendable {
     /// Pages likewise.
     public var overruledPages: Set<String> = []
 
+    /// Study sessions likewise.
+    public var overruledSessions: Set<UUID> = []
+
     public init(
         ops: [SyncEntry] = [],
         records: [UUID: SyncRecord] = [:],
         pages: [String: PageRecord] = [:],
+        sessions: [UUID: SessionRecord] = [:],
         clock: HybridLogicalClock? = nil,
         positions: [SyncLogPosition: Int64] = [:],
         tagColors: [String: Stamped<Int>]? = nil
@@ -44,6 +51,7 @@ public struct SyncWrite: Hashable, Sendable {
         self.ops = ops
         self.records = records
         self.pages = pages
+        self.sessions = sessions
         self.clock = clock
         self.positions = positions
         self.tagColors = tagColors
@@ -51,7 +59,7 @@ public struct SyncWrite: Hashable, Sendable {
 
     /// `true` when there is nothing to write.
     public var isEmpty: Bool {
-        ops.isEmpty && records.isEmpty && pages.isEmpty && clock == nil && positions.isEmpty && tagColors == nil
+        ops.isEmpty && records.isEmpty && pages.isEmpty && sessions.isEmpty && clock == nil && positions.isEmpty && tagColors == nil
     }
 
     /// Fold a later write in: its ops follow these, its records and clock replace these,
@@ -60,16 +68,18 @@ public struct SyncWrite: Hashable, Sendable {
         ops += later.ops
         records.merge(later.records) { _, newer in newer }
         pages.merge(later.pages) { _, newer in newer }
+        sessions.merge(later.sessions) { _, newer in newer }
         if let clock = later.clock { self.clock = clock }
         positions.merge(later.positions) { max($0, $1) }
         if let tagColors = later.tagColors { self.tagColors = tagColors }
         overruled.formUnion(later.overruled)
         overruledPages.formUnion(later.overruledPages)
+        overruledSessions.formUnion(later.overruledSessions)
     }
 }
 
 /// This Mac's side of sync: its device id, its clock, and the merged state of every
-/// task it has heard of.
+/// task, page and study session it has heard of.
 ///
 /// Every row change the store makes passes through ``export(_:now:)``, which turns the
 /// change's ``SyncProvenance`` into ops, folds them into ``state``, and returns the
@@ -83,7 +93,7 @@ public final class SyncReplica {
     /// The clock that stamps this Mac's changes.
     public private(set) var clock: HybridLogicalClock
 
-    /// The merged state of every task, deleted ones included.
+    /// The merged state of every subject, deleted ones included.
     public private(set) var state: SyncState
 
     /// Each tag's colour slot as chosen on some Mac, with the stamp it was chosen under.
@@ -146,6 +156,7 @@ public final class SyncReplica {
         var ops: [SyncEntry] = []
         var overruled: Set<UUID> = []
         var overruledPages: Set<String> = []
+        var overruledSessions: Set<UUID> = []
         func send(_ taskID: UUID, _ action: SyncOp.Action) {
             let op = SyncOp(taskID: taskID, action: action, stamp: clock.tick(now: now))
             // Folding an op in that changes nothing means a newer stamp already holds
@@ -166,6 +177,16 @@ public final class SyncReplica {
         func sendEveryField(of page: Page) {
             for field in PageField.sendOrder {
                 send(page: page.tag, .set(field, field.value(of: page)))
+            }
+        }
+        func send(session id: UUID, _ action: SessionOp.Action) {
+            let op = SessionOp(sessionID: id, action: action, stamp: clock.tick(now: now))
+            if !state.apply(op) { overruledSessions.insert(id) }
+            ops.append(.session(op))
+        }
+        func sendEveryField(of session: StudySession) {
+            for field in SessionField.sendOrder {
+                send(session: session.id, .set(field, field.value(of: session)))
             }
         }
 
@@ -223,28 +244,51 @@ public final class SyncReplica {
                 }
             case .deletePage(let tag):
                 send(page: tag, .delete)
+            case .upsertSession(let session, .user(let fields)):
+                // Made here, or held only in part: every field goes, as for a task.
+                guard state[session: session.id]?.isComplete == true else {
+                    sendEveryField(of: session)
+                    continue
+                }
+                for field in SessionField.allCases where fields.contains(field) {
+                    send(session: session.id, .set(field, field.value(of: session)))
+                }
+            case .upsertSession(_, .local):
+                continue
+            case .upsertSession(let session, .reinsert):
+                if state[session: session.id]?.isComplete != true {
+                    sendEveryField(of: session)
+                }
+                if let deletion = state[session: session.id]?.deletion, deletion.value, deletion.stamp.device == device {
+                    send(session: session.id, .undelete)
+                }
+            case .deleteSession(let id):
+                send(session: id, .delete)
             }
         }
         guard !ops.isEmpty else { return SyncWrite() }
 
         var records: [UUID: SyncRecord] = [:]
         var pages: [String: PageRecord] = [:]
+        var sessions: [UUID: SessionRecord] = [:]
         for op in ops {
             switch op {
             case .task(let op): records[op.taskID] = state[op.taskID]
             case .page(let op): pages[op.tag] = state[page: op.tag]
+            case .session(let op): sessions[op.sessionID] = state[session: op.sessionID]
             }
         }
-        var write = SyncWrite(ops: ops, records: records, pages: pages, clock: clock)
+        var write = SyncWrite(ops: ops, records: records, pages: pages, sessions: sessions, clock: clock)
         write.overruled = overruled
         write.overruledPages = overruledPages
+        write.overruledSessions = overruledSessions
         return write
     }
 
     /// Fold a batch from other Macs into ``state`` and move the clock past every stamp in
-    /// it, so this Mac's next edit is later than everything it has seen. Returns the tasks
-    /// and the pages whose records changed.
-    public func receive(_ incoming: SyncIncoming, now: Date) -> (tasks: Set<UUID>, pages: Set<String>) {
+    /// it, so this Mac's next edit is later than everything it has seen. Returns the tasks,
+    /// the pages and the study sessions whose records changed.
+    public func receive(_ incoming: SyncIncoming, now: Date) -> (tasks: Set<UUID>, pages: Set<String>, sessions: Set<UUID>) {
         var changed = state.apply(incoming.ops)
         for (id, record) in incoming.records where state.merge(record, for: id) {
             changed.insert(id)
@@ -256,6 +300,13 @@ public final class SyncReplica {
         for (tag, record) in incoming.pages where state.merge(record, forPage: tag) {
             changedPages.insert(tag)
         }
+        var changedSessions: Set<UUID> = []
+        for op in incoming.sessionOps where state.apply(op) {
+            changedSessions.insert(op.sessionID)
+        }
+        for (id, record) in incoming.sessions where state.merge(record, forSession: id) {
+            changedSessions.insert(id)
+        }
         for (tag, choice) in incoming.tagColors {
             if let current = tagColors[tag] {
                 guard choice.stamp > current.stamp || (choice.stamp == current.stamp && choice.value > current.value) else { continue }
@@ -264,20 +315,21 @@ public final class SyncReplica {
         }
         let stamps = incoming.ops.map(\.stamp) + incoming.records.values.compactMap(\.newestStamp)
             + incoming.pageOps.map(\.stamp) + incoming.pages.values.compactMap(\.newestStamp)
+            + incoming.sessionOps.map(\.stamp) + incoming.sessions.values.compactMap(\.newestStamp)
             + incoming.tagColors.values.map(\.stamp)
         if let newest = stamps.max() {
             clock.observe(newest, now: now)
         }
-        return (changed, changedPages)
+        return (changed, changedPages, changedSessions)
     }
 
-    /// Give every task sync has not heard in full a record of its current values, stamped
-    /// now: what turning sync on does with the tasks already on this Mac, hidden Done
-    /// history included.
+    /// Give every task, page and study session sync has not heard in full a record of its
+    /// current values, stamped now: what turning sync on does with what is already on
+    /// this Mac, hidden Done history included.
     ///
     /// Records only, no ops: the first snapshot carries them to the other Mac. A field
     /// sync already holds keeps its value and stamp.
-    public func seed(_ tasks: [Task], pages: [Page] = [], now: Date) -> SyncWrite {
+    public func seed(_ tasks: [Task], pages: [Page] = [], sessions: [StudySession] = [], now: Date) -> SyncWrite {
         var records: [UUID: SyncRecord] = [:]
         for task in tasks where !(state[task.id]?.isComplete ?? false) {
             for field in SyncField.allCases where state[task.id]?.fields[field] == nil {
@@ -292,8 +344,15 @@ public final class SyncReplica {
             }
             pageRecords[page.tag] = state[page: page.tag]
         }
-        guard !records.isEmpty || !pageRecords.isEmpty else { return SyncWrite() }
-        return SyncWrite(records: records, pages: pageRecords, clock: clock)
+        var sessionRecords: [UUID: SessionRecord] = [:]
+        for session in sessions where !(state[session: session.id]?.isComplete ?? false) {
+            for field in SessionField.allCases where state[session: session.id]?.fields[field] == nil {
+                state.apply(SessionOp(sessionID: session.id, action: .set(field, field.value(of: session)), stamp: clock.tick(now: now)))
+            }
+            sessionRecords[session.id] = state[session: session.id]
+        }
+        guard !records.isEmpty || !pageRecords.isEmpty || !sessionRecords.isEmpty else { return SyncWrite() }
+        return SyncWrite(records: records, pages: pageRecords, sessions: sessionRecords, clock: clock)
     }
 
     /// `true` when sync holds a value for every field of this task.

@@ -49,7 +49,7 @@ final class ReviewRegressionTests: XCTestCase {
             store.delete(deleted.id)
             _ = store.add(DueDateParse.verbatim("undone during load"))
             store.undo()
-            return (snapshot, [])
+            return (snapshot, [], [])
         }
         XCTAssertEqual(Set(store.tasks.map(\.title)), ["before load", "during load", "edited during load"])
         XCTAssertNotNil(store.task(id: early.id))

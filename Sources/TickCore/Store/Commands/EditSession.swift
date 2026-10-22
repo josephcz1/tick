@@ -1,0 +1,67 @@
+import Foundation
+
+/// Start, change or delete one study session.
+///
+/// Carries the session before and after: `previous == nil` starts it, `new == nil`
+/// deletes it, and both set changes the fields in ``fields``, which is also how a running
+/// session ends. A start sends every field; a change sends only ``fields``.
+public struct EditSession: Command {
+    public let id: UUID
+    public let previous: StudySession?
+    public let new: StudySession?
+
+    /// The fields the user changed, which are all sync sends for a change.
+    public let fields: Set<SessionField>
+
+    public let undoName: String
+
+    public init(id: UUID, previous: StudySession?, new: StudySession?, fields: Set<SessionField>, undoName: String) {
+        self.id = id
+        self.previous = previous
+        self.new = new
+        self.fields = fields
+        self.undoName = undoName
+    }
+
+    @MainActor
+    @discardableResult
+    public func apply(to store: TaskStore) -> [TaskChange] {
+        move(store, from: previous, to: new, creating: .user(fields))
+    }
+
+    @MainActor
+    @discardableResult
+    public func revert(in store: TaskStore) -> [TaskChange] {
+        move(store, from: new, to: previous, creating: nil)
+    }
+
+    /// Redoing a start brings back the session its undo deleted.
+    @MainActor
+    @discardableResult
+    public func reapply(to store: TaskStore) -> [TaskChange] {
+        move(store, from: previous, to: new, creating: nil)
+    }
+
+    /// - Parameter creating: What a session coming into being sends: the fields of a new
+    ///   session, or `nil` for a session coming back, a reinsert.
+    @MainActor
+    private func move(_ store: TaskStore, from before: StudySession?, to after: StudySession?, creating: SessionProvenance?) -> [TaskChange] {
+        switch (before, after) {
+        case (_, nil):
+            return store.changes(deletingSession: id)
+        case (nil, let session?):
+            guard let creating else { return store.changes(reinsertingSession: session) }
+            store.upsertSession(session)
+            return [.upsertSession(session, creating)]
+        case (_?, let session?):
+            // A session the other Mac deleted meanwhile is not brought back by an edit.
+            guard var current = store.sessions[id] else { return [] }
+            for field in fields {
+                field.assign(field.value(of: session), to: &current)
+            }
+            current.updatedAt = session.updatedAt
+            store.upsertSession(current)
+            return [.upsertSession(current, .user(fields))]
+        }
+    }
+}

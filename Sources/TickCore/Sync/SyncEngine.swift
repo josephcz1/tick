@@ -265,7 +265,8 @@ public final class SyncEngine {
         }
         if current.seq > 0 { covers[current.generation] = current.seq }
         guard let state = store.syncReplica?.state else { return }
-        try await folder.writeSnapshot(SyncSnapshot(device: me, covers: covers, records: state.records, pages: state.pages))
+        try await folder.writeSnapshot(SyncSnapshot(
+            device: me, covers: covers, records: state.records, pages: state.pages, sessions: state.sessions))
     }
 
     /// Write this Mac's `device.json`: its name, hardware, tag colours and a heartbeat.
@@ -374,6 +375,9 @@ public final class SyncEngine {
                 for (tag, record) in snapshot.pages {
                     incoming.pages[tag, default: PageRecord()].merge(record)
                 }
+                for (id, record) in snapshot.sessions {
+                    incoming.sessions[id, default: SessionRecord()].merge(record)
+                }
                 for (generation, seq) in snapshot.covers {
                     let position = SyncLogPosition(device: owner, generation: generation)
                     incoming.positions[position] = max(incoming.positions[position] ?? 0, seq)
@@ -389,6 +393,7 @@ public final class SyncEngine {
         let read = await folder.read(after: positions, stopped: Set(unreadable.keys))
         incoming.ops = read.ops
         incoming.pageOps = read.pageOps
+        incoming.sessionOps = read.sessionOps
         incoming.positions.merge(read.positions) { max($0, $1) }
         for problem in read.problems {
             TickLog.sync.error("skipped in the sync folder: \(problem, privacy: .public)")

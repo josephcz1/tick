@@ -75,17 +75,27 @@ A page is its tag, so its row is keyed by the tag, lowercased; a tag with no row
 A page row exists once the page has a name of its own or was made with New Page, and its first rename makes one.
 Page changes are `Command`s with undo like task changes, and a command that changes a page and tasks saves them in one transaction with their sync bookkeeping.
 
-The `v3_pages` migration added those columns and that table, and renamed the table from `task` to `tasks`.
+The `study_session` table holds every stretch of timed study (see [Study Timer](plans/2026-10-21-study-timer.md)): its id, its class as a page's tag or none, its kind (`homework` or `study`), when it started and when it ended, with no end while it runs, `created_at`, `updated_at`, and `timed_here`, which says this Mac's timer started it.
+The running session is a row like any other, so a quit, a crash or a relaunch keeps it running from the same start.
+At most one session runs on a Mac: starting one first ends the one this Mac is running, in the same undo step, and a session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
+A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so a session is only ever ended by the Mac that timed it.
+A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
+Starting, ending, editing and deleting a session are `Command`s with undo, like page changes; an edit never puts a session's end before its start, and never starts or ends one, which only the timer does.
+
+The `v3_pages` migration added those columns and the `page` table, and renamed the table from `task` to `tasks`.
 The rename is what makes a Tick from before it refuse the migrated database: its first read, `SELECT * FROM task`, fails, so it loads nothing, disables editing and writes nothing, rather than rewriting rows without the new columns.
-Before `v3_pages` runs on an existing database, `VACUUM INTO` copies it whole to `tasks-backup-pre-v3-<yyyy-MM-dd>.sqlite` beside it, unless that file already exists; that copy is the way back to an older Tick.
+The `v4_sessions` migration added the `study_session` table and changes nothing an older Tick reads, so a Tick from before it still opens the database and never sees the sessions, and its sync refuses the session rows of the sync tables rather than sending anything without them.
+Before either migration runs on an existing database, `VACUUM INTO` copies it whole beside it, unless that file already exists: to `tasks-backup-pre-v3-<yyyy-MM-dd>.sqlite` when `v3_pages` runs, or to `tasks-backup-pre-v4-<yyyy-MM-dd>.sqlite` when `v4_sessions` is the first to run.
+That copy is the way back to an older Tick.
 
 Four more tables hold sync's bookkeeping, and stay empty on a Mac that does not sync (see [the sync plan](plans/2026-10-08-mac-sync.md)):
-`sync_record` keeps each task's and each page's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted ones included;
+`sync_record` keeps each task's, page's and study session's merged sync state, every synced field with the stamp it was written under plus its newest delete or undelete, deleted ones included;
 `sync_outbox` queues the changes this Mac made that the other Mac has not been sent yet;
-both say which subject each row is about (`task` with the task's id, or `page` with its tag);
+both say which subject each row is about (`task` with the task's id, `page` with its tag, or `session` with the session's id);
 `sync_meta` keeps this Mac's sync device id, the hardware UUID it was made on, its clock, and every tag colour choice either Mac has made, with its stamp;
 `sync_position` keeps how far this Mac has read each other device's changes.
-Every change to `tasks` or `page` is written in the same transaction as its sync bookkeeping, so one is never saved without the other.
+Every change to `tasks`, `page` or `study_session` is written in the same transaction as its sync bookkeeping, so one is never saved without the other.
+Study sessions sync as the third subject, from sync format 3 on; the sync plan's format history says what each format carries.
 `updated_at` is never synced: undo moves it backwards, so it stays each Mac's own.
 
 The schema and indexes are owned by [Migrations.swift](../Sources/TickCore/Store/Migrations.swift); storage encoding and connection pragmas are owned by [Database.swift](../Sources/TickCore/Store/Database.swift).

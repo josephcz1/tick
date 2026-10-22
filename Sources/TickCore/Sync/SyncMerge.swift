@@ -17,8 +17,11 @@ public typealias SyncRecord = SubjectRecord<SyncField>
 /// Everything sync knows about one page. See ``SubjectRecord``.
 public typealias PageRecord = SubjectRecord<PageField>
 
-/// Everything sync knows about one subject, a task or a page: each field's newest value
-/// with its stamp, and the newest delete or undelete.
+/// Everything sync knows about one study session. See ``SubjectRecord``.
+public typealias SessionRecord = SubjectRecord<SessionField>
+
+/// Everything sync knows about one subject, a task, a page or a study session: each
+/// field's newest value with its stamp, and the newest delete or undelete.
 ///
 /// Records are never trimmed. A deleted subject keeps its record, so an `undelete` brings
 /// it back with every edit made to it in the meantime, and a late edit can never
@@ -106,8 +109,8 @@ public struct SubjectRecord<Field: SyncFieldKind>: Hashable, Sendable {
     }
 }
 
-/// The merged state of every task and page sync has ever heard of, deleted ones
-/// included.
+/// The merged state of every task, page and study session sync has ever heard of,
+/// deleted ones included.
 ///
 /// A pure value. Applying ops or merging another state is commutative, associative and
 /// idempotent: two Macs that have seen the same ops, in any order, any number of times,
@@ -118,9 +121,13 @@ public struct SyncState: Hashable, Sendable {
     /// Every page's record, by tag.
     public private(set) var pages: [String: PageRecord]
 
-    public init(records: [UUID: SyncRecord] = [:], pages: [String: PageRecord] = [:]) {
+    /// Every study session's record, by id.
+    public private(set) var sessions: [UUID: SessionRecord]
+
+    public init(records: [UUID: SyncRecord] = [:], pages: [String: PageRecord] = [:], sessions: [UUID: SessionRecord] = [:]) {
         self.records = records
         self.pages = pages
+        self.sessions = sessions
     }
 
     public subscript(id: UUID) -> SyncRecord? {
@@ -131,23 +138,40 @@ public struct SyncState: Hashable, Sendable {
         pages[tag]
     }
 
+    public subscript(session id: UUID) -> SessionRecord? {
+        sessions[id]
+    }
+
+    /// Fold one session op in. Returns `true` when the session's record changed.
+    @discardableResult
+    public mutating func apply(_ op: SessionOp) -> Bool {
+        sessions[op.sessionID, default: SessionRecord()].apply(op.action, stamp: op.stamp)
+    }
+
+    /// Fold one session's record in, as read from another Mac's snapshot. Returns `true`
+    /// when the session's record changed.
+    @discardableResult
+    public mutating func merge(_ record: SessionRecord, forSession id: UUID) -> Bool {
+        sessions[id, default: SessionRecord()].merge(record)
+    }
+
     /// Fold one page op in. Returns `true` when the page's record changed.
     @discardableResult
     public mutating func apply(_ op: PageOp) -> Bool {
         pages[op.tag, default: PageRecord()].apply(op.action, stamp: op.stamp)
     }
 
-    /// Fold one op about either kind of subject in. Returns `true` when its record
-    /// changed.
+    /// Fold one op about any kind of subject in. Returns `true` when its record changed.
     @discardableResult
     public mutating func apply(_ entry: SyncEntry) -> Bool {
         switch entry {
         case .task(let op): apply(op)
         case .page(let op): apply(op)
+        case .session(let op): apply(op)
         }
     }
 
-    /// Fold many ops about either kind of subject in.
+    /// Fold many ops about any kind of subject in.
     public mutating func apply(_ entries: some Sequence<SyncEntry>) {
         for entry in entries { apply(entry) }
     }
@@ -182,8 +206,8 @@ public struct SyncState: Hashable, Sendable {
         records[id, default: SyncRecord()].merge(record)
     }
 
-    /// Fold another whole state in. Returns the tasks whose records changed; pages merge
-    /// too.
+    /// Fold another whole state in. Returns the tasks whose records changed; pages and
+    /// sessions merge too.
     @discardableResult
     public mutating func merge(_ other: SyncState) -> Set<UUID> {
         var changed: Set<UUID> = []
@@ -192,6 +216,9 @@ public struct SyncState: Hashable, Sendable {
         }
         for (tag, record) in other.pages {
             merge(record, forPage: tag)
+        }
+        for (id, record) in other.sessions {
+            merge(record, forSession: id)
         }
         return changed
     }

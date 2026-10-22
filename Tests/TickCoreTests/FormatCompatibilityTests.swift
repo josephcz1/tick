@@ -3,24 +3,34 @@ import GRDB
 import XCTest
 @testable import TickCore
 
-/// Format 2 against what today's Tick writes.
+/// Format 3 against what earlier Ticks write.
 ///
 /// `Tests/Fixtures/format1` was captured from the format 1 encoder, on main at c65e0ef:
 /// a log, a snapshot and a `device.json` from a Mac named "Joseph's MacBook Air", and a
 /// database of that Mac's own with tasks, records, a tombstone, unsent outbox rows, a
-/// read position, its identity, clock and tag colours. `Tests/Fixtures/format2` is what
-/// this build writes, held to its bytes here so the files a format 1 Tick is shown to
-/// refuse are the ones this build really writes.
+/// read position, its identity, clock and tag colours.
+/// `Tests/Fixtures/format2` was captured from the format 2 encoder, on
+/// feat/today-and-pages at 22f397a: a log, a snapshot and a `device.json` from a Mac
+/// named "Mac mini", whose bytes the format 2 build held itself to, and a database with
+/// tasks, a deadline, steps, pages, task and page records, a tombstone, unsent task and
+/// page outbox rows, a read position, its identity, clock and tag colours.
+/// `Tests/Fixtures/format3` is what this build writes, held to its bytes here so the
+/// files a format 2 Tick is shown to refuse are the ones this build really writes.
 @MainActor
 final class FormatCompatibilityTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures", isDirectory: true)
     private let formatOne = fixtures.appendingPathComponent("format1", isDirectory: true)
     private let formatTwo = fixtures.appendingPathComponent("format2", isDirectory: true)
+    private let formatThree = fixtures.appendingPathComponent("format3", isDirectory: true)
 
     /// The format 1 Mac's device id and the generation of its log.
     private let airDevice = SyncDeviceID(rawValue: "f1f1f1f1f1f1f1f1")
     private let airGeneration = "a0a0a0a0a0a0a0a0"
+
+    /// The format 2 Mac's device id and the generation of its log.
+    private let miniDevice = SyncDeviceID(rawValue: "f2f2f2f2f2f2f2f2")
+    private let miniGeneration = "c2c2c2c2c2c2c2c2"
     private func fixtureID(_ n: Int) -> UUID {
         UUID(uuidString: String(format: "F0000000-0000-4000-8000-%012d", n)) ?? UUID()
     }
@@ -33,12 +43,18 @@ final class FormatCompatibilityTests: XCTestCase {
     }
 
     private func formatOneOps() throws -> [SyncEnvelope] {
-        let data = try Data(contentsOf: formatOne.appendingPathComponent("log.jsonl"))
+        try ops(in: formatOne)
+    }
+
+    /// Every line of the log in `folder`, read by this build.
+    private func ops(in folder: URL) throws -> [SyncEnvelope] {
+        let data = try Data(contentsOf: folder.appendingPathComponent("log.jsonl"))
         let lines = SyncWire.lines(in: data)
         XCTAssertEqual(lines.partialTailLength, 0)
         return try lines.complete.map { line in
             guard case .op(let envelope) = SyncWire.decode(line) else {
-                throw XCTSkip("unreachable: \(String(decoding: line, as: UTF8.self))")
+                XCTFail("a line did not read: \(String(decoding: line, as: UTF8.self))")
+                throw CocoaError(.fileReadCorruptFile)
             }
             return envelope
         }
@@ -134,17 +150,112 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(engine.problem?.message, "Update Tick on Joseph's MacBook Air to sync.")
     }
 
-    func testEverythingThisBuildWritesSaysFormatTwo() throws {
-        XCTAssertEqual(SyncWire.version, 2)
-        let op = SyncOp(taskID: fixtureID(1), action: .set(.deadlineAt, .number(1_790_000_000)),
-                        stamp: SyncStamp(wall: 1, counter: 0, device: airDevice))
-        let line = try SyncWire.encode(SyncEnvelope(op: op, generation: "g", seq: 1))
-        XCTAssertTrue(String(decoding: line, as: UTF8.self).contains(#""v":2"#))
-        let snapshot = try SyncFiles.encode(SyncSnapshot(device: airDevice, covers: [:], records: [:]))
-        XCTAssertTrue(String(decoding: snapshot, as: UTF8.self).contains(#""v":2"#))
-        let device = String(decoding: try SyncFiles.encode(SyncDeviceInfo(device: airDevice, name: "n", hardware: "h")), as: UTF8.self)
-        XCTAssertTrue(device.contains(#""v":2"#))
-        XCTAssertTrue(device.contains(#""reads":2"#))
+    // MARK: - Format 2 input reads as before
+
+    func testEveryFormatTwoLineReadsAndRebuildsItsTasksStepAndPage() throws {
+        let envelopes = try ops(in: formatTwo)
+        XCTAssertEqual(envelopes.count, 2 * 11 + 2, "two tasks of eleven fields and a page of two")
+        XCTAssertTrue(envelopes.allSatisfy { $0.device == miniDevice && $0.generation == miniGeneration })
+        var state = SyncState()
+        state.apply(envelopes.map(\.entry))
+
+        let parent = try XCTUnwrap(state[fixtureID(21)]?.syncedTask(id: fixtureID(21), updatedAt: Fixtures.now))
+        XCTAssertEqual(parent.title, "history essay #school")
+        XCTAssertEqual(parent.deadlineAt, Date(timeIntervalSince1970: 1_790_060_400 + 3 * 86_400 + 15 * 3_600))
+        XCTAssertTrue(parent.deadlineHasTime)
+        let step = try XCTUnwrap(state[fixtureID(22)]?.syncedTask(id: fixtureID(22), updatedAt: Fixtures.now))
+        XCTAssertEqual(step.parentID, parent.id)
+        let page = try XCTUnwrap(state[page: "school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now))
+        XCTAssertEqual(page.title, "School")
+        XCTAssertEqual(state.sessions, [:])
+    }
+
+    func testAFormatTwoSnapshotReadsAsTheSameState() throws {
+        guard case .value(let snapshot) = SyncFiles.decodeSnapshot(try Data(contentsOf: formatTwo.appendingPathComponent("snapshot.json"))) else {
+            return XCTFail("a format 2 snapshot did not read")
+        }
+        var state = SyncState()
+        state.apply(try ops(in: formatTwo).map(\.entry))
+        XCTAssertEqual(snapshot.device, miniDevice)
+        XCTAssertEqual(snapshot.covers, [miniGeneration: 24])
+        XCTAssertEqual(snapshot.records, state.records)
+        XCTAssertEqual(snapshot.pages, state.pages)
+        XCTAssertEqual(snapshot.sessions, [:])
+    }
+
+    func testAFormatTwoDeviceFileReadsAndSaysItReadsOnlyFormatTwo() throws {
+        guard case .value(let info) = SyncFiles.decodeDevice(try Data(contentsOf: formatTwo.appendingPathComponent("device.json"))) else {
+            return XCTFail("a format 2 device.json did not read")
+        }
+        XCTAssertEqual(info.device, miniDevice)
+        XCTAssertEqual(info.name, "Mac mini")
+        XCTAssertEqual(info.reads, 2)
+    }
+
+    func testTasksAndPagesAFormatTwoMacMadeAppearOnThisMac() async throws {
+        let root = try temporaryFolder().appendingPathComponent("Tick Sync", isDirectory: true)
+        let mini = root.appendingPathComponent("devices/\(miniDevice.rawValue)", isDirectory: true)
+        try FileManager.default.createDirectory(at: mini, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: formatTwo.appendingPathComponent("log.jsonl"),
+                                         to: mini.appendingPathComponent("ops-\(miniGeneration)-1.jsonl"))
+        try FileManager.default.copyItem(at: formatTwo.appendingPathComponent("device.json"), to: mini.appendingPathComponent("device.json"))
+
+        let mac = try await SimulatedMac("0123456789abcdef", folder: root)
+        let read = try await XCTUnwrap(mac.engine).pull()
+        XCTAssertTrue(read.stopped.isEmpty, "a format 2 Mac's files never stop this Tick")
+        XCTAssertEqual(Set(mac.store.tasks.map(\.title)), ["history essay #school", "draft"])
+        XCTAssertEqual(mac.store.task(id: fixtureID(22))?.parentID, fixtureID(21))
+        XCTAssertNotNil(mac.store.task(id: fixtureID(21))?.deadlineAt)
+        XCTAssertEqual(mac.store.page("school")?.title, "School")
+    }
+
+    func testAMacThatReadsOnlyFormatTwoIsAskedToUpdate() async throws {
+        let container = try temporaryFolder()
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let mini = root.appendingPathComponent("devices/\(miniDevice.rawValue)", isDirectory: true)
+        try FileManager.default.createDirectory(at: mini, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: formatTwo.appendingPathComponent("device.json"), to: mini.appendingPathComponent("device.json"))
+        // A heartbeat this recent is not silence.
+        let database = try TaskDatabase.inMemory()
+        let clock = FixedClock(now: Date(timeIntervalSince1970: 1_790_001_000), calendar: Fixtures.calendar)
+        let store = TaskStore(clock: clock, database: database, writeQueue: WriteQueue(database: database))
+        try await store.load()
+        let setup = SyncSetup(root: root, hardware: "HW-THREE", name: "MacBook Pro",
+                              lockURL: container.appendingPathComponent("sync.lock"),
+                              backupURL: container.appendingPathComponent("backup.sqlite"))
+        let started = try await SyncEngine.start(store: store, database: database, setup: setup)
+        let engine = try XCTUnwrap(started)
+        try await engine.pull()
+        XCTAssertEqual(engine.problem, .updateTick(on: "Mac mini"))
+        XCTAssertEqual(engine.problem?.message, "Update Tick on Mac mini to sync.")
+    }
+
+    // MARK: - A format 2 Tick stops reading this one
+
+    /// Every line, snapshot and `device.json` this build writes says 3, which a format 2
+    /// Tick's version check (`probe.v <= version` in `SyncWire.decode`, and the same in
+    /// `SyncFiles`) refuses, so it stops reading this Mac and asks to be updated.
+    func testEverythingThisBuildWritesSaysFormatThree() throws {
+        XCTAssertEqual(SyncWire.version, 3)
+        let lines = SyncWire.lines(in: try Data(contentsOf: formatThree.appendingPathComponent("log.jsonl"))).complete
+        XCTAssertFalse(lines.isEmpty)
+        for line in lines {
+            XCTAssertTrue(String(decoding: line, as: UTF8.self).contains(#""v":3"#))
+        }
+        let snapshot = String(decoding: try Data(contentsOf: formatThree.appendingPathComponent("snapshot.json")), as: UTF8.self)
+        XCTAssertTrue(snapshot.hasPrefix("{") && snapshot.contains(#""v":3"#))
+        let device = String(decoding: try Data(contentsOf: formatThree.appendingPathComponent("device.json")), as: UTF8.self)
+        XCTAssertTrue(device.contains(#""v":3"#))
+        XCTAssertTrue(device.contains(#""reads":3"#))
+    }
+
+    /// No Tick wrote a session into a format 2 file, so a line or snapshot that claims to
+    /// is no file any Tick wrote, and is skipped rather than read.
+    func testASessionInAFormatTwoLineOrSnapshotIsNothingAnyTickWrote() {
+        let line = #"{"count":0,"device":"d","gen":"g","op":"delete","seq":1,"session":"6F9A2C4E-0000-4000-8000-000000000001","subject":"session","v":2,"wall":1}"#
+        guard case .malformed = SyncWire.decode(Data(line.utf8)) else { return XCTFail("a session in a format 2 line read") }
+        let snapshot = #"{"v":2,"device":"mac-b","covers":{},"records":{},"sessions":{"6F9A2C4E-0000-4000-8000-000000000001":{"fields":{}}}}"#
+        guard case .malformed = SyncFiles.decodeSnapshot(Data(snapshot.utf8)) else { return XCTFail("a session in a format 2 snapshot read") }
     }
 
     /// A Mac that reads only part of a new task's ops shows it only once it is whole, and
@@ -168,13 +279,14 @@ final class FormatCompatibilityTests: XCTestCase {
         }
     }
 
-    // MARK: - The format 2 fixtures are what this build writes
+    // MARK: - The format 3 fixtures are what this build writes
 
-    /// What this build writes for two tasks, one with a deadline and a step, and a page:
-    /// a log, the snapshot of its state and its `device.json`.
-    private func formatTwoFiles() throws -> [String: Data] {
-        let device = SyncDeviceID(rawValue: "f2f2f2f2f2f2f2f2")
-        let generation = "c2c2c2c2c2c2c2c2"
+    /// What this build writes for two tasks, one with a deadline and a step, a page, and
+    /// two study sessions, one ended and one running: a log, the snapshot of its state and
+    /// its `device.json`.
+    private func formatThreeFiles() throws -> [String: Data] {
+        let device = SyncDeviceID(rawValue: "f3f3f3f3f3f3f3f3")
+        let generation = "c3c3c3c3c3c3c3c3"
         let day: TimeInterval = 1_790_060_400
         let parent = Task(id: fixtureID(21), title: "history essay #school", dueAt: Date(timeIntervalSince1970: day),
                           plannedFor: Date(timeIntervalSince1970: day), sortKey: 0,
@@ -198,6 +310,20 @@ final class FormatCompatibilityTests: XCTestCase {
         for field in PageField.sendOrder {
             ops.append(.page(PageOp(tag: page.tag, action: .set(field, field.value(of: page)), stamp: stamp())))
         }
+        let homework = StudySession(id: fixtureID(41), pageTag: "school", kind: .homework,
+                                    startedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 10 * 60),
+                                    endedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 55 * 60),
+                                    createdAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 10 * 60),
+                                    updatedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 55 * 60))
+        let running = StudySession(id: fixtureID(42), kind: .study,
+                                   startedAt: Date(timeIntervalSince1970: day + 20 * 3_600),
+                                   createdAt: Date(timeIntervalSince1970: day + 20 * 3_600),
+                                   updatedAt: Date(timeIntervalSince1970: day + 20 * 3_600))
+        for session in [homework, running] {
+            for field in SessionField.sendOrder {
+                ops.append(.session(SessionOp(sessionID: session.id, action: .set(field, field.value(of: session)), stamp: stamp())))
+            }
+        }
         var log = Data()
         for (index, op) in ops.enumerated() {
             log += try SyncWire.encode(SyncEnvelope(entry: op, generation: generation, seq: Int64(index + 1)))
@@ -207,20 +333,22 @@ final class FormatCompatibilityTests: XCTestCase {
         return [
             "log.jsonl": log,
             "snapshot.json": try SyncFiles.encode(SyncSnapshot(
-                device: device, covers: [generation: Int64(ops.count)], records: state.records, pages: state.pages)),
-            "device.json": try SyncFiles.encode(SyncDeviceInfo(device: device, name: "Mac mini", hardware: "HW-NEW", heartbeat: 1_790_000_999_000)),
+                device: device, covers: [generation: Int64(ops.count)], records: state.records, pages: state.pages,
+                sessions: state.sessions)),
+            "device.json": try SyncFiles.encode(SyncDeviceInfo(
+                device: device, name: "MacBook Pro", hardware: "HW-THREE", heartbeat: 1_790_000_999_000)),
         ]
     }
 
-    /// Set `TICK_WRITE_FORMAT2_FIXTURES=1` to rewrite them after a deliberate change.
-    func testTheFormatTwoFixturesAreExactlyWhatThisBuildWrites() throws {
-        let files = try formatTwoFiles()
-        if ProcessInfo.processInfo.environment["TICK_WRITE_FORMAT2_FIXTURES"] == "1" {
-            try FileManager.default.createDirectory(at: formatTwo, withIntermediateDirectories: true)
-            for (name, data) in files { try data.write(to: formatTwo.appendingPathComponent(name)) }
+    /// Set `TICK_WRITE_FORMAT3_FIXTURES=1` to rewrite them after a deliberate change.
+    func testTheFormatThreeFixturesAreExactlyWhatThisBuildWrites() throws {
+        let files = try formatThreeFiles()
+        if ProcessInfo.processInfo.environment["TICK_WRITE_FORMAT3_FIXTURES"] == "1" {
+            try FileManager.default.createDirectory(at: formatThree, withIntermediateDirectories: true)
+            for (name, data) in files { try data.write(to: formatThree.appendingPathComponent(name)) }
         }
         for (name, data) in files {
-            XCTAssertEqual(try Data(contentsOf: formatTwo.appendingPathComponent(name)), data, name)
+            XCTAssertEqual(try Data(contentsOf: formatThree.appendingPathComponent(name)), data, name)
         }
         guard case .value(let snapshot) = SyncFiles.decodeSnapshot(try XCTUnwrap(files["snapshot.json"])) else {
             return XCTFail("this build cannot read its own snapshot")
@@ -231,6 +359,14 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertNotNil(parent.deadlineAt)
         XCTAssertTrue(parent.deadlineHasTime)
         XCTAssertEqual(snapshot.pages["school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now)?.title, "School")
+        let homework = try XCTUnwrap(snapshot.sessions[fixtureID(41)]?.syncedSession(id: fixtureID(41), updatedAt: Fixtures.now, timedHere: false))
+        XCTAssertEqual(homework.pageTag, "school")
+        XCTAssertEqual(homework.kind, .homework)
+        XCTAssertEqual(homework.endedAt?.timeIntervalSince(homework.startedAt), 45 * 60)
+        let running = try XCTUnwrap(snapshot.sessions[fixtureID(42)]?.syncedSession(id: fixtureID(42), updatedAt: Fixtures.now, timedHere: false))
+        XCTAssertNil(running.pageTag)
+        XCTAssertEqual(running.kind, .study)
+        XCTAssertTrue(running.isRunning)
     }
 
     // MARK: - 5: migrating a format 1 database
@@ -318,7 +454,7 @@ final class FormatCompatibilityTests: XCTestCase {
         defer { try? database.close() }
 
         // The backup: the database exactly as it was, beside it.
-        let backup = TaskDatabase.pagesBackupURL(beside: url, now: Fixtures.now)
+        let backup = TaskDatabase.backupURL(beside: url, before: Migrations.pagesMigration, now: Fixtures.now)
         XCTAssertTrue(backup.lastPathComponent.hasPrefix("tasks-backup-pre-v3-2026-09-"))
         XCTAssertEqual(backup.deletingLastPathComponent(), url.deletingLastPathComponent())
         XCTAssertEqual(try raw(backup, taskTable: "task"), before)
@@ -329,10 +465,13 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(try raw(database), before)
         XCTAssertEqual(try count("sync_record WHERE subject <> 'task'", in: database), 0)
         XCTAssertEqual(try count("sync_outbox WHERE subject <> 'task'", in: database), 0)
-        XCTAssertEqual(try migrations(database.writer), ["v1_task", "v2_sync", "v3_pages"])
+        XCTAssertEqual(try migrations(database.writer), ["v1_task", "v2_sync", "v3_pages", "v4_sessions"])
+        let backups = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).filter { $0.hasPrefix("tasks-backup") }
+        XCTAssertEqual(backups, [backup.lastPathComponent], "one copy, of the database as format 1 left it")
         let tasks = try database.loadAll()
         XCTAssertEqual(tasks.count, 5)
         XCTAssertTrue(tasks.allSatisfy { $0.deadlineAt == nil && !$0.deadlineHasTime && $0.parentID == nil })
+        XCTAssertEqual(try database.loadSessions(), [])
         XCTAssertEqual(try database.loadSyncState(), try syncState(storedIn: backup))
         XCTAssertEqual(try database.loadOutbox().count, 4)
         XCTAssertEqual(try database.loadIdentity()?.device, airDevice)
@@ -358,9 +497,84 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertEqual(try database.loadSyncState(), try syncState(storedIn: backup), "nothing was reseeded")
     }
 
+    // MARK: - Migrating a format 2 database
+
+    /// Every row of every table a format 2 database holds, read with plain SQL so nothing
+    /// of this build's coding is involved.
+    private func everyRow(at url: URL) throws -> [String: [[String: String]]] {
+        try DatabaseQueue(path: url.path).read { try Self.everyRow($0) }
+    }
+
+    private func everyRow(in database: TaskDatabase) throws -> [String: [[String: String]]] {
+        try database.writer.read { try Self.everyRow($0) }
+    }
+
+    private nonisolated static func everyRow(_ db: GRDB.Database) throws -> [String: [[String: String]]] {
+        var tables: [String: [[String: String]]] = [:]
+        for (table, order) in [("tasks", "id"), ("page", "tag"), ("sync_record", "subject, subject_id"),
+                               ("sync_outbox", "id"), ("sync_position", "device, generation"), ("sync_meta", "key")] {
+            tables[table] = try Row.fetchAll(db, sql: "SELECT * FROM \(table) ORDER BY \(order)").map { row in
+                Dictionary(uniqueKeysWithValues: row.columnNames.map { ($0, (row[$0] as DatabaseValue).description) })
+            }
+        }
+        return tables
+    }
+
+    func testMigratingAFormatTwoDatabaseBacksItUpFirstAndLosesNothing() async throws {
+        let url = try temporaryFolder().appendingPathComponent("tasks.sqlite")
+        try FileManager.default.copyItem(at: formatTwo.appendingPathComponent("tasks.sqlite"), to: url)
+        let before = try everyRow(at: url)
+        XCTAssertEqual(before["tasks"]?.count, 5, "a task with a deadline and two steps, a page's task and a ticked-off one")
+        XCTAssertEqual(before["page"]?.count, 2)
+        XCTAssertEqual(before["sync_record"]?.count, 8, "six tasks' records, a tombstone among them, and two pages'")
+        XCTAssertEqual(before["sync_outbox"]?.map { $0["subject"] }, [#""task""#, #""page""#, #""task""#])
+        XCTAssertEqual(before["sync_position"]?.count, 1)
+        XCTAssertEqual(try migrations(DatabaseQueue(path: url.path)), ["v1_task", "v2_sync", "v3_pages"])
+
+        let database = try TaskDatabase.open(at: url, now: Fixtures.now)
+        defer { try? database.close() }
+
+        // The backup: the database exactly as it was, beside it, and only that one.
+        let backup = TaskDatabase.backupURL(beside: url, before: Migrations.sessionsMigration, now: Fixtures.now)
+        XCTAssertTrue(backup.lastPathComponent.hasPrefix("tasks-backup-pre-v4-2026-09-"))
+        let backups = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path).filter { $0.hasPrefix("tasks-backup") }
+        XCTAssertEqual(backups, [backup.lastPathComponent])
+        XCTAssertEqual(try everyRow(at: backup), before)
+        XCTAssertEqual(try migrations(DatabaseQueue(path: backup.path)), ["v1_task", "v2_sync", "v3_pages"])
+
+        // The migrated database: every row of every table untouched, and no sessions yet.
+        XCTAssertEqual(try everyRow(in: database), before)
+        XCTAssertEqual(try migrations(database.writer), ["v1_task", "v2_sync", "v3_pages", "v4_sessions"])
+        XCTAssertEqual(try database.loadSessions(), [])
+        XCTAssertEqual(try database.loadAll().count, 5)
+        XCTAssertEqual(try database.loadPages().count, 2)
+        let state = try database.loadSyncState()
+        XCTAssertEqual(state.records.count, 6)
+        XCTAssertEqual(state.pages.count, 2)
+        XCTAssertEqual(try database.loadOutbox().count, 3)
+        XCTAssertEqual(try database.loadIdentity()?.device, miniDevice)
+
+        // Sync carries on as the same Mac: no new device, no reseed, no presync backup,
+        // and the unsent ops still waiting to go.
+        let container = try temporaryFolder()
+        let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
+        try await store.load()
+        XCTAssertEqual(store.tasks.count, 5)
+        XCTAssertEqual(store.page("school")?.title, "School 2026")
+        let presync = container.appendingPathComponent("presync.sqlite")
+        let started = try await SyncEngine.start(store: store, database: database, setup: SyncSetup(
+            root: container.appendingPathComponent("Tick Sync", isDirectory: true), hardware: "F2F2F2F2-1111-2222-3333-444444444444",
+            name: "This Mac", lockURL: container.appendingPathComponent("sync.lock"), backupURL: presync))
+        let engine = try XCTUnwrap(started)
+        XCTAssertEqual(engine.folder.device, miniDevice)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: presync.path))
+        XCTAssertEqual(try database.loadOutbox().count, 3)
+        XCTAssertEqual(try database.loadSyncState(), state, "nothing was reseeded")
+    }
+
     func testABackupAlreadyThereIsKeptAndTheMigrationStillRuns() throws {
         let url = try formatOneDatabaseCopy()
-        let backup = TaskDatabase.pagesBackupURL(beside: url, now: Fixtures.now)
+        let backup = TaskDatabase.backupURL(beside: url, before: Migrations.pagesMigration, now: Fixtures.now)
         try Data("an earlier backup".utf8).write(to: backup)
 
         let database = try TaskDatabase.open(at: url, now: Fixtures.now)
@@ -371,7 +585,7 @@ final class FormatCompatibilityTests: XCTestCase {
 
     func testABackupCutShortByACrashIsNeverKeptAsTheBackup() throws {
         let url = try formatOneDatabaseCopy()
-        let backup = TaskDatabase.pagesBackupURL(beside: url, now: Fixtures.now)
+        let backup = TaskDatabase.backupURL(beside: url, before: Migrations.pagesMigration, now: Fixtures.now)
         let partial = URL(fileURLWithPath: backup.path + ".partial")
         try Data("half a copy".utf8).write(to: partial)
 

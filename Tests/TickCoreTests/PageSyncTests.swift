@@ -402,7 +402,7 @@ final class PageSyncTests: XCTestCase {
                             .upsertPage(Page(tag: "school", createdAt: Fixtures.now, updatedAt: Fixtures.now), .local)])
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
         try await store.hydrate {
-            let snapshot = (try database.loadAll(), try database.loadPages())
+            let snapshot = (try database.loadAll(), try database.loadPages(), try database.loadSessions())
             store.renamePage("school", to: "Classes")
             store.createPage(tag: "reading", title: "Books")
             store.perform(EditPage(tag: "gone", previous: snapshot.1.first { $0.tag == "gone" }, new: nil, fields: [], undoName: "Delete Page"))

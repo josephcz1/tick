@@ -196,6 +196,23 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   a dragged task is drawn as a lifted, opaque copy of its block above the whole list, its subtasks with it, which also fixes a row dragged downward sliding under the rows below it (a `LazyVStack` ignores `zIndex` for drawing order); the lifted row lost its 95 % opacity, which let the rows it passed over show through;
   the notes box lost its checklist, and with it `NotesTextView`'s `onMoveUpFromTop`, `keyboardRequest` and `onEditingChanged`, removed rather than made non-optional since nothing in the box moves the keyboard any more, and the capture field's wait for another text view's keyboard hand-over, kept until now for the page notes and the checklist, both of which lived in the main window: the notes box is a popover with a window of its own, and a mounted test proves it keeps the keyboard when opened while the capture field holds a draft;
   until slice 5 adds the `+`, nothing in the window adds a subtask; the subtasks a task already has show and work.
+- 2026-10-21, slice 5, decisions the plan left open:
+  the `+` shows on an open task's row only: never on a subtask's, which has no subtasks, nor on a ticked-off task's, since adding to-dos to something done is reopening it, which `Space` does first; nor on the task whose add row is already open;
+  it sits in an 18 pt box 8 pt left of the carry badge, or of the date column on a row without one, so it never reads as part of the badge (`+ 1` at 4 pt read as `+1`), and every task's row keeps its place whether it shows or not, so nothing moves when it appears; titles truncate 26 pt sooner for it;
+  the pointer's row is one state for the whole list, forgotten when the list scrolls and when a drag starts and found again by the pointer's next move, so a `+` is never left on a row the pointer has left;
+  clicking the `+` selects its task, which stays selected while the row is open, so `Esc` hands the list back on the task the user was adding to; the add row itself shows no selection;
+  the add row is an inline edit of a subtask not yet added: the focus machine's `editing` state with an id no task has (`AppController.SubtaskDraft`), and the one inline-edit draft, so every route that commits or ends an edit reaches it with no new state or keys; the row keeps its identity from one subtask to the next, so its field keeps the keyboard rather than handing it to a new one;
+  `Return` adds and leaves the row open, empty, under the subtask just added; anything else the window moves on to (a click on a row or another `+`, a list, the capture field, `Cmd-N`, `Cmd-F`, a row's menu, a date cell, the shortcut sheet, Quick Capture) keeps a typed draft as a subtask and closes the row, as a click away from an inline edit keeps a title (`AppController.finishInlineEdit`), while `Esc` drops it;
+  the same moving on now commits an inline edit of a title too: `Cmd-N`, `Cmd-F` and typing into the capture field after clicking it threw the edit away, and a click on a date cell left it open under the popover;
+  `Up` and `Down` stay in the row and move the caret, as they do in an inline edit;
+  `Cmd-Z` in the empty row takes back the last subtask added and keeps the row open, as the empty capture field's `Cmd-Z` takes back the last capture, and with text typed it is the field's; so the focus machine no longer refuses undo during an edit, and `AppController.canPerform`, which can see the text, refuses it mid inline edit of a title as before; an undo that takes away the row's task closes the row;
+  the add row's ring is at half strength and its field says `New subtask`, so the open row reads as one not yet added; the row opening, and moving down under each subtask added, is scrolled into view;
+  the subtask undo step is named `Add Subtask`, where it was `Add Step`, as the window calls them subtasks.
+- 2026-10-21, slice 5, the slice 4 review folded in:
+  a checkbox names its row for VoiceOver (`Mark draft as done`, `Mark draft as not done`);
+  an open subtask under a ticked-off task keeps its ring at full strength and turns its title secondary without dimming it, so it reads as still to do, less dim than a ticked-off subtask;
+  selecting a subtask whose block is outside what the `LazyVStack` has drawn (the day boundary, `Cmd-I`, the arrows) scrolls to its task's block first and then to the subtask, since the stack knows no row inside a block it has not drawn; one already on screen, by the list's own layout, is scrolled to directly, so the list never jumps to its task and back;
+  `TaskRowView`'s comment names the undated row's dim dash in words.
 
 ## Learnings
 
@@ -205,3 +222,11 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   A view snapshot (`cacheDisplay`) misdrew the offset rows altogether; judge anything that moves with a capture of the window (`screencapture -l`), which shows what the window server draws.
 - Slice 4, clicks in a mounted window: mouse events with `clickCount` 1 then 2, sent to the view under the point, reach SwiftUI's double-tap gesture even though the test's window is never key, while a single tap beside a double tap waits out the double-click interval, so only the double-click can be tested without sleeping.
   SwiftUI's `@FocusState` hands a text field no keyboard in a window that is not key; `window.makeFirstResponder` stands in, after the clicks have opened the edit.
+- Slice 5, hover in a mounted window: a synthesised `mouseMoved` alone moves no SwiftUI hover, and the test's window gets no tracking events of its own.
+  SwiftUI's hover runs from the hosting view's own tracking area (always active, in the visible rect); a `mouseEntered` built with `NSEvent.enterExitEvent` whose `trackingNumber` is that area's address carries the area, and after it `mouseMoved` sent to the hosting view moves the hover as a real pointer does.
+  A move to the point the pointer is already at is no move: step it to a new point.
+  The `+` is then judged by its pixels, as slice 12's bullets were.
+- Slice 5, keys in a mounted window: a `keyDown` sent through `window.sendEvent` reaches the root view's `onKeyPress` before the focused field, so `Return` in an inline edit or the add row is routed by `KeyRouter`, and the field's `onSubmit` runs only for an `insertNewline:` sent to its field editor; both must reach the same commit, and neither may run twice for one key.
+- Slice 5, the caret in evidence: a window subclass whose `isKeyWindow` is `true` makes the field editor draw its caret in a capture; SwiftUI's `@FocusState` still hands the field nothing there, so `makeFirstResponder` still stands in.
+- Slice 5, drags in a mounted window: synthesised drag steps of 3 or 8 pt never started SwiftUI's drag, whose minimum distance is 4 pt; steps of 20 pt do.
+- Slice 5, probing rows by pixels: check a probed row is on screen first; a ticked-off task sank below two dozen open rows, and the first check that it shows no `+` probed a point outside the window and passed for nothing, until a mutation of the rule survived it.

@@ -426,6 +426,37 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(after - before, 86_400_000, "B said it was alive a day later")
     }
 
+    /// Subtasks added in the add row a task's `+` opens reach the other Mac under their
+    /// task, in order, as typed; undoing one there takes it away on the other Mac too.
+    func testSubtasksAddedInTheAddRowReachTheOtherMac() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        await a.publish()
+        await b.folderChanged()
+
+        a.controller.beginAddingSubtask(to: essay.id)
+        for title in ["outline", "draft by friday"] {
+            a.controller.inlineEditText = title
+            XCTAssertTrue(a.controller.handle(KeyChord(.return)))
+        }
+        XCTAssertTrue(a.controller.handle(KeyChord(.escape)))
+        await a.publish()
+        await b.folderChanged()
+
+        XCTAssertEqual(b.store.steps(of: essay.id).map(\.title), ["outline", "draft by friday"])
+        XCTAssertNil(b.store.steps(of: essay.id).last?.deadlineAt, "a subtask's words are never read as a date")
+        XCTAssertEqual(b.store.listRows().map(\.id), [essay.id], "no subtask is a loose row on the other Mac")
+
+        XCTAssertEqual(a.environment.undoManager.undoActionName, "Add Subtask")
+        a.controller.perform(.undo)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.steps(of: essay.id).map(\.title), ["outline"], "each subtask is its own undo step, on both Macs")
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

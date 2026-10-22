@@ -64,9 +64,9 @@ extension TaskStore {
         let step = Task(title: trimmed, sortKey: placed.sortKey, createdAt: now, updatedAt: now, parentID: parent)
         let add = AddTask(task: step)
         if let rebalance = placed.command {
-            perform(CompositeCommand(undoName: "Add Step", [rebalance, add]))
+            perform(CompositeCommand(undoName: "Add Subtask", [rebalance, add]))
         } else {
-            perform(CompositeCommand(undoName: "Add Step", [add]))
+            perform(CompositeCommand(undoName: "Add Subtask", [add]))
         }
         return step
     }

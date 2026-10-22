@@ -146,6 +146,13 @@ final class SubtaskRowsControllerTests: XCTestCase {
         XCTAssertEqual(controller.captureText, "", "nor does a date key start a capture")
     }
 
+    /// VoiceOver names the row a checkbox ticks, so a list of subtasks is not a column of
+    /// identical "Mark as done" buttons.
+    func testACheckboxNamesItsRowForVoiceOver() {
+        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft", isDone: false), "Mark draft as done")
+        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft", isDone: true), "Mark draft as not done")
+    }
+
     func testASubtasksRowMenuOffersOnlyWhatASubtaskHas() {
         let (controller, essay, steps, _) = essay()
         let menu = controller.rowMenu(for: steps[0]).map { $0.map(\.action) }

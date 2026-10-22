@@ -8,7 +8,8 @@ import TickCore
 /// The headers are whatever ``TaskStore/groupedEntries()`` says for the list the window
 /// shows: Today or the Inbox with Done below it, Scheduled's days and months, or a page.
 /// Each task is drawn as one block with its subtasks under it, so a subtask is on screen
-/// exactly when its task is and moves with it, a drag included.
+/// exactly when its task is and moves with it, a drag included. The add row a task's `+`
+/// opens sits at the end of its block, a subtask row's height like the rows above it.
 ///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every task row is exactly
 /// ``Theme/rowHeight``, every subtask row exactly ``Theme/subtaskRowHeight`` and every
@@ -49,6 +50,11 @@ struct TaskListView: View {
 
     /// Bridge to the enclosing `NSScrollView`, for edge autoscroll during a drag.
     @State private var scroll = ListScrollController()
+
+    /// The task row the pointer is over, which shows its `+`. One for the whole list, so a
+    /// `+` can never be left behind on a row the pointer has left; forgotten on a scroll
+    /// and a drag, and found again by the pointer's next move.
+    @State private var hoveredTaskID: UUID?
 
     init(
         store: TaskStore,
@@ -130,8 +136,20 @@ struct TaskListView: View {
                 guard let target else { return }
                 reveal(target, using: proxy)
             }
+            // The add row opening, or moving down under the subtask just added: keep it,
+            // and so the caret, on screen.
+            .onChange(of: addRowPlace) { _, place in
+                guard place != nil, drag == nil else { return }
+                _Concurrency.Task {
+                    withAnimation(Theme.revealAnimation) { proxy.scrollTo(SubtaskDraftRowView.scrollID, anchor: nil) }
+                }
+            }
+            .onAppear {
+                scroll.onScroll = { hoveredTaskID = nil }
+            }
             .onDisappear {
                 scroll.setAutoscrollVelocity(0)
+                scroll.onScroll = nil
             }
         }
     }
@@ -180,6 +198,9 @@ struct TaskListView: View {
         let isLast = index == block.entries.count - 1
         // The row under this task's block, which a selection there takes the hairline from.
         let nextIsSelected = !isLast && selection == block.entries[index + 1].task.id
+        // The add row, when it is open under this task. The lifted copy never carries it,
+        // and a drag closes it before it starts.
+        let hasAddRow = !isLifted && block.addRowTaskID == task.id
 
         VStack(spacing: 0) {
             TaskRowView(
@@ -187,7 +208,7 @@ struct TaskListView: View {
                 task: task,
                 isSelected: selection == task.id,
                 // Its subtasks belong with it: the hairline goes under the last one.
-                showsSeparator: entry.steps.isEmpty && !isLast && selection != task.id && !nextIsSelected,
+                showsSeparator: entry.steps.isEmpty && !hasAddRow && !isLast && selection != task.id && !nextIsSelected,
                 // The header above names the page, so its rows leave its tag out.
                 hiddenTag: block.group.pageTag ?? (isFiltering ? nil : store.destination.pageTag),
                 focus: $focus,
@@ -195,7 +216,10 @@ struct TaskListView: View {
                 datePopover: datePopover,
                 notesPopover: notesPopover,
                 onSelectTag: onSelectTag,
-                onSelect: { select(task.id) }
+                onSelect: { select(task.id) },
+                showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !task.isCompleted && !hasAddRow,
+                onHover: { inside in hover(task.id, inside: inside, isLifted: isLifted) },
+                onAddSubtask: { addSubtask(to: task.id) }
             )
             .onTapGesture(count: 2) { beginEditing(task.id) }
             .onTapGesture { select(task.id) }
@@ -209,7 +233,7 @@ struct TaskListView: View {
                     step: step,
                     isTaskDone: task.isCompleted,
                     isSelected: selection == step.id,
-                    showsSeparator: isLastStep && !isLast && selection != step.id && !nextIsSelected,
+                    showsSeparator: isLastStep && !hasAddRow && !isLast && selection != step.id && !nextIsSelected,
                     focus: $focus,
                     editor: editor
                 )
@@ -218,6 +242,11 @@ struct TaskListView: View {
                 .onTapGesture { select(step.id) }
                 // A subtask is never dragged on its own: it moves with its task.
                 .contextMenu { rowMenuContent(for: step) }
+            }
+
+            if hasAddRow {
+                SubtaskDraftRowView(showsSeparator: !isLast && !nextIsSelected, editor: editor)
+                    .id(SubtaskDraftRowView.scrollID)
             }
         }
         .allowsHitTesting(!isLifted)
@@ -335,6 +364,7 @@ struct TaskListView: View {
     private func sectionBlocks() -> [SectionBlock] {
         if let drag { return drag.blocks }
 
+        let addRowTaskID = editor.addRowTask()
         return store.groupedEntries().map { group, entries in
             SectionBlock(
                 group: group,
@@ -343,7 +373,8 @@ struct TaskListView: View {
                 // A search opens every group, so none offers to close.
                 isCollapsible: !isFiltering && isCollapsible(group, count: entries.count),
                 // A page's own list sits under the page's header, which already names it.
-                hasHeader: isFiltering || group.pageTag == nil
+                hasHeader: isFiltering || group.pageTag == nil,
+                addRowTaskID: addRowTaskID
             )
         }
     }
@@ -383,7 +414,15 @@ struct TaskListView: View {
         hasher.combine(collapseOverrides)
         // Ticking a row off re-sorts it below the open rows, which is a shape change too.
         hasher.combine(store.tasks.lazy.filter(\.isCompleted).count)
+        // So is the add row opening or closing.
+        hasher.combine(editor.addRowTask())
         return hasher.finalize()
+    }
+
+    /// Where the add row is: its task and the subtasks above it, or `nil` when it is
+    /// closed. Each subtask added moves it down a row.
+    private var addRowPlace: [UUID]? {
+        editor.addRowTask().map { [$0] + store.steps(of: $0).map(\.id) }
     }
 
     // MARK: - Selection and editing
@@ -394,15 +433,42 @@ struct TaskListView: View {
     /// sections, so selection can land on a row inside a closed Done or month. Silently
     /// selecting something invisible is worse than opening the section. A subtask's
     /// section is its task's.
+    ///
+    /// A subtask's row is inside its task's block, and a `LazyVStack` only knows the ids of
+    /// its own rows, the blocks, until a block is drawn: a subtask whose block is far out
+    /// of view has no row to scroll to. Such a subtask is reached in two steps, its block
+    /// first and then, once the block is drawn, the subtask itself. One already on screen
+    /// is left where it is, so the list never jumps to its task and back.
     private func reveal(_ id: UUID, using proxy: ScrollViewProxy) {
-        guard expandSection(containing: id) else {
+        let block = blockID(of: id)
+        let opened = expandSection(containing: id)
+        guard opened || (block != id && !isOnScreen(id)) else {
             withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
             return
         }
-        // The row does not exist yet on this pass; scroll once it has been laid out.
+        // Either the section was closed and its rows do not exist yet on this pass, or the
+        // subtask's block is not drawn: bring the block in, then the row once it is laid out.
+        if !opened { proxy.scrollTo(block, anchor: nil) }
         _Concurrency.Task {
-            withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
+            if opened, block != id { proxy.scrollTo(block, anchor: nil) }
+            _Concurrency.Task {
+                withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
+            }
         }
+    }
+
+    /// The block a row is drawn in: its task's for a subtask, its own for a task.
+    private func blockID(of id: UUID) -> UUID {
+        guard let task = store.task(id: id), store.isSubtask(task), let parent = task.parentID else { return id }
+        return parent
+    }
+
+    /// `true` when the row is laid out inside the visible part of the list, by the list's
+    /// own arithmetic rather than by asking which rows happen to be drawn.
+    private func isOnScreen(_ id: UUID) -> Bool {
+        guard let frame = ListLayout(blocks: sectionBlocks()).frame(of: id) else { return false }
+        let top = scroll.offsetY
+        return frame.minY >= top && frame.minY + frame.height <= top + scroll.viewportHeight
     }
 
     /// - Returns: `true` when a section had to be opened.
@@ -425,7 +491,7 @@ struct TaskListView: View {
         // roll forever.
         if case .editing(let editingID) = focus {
             guard editingID != id else { return }
-            editor.commit()
+            editor.finish()
         }
 
         selection = id
@@ -440,6 +506,25 @@ struct TaskListView: View {
         store.clearAwaySummary()
         selection = id
         editor.begin(id)
+    }
+
+    // MARK: - Adding a subtask
+
+    /// The pointer came onto a task's row or left it. Only the row it is over shows a `+`.
+    private func hover(_ taskID: UUID, inside: Bool, isLifted: Bool) {
+        guard !isLifted else { return }
+        if inside {
+            if hoveredTaskID != taskID { hoveredTaskID = taskID }
+        } else if hoveredTaskID == taskID {
+            hoveredTaskID = nil
+        }
+    }
+
+    /// A click on a task's `+`: the controller opens the add row under its subtasks, as it
+    /// opens an inline edit, so the focus machine knows the row holds the keyboard.
+    private func addSubtask(to taskID: UUID) {
+        store.clearAwaySummary()
+        editor.beginAddingSubtask(taskID)
     }
 
     // MARK: - Drag to reorder
@@ -476,6 +561,8 @@ struct TaskListView: View {
         } else {
             isStart = true
             store.clearAwaySummary()
+            // No `+` while a row is carried; the pointer's next move brings it back.
+            hoveredTaskID = nil
             // An open inline edit is closed *before* the snapshot and before this drag
             // opens its own interaction. Committing re-runs the parser, so it can move a
             // row into another section: a snapshot taken first would be one row out for
@@ -518,7 +605,7 @@ struct TaskListView: View {
     /// editor rather than writing `focus`, so the edit's own interaction is closed too.
     private func commitOpenEdit() {
         guard focus.editingTaskID != nil else { return }
-        editor.commit()
+        editor.finish()
     }
 
     /// Where a row sits in a snapshot: its group and its index within it.
@@ -595,6 +682,10 @@ struct SectionBlock: Identifiable {
     /// `false` for a page's own list, under the page's header instead of one of its own.
     var hasHeader = true
 
+    /// The task whose add row is open, or `nil`: the row sits at the end of that task's
+    /// block, here and in ``ListLayout``.
+    var addRowTaskID: UUID?
+
     var id: String { group.id }
 
     /// The group's tasks, in order: what a drop index counts.
@@ -647,13 +738,15 @@ struct DropPlan: Equatable {
 ///   to be made in both places. That is the price of not measuring; see
 ///   `docs/renderer-notes.md`.
 struct ListLayout {
-    /// One task's block: its row, then its subtasks' rows.
+    /// One task's block: its row, then its subtasks' rows, then the add row when it is
+    /// open under this task, a subtask row's height.
     struct Entry {
         let taskID: UUID
         let stepIDs: [UUID]
+        var hasAddRow = false
         let minY: CGFloat
 
-        var height: CGFloat { ListLayout.height(subtasks: stepIDs.count) }
+        var height: CGFloat { ListLayout.height(subtasks: stepIDs.count + (hasAddRow ? 1 : 0)) }
         var maxY: CGFloat { minY + height }
     }
 
@@ -692,7 +785,8 @@ struct ListLayout {
                 } else {
                     entries.reserveCapacity(block.entries.count)
                     for entry in block.entries {
-                        let laid = Entry(taskID: entry.task.id, stepIDs: entry.steps.map(\.id), minY: cursor)
+                        let laid = Entry(taskID: entry.task.id, stepIDs: entry.steps.map(\.id),
+                                         hasAddRow: block.addRowTaskID == entry.task.id, minY: cursor)
                         entries.append(laid)
                         cursor = laid.maxY
                     }
@@ -724,6 +818,17 @@ struct ListLayout {
                 if let index = entry.stepIDs.firstIndex(of: id) {
                     return (entry.minY + Theme.rowHeight + Theme.subtaskRowHeight * CGFloat(index), Theme.subtaskRowHeight)
                 }
+            }
+        }
+        return nil
+    }
+
+    /// Where the add row under `taskID` starts and how tall it is, or `nil` when it is not
+    /// open there.
+    func frameOfAddRow(under taskID: UUID) -> (minY: CGFloat, height: CGFloat)? {
+        for block in blocks {
+            for entry in block.entries where entry.taskID == taskID && entry.hasAddRow {
+                return (entry.maxY - Theme.subtaskRowHeight, Theme.subtaskRowHeight)
             }
         }
         return nil
@@ -769,8 +874,28 @@ final class ListScrollController {
     /// having moved.
     var onScrolled: (() -> Void)?
 
+    /// Called whenever the list scrolls, by any means: the rows move under a still pointer.
+    var onScroll: (() -> Void)?
+
+    /// Written only on the main actor; read again only by `deinit`, when nothing else can.
+    nonisolated(unsafe) private var boundsObserver: (any NSObjectProtocol)?
+
+    deinit {
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+    }
+
     func attach(_ scrollView: NSScrollView?) {
+        guard scrollView !== self.scrollView else { return }
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        boundsObserver = nil
         self.scrollView = scrollView
+        guard let clipView = scrollView?.contentView else { return }
+        clipView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onScroll?() }
+        }
     }
 
     /// How far the content is scrolled. SwiftUI's document view is flipped, so this

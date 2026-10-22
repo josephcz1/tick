@@ -1558,6 +1558,161 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
     }
 
+    /// The hover `+` on a task with subtasks and on one with a carry badge and none, the
+    /// add row it opens with a draft typed into it, the row again after two subtasks were
+    /// added one after another, and a ticked-off task whose open subtask stays readable;
+    /// light and dark. The pointer moves by tracking-area events, the `+` is clicked with
+    /// mouse events and the row typed into with key events.
+    func testAddingSubtasksFromTheHoverPlus() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("adding-subtasks")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let essay = AppFixtures.task("history essay #school", dueAt: today, sortKey: 1000)
+        var call = AppFixtures.task("call mom", dueAt: today, sortKey: 2000)
+        call.plannedFor = AppFixtures.date(2026, 9, 21)
+        let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 3000)
+        let rows = [essay, call, pset, AppFixtures.task("water the plants", dueAt: today, sortKey: 4000)]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        for title in ["outline", "find sources"] { store.addStep(to: essay.id, title: title) }
+        if let first = store.steps(of: essay.id).first { store.toggleStep(first.id) }
+        for title in ["problems 1 to 4", "problems 5 to 8"] { store.addStep(to: pset.id, title: title) }
+        if let first = store.steps(of: pset.id).first { store.toggleStep(first.id) }
+        // Ticked off with a subtask still open: the open one must stay readable.
+        store.toggleComplete(pset.id)
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = KeyLookingWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        // Points from the list's own layout, the add row included.
+        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
+            $0.convert($0.bounds, to: nil).minX >= Theme.sidebarWidth
+        }, "the list scrolls")
+        let document = try XCTUnwrap(scrollView.documentView)
+        func layout() -> ListLayout {
+            ListLayout(blocks: store.groupedEntries().map {
+                SectionBlock(group: $0.group, entries: $0.entries, isCollapsed: false, isCollapsible: false,
+                             addRowTaskID: controller.subtaskDraft?.parentID)
+            })
+        }
+        func windowPoint(x: CGFloat, of id: UUID) throws -> NSPoint {
+            let frame = try XCTUnwrap(layout().frame(of: id))
+            let y = frame.minY + frame.height / 2
+            return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
+        }
+        func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
+        func plus(of id: UUID, badge: CGFloat = 0) throws -> NSPoint {
+            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.dateColumnWidth - badge
+                            - Theme.addSubtaskTrailingGap - Theme.addSubtaskButtonSize / 2, of: id)
+        }
+        let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
+        func hover(at location: NSPoint, entering: Bool = false) async throws {
+            if entering {
+                host.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: location,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                    userData: nil)))
+            }
+            host.mouseMoved(with: try mouse(.mouseMoved, at: location))
+            await settle(host)
+        }
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .mouseMoved ? 0 : 1))
+        }
+        func press(_ keyCode: UInt16, _ characters: String) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
+        }
+        func type(_ text: String) async throws {
+            for character in text { try press(character == " " ? 49 : 0, String(character)) }
+            await settle(host)
+        }
+
+        try await hover(at: try title(of: essay.id), entering: true)
+        _ = try await frames("01-hover-task-with-subtasks")
+        // `call mom` was put off a day: its `+` sits left of the badge.
+        try await hover(at: try title(of: call.id))
+        _ = try await frames("02-hover-task-with-a-badge-and-no-subtasks")
+
+        try await hover(at: try title(of: essay.id))
+        let plusPoint = try plus(of: essay.id)
+        let target = try XCTUnwrap(host.hitTest(host.convert(plusPoint, from: nil)))
+        target.mouseDown(with: try mouse(.leftMouseDown, at: plusPoint))
+        target.mouseUp(with: try mouse(.leftMouseUp, at: plusPoint))
+        await settle(host)
+        XCTAssertEqual(controller.subtaskDraft?.parentID, essay.id, "the click on the + opened the add row")
+        // A single tap on the row waits out the double-click interval before it selects,
+        // and selecting moves on from the row: the click on the `+` must not be one.
+        try await _Concurrency.Task.sleep(for: .milliseconds(700))
+        await settle(host)
+        XCTAssertEqual(controller.subtaskDraft?.parentID, essay.id, "the row is still open once a double-click could no longer come")
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "New subtask" })
+        // The test's window is never key, so the field is handed the keyboard here, as the
+        // row's own focus claim does in a key window.
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let emptyText = try await frames("03-add-row-open")
+        XCTAssertTrue(emptyText.contains("New subtask"), "the empty row says what it is for: \(emptyText)")
+
+        try await type("draft the intro")
+        let typedText = try await frames("04-add-row-with-a-draft")
+        XCTAssertTrue(typedText.contains("draft the intro"), typedText)
+
+        try press(36, "\r")
+        await settle(host)
+        try await type("edit")
+        try press(36, "\r")
+        await settle(host)
+        XCTAssertEqual(store.steps(of: essay.id).map(\.title), ["outline", "find sources", "draft the intro", "edit"])
+        XCTAssertNotNil(controller.subtaskDraft, "the row is open again under them")
+        let addedText = try await frames("05-after-adding-two")
+        for text in ["draft the intro", "edit", "New subtask"] {
+            XCTAssertTrue(addedText.contains(text), "\(text) is on screen: \(addedText)")
+        }
+
+        try press(53, "\u{1b}")
+        await settle(host)
+        XCTAssertNil(controller.subtaskDraft)
+        // Away from the list, so nothing is hovered, for the ticked-off task's block.
+        host.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+            userData: nil)))
+        await settle(host)
+        let tickedText = try await frames("06-ticked-task-keeps-its-open-subtask-readable")
+        XCTAssertTrue(tickedText.contains("problems 5 to 8"), tickedText)
+    }
+
     /// Opens the real notes box on a row, types a link and an email into it the way the
     /// keyboard does, and checks both became links without ever opening one. Then closes
     /// it and records the row's note icon in light and dark.
@@ -2654,4 +2809,12 @@ private final class MenuPeek: NSObject {
         RunLoop.main.add(timer, forMode: .eventTracking)
         RunLoop.main.add(timer, forMode: .default)
     }
+}
+
+/// A window that says it is key, so a text field in it draws its caret in a capture.
+///
+/// The test process is never the active app, so its windows are never key, and AppKit
+/// draws a caret only in the key window.
+private final class KeyLookingWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
 }

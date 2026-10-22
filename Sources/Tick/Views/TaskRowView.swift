@@ -1,13 +1,14 @@
 import SwiftUI
 import TickCore
 
-/// One 34 pt row: checkbox, title, carry badge, date column.
+/// One 34 pt row: checkbox, title, the `+` that adds a subtask, carry badge, date column.
 ///
 /// The row never changes height. Completing a task dims it, strikes it through and slides
 /// it below the open rows of its section; it does not disappear. The date
 /// cell is a real control at a fixed x on every row, including a row with no date, which
-/// shows a dim `—` that is just as clickable. A task's subtasks are rows of their own
-/// under it (``SubtaskRowView``).
+/// shows a dim dash that is just as clickable. A task's subtasks are rows of their own
+/// under it (``SubtaskRowView``), and the `+` that shows while the pointer is over an open
+/// task opens an empty one under them (``SubtaskDraftRowView``).
 struct TaskRowView: View {
     let store: TaskStore
     let task: TickCore.Task
@@ -38,6 +39,17 @@ struct TaskRowView: View {
 
     let onSelect: () -> Void
 
+    /// `true` while the pointer is over this open task's row and nothing else is going on,
+    /// such as a drag: the `+` shows. Its place is kept either way, so nothing moves when
+    /// it appears.
+    let showsAddSubtask: Bool
+
+    /// The pointer came onto the row (`true`) or left it (`false`).
+    let onHover: (Bool) -> Void
+
+    /// A click on the `+`.
+    let onAddSubtask: () -> Void
+
     @FocusState private var editFieldFocused: Bool
 
     init(
@@ -51,7 +63,10 @@ struct TaskRowView: View {
         datePopover: RowPopoverPresenter,
         notesPopover: RowPopoverPresenter,
         onSelectTag: @escaping (String) -> Void,
-        onSelect: @escaping () -> Void
+        onSelect: @escaping () -> Void,
+        showsAddSubtask: Bool,
+        onHover: @escaping (Bool) -> Void,
+        onAddSubtask: @escaping () -> Void
     ) {
         self.store = store
         self.task = task
@@ -64,6 +79,9 @@ struct TaskRowView: View {
         self.notesPopover = notesPopover
         self.onSelectTag = onSelectTag
         self.onSelect = onSelect
+        self.showsAddSubtask = showsAddSubtask
+        self.onHover = onHover
+        self.onAddSubtask = onAddSubtask
     }
 
     var body: some View {
@@ -87,6 +105,9 @@ struct TaskRowView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
+            AddSubtaskButton(isShown: showsAddSubtask, isOffered: !task.isCompleted, action: onAddSubtask)
+                .padding(.trailing, Theme.addSubtaskTrailingGap)
+
             let shown = presentation
             badge(shown.badge)
 
@@ -99,6 +120,14 @@ struct TaskRowView: View {
         .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }
         .overlay(alignment: .bottom) { RowSeparator(isShown: showsSeparator) }
         .contentShape(Rectangle())
+        // Continuous rather than enter and exit: after a scroll the list forgets the row
+        // the pointer was over, and the next move inside a row has to bring its `+` back.
+        .onContinuousHover { phase in
+            switch phase {
+            case .active: onHover(true)
+            case .ended: onHover(false)
+            }
+        }
     }
 
     // MARK: - Checkbox
@@ -106,7 +135,8 @@ struct TaskRowView: View {
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
     /// the task is complete.
     private var checkbox: some View {
-        RowCheckbox(isDone: task.isCompleted, diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize) {
+        RowCheckbox(isDone: task.isCompleted, title: Tags.strippingTags(from: task.title),
+                    diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize) {
             store.clearAwaySummary()
             store.toggleComplete(task.id)
         }
@@ -337,6 +367,45 @@ struct TaskRowView: View {
         case .secondary: AnyShapeStyle(.secondary)
         case .tertiary: AnyShapeStyle(.tertiary)
         }
+    }
+}
+
+// MARK: - Add a subtask
+
+/// The quiet `+` just left of a task's badge and date that opens an empty subtask row
+/// under the task. It always keeps its place in the row, drawn only while the pointer is
+/// over an open task, so the badge, the date and the title never move when it appears.
+/// Hovering the `+` itself tints a box in behind it, as a tag label's does.
+struct AddSubtaskButton: View {
+    /// Drawn and clickable: the pointer is over the row.
+    let isShown: Bool
+    /// The task can take a subtask: VoiceOver, which never hovers, finds the button on
+    /// every open task's row.
+    let isOffered: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: Theme.addSubtaskSymbol)
+                .font(.system(size: Theme.addSubtaskGlyphSize, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: Theme.addSubtaskButtonSize, height: Theme.addSubtaskButtonSize)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.carryCornerRadius, style: .continuous)
+                        .fill(Color.primary.opacity(isHovering ? Theme.addSubtaskHoverOpacity : 0))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(isShown)
+        // No tooltip from a `+` that is not there.
+        .help(isShown ? "Add a subtask" : "")
+        .accessibilityLabel("Add a subtask")
+        .accessibilityHidden(!isOffered)
     }
 }
 

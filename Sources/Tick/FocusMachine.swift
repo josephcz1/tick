@@ -89,11 +89,12 @@ enum FocusMachine {
         case .commitInlineEdit, .cancelInlineEdit:
             return mode.editingTaskID != nil
         case .undo, .redo:
-            // Mid inline edit `Cmd-Z` belongs to the field editor. Running the app's undo
-            // there would revert the last task command - and the row it deletes can be
-            // the row being edited. `AppController.canPerform` adds the capture bar's
-            // half-typed case, which needs text this machine cannot see.
-            return mode.editingTaskID == nil
+            // Whether `Cmd-Z` belongs to the history or to the text being typed needs the
+            // text, which this machine cannot see: the capture bar's and the add row's
+            // empty drafts give it to the history, a half-typed one and a title being
+            // edited keep it. `AppController.canPerform` decides, and refuses mid inline
+            // edit, where the app's undo could delete the very row being edited.
+            return true
         default:
             return true
         }

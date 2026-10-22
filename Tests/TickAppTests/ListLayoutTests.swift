@@ -210,4 +210,26 @@ final class ListLayoutTests: XCTestCase {
         XCTAssertEqual(below?.indicatorY, headerHeight + block, "the indicator sits under the last subtask")
         XCTAssertEqual(layout.dropPlan(pointerY: headerHeight + block + rowHeight * 0.6, dragging: UUID())?.index, 2)
     }
+
+    /// The add row a task's `+` opens is one more subtask row at the end of its block: the
+    /// rows below sit a subtask row lower, so their frames, the drops and the scrolling
+    /// stay right while it is open.
+    func testTheAddRowIsASubtaskRowAtTheEndOfItsTasksBlock() {
+        let (closed, steps, tasks) = todayWithSubtasks()
+        let subtask = Theme.subtaskRowHeight
+        for (owner, under) in [(tasks[0], steps[1].id), (tasks[1], tasks[1].id)] {
+            let entries = tasks.enumerated().map { ListEntry(task: $1, steps: $0 == 0 ? steps : []) }
+            let open = ListLayout(blocks: [SectionBlock(group: .section(.today), entries: entries, isCollapsed: false,
+                                                        isCollapsible: false, addRowTaskID: owner.id)])
+            let above = closed.frame(of: under)
+            let row = open.frameOfAddRow(under: owner.id)
+            XCTAssertEqual(row?.minY, above.map { $0.minY + $0.height }, "right under \(owner.title)'s last row")
+            XCTAssertEqual(row?.height, subtask)
+            XCTAssertEqual(open.contentHeight, closed.contentHeight + subtask)
+            XCTAssertEqual(open.frame(of: tasks[2].id)?.minY, closed.frame(of: tasks[2].id).map { $0.minY + subtask },
+                           "the rows below move down one subtask row")
+            XCTAssertNil(open.frameOfAddRow(under: tasks[2].id))
+        }
+        XCTAssertNil(closed.frameOfAddRow(under: tasks[0].id))
+    }
 }

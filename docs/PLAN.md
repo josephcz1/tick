@@ -412,6 +412,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
+`Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell commit an open inline edit too, as a click on another row does, so typed work is never thrown away.
 Showing the list already on screen keeps the search.
 
 ### Search
@@ -448,6 +449,7 @@ To take a task's day and deadline away, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers, through subtask rows as well; `Space` toggles complete; `Return` or a double-click on the title edits it inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 On a subtask's row the same keys work on the subtask (see [Subtasks](#subtasks)).
+A subtask is added with the mouse, from the `+` on its task's row; the row that opens takes the keyboard as an inline edit does (see [Subtasks](#subtasks)).
 
 A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 A subtask's menu has Complete or Reopen and Edit Title, then Delete, since a subtask has no notes and no date.
@@ -522,10 +524,28 @@ The date keys, the nudges, `D` and the Date menu do nothing on a subtask, which 
 A subtask is never dragged on its own: dragging a task carries its subtasks with it, in order, and a drop lands between tasks, never among a task's subtasks.
 
 A ticked-off subtask dims and strikes through as a task does and keeps its place under its task.
-A ticked-off task keeps its subtasks under it, every one dimmed with it, and they go with it below the open rows and into Done.
+A ticked-off task keeps its subtasks under it, and they go with it below the open rows and into Done.
+Under it a ticked-off subtask dims and strikes through as anywhere, and an open one keeps its ring and turns its title secondary, quieter than its task's open rows but readable, since it is still to do.
 Ticking off a task leaves its subtasks as they are.
 
 There is no step count on a task's row, and the Today view shows a task as itself: the subtasks are on screen under it.
+
+### Adding a subtask
+
+While the pointer is over an open task's row, a quiet `+` shows just left of its badge and date; it says `Add a subtask` when hovered.
+It never shows on a subtask's row, which has no subtasks, nor on a ticked-off task's, which is reopened first, nor while a row is being dragged.
+Only the row under the pointer shows one: leaving the row or the window takes it away, and so does a scroll, since the rows move under a still pointer, until the pointer moves again.
+
+Clicking the `+` selects the task and opens an empty subtask row under its last subtask, or right under the task when it has none, holding the keyboard.
+The row is an inline edit of a subtask not yet added, so the keyboard works there as in any inline edit:
+
+- `Return` adds what was typed as a subtask, its words kept as typed and never read as a date, and opens another empty row under it, so a list of subtasks is typed one `Return` after another.
+- `Return` on an empty row, or `Esc`, closes the row and adds nothing; `Esc` drops what was typed.
+- Each subtask is one undo step and reaches the other Mac like any change.
+  While the row is empty `Cmd-Z` takes back the subtask just added and the row stays open; with text typed it edits the text, as in the capture field.
+- Single letters, `Space` and `?` are typed into the row, and `Up` and `Down` move the caret, never the selection.
+- Anything else the window is asked to do keeps a typed draft as a subtask and closes the row, as a click away from an inline edit keeps the title: a click on another row or on another task's `+`, another list, the capture field, `Cmd-N`, `Cmd-F`, a row's menu, a date cell, the shortcut sheet and Quick Capture.
+- An undo that takes away the row's task closes the row.
 
 ## Tags
 
@@ -563,6 +583,10 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
+- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box 8 pt left of the carry badge or, on a row without one, of the date column, and centred on the row.
+  Every task's row keeps its place, shown or not, so nothing moves when it shows; hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
+- The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
+  It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.

@@ -106,17 +106,16 @@ final class FocusMachineTests: XCTestCase {
         }
     }
 
-    /// `Cmd-Z` belongs to the field editor while a title is being edited. An enabled menu
-    /// item's key equivalent is matched before the field ever sees the key, so undo has
-    /// to be illegal here or typing a title and pressing `Cmd-Z` reverts the last task
-    /// command - and the row it removes can be the row being edited.
-    func testUndoAndRedoAreIllegalDuringAnInlineEdit() {
+    /// Whether `Cmd-Z` belongs to the history or to the text being typed needs the text:
+    /// the empty add row and the empty capture bar give it to the history, a title being
+    /// edited keeps it. So the machine leaves undo to `AppController.canPerform`, whose
+    /// tests (`testCommandZDuringAnInlineEditIsNotTheAppsUndo` and the add row's) hold the
+    /// refusal mid inline edit.
+    func testUndoAndRedoAreLeftToTheControllerWhichCanSeeTheText() {
         for action in [AppAction.undo, .redo] {
-            XCTAssertFalse(FocusMachine.allows(action, in: .editing(taskID: taskID)), "\(action)")
-            XCTAssertTrue(FocusMachine.allows(action, in: .browsing), "\(action)")
-            // The capture bar's half-typed case needs text the machine cannot see, so it
-            // is `AppController.canPerform` that refuses there.
-            XCTAssertTrue(FocusMachine.allows(action, in: .capturing), "\(action)")
+            for mode in modes {
+                XCTAssertTrue(FocusMachine.allows(action, in: mode), "\(action) in \(mode)")
+            }
         }
     }
 

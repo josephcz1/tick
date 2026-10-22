@@ -229,6 +229,20 @@ enum Theme {
     static let subtaskCheckboxGlyphSize: CGFloat = 7
     static let subtaskTitleSize: CGFloat = 12
 
+    // MARK: - Adding a subtask
+
+    /// The `+` on an open task's row while the pointer is over it: a secondary glyph in an
+    /// 18 pt box just left of the badge and the date, its place kept on every row so
+    /// nothing moves when it shows. Hovering the `+` tints its box like a key cap.
+    static let addSubtaskSymbol = "plus"
+    static let addSubtaskButtonSize: CGFloat = 18
+    static let addSubtaskGlyphSize: CGFloat = 11
+    static let addSubtaskTrailingGap: CGFloat = 8
+    static let addSubtaskHoverOpacity: Double = keyCapFillOpacity
+
+    /// The add row's checkbox ring, fainter than a subtask's until it is one.
+    static let subtaskDraftRingOpacity: Double = 0.5
+
     // MARK: - Page header
 
     /// A page's header, above its list at a fixed height so rows stay 34 pt: the dot sits

@@ -201,15 +201,7 @@ struct RootContent: View {
     /// The one inline-edit session, assembled here because this is the only place that
     /// holds both the controller and the list.
     private var inlineEditor: InlineEditor {
-        InlineEditor(
-            text: Binding(
-                get: { controller.inlineEditText },
-                set: { controller.inlineEditText = $0 }
-            ),
-            begin: { controller.beginInlineEdit(for: $0) },
-            commit: { controller.perform(.commitInlineEdit) },
-            cancel: { controller.perform(.cancelInlineEdit) }
-        )
+        InlineEditor(controller: controller)
     }
 
     // MARK: Chrome

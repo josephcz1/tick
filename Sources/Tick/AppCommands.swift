@@ -44,6 +44,23 @@ final class AppController {
     /// the text and the focus state can never disagree.
     var inlineEditText: String = ""
 
+    /// The add row a task's `+` opened: an empty subtask row under the task's subtasks,
+    /// holding the keyboard.
+    struct SubtaskDraft: Equatable {
+        /// The task the subtask is added to.
+        let parentID: UUID
+        /// The id the focus machine knows the row by while it is open
+        /// (``FocusMode/editing(taskID:)``). No task has it: the row is an inline edit of a
+        /// subtask not yet added, so every route that commits or ends an edit reaches it.
+        let rowID: UUID
+    }
+
+    /// The open add row, or `nil`. Its draft is ``inlineEditText``, the one draft there is.
+    ///
+    /// Opened by ``beginAddingSubtask(to:)``, cleared by ``write(_:)`` whenever the focus
+    /// leaves the edit, so no route out of it can leave the row standing.
+    private(set) var subtaskDraft: SubtaskDraft?
+
     /// The row whose date popover is open, or `nil`.
     ///
     /// Opened by ``requestDatePopover(for:)`` and the `D` key, closed by
@@ -227,7 +244,10 @@ final class AppController {
     private var undoBelongsToTheList: Bool {
         switch store.focus {
         case .browsing: return true
-        case .editing: return false
+        // A title being typed owns the key. The add row once its draft is empty has no text
+        // to undo, as the empty capture bar has none: `Cmd-Z` takes back the subtask just
+        // added, and the row stays open for the next.
+        case .editing(let id): return id == subtaskDraft?.rowID && inlineEditText.isEmpty
         // An empty capture bar has no text to undo, so the history is the only sensible
         // meaning of the key. A filter field showing at all means the same as typing.
         case .capturing: return captureText.isEmpty && !isFilterActive && !isSideFieldActive
@@ -253,6 +273,9 @@ final class AppController {
 
         switch action {
         case .focusCapture:
+            // `Cmd-N` or a click into the field moves on from an open edit, which keeps
+            // what was typed, as a click on another row does.
+            finishInlineEdit()
             isFilterActive = false
             store.filterText = ""
             transition(.focusCapture)
@@ -269,6 +292,7 @@ final class AppController {
             transition(.captureDismissed)
 
         case .beginFilter:
+            finishInlineEdit()
             isFilterActive = true
             transition(.focusCapture)
 
@@ -330,10 +354,12 @@ final class AppController {
         case .undo:
             touch()
             store.undo()
+            closeAddRowIfItsTaskIsGone()
 
         case .redo:
             touch()
             store.redo()
+            closeAddRowIfItsTaskIsGone()
 
         case .schedule(let shortcut):
             schedule(shortcut)
@@ -363,8 +389,13 @@ final class AppController {
             store.requestRollDayForward()
 
         case .clearDone:
-            // The row being edited may be one of the rows about to go.
-            if store.focus.editingTaskID != nil { endInlineEdit() }
+            // The row being edited may be one of the rows about to go. The add row's task
+            // is open, so its draft is kept as a subtask.
+            if subtaskDraft != nil {
+                finishInlineEdit()
+            } else if store.focus.editingTaskID != nil {
+                endInlineEdit()
+            }
             touch()
             store.clearDone()
 
@@ -490,8 +521,13 @@ final class AppController {
     /// `onRequestDatePopover` calls when the date cell is clicked.
     func requestDatePopover(for id: UUID) {
         guard acceptsInput, !isShowingShortcuts else { return }
-        // A click on a date cell while the notes box is open moves on from the notes.
+        // A click on a date cell while the notes box is open moves on from the notes, and
+        // from an open edit, keeping what was typed.
         closeNotes()
+        if store.focus.editingTaskID != nil {
+            finishInlineEdit()
+            store.endUndoEntry()
+        }
         store.selectedTaskID = id
         openDatePopover(for: id)
     }
@@ -549,7 +585,7 @@ final class AppController {
         dropPageNaming()
         closeNotes()
         dismissDatePopover()
-        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        finishInlineEdit()
         touch()
         if destination != store.destination {
             store.filterText = ""
@@ -573,7 +609,7 @@ final class AppController {
     private func beginNaming(_ naming: PageNaming) {
         closeNotes()
         dismissDatePopover()
-        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        finishInlineEdit()
         touch()
         isSidebarVisible = true
         switch naming {
@@ -637,7 +673,7 @@ final class AppController {
         cancelPageName()
         closeNotes()
         dismissDatePopover()
-        if store.focus.editingTaskID != nil { commitInlineEdit() }
+        finishInlineEdit()
         pageToDelete = tag
     }
 
@@ -751,6 +787,7 @@ final class AppController {
         guard next != store.focus else { return }
         if store.focus.editingTaskID != nil, next.editingTaskID == nil {
             inlineEditText = ""
+            subtaskDraft = nil
             store.endInteraction()
         }
         store.focus = next
@@ -855,7 +892,7 @@ final class AppController {
               store.task(id: taskID) != nil else { return }
         if let editingID = store.focus.editingTaskID {
             if action == .beginInlineEdit, editingID == taskID { return }
-            perform(.commitInlineEdit)
+            finishInlineEdit()
             store.endUndoEntry()
         }
         store.selectedTaskID = taskID
@@ -897,7 +934,7 @@ final class AppController {
         closeNotes()
         cancelPageName()
         pageToDelete = nil
-        if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
+        finishInlineEdit()
         // A thought captured from another app with no date lands in the Inbox, never
         // silently in a page chosen days ago, so the Inbox is what the window shows.
         if store.destination != .inbox { show(.inbox) }
@@ -912,14 +949,77 @@ final class AppController {
         transition(.beginEditing(taskID: task.id))
     }
 
+    /// `Return` in an edit. In the add row it adds the subtask and leaves the row open,
+    /// empty, for the next; on an empty row it closes it.
     private func commitInlineEdit() {
         guard let id = store.focus.editingTaskID else { return }
+        if let draft = subtaskDraft, draft.rowID == id {
+            return addSubtask(from: draft, keepingTheRowOpen: true)
+        }
         let text = inlineEditText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
             touch()
             // Committing re-runs the parser, which is reschedule path five.
             store.editTitle(id, to: inlineEditText)
         }
+        endInlineEdit()
+    }
+
+    /// The window moving on from an open edit: a click on another row or another `+`,
+    /// another list, the capture field, a menu. What was typed is kept, as a title or, in
+    /// the add row, as a subtask, and the edit ends. No-op with no edit open.
+    func finishInlineEdit() {
+        guard let id = store.focus.editingTaskID else { return }
+        if let draft = subtaskDraft, draft.rowID == id {
+            return addSubtask(from: draft, keepingTheRowOpen: false)
+        }
+        commitInlineEdit()
+    }
+
+    // MARK: Adding subtasks
+
+    /// A click on a task's `+`: open an empty subtask row under its last subtask, holding
+    /// the keyboard. The task is selected, as a click on its row selects it.
+    ///
+    /// Whatever the window was in the middle of settles first, as a row click does: an open
+    /// edit is kept, another add row included, a popover closes and a capture draft stays
+    /// in its field.
+    func beginAddingSubtask(to parentID: UUID) {
+        guard acceptsInput, !isShowingShortcuts, pageToDelete == nil,
+              let parent = store.task(id: parentID), !store.isSubtask(parent), !parent.isCompleted else { return }
+        if subtaskDraft?.parentID == parentID { return }
+        closeNotes()
+        dismissDatePopover()
+        cancelPageName()
+        if store.focus.editingTaskID != nil {
+            finishInlineEdit()
+            store.endUndoEntry()
+        }
+        touch()
+        store.selectedTaskID = parentID
+        if store.focus != .browsing { transition(.focusList) }
+        let draft = SubtaskDraft(parentID: parentID, rowID: UUID())
+        inlineEditText = ""
+        // A day roll arriving while the row is open waits, as it does for an inline edit.
+        store.beginInteraction()
+        transition(.beginEditing(taskID: draft.rowID))
+        subtaskDraft = draft
+    }
+
+    /// Add the add row's draft as a subtask, its words kept as typed: one undo step, sent
+    /// to the other Mac like any change. An empty draft adds nothing and closes the row.
+    private func addSubtask(from draft: SubtaskDraft, keepingTheRowOpen keepsOpen: Bool) {
+        let title = inlineEditText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return endInlineEdit() }
+        touch()
+        guard store.addStep(to: draft.parentID, title: title) != nil, keepsOpen else { return endInlineEdit() }
+        inlineEditText = ""
+    }
+
+    /// An undo or redo that took away the add row's task closes the row: there is nothing
+    /// left to add to.
+    private func closeAddRowIfItsTaskIsGone() {
+        guard let draft = subtaskDraft, store.task(id: draft.parentID) == nil else { return }
         endInlineEdit()
     }
 
@@ -964,7 +1064,7 @@ final class AppController {
         focusBeforeShortcuts = store.focus == .capturing ? .capturing : .browsing
         if store.focus.editingTaskID != nil {
             // Mid-shutdown the title cannot be saved, so the edit only ends.
-            if acceptsInput { commitInlineEdit() } else { endInlineEdit() }
+            if acceptsInput { finishInlineEdit() } else { endInlineEdit() }
         }
         transition(.focusList)
         isShowingShortcuts = true

@@ -11,6 +11,7 @@ Owned by the list slice.
 
 Every task's row is exactly `Theme.rowHeight` (34 pt), every subtask's row under it exactly `Theme.subtaskRowHeight` (28 pt), and every section header exactly `Theme.sectionHeaderHeight` (16 + 18 + 6 = 40 pt).
 Two fixed heights are still arithmetic: a task's block is 34 pt plus 28 pt per subtask, known from the step index without building a row.
+The add row a task's `+` opens is one more 28 pt row at the end of its block while it is open.
 Nothing in the list is self-sizing.
 That single constraint is what the rest of this document rests on, because it makes the list's vertical geometry arithmetic rather than measurement.
 
@@ -110,7 +111,7 @@ Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
 
-`ListLayout` mirrors what `TaskListView` renders: header height, row height, subtask row height, and the one-row placeholder an empty Today shows.
+`ListLayout` mirrors what `TaskListView` renders: header height, row height, subtask row height, the open add row, and the one-row placeholder an empty Today shows.
 If the stack's structure changes, both change.
 
 That is the price of not measuring, and it is paid knowingly.

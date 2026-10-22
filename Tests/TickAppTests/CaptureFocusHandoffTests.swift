@@ -350,12 +350,7 @@ struct FocusHandoffSurface: View {
                 store: store,
                 selection: Binding(get: { store.selectedTaskID }, set: { store.selectedTaskID = $0 }),
                 focus: Binding(get: { store.focus }, set: { controller.setFocus($0) }),
-                editor: InlineEditor(
-                    text: Binding(get: { controller.inlineEditText }, set: { controller.inlineEditText = $0 }),
-                    begin: { controller.beginInlineEdit(for: $0) },
-                    commit: { controller.perform(.commitInlineEdit) },
-                    cancel: { controller.perform(.cancelInlineEdit) }
-                ),
+                editor: InlineEditor(controller: controller),
                 datePopover: RowPopoverPresenter(
                     targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },

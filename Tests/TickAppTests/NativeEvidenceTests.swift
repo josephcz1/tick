@@ -2735,7 +2735,9 @@ final class NativeEvidenceTests: XCTestCase {
     /// The hover `+` in its slot after the date column on every kind of task's row in the
     /// Inbox: a date alone, a carry badge, tags, subtasks, a deadline's countdown, a long
     /// title with notes, and no date with and without a tag; then a selected row, and the
-    /// pointer on the `+` itself, which tints its box; light and dark.
+    /// pointer on the `+` itself, which tints its box; then the true minimum width, 420 pt
+    /// with the sidebar hidden, where a long title with two tags, notes and a three-digit
+    /// badge is at its most crowded, at rest and hovered; light and dark.
     func testTheHoverPlusOnEveryKindOfRow() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -2751,11 +2753,16 @@ final class NativeEvidenceTests: XCTestCase {
         var long = AppFixtures.task("read the chapters on thermodynamics and answer every question at the end #school",
                                     dueAt: today, sortKey: 5000)
         long.notes = "pages 40 to 90"
+        // The most a row carries: a long title, two tags, notes and a three-digit badge.
+        var crowded = AppFixtures.task("write up the chemistry lab report with every figure redrawn #school #chem",
+                                       dueAt: today, sortKey: 5500)
+        crowded.plannedFor = AppFixtures.date(2026, 5, 25)
+        crowded.notes = "figures 3 and 4"
         var deadline = AppFixtures.task("physics problem set", sortKey: 6000)
         deadline.deadlineAt = AppFixtures.date(2026, 9, 24)
         let undated = AppFixtures.task("water the plants", sortKey: 7000)
         let undatedTagged = AppFixtures.task("read Dune #reading", sortKey: 8000)
-        let (store, undo) = AppFixtures.store(tasks: [dated, carried, tagged, essay, long, deadline, undated, undatedTagged])
+        let (store, undo) = AppFixtures.store(tasks: [dated, carried, tagged, essay, long, crowded, deadline, undated, undatedTagged])
         _ = undo
         for title in ["outline", "find sources"] { store.addStep(to: essay.id, title: title) }
         store.destination = .inbox
@@ -2774,26 +2781,31 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
+        var sidebar = true
         func frames(_ name: String) async throws -> String {
             let light = output.appendingPathComponent("\(name)-light.png")
-            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: sidebar)
             await settle(host)
             try snapshot(host, to: light)
             window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, sidebar: sidebar)
             await settle(host)
             try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
             window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: sidebar)
             await settle(host)
             return try recognizedText(light)
         }
 
-        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
-            $0.convert($0.bounds, to: nil).minX >= Theme.sidebarWidth
-        }, "the list scrolls")
-        let document = try XCTUnwrap(scrollView.documentView)
+        // Found again whenever asked, since hiding the sidebar can build the list anew.
+        func listScrollView() throws -> NSScrollView {
+            try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
+                $0.convert($0.bounds, to: nil).minX >= (sidebar ? Theme.sidebarWidth : 0)
+            }, "the list scrolls")
+        }
         func windowPoint(x: CGFloat, of id: UUID) throws -> NSPoint {
+            let scrollView = try listScrollView()
+            let document = try XCTUnwrap(scrollView.documentView)
             let layout = ListLayout(blocks: store.groupedEntries().map {
                 SectionBlock(group: $0.group, entries: $0.entries, isCollapsed: false, isCollapsible: false, addRowTaskID: nil)
             })
@@ -2804,7 +2816,8 @@ final class NativeEvidenceTests: XCTestCase {
         }
         func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
         func plus(of id: UUID) throws -> NSPoint {
-            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
+            let width = try XCTUnwrap(try listScrollView().documentView).bounds.width
+            return try windowPoint(x: width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
         }
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
@@ -2846,6 +2859,22 @@ final class NativeEvidenceTests: XCTestCase {
         store.selectedTaskID = nil
         try await hover(at: try plus(of: undated.id))
         _ = try await frames("11-pointer-on-an-undated-rows-plus")
+
+        // The true minimum width: 420 pt with the sidebar hidden.
+        host.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+            userData: nil)))
+        sidebar = false
+        window.setContentSize(NSSize(width: Theme.windowMinWidth, height: height))
+        host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: false)
+        await settle(host)
+        let narrowText = try await frames("12-minimum-width-at-rest")
+        XCTAssertTrue(narrowText.contains("write up"), "the crowded title keeps its words: \(narrowText)")
+        try await hover(at: try title(of: crowded.id), entering: true)
+        _ = try await frames("13-minimum-width-crowded-row-hovered")
+        try await hover(at: try title(of: tagged.id))
+        _ = try await frames("14-minimum-width-tags-hovered")
     }
 
     /// Opens the real notes box on a row, types a link and an email into it the way the

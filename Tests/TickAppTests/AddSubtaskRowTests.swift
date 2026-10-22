@@ -118,7 +118,9 @@ final class AddSubtaskRowTests: XCTestCase {
     }
 
     /// Where the `+`'s box starts, in content coordinates: one x on every task's row, in
-    /// its slot after the date column.
+    /// its slot after the date column. Worked out from the layout's numbers, not measured,
+    /// on purpose: the box ends on the row's 12 pt gutter, so a `+` drawn anywhere else
+    /// fails the pixel probes placed here.
     private var plusMinX: CGFloat {
         get throws { try listWidth - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize }
     }
@@ -480,8 +482,15 @@ final class AddSubtaskRowTests: XCTestCase {
             XCTAssertLessThanOrEqual(span.upperBound, try plusMinX + Theme.addSubtaskButtonSize, "\(kind)")
             spans.append(span)
         }
-        XCTAssertGreaterThanOrEqual(try plusMinX - (try dateMaxX), Theme.addSubtaskLeadingGap, "the slot is after the date column")
         let glyph = try XCTUnwrap(spans.first)
+        // The dated row's date, measured at rest left of the `+`'s box, then the air from
+        // its last letter to the glyph: the 6 pt gap and the glyph's few points of inset in its box.
+        try await leave(at: try point(x: 200, contentY: -40))
+        let date = try XCTUnwrap(inkSpan(of: try band(from: try dateMaxX - Theme.dateColumnWidth, to: try plusMinX, of: rows.dated.id)),
+                                 "the dated row shows its date")
+        let air = glyph.lowerBound - date.upperBound
+        XCTAssertGreaterThanOrEqual(air, Theme.addSubtaskLeadingGap + 2, "the + keeps clear of the date: \(air) pt")
+        XCTAssertLessThanOrEqual(air, Theme.addSubtaskLeadingGap + 8, "and sits close after it: \(air) pt")
         XCTAssertEqual((glyph.lowerBound + glyph.upperBound) / 2, try plusMinX + Theme.addSubtaskButtonSize / 2, accuracy: 0.5,
                        "the glyph is centred in its box, which ends on the row's gutter")
         for (span, kind) in zip(spans, kinds.map(\.0)).dropFirst() {
@@ -531,7 +540,9 @@ final class AddSubtaskRowTests: XCTestCase {
 
     /// Nothing covers or fades a title, its tags or its notes icon while the `+` shows,
     /// selected or not: a long title truncates before the date column either way, and its
-    /// tag and notes icon can still be clicked.
+    /// tag and notes icon can still be clicked. At the window's true minimum, 420 pt with
+    /// no sidebar, the most crowded row, a long title with two tags, notes and a
+    /// three-digit badge, still gives its title room and nothing in it touches.
     func testNothingCoversOrFadesTheTitleWhileThePlusShows() async throws {
         let today = AppFixtures.date(2026, 9, 22)
         let short = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
@@ -540,12 +551,18 @@ final class AddSubtaskRowTests: XCTestCase {
         var noted = AppFixtures.task("read the chapters on thermodynamics and answer every question at the end",
                                      dueAt: today, sortKey: SortKey.gap * 2)
         noted.notes = "pages 40 to 90"
-        try await remount([short, tagged, noted])
+        var crowded = AppFixtures.task("write up the chemistry lab report with every figure redrawn #school #chem",
+                                       dueAt: today, sortKey: SortKey.gap * 3)
+        crowded.plannedFor = AppFixtures.date(2026, 5, 25)
+        crowded.notes = "figures 3 and 4"
+        try await remount([short, tagged, noted, crowded])
+        XCTAssertEqual(try listWidth, Theme.windowMinWidth, "the list is the window's true minimum width")
+        XCTAssertEqual(controller.store.carriedDays(for: crowded), 120, "a three-digit badge")
 
         // From the title's start to the date column, which the title's region ends before.
         let titleEnd = try dateMaxX - Theme.dateColumnWidth
         for selected in [false, true] {
-            for id in [tagged.id, noted.id] {
+            for id in [tagged.id, noted.id, crowded.id] {
                 controller.store.selectedTaskID = selected ? id : nil
                 await settle()
                 let rest = try band(from: Theme.separatorInset, to: titleEnd, of: id)
@@ -559,6 +576,26 @@ final class AddSubtaskRowTests: XCTestCase {
         }
         controller.store.selectedTaskID = nil
         await settle()
+
+        // The crowded row, at rest and hovered: its two tags and its badge's figures are its
+        // coloured ink, apart from one another, with the notes icon clear between the
+        // second tag and the badge, and the title keeps room for a few words before them.
+        for hovered in [false, true] {
+            if hovered { try await hover(at: try titlePoint(of: crowded.id)) }
+            let runs = try colouredRuns(of: crowded.id, from: Theme.separatorInset, to: titleEnd)
+            XCTAssertEqual(runs.count, 3, "hovered: \(hovered): #school, #chem and the badge, each apart: \(runs)")
+            guard runs.count == 3 else { continue }
+            XCTAssertGreaterThanOrEqual(runs[1].lowerBound - runs[0].upperBound, Theme.tagSpacing + Theme.tagPaddingX * 2 - 1,
+                                        "hovered: \(hovered): the tags' boxes keep their spacing: \(runs)")
+            let title = try XCTUnwrap(inkSpan(of: try band(from: Theme.separatorInset, to: runs[0].lowerBound - 1, of: crowded.id)))
+            XCTAssertGreaterThanOrEqual(title.upperBound - title.lowerBound, 80, "hovered: \(hovered): the title keeps room: \(title)")
+            XCTAssertGreaterThanOrEqual(runs[0].lowerBound - title.upperBound, Theme.tagLeadingGap, "the title stops short of its tags")
+            let notes = try XCTUnwrap(inkSpan(of: try band(from: runs[1].upperBound + 0.5, to: runs[2].lowerBound - 0.5, of: crowded.id)),
+                                      "the notes icon is between the second tag and the badge")
+            XCTAssertGreaterThanOrEqual(notes.lowerBound - runs[1].upperBound, Theme.tagSpacing, "the notes icon clears #chem")
+            XCTAssertGreaterThanOrEqual(runs[2].lowerBound - notes.upperBound, Theme.carryTrailingGap, "and the badge")
+        }
+        try await leave(at: try point(x: 200, contentY: -40))
 
         // The tag and the notes icon end where the title's region does, before the date
         // column: still links with the `+` showing.
@@ -576,6 +613,25 @@ final class AddSubtaskRowTests: XCTestCase {
         try await move(to: try titlePoint(of: tagged.id))
         try await click(at: try point(x: tagSpan.upperBound - 6, contentY: midY(of: tagged.id)))
         XCTAssertEqual(controller.store.destination, .page("school"), "and the #school opens its page")
+    }
+
+    /// The runs of a row's coloured ink between two x positions, its tags and a badge's
+    /// figures, in content coordinates; runs less than 4 pt apart, a word's letters, are one.
+    private func colouredRuns(of id: UUID, from minX: CGFloat, to maxX: CGFloat) throws -> [ClosedRange<CGFloat>] {
+        let part = try band(from: minX, to: maxX, of: id)
+        let coloured = part.columns.indices.filter { column in
+            part.columns[column].contains { pixel in (pixel.max() ?? 0) - (pixel.min() ?? 0) > 60 }
+        }
+        var runs: [ClosedRange<CGFloat>] = []
+        for column in coloured {
+            let x = minX + CGFloat(column) / part.scale
+            if let last = runs.last, x - last.upperBound < 4 {
+                runs[runs.count - 1] = last.lowerBound...(x + 1 / part.scale)
+            } else {
+                runs.append(x...(x + 1 / part.scale))
+            }
+        }
+        return runs
     }
 
     /// Where a row's coloured ink is, its tag, in content coordinates.

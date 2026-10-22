@@ -36,6 +36,7 @@ The `+` that adds a subtask now sits in a slot of its own after the date column 
 It is covered by tests in a mounted window and by `NativeEvidenceTests` frames of every kind of row hovered, light and dark, but no one has hovered a row by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
 
 - Every task's row keeps the `+`'s 24 pt slot whether or not it shows, so at the 420 pt minimum width a title has 24 pt less room before it truncates than in build 90.
+  There the most crowded row, a long title with two tags, notes and a three-digit badge, still keeps about 100 pt of title, `write up the ch…`, and a test holds it to at least 80 pt with nothing touching; a third tag would take that down further, and Joseph should say whether tags should give way first.
 - While a list scrolls, macOS draws its overlay scroller 2 to 9 pt from the window's right edge, just past the `+`'s box, which ends 12 pt from it; the two never overlap in the tests, but a scroller widened by hovering it may reach the box's hover tint.
 
 ## The study timer, open before it ships

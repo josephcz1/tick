@@ -72,8 +72,12 @@ public struct EditSession: Command {
             }
             // Undoing the Stop of a session the other Mac has since brought back running,
             // after this Mac's timer moved on, gives it back to the timer once that is free,
-            // as a session brought back while the timer is free is taken back.
-            if session.timedHere, current.isRunning, !current.timedHere, store.runningHereIDs.subtracting([id]).isEmpty {
+            // as a session brought back while the timer is free is taken back. Only the
+            // undone end of a session this Mac's timer ran does: any other undo or redo,
+            // such as of a change of class, leaves a session running with no Mac timing it
+            // as it is, marked for an end.
+            if fields.contains(.endedAt), session.endedAt == nil, session.timedHere, current.isRunning, !current.timedHere,
+               store.runningHereIDs.subtracting([id]).isEmpty {
                 current.timedHere = true
             }
             current.updatedAt = session.updatedAt

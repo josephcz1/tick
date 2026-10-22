@@ -187,8 +187,13 @@ public final class SyncEngine {
     ///
     /// The app always publishes the whole outbox, the default: a study session's start and
     /// end are sent as two ops under one stamp (``SessionField/interval``), which must reach
-    /// the other Mac in one append, so a pull never reads one Mac's start without the end
-    /// that came with it. A smaller `limit`, which only tests pass to deliver part of a log,
+    /// the other Mac in one append, so a pull that reads the append takes the start with
+    /// the end that came with it. That holds within one append: should iCloud deliver only
+    /// part of the file, a pull can read the start's line without the end's after it and
+    /// show one Mac's start with the other Mac's end for a moment, marked as times that
+    /// conflict when the end comes first (``StudySession/hasConflictingTimes``), until the
+    /// next pull reads the rest and both Macs converge. A smaller `limit`, which only tests
+    /// pass to deliver part of a log,
     /// still never ends between two such ops (``TaskDatabase/loadOutbox(limit:)``), so it
     /// may write a few more than `limit`.
     ///

@@ -84,6 +84,7 @@ A session the other Mac is timing runs beside it, since each Mac times its own w
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
 A session's start and end sync as one unit, its interval: every change to either sends both under one stamp, so where the two Macs change one session's times at once the later change's whole interval wins, and the merge never puts one Mac's start with the other's end, which could end a session before it starts though each Mac's own edit was valid; its class and kind still merge field by field.
 The two go to the other Mac in one append, since a publish never ends between two ops that share a stamp.
+That holds within one append: should iCloud deliver only part of the file, a pull can read the start's line without the end's after it and show one Mac's start with the other Mac's end for a moment, marked `times conflict` when that end comes first (see [Fixing the record](#fixing-the-record)), until the next pull reads the rest and both Macs converge.
 Starting, ending, editing, adding and deleting a session are `Command`s with undo, like page changes; the rules an edit keeps are under [Fixing the record](#fixing-the-record).
 The timer, its break and the totals are under [The study timer](#the-study-timer).
 
@@ -755,6 +756,7 @@ The other Mac's later interval can bring back running a session this Mac's timer
 While this Mac's timer runs no other session it takes the session back, so the menu bar shows it running and Stop ends it; once the timer has moved on to another, the session runs with no Mac timing it, marked so it is given an end, and no Mac ever runs two sessions of its own.
 Should one batch from the other Mac bring back several, the timer takes the one that started last.
 Undoing the Stop of such a session, once the timer is free again, gives it back to the timer.
+No other undo or redo does: undoing or redoing a change of its class or kind leaves a session running with no Mac timing it as it is, marked so it is given an end.
 An undo or a redo never ends a session before it starts: when the other Mac has moved the other end meanwhile, as when it moved the start of a session whose Stop is then redone here past that start, the interval the command saw goes back whole.
 
 ### Study time

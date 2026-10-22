@@ -1033,6 +1033,44 @@ final class SessionSyncTests: XCTestCase {
         XCTAssertNotNil(macs.a.store.sessions[session.id]?.endedAt)
     }
 
+    /// Only an undone Stop gives the timer back a session. A edits the class of the session
+    /// its timer runs; B deletes it, which stops A's timer, and undoes the delete, so it
+    /// comes back running with no Mac timing it while A's timer is free. Undoing or redoing
+    /// A's class edit then leaves it as it is, timed by no Mac and marked for an end, rather
+    /// than hand it to the idle timer as though a Stop had been undone.
+    func testUndoingOrRedoingAClassEditLeavesASessionTimedByNoMacAsItIs() async throws {
+        for step in ["undo", "redo"] {
+            let macs = try await TwoMacs.make()
+            let session = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+            advance(macs.a, by: 10 * 60)
+            try edit(macs.a, session.id) { $0.pageTag = "math" }
+            XCTAssertEqual(macs.a.undo.undoActionName, "Edit Session", step)
+            if step == "redo" { macs.a.store.undo() }
+            try await macs.sync()
+            advance(macs.a, by: 10 * 60)
+            advance(macs.b, by: 10 * 60)
+            macs.b.store.deleteSession(session.id)
+            try await macs.sync()
+            XCTAssertEqual(macs.a.store.studyTimer, .idle, "\(step): B's delete stopped A's timer")
+            macs.b.store.undo()
+            try await macs.sync()
+            let back = try XCTUnwrap(macs.a.store.sessions[session.id], step)
+            XCTAssertTrue(back.isRunning, step)
+            XCTAssertTrue(macs.a.store.isTimedByNoMac(back), "\(step): back running, timed by no Mac")
+
+            if step == "undo" { macs.a.store.undo() } else { macs.a.store.redo() }
+            try await macs.a.store.flush()
+            let after = try XCTUnwrap(macs.a.store.sessions[session.id], step)
+            XCTAssertEqual(after.pageTag, step == "undo" ? "history" : "math", "\(step): the class edit itself")
+            XCTAssertFalse(after.timedHere, "\(step): not handed to the timer")
+            XCTAssertEqual(macs.a.store.studyTimer, .idle, "\(step): the timer stays idle")
+            XCTAssertTrue(macs.a.store.isTimedByNoMac(after), "\(step): still marked for an end")
+            XCTAssertEqual(try macs.a.database.loadSessions().first { $0.id == session.id }?.timedHere, false, "\(step): on disk")
+            try await macs.sync()
+            XCTAssertEqual(macs.a.replica.state, macs.b.replica.state, step)
+        }
+    }
+
     /// B gives two of A's sessions ends and undoes both, and A hears both comebacks in one
     /// batch with its timer idle: the timer takes back exactly one, the one that started
     /// last, whatever order their random ids fall in, and the other runs with no Mac

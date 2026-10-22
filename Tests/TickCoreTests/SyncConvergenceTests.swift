@@ -13,10 +13,11 @@ import XCTest
 /// full delivery both Macs hold the same synced state, it equals the reference model of
 /// Joseph's rules over every op either Mac made, every row on screen and on disk is the
 /// carry rule applied to that state, every session on screen and on disk is that state's
-/// (but for the start of a session a Mac's timer runs, which a clock follow may have moved
-/// there and not sent yet), no session in it ends before it starts, and neither Mac runs
-/// more than one session of its own. Then both timers stop, which sends any such start,
-/// and after one more delivery every session is the merged state's to the second.
+/// (but for the start of a session a Mac's timer runs while the merged interval is that
+/// Mac's own, which a clock follow may have moved there and not sent yet), no session in
+/// it ends before it starts, and neither Mac runs more than one session of its own.
+/// Then both timers stop, which sends any such start, and after one more delivery every
+/// session is the merged state's to the second.
 ///
 /// Until slice 3a, deliveries cross in memory (``TwoMacs``); slice 3a runs the same
 /// histories through a shared folder.
@@ -69,7 +70,8 @@ final class SyncConvergenceTests: XCTestCase {
 
     /// - Parameter allowingUnsentStarts: `true` while timers may still run: the session a
     ///   Mac's timer runs may then show a start the clock follow moved there and has not
-    ///   sent yet, which its next start and end will carry.
+    ///   sent yet, which its next start and end will carry, but only while the merged
+    ///   interval is that Mac's own.
     private func assertConverged(_ macs: TwoMacs, seed: UInt64, allowingUnsentStarts: Bool) throws {
         let label = "seed \(seed)\(allowingUnsentStarts ? "" : ", timers stopped")"
         XCTAssertEqual(macs.a.replica.state, macs.b.replica.state, "\(label): the Macs' synced states differ")
@@ -119,10 +121,13 @@ final class SyncConvergenceTests: XCTestCase {
         for mac in [macs.a, macs.b] {
             let running = mac.store.sessions.values.filter { $0.timedHere && $0.isRunning }
             XCTAssertLessThanOrEqual(running.count, 1, "\(label): \(mac.name) runs \(running.count) sessions of its own")
+            // Only a start this Mac sent last may differ: once the other Mac's start or end
+            // has won, the row must show it, so a settle that ignored it fails here.
             let shownSessions = mac.store.sessions.mapValues { session in
                 var shown = ignoringLocalState(session)
                 if allowingUnsentStarts, session.timedHere, session.isRunning,
-                   let merged = expectedSessions[session.id], merged.isRunning {
+                   let merged = expectedSessions[session.id], merged.isRunning,
+                   state[session: session.id]?.fields[.startedAt]?.stamp.device == mac.replica.device {
                     shown.startedAt = merged.startedAt
                 }
                 return shown

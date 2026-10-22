@@ -117,7 +117,7 @@ enum StudyText {
     }
 
     /// A timer's length in words: `45 min`, `1 hr`, `1 hr 15 min`.
-    static func minutes(_ length: TimeInterval) -> String {
+    nonisolated static func minutes(_ length: TimeInterval) -> String {
         let total = Int(min(max(0, length) / 60, 1e9).rounded(.down))
         let (hours, minutes) = (total / 60, total % 60)
         guard hours > 0 else { return "\(minutes) min" }

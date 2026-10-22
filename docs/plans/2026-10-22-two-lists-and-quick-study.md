@@ -212,6 +212,14 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   a run stopped by hand keeps its steps, so its Stop is undone as before;
   the last stretch is kept at zero however short, so a timer paused with ten seconds left and resumed records the whole length its notification names; a stretch of no length at all is still discarded, so no session ends where it starts.
   Receipts: leaving the steps on the stacks failed `StudyRunTests.testAFinishedTimerIsARecordNoUndoOrRedoTouches` (6 failures, the recorded stretch deleted and redo offered) and `StudyCardTests.testTheNotificationIsAskedForOnceAndNamesTheLengthClassAndKind` (the sound played and the notification posted again); discarding the short last stretch failed `testTheLastStretchIsKeptAtZeroHoweverShort`.
+- 2026-10-22, slice 4, decisions the plan left open:
+  the menu bar's clock and a page header's running capsule show one time, the run's clock as the card counts it (`MenuBarLabel.running(in:)`): a stopwatch's total across breaks, or a timer's time left rounded up to the whole second, with VoiceOver hearing `27 minutes left` for a timer;
+  the idle menu's first item names the setup as `Start Chemistry Homework · 45 min`, `Start World History Study · Stopwatch`, or with no class `Start Homework · 1 hr 15 min`, and it is offered again once a timer is done;
+  `Open Study…` is offered in every state, not only idle, since the window may be closed whatever the timer does, and it brings the window back as Quick Capture's summon does, then shows the Study view with the list holding the keyboard;
+  every start, the card's, the menu bar's `Start <setup>`, its Start Study and Start Homework, and a page's play button, goes through one controller path (`AppController.startStudy(_:)`), so the notification is asked for the first time any timer starts in a launch;
+  a page's play button starts a stopwatch with the kind last started, as the plan says, and Option-click starts the other kind, where it was always Homework; on the page's own break Option-click starts the kind the break does not have, so it is never a plain Resume; VoiceOver's action is named for the kind it starts;
+  a start from the menu bar's Start Study or Start Homework, or the play button, keeps the card's timer length, so the next timer is the length last chosen.
+  Receipts: breaking each rule failed its tests: the idle menu without its setup line, or naming only `Stopwatch`, or starting the setup without the controller's ask, failed `MenuBarTimerTests.testTheIdleMenusFirstItemStartsTheRememberedSetupAndNamesIt`; the label counting the session alone failed `testTheClockShowsTheTimeLeftForATimerAndTheRunTotalForAStopwatch`; the beat not ending a countdown failed `testATimerReachingZeroWithTheWindowClosedEndsItsSessionAtZero`; the play button always starting Study, or starting the card's mode, failed `StudyTimerWindowTests.testThePlayButtonStartsOnThatPage`.
 
 ## Learnings
 

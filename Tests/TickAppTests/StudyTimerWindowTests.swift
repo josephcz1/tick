@@ -192,17 +192,22 @@ final class StudyTimerWindowTests: XCTestCase {
 
     // MARK: - The play button starts on that page
 
-    /// A page header's button starts that page, as Study, or as Homework with Option held,
-    /// even while another class runs, which it ends as one undo step; on the page's own
-    /// session it pauses, and on the page's own break it resumes with the break's kind.
+    /// A page header's button starts a stopwatch on that page with the last kind started,
+    /// or the other with Option held, even while another class runs, which it ends as one
+    /// undo step; on the page's own session it pauses, and on the page's own break it
+    /// resumes with the break's kind, or with Option held starts the other kind.
     func testThePlayButtonStartsOnThatPage() throws {
         let store = makeStore()
         let controller = makeController(store)
         controller.perform(.show(.page("math")))
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
 
-        controller.pressPageTimer("history", homework: false)
+        // The card was last set to a timer; the button still starts a stopwatch.
+        store.studySetup = StudySetup(kind: .study, mode: .timer, length: 45 * 60)
+        controller.pressPageTimer("history", option: false)
         guard case .running(let history) = store.studyTimer else { return XCTFail("running") }
+        XCTAssertNil(store.currentStudyRun?.countdown, "a stopwatch")
+        XCTAssertEqual(store.studySetup.length, 45 * 60, "the timer's length kept for the card")
         XCTAssertEqual(history.pageTag, "history", "the button's page, not the page on screen")
         XCTAssertEqual(history.kind, .study)
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .pause)
@@ -210,29 +215,30 @@ final class StudyTimerWindowTests: XCTestCase {
         advance(store, by: 600)
 
         // Math's button while History runs: History ends, Math starts, one undo step.
-        controller.pressPageTimer("math", homework: true)
+        controller.pressPageTimer("math", option: true)
         guard case .running(let math) = store.studyTimer else { return XCTFail("math running") }
         XCTAssertEqual(math.pageTag, "math")
-        XCTAssertEqual(math.kind, .homework, "Option-click is Homework")
+        XCTAssertEqual(math.kind, .homework, "Option-click is the kind the last start was not")
+        XCTAssertEqual(controller.pageTimerKind(for: "history", option: false), .homework, "now the last kind")
         XCTAssertEqual(store.sessions[history.id]?.endedAt, store.now)
         XCTAssertEqual(undo.undoActionName, "Start Timer")
         advance(store, by: 600)
 
-        controller.pressPageTimer("math", homework: false)
+        controller.pressPageTimer("math", option: false)
         XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "math", kind: .homework, since: store.now)))
         XCTAssertEqual(controller.pageTimerButton(for: "math"), .resume)
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
         advance(store, by: 60)
 
-        controller.pressPageTimer("math", homework: false)
+        controller.pressPageTimer("math", option: false)
         guard case .running(let resumed) = store.studyTimer else { return XCTFail("resumed") }
         XCTAssertEqual(resumed.kind, .homework, "Resume keeps the break's kind")
         XCTAssertEqual(undo.undoActionName, "Resume Timer")
         advance(store, by: 600)
-        controller.pressPageTimer("math", homework: false)
-        controller.pressPageTimer("math", homework: true)
-        XCTAssertEqual(store.runningSession?.kind, .homework)
-        XCTAssertEqual(undo.undoActionName, "Start Timer", "Option-click on a break starts Homework")
+        controller.pressPageTimer("math", option: false)
+        controller.pressPageTimer("math", option: true)
+        XCTAssertEqual(store.runningSession?.kind, .study, "Option-click on a Homework break starts Study")
+        XCTAssertEqual(undo.undoActionName, "Start Timer")
     }
 
     /// Nothing happens from the button while Tick cannot take input.
@@ -240,7 +246,7 @@ final class StudyTimerWindowTests: XCTestCase {
         let store = makeStore()
         let controller = makeController(store)
         controller.isPersistenceReady = false
-        controller.pressPageTimer("history", homework: false)
+        controller.pressPageTimer("history", option: false)
         XCTAssertEqual(store.studyTimer, .idle)
     }
 
@@ -327,11 +333,14 @@ final class StudyTimerWindowTests: XCTestCase {
         XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, elapsed: 42 * 60 + 5), "42 minutes")
         XCTAssertEqual(PageTimerButton.accessibilityValue(.start, elapsed: 0), "")
         XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, elapsed: 0), "")
-        XCTAssertEqual(PageTimerButton.homeworkAction, "Start Homework")
-        // The action runs the Option-click path, which starts Homework on the page.
+        XCTAssertEqual(PageTimerButton.optionAction(.homework), "Start Homework")
+        XCTAssertEqual(PageTimerButton.optionAction(.study), "Start Study")
+        // The action runs the Option-click path, which starts the other kind than the last,
+        // Study before anything was started, on the page.
         let store = makeStore()
         let controller = makeController(store)
-        controller.pressPageTimer("history", homework: true)
+        XCTAssertEqual(controller.pageTimerKind(for: "history", option: true), .homework)
+        controller.pressPageTimer("history", option: true)
         XCTAssertEqual(store.runningSession?.kind, .homework)
         XCTAssertEqual(store.runningSession?.pageTag, "history")
     }

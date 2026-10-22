@@ -32,8 +32,6 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
 - In the evidence the quick start card's Start and Resume are drawn grey rather than in the accent colour.
   That is the test process, which is never the active app, so AppKit draws its prominent buttons as in an inactive app; in Tick's own window they are the system's default buttons.
 - A timer reaching zero takes its run's Start, Pause, Resume and Stop off the undo stacks, so those steps can no longer be undone or redone once it is done; `Cmd-Z` then reaches whatever came before the run.
-- The menu bar's label still counts the running session alone, not the run's total or a timer's time left; slice 4 of [Two Lists and Quick Study](plans/2026-10-22-two-lists-and-quick-study.md) changes it.
-  Its beat now keeps to the run's whole seconds, so after a break its clock can show a second up to a second late, never skipping one.
 - Format 3 stops a Mac still on format 2: once this ships, Joseph's MacBook Air says "Update Tick on this Mac to sync." until it updates, as it did for format 2.
 
 ## Fixed

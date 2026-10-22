@@ -809,17 +809,41 @@ final class AppController {
     }
 
     /// A click on a page header's timer button: Pause or Resume when the timer is on the
-    /// page, else Start on the page, as Study, or as Homework when `homework` (Option-click).
-    /// Option-click also starts Homework on the page's own break.
+    /// page, else a stopwatch on the page with the last kind started (``pageTimerKind``), or
+    /// with Option held (`option`) the other kind. Option-click on the page's own break
+    /// starts the kind the break does not have.
     /// One undo step, as from the menu bar; nothing happens while Tick cannot take input.
-    func pressPageTimer(_ tag: String, homework: Bool) {
+    func pressPageTimer(_ tag: String, option: Bool) {
         guard acceptsInput, !isShowingShortcuts, Tags.isName(tag) else { return }
         touch()
         switch pageTimerButton(for: tag) {
         case .pause: store.pauseTimer()
-        case .resume where !homework: store.resumeTimer()
-        case .resume, .start: store.startTimer(page: tag, kind: homework ? .homework : .study)
+        case .resume where !option: store.resumeTimer()
+        case .resume, .start: startStopwatch(page: tag, kind: pageTimerKind(for: tag, option: option))
         }
+    }
+
+    /// The kind a page's play button starts: the last kind started, or on the page's own
+    /// break the break's, and the other one with Option held.
+    func pageTimerKind(for tag: String, option: Bool) -> StudySession.Kind {
+        var kind = store.studySetup.kind
+        if case .onBreak(let studyBreak) = store.studyTimer, studyBreak.pageTag == tag { kind = studyBreak.kind }
+        guard option else { return kind }
+        return kind == .study ? .homework : .study
+    }
+
+    /// `Open Study…` in the menu bar: the Study view with its card ready and the list
+    /// holding the keyboard, whatever the window was in the middle of settling first, as
+    /// Quick Capture's summon does.
+    func summonStudy() {
+        if isShowingShortcuts { hideShortcutSheet() }
+        guard acceptsInput else { return }
+        dismissDatePopover()
+        closeNotes()
+        cancelPageName()
+        pageToDelete = nil
+        finishInlineEdit()
+        show(.study)
     }
 
     // MARK: The Study view

@@ -3495,9 +3495,9 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
-    /// The study timer's menu bar item idle, running, over an hour and on a break, and its
-    /// menu in each state with the classes Start offers, light and dark, for Tick and for
-    /// the preview.
+    /// The study timer's menu bar item idle, running, over an hour, on a break and running
+    /// a timer, and its menu in each state, idle with the card's remembered setup first and
+    /// with the classes Start offers, light and dark, for Tick and for the preview.
     ///
     /// The menu bar itself follows the system's appearance and wallpaper, so the item's
     /// label is drawn by the production code (``MenuBarLabel/apply(to:flavor:)``) on a
@@ -3633,9 +3633,12 @@ final class NativeEvidenceTests: XCTestCase {
             }
         }
 
+        // The quick start card was last set to Chemistry Homework, a 45 minute timer.
+        let chemistryTimer = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        store.studySetup = chemistryTimer
         try await label("1-idle", expect: nil)
         XCTAssertEqual(button.title, "")
-        try await menu("1-idle", of: timer, expect: ["Start Study", "Start Homework"])
+        try await menu("1-idle", of: timer, expect: ["Start Chemistry Homework", "45 min", "Start Study", "Start Homework", "Open Study"])
         try await menu("2-start-study", of: timer, submenu: "Start Study",
                        expect: ["Chemistry", "Math", "World History", "Art", "Introduction", "Science", "Japan trip", "No class"])
 
@@ -3653,13 +3656,22 @@ final class NativeEvidenceTests: XCTestCase {
 
         try await menu("5-preview-on-a-break", of: preview, expect: ["Tick Preview", "Resume"])
 
+        // The card's timer, started from the menu: the clock counts down the time left.
+        store.stopTimer()
+        store.studySetup = chemistryTimer
+        timer.perform(.startSetup)
+        advance(17 * 60 + 21)
+        try await label("6-running-timer", expect: "27:39")
+        try await menu("6-running-timer", of: timer, expect: ["Chemistry", "Homework", "Pause", "Stop", "Open Study"])
+        store.stopTimer()
+
         // A real status item in the real menu bar, as it shows on this Mac now.
-        store.resumeTimer()
+        store.startTimer(page: "history", kind: .study)
         advance(42)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item) }
         let real = try XCTUnwrap(item.button)
-        MenuBarLabel(store.studyTimer, now: store.now).apply(to: real, flavor: .standard)
+        MenuBarLabel.of(store).apply(to: real, flavor: .standard)
         await settle(real)
         await waitForFrames(real)
         if let itemWindow = real.window {

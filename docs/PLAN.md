@@ -639,7 +639,7 @@ The item is an `NSStatusItem`, driven by `MenuBarTimer`, not SwiftUI's `MenuBarE
 Its label (`MenuBarLabel`) is:
 
 - idle, a quiet clock symbol, a template the menu bar draws in its own colour;
-- running, `● 0:42`, the dot in the accent colour, then the running session's length;
+- running, `● 0:42`, the dot in the accent colour, then the run's clock as the quick start card counts it: a stopwatch's total across the run's breaks, or a timer's time left, counting down, whole seconds rounded up so it reads `0:00` only at zero;
 - on a break, `Break 5:10`, the break's length.
 
 The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, a ring in the accent colour where Tick has its dot while running, and a ring in the menu bar's own colour before `Break 5:10`.
@@ -652,13 +652,15 @@ Before every beat the store follows a clock that was set, so no time shows that 
 The ticker hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
 While a session or a break runs, Tick holds a process activity, `userInitiatedAllowingIdleSystemSleep`, so with its window closed macOS neither naps it nor gathers its beat into a wake-up seconds later, while the Mac still sleeps when idle; a beat may come at most 50 ms late.
 Idle, it holds nothing.
-VoiceOver hears the item's state and its time to the minute, such as `Tick study timer, timing, 42 minutes`, and those words are written only when they change, never once a second.
+VoiceOver hears the item's state and its time to the minute, such as `Tick study timer, timing, 42 minutes`, or for a timer `timing, 27 minutes left`, and those words are written only when they change, never once a second.
 
 Its menu is built afresh each time it opens and offers exactly the actions the timer's state allows:
 
+- while idle, first `Start` and the quick start card's remembered setup, `Start Chemistry Homework · 45 min`, `Start World History Study · Stopwatch` or with no class `Start Homework · 1 hr 15 min`, which starts it as `Return` on the card does, asking to post notifications the first time a timer starts, and once a timer is done it is there again for the next;
 - while running, the session's class (its page's name, or `No class`) and kind, such as `World History · Study`, then Pause and Stop;
 - on a break, the break's class and kind, then Resume and Stop;
-- always, Start Study and Start Homework, each listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`).
+- always, Start Study and Start Homework, each listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`), each starting a stopwatch;
+- always, last, `Open Study…`, which brings the window forward, opening it again when it was closed, on the Study view with its card ready.
 
 Every choice runs the timer's own intent, as the window would, each one undo step, and nothing in the menu acts while Tick cannot take input, as while its saved sessions load.
 A line wider than 280 pt, a page with a very long name, gives way in its middle, `Introduction to the His…pplications in Science`, so the menu never stretches across the screen, and its tooltip says it whole.
@@ -676,9 +678,9 @@ Tick has one window and offers no window tabs, `NSWindow.allowsAutomaticWindowTa
 
 A page's header shows, after its name, the page's study this week, `3h 20m this week` (`StudyTime.text`), in quiet secondary text on the name's baseline: the page's own sessions only, the other Mac's included, Monday to Sunday, a running one up to now.
 A page with no study this week shows no total.
-Then comes its timer button, a play glyph that starts the page's class as Study, or as Homework with Option held, even while another class runs, which Start ends first in the same undo step.
-While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the running clock, `0:42`, and a click pauses it; VoiceOver hears that clock, to the minute, as the button's value.
-On the page's own break the button is the play glyph again, ringed so a break reads apart from idle, and a click resumes the break with its kind, or with Option held starts Homework; VoiceOver offers Start Homework as an action for what Option-click does.
+Then comes its timer button, a play glyph that starts a stopwatch on the page's class with the kind last started, or the other kind with Option held, even while another class runs, which Start ends first in the same undo step; the quick start card's timer length is kept for next time.
+While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the run's clock, as the menu bar shows it, `0:42`, and a click pauses it; VoiceOver hears that clock, to the minute, as the button's value.
+On the page's own break the button is the play glyph again, ringed so a break reads apart from idle, and a click resumes the break with its kind, or with Option held starts the other kind; VoiceOver offers `Start Homework` or `Start Study` as an action for what Option-click does.
 Its tooltip says what a click does, and VoiceOver hears it with the page's name.
 The week's total and the clock redraw with the study timer's beat, which nothing else in the window reads, so the list never redraws for the clock.
 The total counts on live while this Mac's timer runs; a session only the other Mac is timing is counted up to the header's last redraw.

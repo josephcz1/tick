@@ -512,7 +512,11 @@ final class AppEnvironment {
             NSStatusBar.system.removeStatusItem(item)
             return
         }
-        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button)
+        // `Open Study…` brings the window forward, opening it again when it was closed.
+        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button, openStudy: { [weak self] in
+            self?.showMainWindow()
+            self?.controller.summonStudy()
+        })
         item.menu = timer.menu
         timer.start()
         statusItem = item

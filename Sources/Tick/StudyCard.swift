@@ -141,17 +141,30 @@ extension AppController {
 
     // MARK: Starting
 
-    /// `Return` on the card, or its Start button: start the remembered setup. The first
-    /// time a timer starts in a launch, Tick asks to post notifications, so the timer can
-    /// say when it is done; the system asks the user only once.
+    /// `Return` on the card, its Start button, or the menu bar's `Start <setup>`: start the
+    /// remembered setup, while nothing runs.
     func startStudySetup() {
-        guard acceptsInput, store.studyTimer == .idle else { return }
-        let setup = studyCardSetup
-        guard store.startStudy(setup) != nil else { return }
+        guard store.studyTimer == .idle else { return }
+        startStudy(studyCardSetup)
+    }
+
+    /// Start a stopwatch on `page` as `kind`, keeping the timer's remembered length: the
+    /// menu bar's Start Study and Start Homework, and a page's play button.
+    func startStopwatch(page: String?, kind: StudySession.Kind) {
+        startStudy(StudySetup(pageTag: page, kind: kind, mode: .stopwatch, length: store.studySetup.length))
+    }
+
+    /// Every start from the window and the menu bar comes through here. The first time a
+    /// timer starts in a launch, Tick asks to post notifications, so the timer can say when
+    /// it is done; the system asks the user only once.
+    @discardableResult
+    func startStudy(_ setup: StudySetup) -> StudySession? {
+        guard acceptsInput, let session = store.startStudy(setup) else { return nil }
         if setup.mode == .timer, !hasAskedToNotify {
             hasAskedToNotify = true
             studyNotifier.askPermission()
         }
+        return session
     }
 
     /// A click on the card's Start: a length still being typed is read first, and started

@@ -92,7 +92,7 @@ struct PageStudyTime: View {
 }
 
 /// The page's timer button. See ``AppController/pageTimerButton(for:)``.
-private struct PageTimerButton: View {
+struct PageTimerButton: View {
     let controller: AppController
     let tag: String
     /// What a click does now.
@@ -121,16 +121,40 @@ private struct PageTimerButton: View {
         .onHover { isHovering = $0 }
         .help(help(role))
         .accessibilityLabel(accessibilityLabel(role))
+        // The running clock is the button's value, so VoiceOver hears it on the button.
+        .accessibilityValue(Self.accessibilityValue(role, elapsed: elapsed))
+        // A click with Option held starts Homework; VoiceOver has no Option-click.
+        .accessibilityAction(named: Self.homeworkAction) {
+            controller.pressPageTimer(tag, homework: true)
+        }
         .accessibilityIdentifier("page-timer-button")
     }
 
-    /// Play, in a circle that tints like a key cap when hovered.
+    /// The name of the action VoiceOver offers for Option-click.
+    static let homeworkAction = "Start Homework"
+
+    /// What VoiceOver hears as the button's value: the running clock to the minute while
+    /// the page's session runs, and nothing otherwise.
+    static func accessibilityValue(_ role: AppController.PageTimerButton, elapsed: TimeInterval) -> String {
+        role == .pause ? SpokenTime.length(elapsed) : ""
+    }
+
+    /// Play, in a circle that tints like a key cap when hovered. On the page's own break
+    /// the circle is ringed, drawn inside it, so a break reads apart from idle and the
+    /// header keeps its size.
     private var play: some View {
         Image(systemName: "play.fill")
             .font(.system(size: Theme.pageTimerGlyphSize, weight: .bold))
             .foregroundStyle(.secondary)
             .frame(width: Theme.pageTimerHeight, height: Theme.pageTimerHeight)
             .background(Circle().fill(Color.primary.opacity(isHovering ? Theme.pageTimerHoverOpacity : 0)))
+            .overlay {
+                if role == .resume {
+                    Circle()
+                        .strokeBorder(Color.secondary.opacity(Theme.pageTimerBreakRingOpacity), lineWidth: Theme.pageTimerBreakRingWidth)
+                        .accessibilityIdentifier("page-timer-break-ring")
+                }
+            }
             .contentShape(Circle())
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.capCentre }
     }
@@ -154,7 +178,6 @@ private struct PageTimerButton: View {
         .contentShape(Capsule())
         // Placed as the play button is, so the header never moves by a pixel between them.
         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.capCentre }
-        .accessibilityValue(SpokenTime.length(elapsed))
     }
 
     /// Half the cap height of the week's figures: where a control with no text of its own

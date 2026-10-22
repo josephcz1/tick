@@ -290,6 +290,58 @@ enum Theme {
     static let pageTimerHoverOpacity: Double = keyCapFillOpacity
     static let pageTimerRunningOpacity: Double = captureChipOpacity
     static let pageTimerRunningHoverOpacity: Double = 0.15
+    /// On the page's own break, a ring in the secondary colour around the play glyph's
+    /// circle, drawn inside it, so a break reads apart from idle at the same size.
+    static let pageTimerBreakRingWidth: CGFloat = 1.25
+    static let pageTimerBreakRingOpacity: Double = 0.45
+
+    // MARK: - Study view
+
+    /// The Study view, on the list's background: four totals, time by class with
+    /// Homework against Study, the week graphic, and a day's sessions, under headers
+    /// drawn as the list's are. Its text starts where row titles do.
+    static let studyTotalsTopPadding: CGFloat = 16
+    static let studyTotalsCaptionSize: CGFloat = 10.5
+    static let studyTotalsFigureSize: CGFloat = 18
+    static let studyTotalsCaptionGap: CGFloat = 2
+    static let studyTotalsSpacing: CGFloat = 8
+    /// A class's row and a session's row.
+    static let studyClassRowHeight: CGFloat = 26
+    static let studySessionRowHeight: CGFloat = 30
+    static let studyDotSize: CGFloat = sidebarDotSize
+    static let studyTimeFontSize: CGFloat = pageStudyFontSize
+    /// Homework against Study: a bar, 2 pt between its parts, over its legend.
+    static let studyKindBarHeight: CGFloat = 8
+    static let studyKindBarRadius: CGFloat = 3
+    static let studyKindBarGap: CGFloat = 2
+    static let studyKindBarTopPadding: CGFloat = 10
+    static let studyKindLegendGap: CGFloat = 6
+    static let studyKindSwatchSize: CGFloat = 9
+    /// The bar's greys, and the hatching that marks Homework here and in the graphic.
+    static let studyKindSolidOpacity: Double = 0.30
+    static let studyKindHatchFillOpacity: Double = 0.07
+    static let studyHatchSpacing: CGFloat = 4
+    static let studyHatchWidth: CGFloat = 1.25
+    /// A Homework block in the graphic: its colour faint behind its hatching, with an edge.
+    static let studyHomeworkFillOpacity: Double = 0.22
+    static let studyHomeworkEdgeWidth: CGFloat = 1
+    /// The graphic's hour lines, today's column, and a hovered or picked block.
+    static let studyGridLineOpacity: Double = 0.09
+    static let studyTodayColumnOpacity: Double = 0.04
+    static let studyTodayColumnRadius: CGFloat = 5
+    static let studyAxisFontSize: CGFloat = 10
+    static let studyColumnFontSize: CGFloat = 10.5
+    static let studyPickedRingWidth: CGFloat = 1.5
+    static let studyHoverDim: Double = 0.75
+    /// The hovered block's callout.
+    static let studyCalloutRadius: CGFloat = 6
+    static let studyCalloutPaddingX: CGFloat = 8
+    static let studyCalloutPaddingY: CGFloat = 5
+    /// The day and week headers' arrows, tinted like a key cap when hovered.
+    static let studyStepperSize: CGFloat = 18
+    static let studyStepperGlyphSize: CGFloat = 9
+    static let studyStepperRadius: CGFloat = 4
+    static let studyBottomPadding: CGFloat = 20
 
     // MARK: - Shortcut sheet
 

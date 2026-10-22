@@ -75,9 +75,11 @@ struct FooterView: View {
         (store.awaySummary?.days ?? 0) > 0
     }
 
-    /// Open tasks in the list on screen, whatever the filter shows.
+    /// Open tasks in the list on screen, whatever the filter shows. The Study view lists no
+    /// task, so it counts none, unless a search shows tasks in its place.
     private var openCount: String {
-        "\(plural(store.openCountOnScreen, "task")) open"
+        if store.destination == .study, !store.isSearching { return "" }
+        return "\(plural(store.openCountOnScreen, "task")) open"
     }
 
     private func plural(_ count: Int, _ noun: String) -> String {

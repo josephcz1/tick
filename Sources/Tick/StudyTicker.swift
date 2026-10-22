@@ -47,9 +47,11 @@ final class ProcessTimerActivity: TimerActivity {
 /// than on the next second, and when the timer starts, pauses, resumes or stops, from
 /// anywhere, which it hears by observing ``TaskStore/studyTimer`` alone.
 ///
-/// A beat writes ``beat`` and nothing else a view observes, so only the views that show a
-/// live time read it and redraw: the rest of the window, the list included, never redraws
-/// for the clock. The menu bar's label, plain AppKit, is told through ``onBeat(_:)``.
+/// A beat writes ``beat``, and ``minute`` when a new minute of the running session
+/// begins, and nothing else a view observes: a view showing a running clock reads the
+/// beat, a view showing a time to the minute reads the minute, and the rest of the
+/// window, the list included, never redraws for the clock. The menu bar's label, plain
+/// AppKit, is told through ``onBeat(_:)``.
 ///
 /// While the timer runs or is on a break it holds a ``TimerActivity``, so the beat stays
 /// on time with the window closed; while idle it holds nothing.
@@ -61,6 +63,12 @@ final class StudyTicker {
     /// One more on every beat. A view showing a live study time reads it, so it redraws
     /// with the clock, and nothing else does.
     private(set) var beat = 0
+
+    /// How many minutes of this Mac's running session have begun, `0` while none runs:
+    /// written only when it changes, so a view showing a time to the minute reads it and
+    /// redraws once a minute rather than once a second. Every such time moves only with
+    /// the running session, since every other session's time is fixed.
+    private(set) var minute = 0
 
     /// `true` while the ``TimerActivity`` is held: exactly while the timer runs or is on a
     /// break.
@@ -130,11 +138,23 @@ final class StudyTicker {
     private func advance(_ timer: StudyTimer) {
         hold(timer != .idle)
         beat &+= 1
+        let minute = Self.minute(of: timer, now: store.now)
+        if minute != self.minute { self.minute = minute }
         for listener in listeners { listener() }
         guard let delay = Self.untilNextBeat(of: timer, now: store.now) else { return }
         scheduler.schedule(after: .milliseconds(Int((delay * 1_000).rounded(.up)))) { [weak self] in
             self?.tick()
         }
+    }
+
+    /// The minutes of the running session begun by `now`: `0` at its very start, `1` once
+    /// it has any length until its first whole minute, `2` from then, so it changes exactly
+    /// when a time to the minute does (``StudyTime/text(_:)``: nothing, `<1m`, `1m`).
+    static func minute(of timer: StudyTimer, now: Date) -> Int {
+        guard case .running(let session) = timer else { return 0 }
+        let length = session.length(now: now)
+        guard length > 0 else { return 0 }
+        return Int(min(length / 60, 1e12).rounded(.down)) + 1
     }
 
     /// How long until the next beat: just past the next whole second of the running

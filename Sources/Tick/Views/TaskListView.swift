@@ -445,6 +445,8 @@ struct TaskListView: View {
         case .today: return "Nothing due today"
         case .inbox: return "Nothing in the Inbox"
         case .scheduled: return "Nothing scheduled"
+        // The Study view shows the list only for a search, which says so above.
+        case .study: return "No matching tasks"
         // A page with only done tasks left has had something in it.
         case .page(let tag): return store.tasks(inPage: tag).isEmpty ? "Nothing here yet" : "Nothing left to do"
         }

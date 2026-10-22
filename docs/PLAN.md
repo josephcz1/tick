@@ -5,7 +5,7 @@ Where this file and any other document disagree, this file wins.
 The reviewable design rationale lives in `.lavish/todo-mac-app-plan-20260922.html`, but no agent needs to read it.
 
 Tick is a native macOS todo list.
-One window with a sidebar: Today, Inbox, Scheduled, then pages.
+One window with a sidebar: Today, Inbox, Scheduled, Study, then pages.
 Today is a lens, not a box: it shows only what needs you today, wherever the task lives.
 You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a deadline on it.
 Dates come only from the words you type: a task whose words name no date has none, and waits in the Inbox, or in its page when it carries a tag.
@@ -152,12 +152,13 @@ A new task gets a `sort_key` placing it chronologically among its peers, and aft
 
 ## Today, Inbox, Scheduled and the sidebar
 
-The window has a sidebar on the left, 200 pt wide: Today with its open count, Inbox (a tray) with its open count, Scheduled (a calendar), a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
+The window has a sidebar on the left, 200 pt wide: Today with its open count, Inbox (a tray) with its open count, Scheduled (a calendar), Study (a timer) with today's study time, a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
 The selected list is remembered between launches in `UserDefaults`, and so is whether the sidebar is hidden.
 View ▸ Show/Hide Sidebar and `Control-Command-S` toggle it; with the sidebar hidden the window keeps its 420 x 640 minimum, and with it shown the minimum width grows by the sidebar's width, a narrower window growing to it.
 The sidebar takes the keyboard only for the name field New Page and Rename open.
 `Cmd-1`, `Cmd-2` and `Cmd-3` show Today, the Inbox and Scheduled.
-`Cmd-4` through `Cmd-9` open the first six pages that have a record of their own, in sidebar order, so a new `#tag` never moves a shortcut; while `Command` is held each of them shows its key, `⌘4`, at its trailing edge in place of its count, and Today, the Inbox and Scheduled show `⌘1` to `⌘3` the same way.
+Study takes no `Cmd` digit, so the pages keep theirs; View ▸ Study and its row show it (see [The Study view](#the-study-view)).
+`Cmd-4` through `Cmd-9` open the first six pages that have a record of their own, in sidebar order, so a new `#tag` never moves a shortcut; while `Command` is held each of them shows its key, `⌘4`, at its trailing edge in place of its count, and Today, the Inbox and Scheduled show `⌘1` to `⌘3` the same way, while Study, like a page with no digit, shows nothing there.
 
 ### Pages
 
@@ -636,7 +637,7 @@ The preview's item has marks Tick's never has, so the two tell apart at a glance
 A clock counts whole seconds, `0:42` and `42:05` under an hour and `1:05:42` from an hour on (`StudyTime.clock`), in the menu bar's font with monospaced digits, so it never jiggles as it ticks.
 
 The label keeps to the study timer's one beat, `StudyTicker`, which the window's live times keep to as well: just past each whole second while a session or a break runs, at once when the timer changes or the Mac's clock is set (`NSSystemClockDidChange`), and not at all while idle.
-A beat writes the item's button and the beat itself, which only the window's live times read, so nothing else in the window redraws for it.
+A beat writes the item's button and the beat itself, which only the window's running clocks read, and once a minute of the running session the ticker's minute, which the window's times to the minute read, such as the Study row's count; nothing else in the window redraws for it.
 Before every beat the store follows a clock that was set, so no time shows that the follow has yet to put right, whether the beat or the clock-change notification comes first.
 The ticker hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
 While a session or a break runs, Tick holds a process activity, `userInitiatedAllowingIdleSystemSleep`, so with its window closed macOS neither naps it nor gathers its beat into a wake-up seconds later, while the Mac still sleeps when idle; a beat may come at most 50 ms late.
@@ -665,11 +666,39 @@ Tick has one window and offers no window tabs, `NSWindow.allowsAutomaticWindowTa
 A page's header shows, after its name, the page's study this week, `3h 20m this week` (`StudyTime.text`), in quiet secondary text on the name's baseline: the page's own sessions only, the other Mac's included, Monday to Sunday, a running one up to now.
 A page with no study this week shows no total.
 Then comes its timer button, a play glyph that starts the page's class as Study, or as Homework with Option held, even while another class runs, which Start ends first in the same undo step.
-While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the running clock, `0:42`, and a click pauses it.
-On the page's own break the button is the play glyph again, and a click resumes the break with its kind, or with Option held starts Homework.
+While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the running clock, `0:42`, and a click pauses it; VoiceOver hears that clock, to the minute, as the button's value.
+On the page's own break the button is the play glyph again, ringed so a break reads apart from idle, and a click resumes the break with its kind, or with Option held starts Homework; VoiceOver offers Start Homework as an action for what Option-click does.
 Its tooltip says what a click does, and VoiceOver hears it with the page's name.
 The week's total and the clock redraw with the study timer's beat, which nothing else in the window reads, so the list never redraws for the clock.
 The total counts on live while this Mac's timer runs; a session only the other Mac is timing is counted up to the header's last redraw.
+
+### The Study view
+
+The sidebar's Study row, under Scheduled and before the pages, shows the Study view in place of the list; its count is today's study time, `2h 30m`, nothing at zero, and it is remembered like any other list.
+The capture bar and the footer stay: a capture lands where its words say, as from Today, and a search shows its matches in place of the Study view; the footer counts no tasks there.
+The Study view lists no task, so a key that acts on a row finds none.
+
+Top to bottom it shows:
+
+- The totals: today, this week, this month and all time.
+- `Classes`: time by class, largest first, each its page's dot in its tag's colour, its name and its time; time with no class is `No class`, and time whose page is gone keeps its tag's name, both in grey.
+  Under them, Homework against Study, one bar split in proportion, Homework hatched and Study solid, both grey, over a legend with both times.
+  A picker beside the header, `This Week`, `This Month` or `All Time`, starting on This Week, says what both cover.
+- `This Week`: the week graphic, folded until opened and remembered open or closed on this Mac (`tick.studyWeekOpen`, through `SessionState`).
+  Its header names the week (`This Week`, `Last Week` or `Week of 5 Oct`) with its days and total, and while open, arrows step to earlier weeks and back, never past this one, with `This Week` between them.
+- The sessions of one day, newest first, each with its class's dot, its class and kind, and its start time and length, `2:10 PM · 45m`; a session from the night before says so, `Tue 11:30 PM · 1h 10m`.
+  Its header names the day (`Today`, `Yesterday` or the weekday) with its date and total, and arrows step through earlier days, never past today, with `Today` between them.
+  The session this Mac is timing shows its running clock, `9:00 PM · 40:00`, in the accent colour.
+  Clicking a row picks it, as the selection is drawn.
+
+The week graphic draws Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, under an hour axis fitted to the week (see [Study time](#study-time)): every hour a hairline, labelled every hour, or every second when the axis is long.
+Each session is a rounded block in its day's column from its start to its end, in its class's tag colour, grey for no class; Homework is hatched in that colour over a faint fill of it, Study solid.
+The running block grows with the clock; a week with no study says so in one quiet line instead of a grid.
+Hovering a block shows a callout naming its class and kind and its start time and length; clicking one picks its session and shows its day in the list below, where its row is picked too, and both of a session's blocks across midnight are ringed.
+The Study view opens on today and this week with nothing picked.
+
+Only its live times redraw with the clock: the running session's clock once a second, and the totals, the classes and the bar, the headers' totals, the Study row's count and the running block once a minute, as the ticker's minute changes; the day list, the graphic's grid and every ended block never.
+Nothing redraws for a break, which changes no total.
 
 ### Study time
 
@@ -708,6 +737,14 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   10 pt after the name, the page's study this week in 12 pt secondary text with tabular figures on the name's baseline; 6 pt after that, the timer button, 20 pt high and centred on the week's figures, so the header's height never changes with it.
   Idle, the button is a 9 pt bold play glyph in secondary in a 20 pt circle that tints primary at 7 % when hovered; running, a capsule in accent at 9 % (15 % hovered), 7 pt either side of a 9 pt pause glyph and the clock in 12 pt medium tabular figures, both in accent.
   The name gives way before them, so they stay whole at the narrowest window.
+  On the page's own break the play glyph's circle carries a 1.25 pt ring in secondary at 45 %, drawn inside it, so the header keeps its size.
+- Study view: on the list's background, its text starting where row titles do and its dots centred on the rows' checkboxes.
+  The totals are four equal columns, each a 10.5 pt bold uppercase caption in secondary over an 18 pt semibold figure with tabular figures.
+  Headers are the list's section headers, with their controls at the trailing edge: a small segmented picker, or 18 pt arrows and a `Today` or `This Week` that tint primary at 7 % when hovered and go quiet when they cannot step.
+  Class rows are 26 pt with an 8 pt dot, a 13 pt name and a 12 pt secondary time; session rows are 30 pt, the class in 13 pt, its kind and its time in secondary, a picked row drawn as the selection is.
+  Homework against Study is an 8 pt bar with 3 pt corners and 2 pt between its parts, Study primary at 30 %, Homework 1.25 pt hatching 4 pt apart in primary at 30 % over primary at 7 %.
+  The week graphic has a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
+  A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall; a Homework block is its colour at 22 % under hatching in its colour with a 1 pt edge; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
@@ -737,7 +774,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer, in the menu bar and in a page's header), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer, in the menu bar, in a page's header and in the Study view's running clock), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, and in the Study view each class's dot and its blocks in the week graphic).
+  Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's; Homework is told from Study by hatching, never by a colour, and the bar of Homework against Study is grey.
   Nothing else is ever coloured.
 
 Completing a task does not make it disappear.

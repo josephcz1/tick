@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TickCore
 
-/// The sidebar: Today and the Inbox with their open counts, Scheduled, then every page, a
-/// New Page row, and the sync status line at the bottom.
+/// The sidebar: Today and the Inbox with their open counts, Scheduled, Study with today's
+/// study time, then every page, a New Page row, and the sync status line at the bottom.
 ///
 /// It takes the keyboard only for the name field New Page and Rename open: lists are
 /// reached with the mouse and `Cmd-1` through `Cmd-9`, so the list keeps every key the
@@ -22,6 +22,7 @@ struct SidebarView: View {
                     row(.today, title: "Today", symbol: "sun.max", key: 1, count: store.openTodayCount)
                     row(.inbox, title: "Inbox", symbol: "tray", key: 2, count: store.openInboxCount)
                     row(.scheduled, title: "Scheduled", symbol: "calendar", key: 3, count: nil)
+                    StudySidebarRow(controller: controller)
                     pages
                 }
                 .padding(.horizontal, Theme.sidebarInsetX)
@@ -185,6 +186,44 @@ struct SidebarView: View {
             title: title,
             count: controller.isCommandHeld ? "⌘\(key)" : count.flatMap { $0 > 0 ? "\($0)" : nil }
         )
+    }
+}
+
+/// The Study row: today's study time as its count, nothing at zero, and no `Cmd` digit,
+/// so the pages keep `Cmd-4` to `Cmd-9`. Its count is a live time, so the row redraws
+/// with the study timer's beat while this Mac's session runs, and the rest of the sidebar
+/// never does.
+struct StudySidebarRow: View {
+    let controller: AppController
+
+    var body: some View {
+        let _ = controller.studyClock
+        let store = controller.store
+        // Read so a new day, which starts today's count again, redraws the row.
+        let _ = store.sectionDate
+        let _ = RedrawProbe.note("study.sidebar-row")
+        SidebarRow(
+            isSelected: store.destination == .study,
+            isEnabled: controller.canPerform(.show(.study)) || store.destination == .study,
+            action: { controller.perform(.show(.study)) },
+            leading: {
+                Image(systemName: Self.symbol)
+                    .font(.system(size: Theme.sidebarIconSize - 1))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: Theme.sidebarIconSize)
+            },
+            title: "Study",
+            // While Command is held the numbered rows show their keys; Study has none.
+            count: controller.isCommandHeld ? nil : Self.count(store.studyTime(in: .day(containing: store.now)))
+        )
+        .accessibilityIdentifier("sidebar-study")
+    }
+
+    static let symbol = "timer"
+
+    /// Today's study time as the row counts it: `1h 25m`, or nothing at zero.
+    static func count(_ today: TimeInterval) -> String? {
+        today > 0 ? StudyTime.text(today) : nil
     }
 }
 

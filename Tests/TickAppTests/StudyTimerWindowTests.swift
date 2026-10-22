@@ -266,6 +266,63 @@ final class StudyTimerWindowTests: XCTestCase {
         XCTAssertEqual(PageStudyTime.week(of: "math", in: store), 0)
     }
 
+    // MARK: - A break shows, and VoiceOver reaches what a click does
+
+    /// On the page's own break the button is ringed, so a break reads apart from idle, and
+    /// the header keeps its height to the pixel.
+    func testABreakIsRingedAndTheHeaderKeepsItsSize() async throws {
+        let store = makeStore()
+        let controller = makeController(store)
+        controller.perform(.show(.page("history")))
+        let host = NSHostingView(rootView: PageHeaderView(controller: controller, tag: "history").frame(width: 420))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 60), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func pixels() async throws -> (height: CGFloat, png: Data) {
+            await settle(host)
+            window.setContentSize(host.fittingSize)
+            await settle(host)
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return (host.fittingSize.height, try XCTUnwrap(bitmap.representation(using: .png, properties: [:])))
+        }
+        let idle = try await pixels()
+        store.startTimer(page: "history", kind: .study)
+        advance(store, by: 600)
+        store.pauseTimer()
+        // Ten minutes this week now show, on the break and idle again alike.
+        let onBreak = try await pixels()
+        store.stopTimer()
+        let idleAgain = try await pixels()
+        XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
+        XCTAssertEqual(idle.height, onBreak.height, "the same height on a break")
+        XCTAssertEqual(idleAgain.height, onBreak.height)
+        XCTAssertNotEqual(idleAgain.png, onBreak.png, "a break looks unlike idle")
+        // A second break, after no more study this week, looks as the first.
+        store.startTimer(page: "history", kind: .homework)
+        store.pauseTimer()
+        let again = try await pixels()
+        XCTAssertEqual(controller.pageTimerButton(for: "history"), .resume)
+        XCTAssertEqual(again.png, onBreak.png, "and the same on every break")
+    }
+
+    /// VoiceOver hears the running clock on the button itself, to the minute, and can start
+    /// Homework, which a sighted user does with Option-click.
+    func testVoiceOverHearsTheClockOnTheButtonAndCanStartHomework() {
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, elapsed: 42 * 60 + 5), "42 minutes")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.start, elapsed: 0), "")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, elapsed: 0), "")
+        XCTAssertEqual(PageTimerButton.homeworkAction, "Start Homework")
+        // The action runs the Option-click path, which starts Homework on the page.
+        let store = makeStore()
+        let controller = makeController(store)
+        controller.pressPageTimer("history", homework: true)
+        XCTAssertEqual(store.runningSession?.kind, .homework)
+        XCTAssertEqual(store.runningSession?.pageTag, "history")
+    }
+
     // MARK: - The live time redraws only itself
 
     /// While the page's session runs, its header's time redraws once a second, and the list

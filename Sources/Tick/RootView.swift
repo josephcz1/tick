@@ -114,7 +114,7 @@ struct RootContent: View {
         return (lines + ["You can undo this."]).joined(separator: " ")
     }
 
-    /// The capture bar, the list and the footer.
+    /// The capture bar, the list or the Study view, and the footer.
     private var main: some View {
         VStack(spacing: 0) {
             if let message = controller.persistenceMessage {
@@ -134,8 +134,15 @@ struct RootContent: View {
                 PageHeaderView(controller: controller, tag: tag)
                     .id(tag)
             }
-            list
-                .disabled(!controller.acceptsInput)
+            // The Study view stands in for the list, except while a search shows tasks.
+            if store.destination == .study, !store.isSearching {
+                StudyView(controller: controller)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .disabled(!controller.acceptsInput)
+            } else {
+                list
+                    .disabled(!controller.acceptsInput)
+            }
             // The sidebar shows how sync is doing; with it hidden, the footer does.
             FooterView(
                 store: store, syncProblem: controller.isSidebarVisible ? nil : controller.syncProblem,

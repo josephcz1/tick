@@ -309,7 +309,9 @@ final class MenuBarTimerTests: XCTestCase {
     }
 
     /// The slice's rule: over a simulated minute the label changes once a second, and the
-    /// window, mounted beside it, never redraws.
+    /// window, mounted beside it, redraws only when the sidebar's Study row, which counts
+    /// today's study to the minute, changes what it says: as the session's first second
+    /// shows `<1m`, and as its first minute shows `1m`.
     ///
     /// The window's redraws are counted as layout passes of its hosting view, which SwiftUI
     /// asks for whenever anything the window reads changes; the end of the test proves the
@@ -331,10 +333,13 @@ final class MenuBarTimerTests: XCTestCase {
         window.contentView = host
         defer { window.close() }
         await settle(host)
-        let layouts = host.layouts
 
         var titles: [String] = []
-        for _ in 0..<60 {
+        var redrawn: [Int] = []
+        var counted: [Int] = []
+        var count = StudySidebarRow.count(store.studyTime(in: .day(containing: store.now)))
+        var last = host.layouts
+        for second in 1...60 {
             let delay = try XCTUnwrap(scheduler.delays.last)
             XCTAssertLessThanOrEqual(delay, .milliseconds(1_010), "never more than a second away")
             XCTAssertGreaterThan(delay, .zero)
@@ -342,9 +347,17 @@ final class MenuBarTimerTests: XCTestCase {
             scheduler.runPending()
             titles.append(timer.button.title)
             await settle(host)
+            if host.layouts != last { redrawn.append(second) }
+            last = host.layouts
+            let now = StudySidebarRow.count(store.studyTime(in: .day(containing: store.now)))
+            if now != count { counted.append(second) }
+            count = now
         }
         XCTAssertEqual(titles, (1...60).map { StudyTime.clock(TimeInterval($0)) }, "one change a second, none skipped")
-        XCTAssertEqual(host.layouts, layouts, "the window never redrew for the clock")
+        XCTAssertEqual(counted, [1, 60], "the Study row's count says <1m, then 1m")
+        XCTAssertEqual(redrawn, counted, "the window redrew only as the Study row's count changed")
+        XCTAssertEqual(count, "1m")
+        let layouts = host.layouts
 
         // The count sees a redraw when something the window reads changes.
         store.selectedTaskID = store.tasks.first?.id
@@ -473,6 +486,112 @@ final class MenuBarTimerTests: XCTestCase {
         let theirs = StudySession(pageTag: "math", kind: .study, startedAt: store.now, createdAt: store.now, updatedAt: store.now)
         store.upsertSession(theirs)
         await expect(held: false, begins: 2, "the other Mac's session is that Mac's")
+    }
+
+    /// Stopping from a break lets the activity go, as stopping a running session does.
+    func testStoppingABreakLetsTheActivityGo() async throws {
+        let store = makeStore()
+        let activity = RecordingActivity()
+        let (_, controller) = makeTimer(store, activity: activity)
+        store.startTimer(page: "history", kind: .study)
+        advance(store, by: 600)
+        store.pauseTimer()
+        await settle()
+        XCTAssertTrue(activity.isHeld, "held on the break")
+        store.stopTimer()
+        await settle()
+        XCTAssertFalse(activity.isHeld, "let go once the break is stopped")
+        XCTAssertFalse(controller.studyTicker.holdsActivity)
+        XCTAssertEqual(activity.ends, 1)
+    }
+
+    /// The other Mac deleting the session this Mac is timing leaves the timer idle here,
+    /// and the activity goes with it.
+    func testARemoteDeleteOfTheRunningSessionLetsTheActivityGo() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeSyncingStore("mac-a", root: root, container: container)
+        let b = try await makeSyncingStore("mac-b", root: root, container: container)
+        let activity = RecordingActivity()
+        let ticker = StudyTicker(store: a.environment.store, scheduler: TickScheduler(), activity: activity,
+                                 notifications: NotificationCenter())
+        ticker.start()
+        let session = try XCTUnwrap(a.environment.store.startTimer(page: nil, kind: .study))
+        await settle()
+        XCTAssertTrue(activity.isHeld)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertNotNil(b.environment.store.sessions[session.id], "B has A's running session")
+
+        b.environment.store.deleteSession(session.id)
+        await b.publish()
+        await a.folderChanged()
+        await settle()
+        XCTAssertNil(a.environment.store.sessions[session.id], "A took the delete")
+        XCTAssertEqual(a.environment.store.studyTimer, .idle)
+        XCTAssertFalse(activity.isHeld, "and let the activity go")
+        XCTAssertFalse(ticker.holdsActivity)
+    }
+
+    /// A break kept from before a quit is recovered at launch, holds the activity as soon
+    /// as the ticker starts, and lets it go when stopped.
+    func testABreakRecoveredAtLaunchHoldsTheActivityUntilStopped() async throws {
+        let remembered = RememberedSession()
+        remembered.studyBreak = StudyBreak(pageTag: "history", kind: .homework, since: AppFixtures.now.addingTimeInterval(-300))
+        let database = try TaskDatabase.inMemory()
+        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: WriteQueue(database: database),
+                              session: remembered)
+        store.undoManager = undo
+        try await store.load()
+        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .homework,
+                                                             since: AppFixtures.now.addingTimeInterval(-300))))
+        let activity = RecordingActivity()
+        let ticker = StudyTicker(store: store, scheduler: TickScheduler(), activity: activity, notifications: NotificationCenter())
+        ticker.start()
+        await settle()
+        XCTAssertTrue(activity.isHeld, "the recovered break holds it")
+        store.stopTimer()
+        await settle()
+        XCTAssertFalse(activity.isHeld, "and Stop lets it go")
+        XCTAssertNil(remembered.studyBreak)
+    }
+
+    /// One Mac running the real app wiring over a shared sync folder, for a change that
+    /// arrives from the other Mac.
+    @MainActor
+    private struct SyncingStore {
+        let environment: AppEnvironment
+        let scheduler: SyncAppWiringTests.ManualScheduler
+        let watcher: SyncAppWiringTests.ManualWatcher
+
+        func publish() async {
+            scheduler.runPending()
+            await environment.syncRunner?.idle()
+        }
+
+        func folderChanged() async {
+            watcher.fire()
+            await environment.syncRunner?.idle()
+            try? await environment.store.flush()
+        }
+    }
+
+    private func makeSyncingStore(_ name: String, root: URL, container: URL) async throws -> SyncingStore {
+        let scheduler = SyncAppWiringTests.ManualScheduler()
+        let watcher = SyncAppWiringTests.ManualWatcher()
+        let databaseURL = container.appendingPathComponent("\(name)/tasks.sqlite")
+        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let configuration = try XCTUnwrap(AppSyncConfiguration.make(
+            root: root, databaseURL: databaseURL, hardware: "hardware-\(name)", name: name, today: AppFixtures.now,
+            makeWatcher: { _ in watcher }, scheduler: scheduler, quitTimer: SyncAppWiringTests.ManualScheduler()))
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: databaseURL) }, session: nil, sync: configuration)
+        environment.store.clock = AppFixtures.clock
+        environment.store.lastSeenAt = AppFixtures.now
+        environment.undoManager.groupsByEvent = false
+        await environment.load()
+        await environment.syncStarted()
+        await environment.syncRunner?.idle()
+        return SyncingStore(environment: environment, scheduler: scheduler, watcher: watcher)
     }
 
     /// When the Mac's clock is set, the label follows it at once, rather than showing the

@@ -1400,6 +1400,188 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(wide.contains("Introduction to Comparative Political Systems"), wide)
     }
 
+    /// The Study view over a month of varied study, with a session running: at the
+    /// narrowest window and a wide one, the week graphic closed and open, a hovered block's
+    /// callout, a block clicked to pick its session in the day list, last week's fitted
+    /// axis, an empty week, the period picker's month and all time, a Study view with no
+    /// study at all, and the sidebar's Study row from Today. Light and dark.
+    func testTheStudyView() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("study-view")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let (store, undo) = StudyFixtures.store()
+        _ = undo
+        let controller = AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
+        controller.studyTicker.start()
+        controller.perform(.show(.study))
+        controller.perform(.clearCaptureAndBrowse)
+        XCTAssertFalse(controller.isStudyWeekOpen, "the week starts closed")
+        _ = NSApplication.shared
+        var width = Theme.windowMinWidth(sidebar: true)
+        var height = Theme.windowMinHeight
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func surface(dark: Bool) -> EvidenceSurface {
+            EvidenceSurface(controller: controller, dark: dark, height: height, width: width, sidebar: true)
+        }
+        func frames(_ name: String) async throws -> String {
+            window.setContentSize(NSSize(width: width, height: height))
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = surface(dark: false)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = surface(dark: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = surface(dark: false)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        let totals = store.studyTotals()
+        let closed = try await frames("01-narrowest-week-closed")
+        for text in ["Study", "TODAY", StudyTime.text(totals.today), StudyTime.text(totals.week), "World History",
+                     "Organic Chemistry", "No class", "Homework", "THIS WEEK", "2:10 PM"].dropLast() {
+            XCTAssertTrue(closed.contains(text), "\(text) is on screen: \(closed)")
+        }
+        XCTAssertTrue(closed.contains("40:00"), "the running session's clock: \(closed)")
+
+        controller.toggleStudyWeek()
+        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
+        let open = try await frames("02-narrowest-week-open")
+        XCTAssertTrue(open.contains("Thu 24"), "the week's columns: \(open)")
+        height = 1_000
+        _ = try await frames("03-narrowest-week-open-tall")
+        width = 1_180
+        height = 940
+        let wide = try await frames("04-wide-week-open")
+        XCTAssertTrue(wide.contains("Mon 21") && wide.contains("Sun 27"), wide)
+
+        // Where the graphic is: from its column labels, which OCR finds, and its layout.
+        let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
+        let week = store.studyWeek(containing: store.now)
+        let hours = try XCTUnwrap(week.hours)
+        let layout = StudyWeekLayout(hours: hours, width: mainWidth)
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
+        try? FileManager.default.removeItem(at: probe)
+        let label = layout.label(3)
+        // Vision's boxes are normalised and bottom-up; the host is flipped or not.
+        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
+        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
+        func point(of block: StudyWeekBlock) -> NSPoint {
+            let frame = layout.frame(of: block.block, day: block.day)
+            let y = origin.y + frame.midY
+            return NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? y : host.bounds.height - y)
+        }
+        let blocks = week.placedBlocks
+        // Monday's History, whose start is nowhere else on screen.
+        let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
+        let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .mouseMoved ? 0 : 1))
+        }
+        func hover(at hostPoint: NSPoint) async throws {
+            let location = host.convert(hostPoint, to: nil)
+            host.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: location,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                userData: nil)))
+            host.mouseMoved(with: try mouse(.mouseMoved, at: NSPoint(x: location.x + 1, y: location.y)))
+            host.mouseMoved(with: try mouse(.mouseMoved, at: location))
+            await settle(host)
+        }
+        func unhover() async throws {
+            host.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseExited, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                userData: nil)))
+            await settle(host)
+        }
+        func click(at hostPoint: NSPoint) async throws {
+            let location = host.convert(hostPoint, to: nil)
+            let target = try XCTUnwrap(host.hitTest(host.convert(hostPoint, to: host.superview)))
+            target.mouseDown(with: try mouse(.leftMouseDown, at: location))
+            target.mouseUp(with: try mouse(.leftMouseUp, at: location))
+            await settle(host)
+        }
+
+        try await hover(at: point(of: afternoon))
+        let hovered = try await frames("05-wide-hover-callout")
+        XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout")
+        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names the start and length: \(hovered)")
+        try await unhover()
+
+        // Wednesday's first block is the part of Tuesday night's session after midnight.
+        let pastMidnight = try XCTUnwrap(blocks.first { $0.day == 2 && $0.session.startedAt < week.days[2].interval.start })
+        try await click(at: point(of: pastMidnight))
+        XCTAssertEqual(controller.selectedSessionID, pastMidnight.session.id, "the click picked the session")
+        XCTAssertTrue(controller.canStepStudyDayForward, "and showed Wednesday")
+        let picked = try await frames("06-wide-click-picks-the-session")
+        XCTAssertTrue(picked.contains("Tue 11:30"), "a session from the night before says so: \(picked)")
+        XCTAssertTrue(picked.contains("YESTERDAY"), picked)
+
+        controller.stepStudyWeek(by: -1)
+        let lastWeek = try await frames("07-wide-last-week-fitted-axis")
+        XCTAssertTrue(lastWeek.contains("LAST WEEK"), lastWeek)
+        controller.stepStudyWeek(by: -6)
+        let empty = try await frames("08-wide-empty-week")
+        XCTAssertTrue(empty.contains("No study that week"), empty)
+        controller.showThisStudyWeek()
+        controller.showStudyToday()
+
+        width = Theme.windowMinWidth(sidebar: true)
+        height = Theme.windowMinHeight
+        controller.toggleStudyWeek()
+        controller.studyRange = .month
+        let month = try await frames("09-narrowest-this-month")
+        XCTAssertTrue(month.contains(StudyTime.text(store.studyTimeByKind(in: .month(containing: store.now)).homework)), month)
+        controller.studyRange = .allTime
+        let allTime = try await frames("10-narrowest-all-time")
+        XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
+        controller.studyRange = .week
+
+        controller.perform(.show(.today))
+        let sidebar = try await frames("11-sidebar-study-row-from-today")
+        XCTAssertTrue(sidebar.contains(StudyTime.text(totals.today)), "the Study row counts today's time: \(sidebar)")
+
+        // A Study view with no study at all, as on the first day.
+        let (fresh, freshUndo) = AppFixtures.store()
+        _ = freshUndo
+        let first = AppController(store: fresh, studyTicker: StudyTicker(
+            store: fresh, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
+        first.perform(.show(.study))
+        first.perform(.clearCaptureAndBrowse)
+        first.toggleStudyWeek()
+        host.rootView = EvidenceSurface(controller: first, sidebar: true)
+        await settle(host)
+        let light = output.appendingPathComponent("12-no-study-yet-light.png")
+        try snapshot(host, to: light)
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: first, dark: true, sidebar: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("12-no-study-yet-dark.png"))
+        window.appearance = NSAppearance(named: .aqua)
+        let nothing = try recognizedText(light)
+        XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
+    }
+
     /// Resident memory at 5,000 tasks, now that a page keeps its whole history in memory.
     ///
     /// Three cases, each to be run in a process of its own so one cannot inherit another's

@@ -17,15 +17,21 @@ public enum Destination: Hashable, Sendable {
     /// for a week, then by month.
     case scheduled
 
+    /// The Study view: study time, not tasks. It lists no task, so a key that acts on a
+    /// row finds none, while the capture field and a search work as anywhere.
+    case study
+
     /// One page: every task carrying its tag. The tag, lowercased.
     case page(String)
 
-    /// The form ``SessionState`` stores: `today`, `inbox`, `scheduled` or `page:<tag>`.
+    /// The form ``SessionState`` stores: `today`, `inbox`, `scheduled`, `study` or
+    /// `page:<tag>`.
     public var rawValue: String {
         switch self {
         case .today: "today"
         case .inbox: "inbox"
         case .scheduled: "scheduled"
+        case .study: "study"
         case .page(let tag): "page:\(tag)"
         }
     }
@@ -37,6 +43,7 @@ public enum Destination: Hashable, Sendable {
         // A preview build of this branch called Scheduled `upcoming` and may have
         // remembered it.
         case "scheduled", "upcoming": self = .scheduled
+        case "study": self = .study
         default:
             guard rawValue.hasPrefix("page:") else { return nil }
             let tag = String(rawValue.dropFirst("page:".count))

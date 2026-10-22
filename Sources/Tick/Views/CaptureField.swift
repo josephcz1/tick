@@ -179,13 +179,14 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
-    /// In the Inbox and inside a page, the placeholder says where a new task goes. Today
-    /// and Scheduled leave it to the words, and the chip says where they put it.
+    /// In the Inbox and inside a page, the placeholder says where a new task goes. Today,
+    /// Scheduled and the Study view leave it to the words, and the chip says where they put
+    /// it.
     private var placeholder: String {
         switch controller.store.destination {
         case .inbox: return "Add to Inbox…"
         case .page(let tag): return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
-        case .today, .scheduled: return "What needs doing?"
+        case .today, .scheduled, .study: return "What needs doing?"
         }
     }
 

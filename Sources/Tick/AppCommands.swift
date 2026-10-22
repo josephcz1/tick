@@ -170,11 +170,34 @@ final class AppController {
     /// drawn.
     @ObservationIgnored let studyTicker: StudyTicker
 
+    // MARK: The Study view's own state
+
+    /// What the Study view's time by class and Homework against Study cover.
+    var studyRange: StudyRange = .week
+
+    /// The day whose sessions the Study view lists, as the start of an earlier day, or
+    /// `nil` for today, which follows the clock past midnight.
+    private(set) var studyDay: Date?
+
+    /// The week the Study view's graphic draws, as the start of an earlier week, or `nil`
+    /// for this week, which follows the clock.
+    private(set) var studyWeek: Date?
+
+    /// The session picked in the Study view's day list or week graphic, or `nil`.
+    private(set) var selectedSessionID: UUID?
+
+    /// `true` while the Study view's `This Week` graphic is open. It starts closed and is
+    /// remembered on this Mac.
+    var isStudyWeekOpen: Bool {
+        didSet { store.session?.isStudyWeekOpen = isStudyWeekOpen }
+    }
+
     init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil) {
         self.store = store
         self.flavor = flavor
         self.studyTicker = studyTicker ?? StudyTicker(store: store)
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
+        self.isStudyWeekOpen = store.session?.isStudyWeekOpen ?? false
         store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
     }
 
@@ -629,6 +652,8 @@ final class AppController {
         if destination != store.destination {
             store.filterText = ""
             isFilterActive = false
+            // The Study view opens on today and this week, with nothing picked.
+            if destination == .study { resetStudyView() }
         }
         store.destination = destination
         keepSelectionOnScreen()
@@ -693,6 +718,122 @@ final class AppController {
         case .resume where !homework: store.resumeTimer()
         case .resume, .start: store.startTimer(page: tag, kind: homework ? .homework : .study)
         }
+    }
+
+    // MARK: The Study view
+
+    /// What the Study view's time by class and Homework against Study cover: this week,
+    /// this month or all time.
+    enum StudyRange: CaseIterable, Hashable {
+        case week, month, allTime
+
+        /// The name the period picker shows.
+        var title: String {
+            switch self {
+            case .week: "This Week"
+            case .month: "This Month"
+            case .allTime: "All Time"
+            }
+        }
+
+        /// The period at `now`.
+        func period(at now: Date) -> StudyPeriod {
+            switch self {
+            case .week: .week(containing: now)
+            case .month: .month(containing: now)
+            case .allTime: .allTime
+            }
+        }
+    }
+
+    /// Read by a view that shows a live study time to the minute, so it redraws once a
+    /// minute of this Mac's running session (``StudyTicker/minute``), and with nothing
+    /// else: a break or an idle timer changes no total, so nothing redraws for them.
+    var studyClock: Void {
+        if store.runningSession != nil { _ = studyTicker.minute }
+    }
+
+    /// An instant in the day the Study view lists: today, or the earlier day chosen. A day
+    /// chosen that is no longer earlier, because the clock was set back, is today again.
+    var shownStudyDay: Date { earlierStudyDay ?? store.now }
+
+    /// An instant in the week the graphic draws: this week, or the earlier one chosen,
+    /// which is this week again once the clock was set back past it.
+    var shownStudyWeek: Date { earlierStudyWeek ?? store.now }
+
+    /// `true` while the day list shows an earlier day, so it can step forward towards
+    /// today; it never steps past today, which has nothing after it yet.
+    var canStepStudyDayForward: Bool { earlierStudyDay != nil }
+
+    /// `true` while the graphic draws an earlier week.
+    var canStepStudyWeekForward: Bool { earlierStudyWeek != nil }
+
+    /// ``studyDay`` while it is before today.
+    private var earlierStudyDay: Date? {
+        studyDay.flatMap { $0 < store.calendar.startOfDay(for: store.now) ? $0 : nil }
+    }
+
+    /// ``studyWeek`` while it is before this week.
+    private var earlierStudyWeek: Date? {
+        guard let studyWeek, let thisWeek = StudyPeriod.week(containing: store.now).interval(in: store.calendar) else { return nil }
+        return studyWeek < thisWeek.start ? studyWeek : nil
+    }
+
+    /// Step the day list `delta` days, never past today; reaching today follows the clock
+    /// again. A picked session is let go, since the list it was in is gone.
+    func stepStudyDay(by delta: Int) {
+        studyDay = Self.studyStep(from: shownStudyDay, by: delta, of: .day, now: store.now, calendar: store.calendar)
+        selectedSessionID = nil
+    }
+
+    /// The day list's Today.
+    func showStudyToday() {
+        guard studyDay != nil else { return }
+        studyDay = nil
+        selectedSessionID = nil
+    }
+
+    /// Step the week graphic `delta` weeks, Monday to Sunday, never past this week.
+    func stepStudyWeek(by delta: Int) {
+        studyWeek = Self.studyStep(from: shownStudyWeek, by: delta, of: .weekOfYear, now: store.now, calendar: store.calendar)
+    }
+
+    /// The week graphic's This Week.
+    func showThisStudyWeek() {
+        studyWeek = nil
+    }
+
+    /// A click on a session's block in the week graphic, or on its row in the day list:
+    /// the day list shows the day the block is in and the session is picked there.
+    func selectStudySession(_ id: UUID, on day: Date) {
+        let calendar = store.calendar
+        studyDay = calendar.isDate(day, inSameDayAs: store.now) ? nil : calendar.startOfDay(for: day)
+        selectedSessionID = id
+    }
+
+    /// Open or close the `This Week` graphic.
+    func toggleStudyWeek() {
+        isStudyWeekOpen.toggle()
+    }
+
+    /// Today, this week and nothing picked, as the Study view opens.
+    private func resetStudyView() {
+        studyDay = nil
+        studyWeek = nil
+        selectedSessionID = nil
+    }
+
+    /// The start of the `component` (a day or a Monday-first week) `delta` steps from the
+    /// one holding `date`, or `nil` once that reaches the one holding `now`.
+    static func studyStep(from date: Date, by delta: Int, of component: Calendar.Component, now: Date, calendar: Calendar) -> Date? {
+        var calendar = calendar
+        calendar.firstWeekday = 2
+        guard let start = calendar.dateInterval(of: component, for: date)?.start,
+              let moved = calendar.date(byAdding: component, value: delta, to: start),
+              let current = calendar.dateInterval(of: component, for: now)?.start else { return nil }
+        // A step is a calendar step, so a DST day moves by its own 23 or 25 hours.
+        let target = calendar.dateInterval(of: component, for: moved)?.start ?? moved
+        return target >= current ? nil : target
     }
 
     // MARK: Pages
@@ -1339,6 +1480,7 @@ struct TickCommands: Commands {
             item("Today", .show(.today), key: "1")
             item("Inbox", .show(.inbox), key: "2")
             item("Scheduled", .show(.scheduled), key: "3")
+            item("Study", .show(.study))
             Divider()
             item(controller.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar, key: "s", modifiers: [.control, .command])
             Divider()

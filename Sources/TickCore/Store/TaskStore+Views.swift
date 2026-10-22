@@ -110,6 +110,7 @@ extension TaskStore {
     /// - Scheduled: a group per day through seven days out, then a group per month. Empty
     ///   groups are left out.
     /// - A page: its tasks, then Done.
+    /// - The Study view: no group, since it shows study time rather than tasks.
     ///
     /// While a search holds text it replaces all of these with the matches from every list:
     /// see ``searchGroups(_:)``.
@@ -129,6 +130,8 @@ extension TaskStore {
             return result
         case .scheduled:
             return scheduledGroups(query: query)
+        case .study:
+            return []
         case .page(let tag):
             let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
             var open: [Task] = []
@@ -156,6 +159,8 @@ extension TaskStore {
             return section == .done ? .section(.done) : .inbox
         case .scheduled:
             return scheduledGroup(of: task)
+        case .study:
+            return nil
         case .page(let tag):
             guard tags(of: task).contains(tag) else { return nil }
             return section == .done ? .section(.done) : .page(tag)
@@ -210,7 +215,7 @@ extension TaskStore {
         switch destination {
         case .today: isTodayHistory(task)
         case .inbox: isEarlierDone(task) && isInboxTask(task)
-        case .scheduled, .page: false
+        case .scheduled, .page, .study: false
         }
     }
 
@@ -234,6 +239,8 @@ extension TaskStore {
             return openInboxCount
         case .scheduled:
             return scheduledGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
+        case .study:
+            return 0
         case .page(let tag):
             return listRows().lazy.filter { !$0.isCompleted && self.tags(of: $0).contains(tag) }.count
         }
@@ -271,6 +278,7 @@ extension TaskStore {
         switch destination {
         case .today: moveInToday(id, by: delta)
         case .scheduled: moveInScheduled(id, by: delta)
+        case .study: return
         case .inbox, .page:
             let group: ListGroup = destination.pageTag.map(ListGroup.page) ?? .inbox
             let rows = openRowsByHand(of: group)

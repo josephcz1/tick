@@ -137,19 +137,20 @@ Evidence: the menu bar item idle, running and on break, and its open menu, light
 
 ### Slice 3: The timer in the window
 
-- The Study row in the sidebar with today's time; `Shift-Cmd-T` and the Study menu; the page header's week total and play button.
+- `Shift-Cmd-T` and the Study menu; the page header's week total and play button.
 
 Rules to lock in tests: the shortcut starts, pauses and resumes; the play button starts on that page; a page's week total counts only its sessions; no single-letter shortcut changes.
-Evidence: a page header with its week total, running and idle; the sidebar's Study row; light and dark.
+Evidence: a page header with its week total, running and idle; light and dark.
 
 ### Slice 4: The Study view
 
+- The Study row in the sidebar with today's time, which shows the Study view.
 - Totals for today, this week, this month and all time; time by class, largest first; Homework against Study as a split bar with both times.
 - The sessions of the selected day, newest first, each with its class, kind, start time and length; days step with arrows.
 - The week graphic described under Architecture decisions.
 
-Rules to lock in tests: every total matches the day maths; the week graphic places each session in its day's column from its start to its end, splits one that crosses midnight, and fits its hour axis to the week; its colours stay within the colour rule (tag colours for classes).
-Evidence: the Study view with a month of varied study, light and dark, at the narrowest and a wide window, with the week graphic closed and open.
+Rules to lock in tests: every total matches the day maths; the week graphic places each session in its day's column from its start to its end, splits one that crosses midnight, and fits its hour axis to the week; its colours stay within the colour rule (tag colours for classes); the Study row counts today and takes no `Cmd` digit.
+Evidence: the Study view with a month of varied study, light and dark, at the narrowest and a wide window, with the week graphic closed and open; the sidebar's Study row.
 
 ### Slice 5: Fixing the record
 
@@ -270,6 +271,28 @@ Evidence: a day's session list and the edit sheet, light and dark.
   The slice 2 review's points: the process activity is `userInitiatedAllowingIdleSystemSleep`, held exactly while running or on a break behind an injected `TimerActivity` (`testTheActivityIsHeldExactlyWhileRunningOrOnABreak`), and `DelayScheduler` gains a tolerance, 50 ms for the beat; `NSSystemClockDidChange` runs the follow and shows the label at once (`testAClockSetIsFollowedAndShownAtOnce`); VoiceOver hears the state and the time to the minute, in the Mac's language through `DateComponentsFormatter`, written only when the words change (`testWhatVoiceOverHearsIsWrittenOnlyWhenTheStateOrTheMinuteChanges`); a menu line wider than 280 pt gives way in its middle with its whole name as its tooltip (`testAVeryLongClassNameGivesWayInItsMiddle`).
   Done means 9 is now met by marks as well as names: the preview's idle symbol is `clock.badge`, its running mark a ring in accent where Tick has its dot, and on a break a quiet ring where Tick has no mark (`testThePreviewsItemLooksUnlikeTicksInEveryState`), and the menu bar evidence draws the two items side by side in every state; Joseph should say whether the badge, which reads a little like a notification dot, is the mark he wants.
 
+- 2026-10-22, slice 4, decisions the plan left open:
+  the Study row and its evidence moved here from slice 3, as that slice's amendment said, and the Slice 3 and Slice 4 texts above now say so;
+  the Study view is a fifth `Destination`, `study`, remembered as the others are, and it stands in for the list alone: the capture bar and the footer stay, a capture lands where its words say as it would from Today, with `What needs doing?` and the chip saying where, and a search shows its matches in its place, because hiding or disabling the capture field would need its own exception in every path that reaches it (a typed letter, `Cmd-N`, `Cmd-F`, Quick Capture's return) and would change the window's shape between lists;
+  it lists no task, so the selection is let go on entering it and every row key finds nothing, and the footer counts no tasks there;
+  View ▸ Study shows it too, with no key; the Study row shows nothing while `Command` is held, as a page with no digit does;
+  the period picker, `This Week`, `This Month` or `All Time`, starting on This Week and not remembered, covers both time by class and Homework against Study, which the plan left to this slice; Today is left out of it since the totals already say it;
+  the day list and the graphic open on today and this week with nothing picked whenever the Study view is shown from another list, and their arrows never step past today or this week, which have nothing after them;
+  a session that began on an earlier day than the one listed shows its start with its weekday, `Tue 11:30 PM · 1h 10m`, and its whole length, so the part after midnight is not read as starting at midnight;
+  the session this Mac is timing shows its running clock, `9:00 PM · 40:00`, in the accent colour, the timer's mark, so the list, the menu bar and the page header show one time; a session only the other Mac is timing shows its length to the last redraw;
+  time whose page is gone, unfiled by the data model, keeps its tag's readable name, as the menu bar names it, but is grey like `No class`, since a freed tag colour may already be another tag's; its time is not merged into `No class`, so it stays recognisable;
+  Homework is hatched, here and in the bar, and never coloured apart, so the colour rule needs only its tag colours extended to the Study view's dots and blocks; the bar of Homework against Study is grey;
+  the week graphic's hour axis is drawn about 240 pt tall whatever it spans, 12 to 40 pt an hour, labelled every hour while an hour is 18 pt or more and every second otherwise, so a week of evenings and a week with a session past midnight both read;
+  an empty week says `No study this week yet`, or `No study that week` for an earlier one, in one quiet line instead of a grid;
+  the hovered block's callout is drawn by Tick, not a system tooltip, so it shows at once, is placed above the block or below it when there is no room and kept inside the graphic, and can be captured as evidence;
+  clicking a block picks its session and shows its day in the list, both blocks of a session across midnight ringed and its row drawn as the selection; clicking a row picks it too, ready for slice 5's Delete and edits;
+  live times are split by how fast they change: `StudyTicker` gains `minute`, the minutes of this Mac's running session begun, written only when it changes, which every time to the minute reads (the totals, the classes and the bar, the headers' totals, the running block and the Study row's count), while only a running clock reads the per-second `beat`; so the Study view redraws its clock once a second and the rest once a minute, and nothing on a break;
+  the sidebar's Study row is the one live time in the window outside a page, so `MenuBarTimerTests.testTheLabelTicksOnceASecondWithoutRedrawingTheWindow` now holds the window to redrawing exactly when that count's words change, as its first second shows `<1m` and as its first minute shows `1m`, where it held the window to never redrawing before;
+  the graphic's grid and ended blocks are one `Canvas` behind an `Equatable` view, so a beat that only grows the running block, drawn by a second `Canvas`, never redraws them; `RedrawProbe`, `nil` in the app, counts the bodies the tests hold to that;
+  the slice 3 review's minor points: a page header on its own break rings its play button, drawn inside its circle so the header keeps its height to the pixel (`testABreakIsRingedAndTheHeaderKeepsItsSize`); VoiceOver hears the running clock as the button's value and has a `Start Homework` action for Option-click; and the activity is let go on a Stop from a break, on the other Mac deleting the running session, and after a break recovered at launch is stopped (`MenuBarTimerTests`).
+  The slice 4 review found one drift, fixed: a new day did not redraw the graphic, the classes or the Study row's count while the timer was idle, since they read the clock, which no view observes, and not the day the window is on; every part that names a day is now handed the store's section date, or reads it, so the roll redraws them (`testANewDayRedrawsWhatNamesTheDay`).
+  Its minor points: the Study view's formatters are cached by calendar as well as timezone and locale; a day or week picked before the clock was set back past it is today, or this week, again, with the forward arrow off (`testAPickedDayAfterTheClockIsSetBackIsTodayAgain`).
+
 ## Learnings
 
 - Slice 2, the menu bar in evidence: the real status bar follows the system's appearance and wallpaper, so the label is drawn by the production `MenuBarLabel.apply(to:flavor:)` on a stand-in button over a strip the menu bar's height in its light and dark colours; one more frame captures a real status item in the real menu bar, which showed the accent dot is kept there.
@@ -281,3 +304,8 @@ Evidence: a day's session list and the edit sheet, light and dark.
 - Slice 3, a click with Option held: a SwiftUI `Button` reads no modifiers, and `NSEvent.modifierFlags` is the hardware's state, so the button reads `NSApp.currentEvent`; a test sets it by posting the press and the release to the app's queue and taking each off with `nextEvent` before sending it, which also lets a control that tracks the mouse find its release on the queue instead of waiting for one forever, as a click that landed in the capture field once did.
 - Slice 3, menu items in a test: `NSMenu.performActionForItem(at:)` sends its action through `NSApp`, so a test that has not created the application (`_ = NSApplication.shared`) sees the action silently never run; an earlier test in the same run had hidden this.
 - Slice 3, OCR in a page: a page's name shows in the capture field's placeholder and the sidebar as well as the header, and `textBox` takes the topmost match, the placeholder; a click aimed at the header takes the tallest match instead.
+- Slice 4, a hover in a mounted window: `onContinuousHover` moves with the hosting view's tracking area as `onHover` does, once a `mouseEntered` carrying that area is sent, and a `mouseMoved` to a new point follows.
+- Slice 4, an `Equatable` view in a Swift 6 package: its `==` must be `nonisolated`, since `View` is main-actor isolated and `Equatable` is not.
+- Slice 4, times in tests: the system formats `2:10 PM` with a narrow no-break space (U+202F) before `PM`, so an expected string written with a plain space fails while looking identical in the failure message.
+- Slice 4, OCR and a multi-line message: `grep` of a failing test shows only the first line of a message that holds the recognised text, so a failure read that way looks like the screen held a single word; read the whole log line by line.
+- Slice 4, a redraw counted by layout passes: a view that reads the beat is re-evaluated, and its window laid out, even when the text it draws is unchanged, so a time to the minute must read something that changes once a minute rather than the beat.

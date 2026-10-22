@@ -17,12 +17,18 @@ public protocol SyncScheduler: AnyObject {
 public final class DelayScheduler: SyncScheduler {
     private var pending: _Concurrency.Task<Void, Never>?
 
-    public init() {}
+    /// How late the work may run, so the system can fold it in with other wake-ups, or
+    /// `nil` to leave that to the system, which may wait a good deal longer.
+    public let tolerance: Duration?
+
+    public init(tolerance: Duration? = nil) {
+        self.tolerance = tolerance
+    }
 
     public func schedule(after delay: Duration, _ work: @escaping @MainActor () -> Void) {
         pending?.cancel()
-        pending = _Concurrency.Task { @MainActor in
-            try? await _Concurrency.Task.sleep(for: delay)
+        pending = _Concurrency.Task { @MainActor [tolerance] in
+            try? await _Concurrency.Task.sleep(for: delay, tolerance: tolerance)
             guard !_Concurrency.Task.isCancelled else { return }
             work()
         }

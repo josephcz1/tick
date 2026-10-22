@@ -274,6 +274,23 @@ enum Theme {
     static let pageHeaderTitleSize: CGFloat = 20
     static let pageHeaderDotSize: CGFloat = 10
 
+    /// After the name, the page's study this week in quiet secondary text on the name's
+    /// baseline, `3h 20m this week`, then its timer button: a play glyph in a circle that
+    /// tints like a key cap when hovered, and while the page's session runs, a capsule in
+    /// accent at 9 % with a pause glyph and the running clock, the timer's one colour.
+    static let pageStudyFontSize: CGFloat = 12
+    /// Between the name and what follows it.
+    static let pageStudyNameGap: CGFloat = 10
+    /// Between the week's total and the timer button.
+    static let pageStudyButtonGap: CGFloat = 6
+    static let pageTimerHeight: CGFloat = 20
+    static let pageTimerGlyphSize: CGFloat = 9
+    static let pageTimerPaddingX: CGFloat = 7
+    static let pageTimerGlyphGap: CGFloat = 4
+    static let pageTimerHoverOpacity: Double = keyCapFillOpacity
+    static let pageTimerRunningOpacity: Double = captureChipOpacity
+    static let pageTimerRunningHoverOpacity: Double = 0.15
+
     // MARK: - Shortcut sheet
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:
@@ -340,7 +357,7 @@ enum Theme {
     // MARK: - Colour
     //
     // Colour is used for exactly four things: the system accent (which also outlines a
-    // deadline's countdown), red for a time that has already passed today or a missed
+    // deadline's countdown and marks the running study timer), red for a time that has already passed today or a missed
     // deadline, the yellow-to-red carry badge, and the tag palette, which keeps clear of
     // all three so a tag never reads as a warning or a selection.
 

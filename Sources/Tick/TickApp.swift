@@ -189,6 +189,7 @@ final class AppEnvironment {
 
         observeDayBoundary()
         dockBadge.start()
+        controller.studyTicker.start()
 
         loadTask = _Concurrency.Task {
             await load()
@@ -505,7 +506,7 @@ final class AppEnvironment {
             NSStatusBar.system.removeStatusItem(item)
             return
         }
-        let timer = MenuBarTimer(store: store, controller: controller, flavor: flavor, button: button, scheduler: DelayScheduler())
+        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button)
         item.menu = timer.menu
         timer.start()
         statusItem = item
@@ -557,14 +558,21 @@ final class AppEnvironment {
 
 // MARK: - App delegate
 
-/// Exists for three reasons: termination has to wait for the write queue, the global
-/// Quick Capture key has to be claimed at launch and released at quit, and the study
-/// timer lives in the menu bar, so closing the window must leave Tick running.
+/// Exists for four reasons: termination has to wait for the write queue, the global
+/// Quick Capture key has to be claimed at launch and released at quit, the study timer
+/// lives in the menu bar, so closing the window must leave Tick running, and window
+/// tabbing must be off before the window opens.
 ///
 /// `applicationShouldTerminate` is the only hook that can hold the app open while an
 /// async flush finishes.
 @MainActor
 final class TickAppDelegate: NSObject, NSApplicationDelegate {
+    /// Tick has one window, so it never offers window tabs: no View ▸ Show Tab Bar, whose
+    /// `Shift-Cmd-T` would otherwise be the study timer's.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppEnvironment.shared.start()
         AppEnvironment.shared.registerQuickCaptureHotKey()

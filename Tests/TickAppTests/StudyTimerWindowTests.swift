@@ -1,0 +1,344 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import Tick
+@testable import TickCore
+
+/// The study timer in the window: `Shift-Cmd-T` and the Study menu, and a page header's
+/// week total and timer button.
+///
+/// Every clock is injected and every tick is run by hand; nothing waits for real time.
+@MainActor
+final class StudyTimerWindowTests: XCTestCase {
+    /// The store holds its undo manager weakly; the test keeps it.
+    private let undo: UndoManager = {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        return undo
+    }()
+
+    private func makeStore(clock: any TickClock = AppFixtures.clock, tasks: [TickTask] = []) -> TaskStore {
+        let store = TaskStore(clock: clock, tasks: tasks)
+        store.undoManager = undo
+        store.lastSeenAt = AppFixtures.now
+        for (tag, title) in [("history", "World History"), ("math", nil)] {
+            XCTAssertNotNil(store.createPage(tag: tag, title: title))
+        }
+        undo.removeAllActions()
+        return store
+    }
+
+    private func makeController(_ store: TaskStore, scheduler: TickScheduler = TickScheduler()) -> AppController {
+        AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: scheduler, activity: RecordingActivity(), notifications: NotificationCenter()))
+    }
+
+    private func advance(_ store: TaskStore, by interval: TimeInterval) {
+        guard let clock = store.clock as? FixedClock else { return XCTFail("a fixed clock") }
+        store.clock = clock.advanced(by: interval)
+    }
+
+    private static let toggle = KeyChord.letter("t", [.command, .shift])
+
+    // MARK: - The shortcut starts, pauses and resumes
+
+    /// From the list, the capture field and an inline edit alike: idle, `Shift-Cmd-T` starts
+    /// the page on screen as Study; running, it pauses; on a break, it resumes with the
+    /// same class and kind. What the window was in the middle of is left as it was.
+    func testTheShortcutStartsPausesAndResumesFromAnyFocus() throws {
+        let task = AppFixtures.task("read chapter 5 #history", sortKey: 1000)
+        let store = makeStore(tasks: [task])
+        let controller = makeController(store)
+        controller.perform(.show(.page("history")))
+        controller.perform(.clearCaptureAndBrowse)
+        XCTAssertEqual(store.focus, .browsing)
+
+        // The list: start.
+        XCTAssertTrue(controller.handle(Self.toggle))
+        guard case .running(let first) = store.studyTimer else { return XCTFail("running") }
+        XCTAssertEqual(first.pageTag, "history")
+        XCTAssertEqual(first.kind, .study)
+        XCTAssertEqual(undo.undoActionName, "Start Timer")
+        advance(store, by: 600)
+
+        // The capture field, with a draft: pause, keeping the draft and the caret.
+        controller.perform(.focusCapture)
+        controller.captureText = "half typed"
+        XCTAssertTrue(controller.handle(Self.toggle))
+        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
+        XCTAssertEqual(undo.undoActionName, "Pause Timer")
+        XCTAssertEqual(controller.captureText, "half typed")
+        XCTAssertEqual(store.focus, .capturing)
+        advance(store, by: 60)
+
+        // An inline edit: resume, a new session with the same class and kind, the edit open.
+        controller.perform(.clearCaptureAndBrowse)
+        store.selectedTaskID = task.id
+        controller.perform(.beginInlineEdit)
+        controller.inlineEditText = "read chapter 6 #history"
+        XCTAssertTrue(controller.handle(Self.toggle))
+        guard case .running(let resumed) = store.studyTimer else { return XCTFail("running again") }
+        XCTAssertNotEqual(resumed.id, first.id, "a new session")
+        XCTAssertEqual(resumed.pageTag, "history")
+        XCTAssertEqual(resumed.kind, .study)
+        XCTAssertEqual(undo.undoActionName, "Resume Timer")
+        XCTAssertEqual(store.focus, .editing(taskID: task.id))
+        XCTAssertEqual(controller.inlineEditText, "read chapter 6 #history")
+        XCTAssertEqual(store.task(id: task.id)?.title, "read chapter 5 #history", "the edit is not committed")
+
+        // The sidebar's name field, half typed: stop, keeping the name.
+        controller.perform(.newPage)
+        controller.pageNameDraft = "Chemi"
+        controller.perform(.stopTimer)
+        XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertEqual(controller.pageNaming, .new)
+        XCTAssertEqual(controller.pageNameDraft, "Chemi")
+        XCTAssertTrue(controller.handle(Self.toggle))
+        XCTAssertNotEqual(store.studyTimer, .idle)
+        XCTAssertEqual(controller.pageNaming, .new, "the name field stays open")
+    }
+
+    /// Outside a page the timer starts with no class; the capital the key types with Shift
+    /// held does the same.
+    func testOutsideAPageTheShortcutStartsWithNoClass() throws {
+        for destination in [Destination.today, .inbox, .scheduled] {
+            let store = makeStore()
+            let controller = makeController(store)
+            controller.perform(.show(destination))
+            XCTAssertTrue(controller.handle(KeyChord.letter("T", [.command, .shift])), "\(destination)")
+            guard case .running(let session) = store.studyTimer else { return XCTFail("running in \(destination)") }
+            XCTAssertNil(session.pageTag, "\(destination)")
+            XCTAssertEqual(session.kind, .study)
+        }
+    }
+
+    /// `Shift-Cmd-T` means the timer in every focus, and nothing else does: `Cmd-T`,
+    /// `Option-Shift-Cmd-T` and `Control-Shift-Cmd-T` are not it.
+    func testShiftCommandTIsTheTimerInEveryFocusAndNothingNearItIs() {
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: UUID())] {
+            XCTAssertEqual(KeyRouter.action(for: Self.toggle, in: mode, hasSelection: true), .toggleTimer, "\(mode)")
+            XCTAssertEqual(KeyRouter.action(for: .letter("T", [.command, .shift]), in: mode, hasSelection: false), .toggleTimer)
+            XCTAssertNil(KeyRouter.action(for: .letter("t", .command), in: mode, hasSelection: true), "\(mode)")
+            XCTAssertNil(KeyRouter.action(for: .letter("t", [.command, .shift, .option]), in: mode, hasSelection: true))
+            XCTAssertNil(KeyRouter.action(for: .letter("t", [.command, .shift, .control]), in: mode, hasSelection: true))
+        }
+    }
+
+    // MARK: - The Study menu
+
+    /// Study ▸ Start, Pause or Resume Timer is named for what `Shift-Cmd-T` does now, and
+    /// Stop Timer is enabled only while there is something to stop.
+    func testTheStudyMenuOffersWhatTheTimerAllows() {
+        let store = makeStore()
+        let controller = makeController(store)
+        controller.perform(.show(.page("math")))
+        XCTAssertEqual(controller.timerToggleTitle, "Start Timer")
+        XCTAssertTrue(controller.canPerform(.toggleTimer))
+        XCTAssertFalse(controller.canPerform(.stopTimer), "nothing to stop")
+
+        controller.perform(.toggleTimer)
+        XCTAssertEqual(controller.timerToggleTitle, "Pause Timer")
+        XCTAssertTrue(controller.canPerform(.stopTimer))
+        advance(store, by: 600)
+        controller.perform(.toggleTimer)
+        XCTAssertEqual(controller.timerToggleTitle, "Resume Timer")
+        XCTAssertTrue(controller.canPerform(.stopTimer), "a break can be stopped")
+
+        controller.perform(.stopTimer)
+        XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertEqual(undo.undoActionName, "Stop Timer")
+        XCTAssertFalse(controller.canPerform(.stopTimer))
+        XCTAssertEqual(store.sessions.count, 1)
+    }
+
+    /// While saved tasks load, behind the shortcut sheet, or under a row's popover, the
+    /// timer's commands wait, as every command does, and the key is not swallowed.
+    func testTheTimerWaitsWhereEveryCommandWaits() {
+        let task = AppFixtures.task("read chapter 5 #history", sortKey: 1000)
+        let store = makeStore(tasks: [task])
+        let controller = makeController(store)
+        controller.isPersistenceReady = false
+        XCTAssertFalse(controller.handle(Self.toggle), "not swallowed while loading")
+        XCTAssertFalse(controller.canPerform(.toggleTimer))
+        controller.isPersistenceReady = true
+
+        controller.perform(.showShortcutSheet)
+        XCTAssertFalse(controller.canPerform(.toggleTimer), "the sheet is open")
+        controller.perform(.hideShortcutSheet)
+
+        controller.perform(.clearCaptureAndBrowse)
+        store.selectedTaskID = task.id
+        controller.perform(.openDatePopover)
+        XCTAssertNotNil(controller.datePopoverTask)
+        XCTAssertFalse(controller.canPerform(.toggleTimer), "the popover holds the keyboard")
+        controller.dismissDatePopover()
+        XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertTrue(controller.handle(Self.toggle))
+        XCTAssertNotEqual(store.studyTimer, .idle)
+    }
+
+    // MARK: - The play button starts on that page
+
+    /// A page header's button starts that page, as Study, or as Homework with Option held,
+    /// even while another class runs, which it ends as one undo step; on the page's own
+    /// session it pauses, and on the page's own break it resumes with the break's kind.
+    func testThePlayButtonStartsOnThatPage() throws {
+        let store = makeStore()
+        let controller = makeController(store)
+        controller.perform(.show(.page("math")))
+        XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
+
+        controller.pressPageTimer("history", homework: false)
+        guard case .running(let history) = store.studyTimer else { return XCTFail("running") }
+        XCTAssertEqual(history.pageTag, "history", "the button's page, not the page on screen")
+        XCTAssertEqual(history.kind, .study)
+        XCTAssertEqual(controller.pageTimerButton(for: "history"), .pause)
+        XCTAssertEqual(controller.pageTimerButton(for: "math"), .start)
+        advance(store, by: 600)
+
+        // Math's button while History runs: History ends, Math starts, one undo step.
+        controller.pressPageTimer("math", homework: true)
+        guard case .running(let math) = store.studyTimer else { return XCTFail("math running") }
+        XCTAssertEqual(math.pageTag, "math")
+        XCTAssertEqual(math.kind, .homework, "Option-click is Homework")
+        XCTAssertEqual(store.sessions[history.id]?.endedAt, store.now)
+        XCTAssertEqual(undo.undoActionName, "Start Timer")
+        advance(store, by: 600)
+
+        controller.pressPageTimer("math", homework: false)
+        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "math", kind: .homework, since: store.now)))
+        XCTAssertEqual(controller.pageTimerButton(for: "math"), .resume)
+        XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
+        advance(store, by: 60)
+
+        controller.pressPageTimer("math", homework: false)
+        guard case .running(let resumed) = store.studyTimer else { return XCTFail("resumed") }
+        XCTAssertEqual(resumed.kind, .homework, "Resume keeps the break's kind")
+        XCTAssertEqual(undo.undoActionName, "Resume Timer")
+        advance(store, by: 600)
+        controller.pressPageTimer("math", homework: false)
+        controller.pressPageTimer("math", homework: true)
+        XCTAssertEqual(store.runningSession?.kind, .homework)
+        XCTAssertEqual(undo.undoActionName, "Start Timer", "Option-click on a break starts Homework")
+    }
+
+    /// Nothing happens from the button while Tick cannot take input.
+    func testThePlayButtonWaitsWhileTickCannotTakeInput() {
+        let store = makeStore()
+        let controller = makeController(store)
+        controller.isPersistenceReady = false
+        controller.pressPageTimer("history", homework: false)
+        XCTAssertEqual(store.studyTimer, .idle)
+    }
+
+    // MARK: - A page's week total counts only its sessions
+
+    /// The header's total is the page's own sessions inside this week, Monday to Sunday:
+    /// the part of one from last week that ran past midnight into Monday, the other Mac's
+    /// running one up to now, and none of another page's, unfiled time, or last week's.
+    func testAPagesWeekTotalCountsOnlyItsSessions() {
+        let store = makeStore()
+        XCTAssertNotNil(store.createPage(tag: "history-2", title: nil))
+        func session(_ tag: String?, _ start: Date, minutes: Double?, here: Bool = true) {
+            store.upsertSession(StudySession(
+                pageTag: tag, kind: .study, startedAt: start, endedAt: minutes.map { start + $0 * 60 },
+                createdAt: start, updatedAt: start, timedHere: here))
+        }
+        XCTAssertNil(PageStudyTime.weekText(PageStudyTime.week(of: "history", in: store)), "no study, no total")
+
+        session("history", AppFixtures.date(2026, 9, 21, 9), minutes: 60)          // Monday: 1h
+        session("history", AppFixtures.date(2026, 9, 20, 23, 30), minutes: 60)    // Sunday night: 30m on Monday
+        session("history", AppFixtures.date(2026, 9, 14, 9), minutes: 300)        // last week
+        session("history", AppFixtures.now - 20 * 60, minutes: nil, here: false)  // the other Mac's, running
+        session("math", AppFixtures.date(2026, 9, 21, 12), minutes: 120)
+        session(nil, AppFixtures.date(2026, 9, 21, 15), minutes: 60)
+        session("history-2", AppFixtures.date(2026, 9, 21, 18), minutes: 45)
+        XCTAssertEqual(PageStudyTime.week(of: "history", in: store), (60 + 30 + 20) * 60)
+        XCTAssertEqual(PageStudyTime.weekText(PageStudyTime.week(of: "history", in: store)), "1h 50m this week")
+        XCTAssertEqual(PageStudyTime.weekText(PageStudyTime.week(of: "math", in: store)), "2h this week")
+        XCTAssertEqual(PageStudyTime.weekText(PageStudyTime.week(of: "history-2", in: store)), "45m this week")
+
+        // The running session counts live.
+        advance(store, by: 10 * 60)
+        XCTAssertEqual(PageStudyTime.weekText(PageStudyTime.week(of: "history", in: store)), "2h this week")
+        // Next Monday, a new week.
+        store.clock = FixedClock(now: AppFixtures.date(2026, 9, 28, 9), calendar: AppFixtures.calendar)
+        XCTAssertEqual(PageStudyTime.week(of: "math", in: store), 0)
+    }
+
+    // MARK: - The live time redraws only itself
+
+    /// While the page's session runs, its header's time redraws once a second, and the list
+    /// never does.
+    ///
+    /// Two windows show the same page from the same store: one keeps to a ticker that beats
+    /// once a second, the other to one that never beats. Every beat redraws the first,
+    /// where the clock is shown, and never the second, so a beat writes nothing the list
+    /// (or anything but the live time) reads. The end of the test proves the second window
+    /// would have seen a change it reads.
+    func testTheLiveTimeRedrawsItselfAndNeverTheList() async throws {
+        let clock = SteppingClock(now: AppFixtures.now, calendar: AppFixtures.calendar)
+        let rows = (0..<6).map { AppFixtures.task("chapter \($0) #history", sortKey: Double($0) * 1000) }
+        let store = makeStore(clock: clock, tasks: rows)
+        let scheduler = TickScheduler()
+        let ticking = makeController(store, scheduler: scheduler)
+        let still = makeController(store)
+        ticking.perform(.show(.page("history")))
+        ticking.studyTicker.start()
+        store.startTimer(page: "history", kind: .study)
+
+        func mount(_ controller: AppController) -> (CountingHostingView<some View>, NSWindow) {
+            let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            return (host, window)
+        }
+        let (live, liveWindow) = mount(ticking)
+        let (list, listWindow) = mount(still)
+        defer {
+            liveWindow.close()
+            listWindow.close()
+        }
+        await settle(live)
+        await settle(list)
+        let (liveLayouts, listLayouts) = (live.layouts, list.layouts)
+
+        for _ in 0..<60 {
+            let delay = try XCTUnwrap(scheduler.delays.last)
+            clock.advance(by: Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
+            scheduler.runPending()
+            await settle(live)
+            await settle(list)
+        }
+        XCTAssertGreaterThanOrEqual(live.layouts - liveLayouts, 60, "the live time redrew with every beat")
+        XCTAssertEqual(list.layouts, listLayouts, "nothing else redrew for the clock")
+
+        store.selectedTaskID = rows[2].id
+        await settle(list)
+        XCTAssertGreaterThan(list.layouts, listLayouts, "a change the list reads redraws it")
+    }
+
+    private func settle(_ view: NSView) async {
+        for _ in 0..<8 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+        }
+    }
+
+    // MARK: - Window tabbing
+
+    /// Tick turns window tabbing off before its window opens, so AppKit never puts View ▸
+    /// Show Tab Bar, which would take `Shift-Cmd-T`, in its menus.
+    func testWindowTabbingIsOffSoShiftCommandTIsTheTimers() {
+        let before = NSWindow.allowsAutomaticWindowTabbing
+        defer { NSWindow.allowsAutomaticWindowTabbing = before }
+        NSWindow.allowsAutomaticWindowTabbing = true
+        TickAppDelegate().applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+        XCTAssertFalse(NSWindow.allowsAutomaticWindowTabbing)
+    }
+}

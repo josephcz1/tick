@@ -1218,6 +1218,188 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(Set(store.tasks.map(\.title)), ["read the syllabus #reading", "read Dune #reading", "call mom"])
     }
 
+    /// A page's header with its study this week and its timer button: idle, running after
+    /// a real click on the button, on a break after another, and Homework after an
+    /// Option-click; a page with no study this week, which shows only the button; and a
+    /// long name at the narrowest window, which gives way before the time and the button
+    /// do. Light and dark, with the sidebar.
+    func testAPageHeaderTimesItsClass() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("page-study")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let rows = [
+            AppFixtures.task("read chapter 5 #history", dueAt: today, sortKey: 1000),
+            AppFixtures.task("essay outline #history", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 2000),
+            AppFixtures.task("flashcards for the quiz #history", sortKey: 3000),
+            AppFixtures.task("book flights #japan-trip", sortKey: 1000),
+            AppFixtures.task("call mom", dueAt: today, sortKey: 1000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.createPage(tag: "history", title: "World History")
+        store.createPage(tag: "japan-trip", title: "Japan Trip")
+        store.createPage(tag: "intro", title: "Introduction to Comparative Political Systems")
+        // 3h 20m this week: Monday's two hours, and this morning's hour and twenty minutes;
+        // last week's time and another page's are not History's.
+        for (tag, start, minutes) in [
+            ("history", AppFixtures.date(2026, 9, 21, 19), 120.0),
+            ("history", AppFixtures.date(2026, 9, 22, 7, 30), 80.0),
+            ("history", AppFixtures.date(2026, 9, 15, 19), 90.0),
+            ("intro", AppFixtures.date(2026, 9, 21, 14), 45.0),
+        ] {
+            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + minutes * 60,
+                                             createdAt: start, updatedAt: start, timedHere: true))
+        }
+        let controller = AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
+        controller.studyTicker.start()
+        controller.perform(.show(.page("history")))
+        controller.perform(.clearCaptureAndBrowse)
+        func advance(_ interval: TimeInterval) {
+            store.clock = FixedClock(now: store.now.addingTimeInterval(interval), calendar: AppFixtures.calendar)
+            controller.studyTicker.tick()
+        }
+        _ = NSApplication.shared
+        var width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func surface(dark: Bool) -> EvidenceSurface {
+            EvidenceSurface(controller: controller, dark: dark, width: width, sidebar: true)
+        }
+        func frames(_ name: String) async throws -> String {
+            window.setContentSize(NSSize(width: width, height: Theme.windowMinHeight))
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = surface(dark: false)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = surface(dark: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = surface(dark: false)
+            await settle(host)
+            return try recognizedText(light)
+        }
+        /// Where `text` shows largest, in the host's own coordinates: the header's name rather
+        /// than the sidebar's row or the capture field's placeholder.
+        func box(of text: String) throws -> NSRect {
+            let probe = output.appendingPathComponent("probe.png")
+            defer { try? FileManager.default.removeItem(at: probe) }
+            try snapshot(host, to: probe)
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(url: probe).perform([request])
+            let boxes = (request.results ?? []).compactMap { observation -> CGRect? in
+                guard let candidate = observation.topCandidates(1).first,
+                      let range = candidate.string.range(of: text) else { return nil }
+                return try? candidate.boundingBox(for: range)?.boundingBox
+            }
+            let found = try XCTUnwrap(boxes.max { $0.height < $1.height }, "\(text) is on screen")
+            let minY = host.isFlipped ? (1 - found.maxY) * host.bounds.height : found.minY * host.bounds.height
+            return NSRect(x: found.minX * host.bounds.width, y: minY,
+                          width: found.width * host.bounds.width, height: found.height * host.bounds.height)
+        }
+        /// A real click on the timer button just after `text`, Option held when `option`.
+        ///
+        /// The button reads Option from the event the app is handling, so the click is put
+        /// on the app's queue and taken off it, as the event loop does, before it is sent.
+        func clickButton(after text: String, option: Bool = false) async throws {
+            let found = try box(of: text)
+            let point = NSPoint(x: found.maxX + Theme.pageStudyButtonGap + Theme.pageTimerHeight / 2, y: found.midY)
+            let flags: NSEvent.ModifierFlags = option ? [.option] : []
+            let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+            // Both on the queue before the press, so a control that tracks the mouse finds its
+            // release there rather than waiting for one forever.
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil),
+                    modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)), atStart: false)
+            }
+            let down = try XCTUnwrap(NSApp.nextEvent(matching: .leftMouseDown, until: .distantPast, inMode: .default, dequeue: true))
+            target.mouseDown(with: down)
+            if let up = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                target.mouseUp(with: up)
+            }
+            await settle(host)
+        }
+
+        /// What the window shows now, read without building its view again, so only what
+        /// redrew by itself, with the beat, has moved.
+        func live() async throws -> String {
+            await settle(host)
+            let probe = output.appendingPathComponent("probe-live.png")
+            defer { try? FileManager.default.removeItem(at: probe) }
+            try snapshot(host, to: probe)
+            return try recognizedText(probe)
+        }
+
+        let idle = try await frames("01-idle")
+        for text in ["World History", "3h 20m this week", "read chapter 5", "Japan Trip"] {
+            XCTAssertTrue(idle.contains(text), "\(text) is on screen: \(idle)")
+        }
+        XCTAssertEqual(store.studyTimer, .idle)
+
+        try await clickButton(after: "this week")
+        guard case .running(let session) = store.studyTimer else { return XCTFail("the play button started the timer") }
+        XCTAssertEqual(session.pageTag, "history")
+        XCTAssertEqual(session.kind, .study)
+        advance(42)
+        let moved = try await live()
+        XCTAssertTrue(moved.contains("0:42"), "the clock moves with the beat alone: \(moved)")
+        let running = try await frames("02-running")
+        XCTAssertTrue(running.contains("0:42"), "the running clock: \(running)")
+        XCTAssertTrue(running.contains("3h 20m this week"), running)
+        advance(12 * 60)
+        let grown = try await live()
+        XCTAssertTrue(grown.contains("12:42") && grown.contains("3h 32m this week"), "and the week's total: \(grown)")
+        let later = try await frames("03-running-twelve-minutes-on")
+        XCTAssertTrue(later.contains("12:42"), later)
+        XCTAssertTrue(later.contains("3h 32m this week"), "the week's total grows with the session: \(later)")
+
+        try await clickButton(after: "this week")
+        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
+        let onBreak = try await frames("04-on-a-break")
+        XCTAssertTrue(onBreak.contains("3h 32m this week"), onBreak)
+        XCTAssertFalse(onBreak.contains("12:42"), "no clock on a break: \(onBreak)")
+
+        try await clickButton(after: "this week", option: true)
+        XCTAssertEqual(store.runningSession?.kind, .homework, "Option-click is Homework")
+        XCTAssertEqual(store.runningSession?.pageTag, "history")
+        controller.perform(.stopTimer)
+
+        controller.perform(.show(.page("japan-trip")))
+        let noTime = try await frames("05-no-study-this-week")
+        XCTAssertFalse(noTime.contains("this week"), "a page with no study shows only its button: \(noTime)")
+        try await clickButton(after: "Japan Trip")
+        XCTAssertEqual(store.runningSession?.pageTag, "japan-trip", "the button sits right after the name")
+        advance(42)
+        let started = try await frames("06-no-study-started")
+        XCTAssertTrue(started.contains("0:42"), started)
+        XCTAssertTrue(started.contains("this week"), "its first study shows: \(started)")
+        controller.perform(.stopTimer)
+
+        controller.perform(.show(.page("intro")))
+        width = Theme.windowMinWidth(sidebar: true)
+        let narrow = try await frames("07-long-name-narrowest")
+        XCTAssertTrue(narrow.contains("45m this week"), "the time stays whole as the name gives way: \(narrow)")
+        width = 900
+        let wide = try await frames("08-long-name-wide")
+        XCTAssertTrue(wide.contains("Introduction to Comparative Political Systems"), wide)
+    }
+
     /// Resident memory at 5,000 tasks, now that a page keeps its whole history in memory.
     ///
     /// Three cases, each to be run in a process of its own so one cannot inherit another's
@@ -2079,7 +2261,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         // A taller window shows the whole list in a card that hugs it, with no scroller.
-        let tall: CGFloat = 800
+        let tall: CGFloat = 880
         window.setContentSize(NSSize(width: Theme.windowMinWidth, height: tall))
         for (dark, name) in [(false, "03-tall-light.png"), (true, "04-tall-dark.png")] {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -2742,7 +2924,8 @@ final class NativeEvidenceTests: XCTestCase {
 
         let store = TaskStore(clock: AppFixtures.clock)
         store.lastSeenAt = AppFixtures.now
-        for (tag, title) in [("history", "World History"), ("math", nil), ("chem", "Chemistry"), ("japan-trip", nil), ("art", nil)] {
+        for (tag, title) in [("history", "World History"), ("math", nil), ("chem", "Chemistry"), ("japan-trip", nil), ("art", nil),
+                           ("maths-history", "Introduction to the History of Mathematics and Its Many Applications in Science")] {
             XCTAssertNotNil(store.createPage(tag: tag, title: title))
         }
         // Earlier study, so Start has recent classes: Chemistry, then Math, then History.
@@ -2751,7 +2934,8 @@ final class NativeEvidenceTests: XCTestCase {
             store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + 3_600,
                                              createdAt: start, updatedAt: start, timedHere: true))
         }
-        let controller = AppController(store: store)
+        let controller = AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
         func advance(_ interval: TimeInterval) {
             store.clock = FixedClock(now: store.now.addingTimeInterval(interval), calendar: AppFixtures.calendar)
         }
@@ -2759,18 +2943,24 @@ final class NativeEvidenceTests: XCTestCase {
         // The menu bar's height on this screen, 37 pt beside a notch, where the status bar
         // reports its classic 22.
         let thickness = max(NSStatusBar.system.thickness, NSScreen.main.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0)
-        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: thickness))
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: thickness))
         strip.wantsLayer = true
         /// The light and dark menu bar over a plain wallpaper.
         func stripColor(dark: Bool) -> CGColor {
             (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).cgColor
         }
-        let button = NSButton(title: "", target: nil, action: nil)
-        button.isBordered = false
-        // The menu bar draws a template image in its text colour; a button in a window that
-        // is never key would draw it dimmed.
-        button.contentTintColor = .labelColor
-        strip.addSubview(button)
+        /// A stand-in for a status item's button. The menu bar draws a template image in its
+        /// text colour; a button in a window that is never key would draw it dimmed.
+        func standIn() -> NSButton {
+            let button = NSButton(title: "", target: nil, action: nil)
+            button.isBordered = false
+            button.contentTintColor = .labelColor
+            strip.addSubview(button)
+            return button
+        }
+        // Tick's item, and the preview's beside it, as the two sit in one menu bar.
+        let button = standIn()
+        let previewButton = standIn()
         let clockText = NSTextField(labelWithString: "Tue 22 Sep  10:00")
         clockText.font = NSFont.menuBarFont(ofSize: 0)
         clockText.textColor = .labelColor
@@ -2782,10 +2972,10 @@ final class NativeEvidenceTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.close() }
 
-        let scheduler = TickScheduler()
-        let preview = MenuBarTimer(store: store, controller: controller, flavor: .preview, button: NSButton(), scheduler: scheduler)
-        let timer = MenuBarTimer(store: store, controller: controller, flavor: .standard, button: button, scheduler: scheduler)
+        let preview = MenuBarTimer(controller: controller, flavor: .preview, button: previewButton)
+        let timer = MenuBarTimer(controller: controller, flavor: .standard, button: button)
         timer.start()
+        preview.start()
 
         /// The strip in `dark` or light, the label as the timer has it now.
         func label(_ name: String, expect text: String?) async throws {
@@ -2795,6 +2985,9 @@ final class NativeEvidenceTests: XCTestCase {
                 timer.tick()
                 button.sizeToFit()
                 button.setFrameOrigin(NSPoint(x: 16, y: ((thickness - button.frame.height) / 2).rounded()))
+                previewButton.sizeToFit()
+                previewButton.setFrameOrigin(NSPoint(x: button.frame.maxX + 14,
+                                                     y: ((thickness - previewButton.frame.height) / 2).rounded()))
                 clockText.sizeToFit()
                 clockText.setFrameOrigin(NSPoint(x: strip.bounds.width - clockText.frame.width - 16,
                                                  y: ((thickness - clockText.frame.height) / 2).rounded()))
@@ -2853,7 +3046,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(button.title, "")
         try await menu("1-idle", of: timer, expect: ["Start Study", "Start Homework"])
         try await menu("2-start-study", of: timer, submenu: "Start Study",
-                       expect: ["Chemistry", "Math", "World History", "Art", "Japan trip", "No class"])
+                       expect: ["Chemistry", "Math", "World History", "Art", "Introduction", "Science", "Japan trip", "No class"])
 
         store.startTimer(page: "history", kind: .study)
         advance(42)

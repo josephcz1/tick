@@ -55,7 +55,7 @@ Its bundle id is `com.josephchen.tick.preview`, its name and executable are "Tic
 - Sync never starts and self-update never runs, so nothing reaches the `Tick Sync` folder or the other Mac.
 - Quick Capture is `Control-Option-Y`, and the File menu and the shortcut sheet show that chord, read from the flavor.
 - The window title says "Tick Preview".
-- The study timer's menu bar item calls itself "Tick Preview study timer" in its tooltip and to VoiceOver, and its menu begins with "Tick Preview" (see [The menu bar](#the-menu-bar)).
+- The study timer's menu bar item calls itself "Tick Preview study timer" in its tooltip and to VoiceOver, its menu begins with "Tick Preview", and its marks are its own, so the two items tell apart at a glance (see [The menu bar](#the-menu-bar)).
 
 `--seed` (with `--preview`) copies the real database into the preview's folder through SQLite's backup API on a read-only connection, then deletes every row of `sync_record`, `sync_outbox` and `sync_position` and every `sync_meta` key except `tagColors`.
 It copies the `tick.tagColors` default from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
@@ -162,7 +162,7 @@ The sidebar takes the keyboard only for the name field New Page and Rename open.
 ### Pages
 
 A page is its tag: every task carrying `#school` is in the School page, and a task with two tags is in both.
-Clicking a page shows it: a header with the page's dot and its name, and nothing else, then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
+Clicking a page shows it: a header with the page's dot and its name, then the page's study this week and its timer button (see [The study timer in the window](#the-study-timer-in-the-window)), then its open tasks by `sort_key`, dated ones showing their date, then a collapsed Done of what was ticked off on an earlier day.
 The sidebar counts what is open, so the header does not.
 Its rows leave out the page's own tag label, since the header names it, and keep any other.
 The header sits above the list at a fixed height, so rows stay 34 pt.
@@ -425,6 +425,7 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
+The study timer: `Shift-Cmd-T` starts, pauses and resumes it from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 `Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
@@ -480,7 +481,7 @@ It then runs the same `AppAction` as the key, so menu and key share one code pat
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 
-Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates and Editing.
+Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates, Editing and Study timer.
 In the capture field or an inline edit `?` is typed as text.
 `Esc`, `?` again, or a click outside the card closes it.
 The Help menu item hands the keyboard to the list while the sheet is open, so `Esc` and `?` reach it: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
@@ -630,12 +631,17 @@ Its label (`MenuBarLabel`) is:
 - running, `● 0:42`, the dot in the accent colour, then the running session's length;
 - on a break, `Break 5:10`, the break's length.
 
+The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, a ring in the accent colour where Tick has its dot while running, and a ring in the menu bar's own colour before `Break 5:10`.
+
 A clock counts whole seconds, `0:42` and `42:05` under an hour and `1:05:42` from an hour on (`StudyTime.clock`), in the menu bar's font with monospaced digits, so it never jiggles as it ticks.
 
-The label ticks from a clock of its own, scheduled just past the next whole second while a session or a break runs, and not at all while idle.
-A tick writes only the item's button, nothing the window observes, so the window never redraws for it.
-Before every reading it lets the store follow a clock that was set, so it never shows a time the follow has yet to put right, whether the tick or the clock-change notification comes first.
-It hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
+The label keeps to the study timer's one beat, `StudyTicker`, which the window's live times keep to as well: just past each whole second while a session or a break runs, at once when the timer changes or the Mac's clock is set (`NSSystemClockDidChange`), and not at all while idle.
+A beat writes the item's button and the beat itself, which only the window's live times read, so nothing else in the window redraws for it.
+Before every beat the store follows a clock that was set, so no time shows that the follow has yet to put right, whether the beat or the clock-change notification comes first.
+The ticker hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
+While a session or a break runs, Tick holds a process activity, `userInitiatedAllowingIdleSystemSleep`, so with its window closed macOS neither naps it nor gathers its beat into a wake-up seconds later, while the Mac still sleeps when idle; a beat may come at most 50 ms late.
+Idle, it holds nothing.
+VoiceOver hears the item's state and its time to the minute, such as `Tick study timer, timing, 42 minutes`, and those words are written only when they change, never once a second.
 
 Its menu is built afresh each time it opens and offers exactly the actions the timer's state allows:
 
@@ -644,7 +650,26 @@ Its menu is built afresh each time it opens and offers exactly the actions the t
 - always, Start Study and Start Homework, each listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`).
 
 Every choice runs the timer's own intent, as the window would, each one undo step, and nothing in the menu acts while Tick cannot take input, as while its saved sessions load.
+A line wider than 280 pt, a page with a very long name, gives way in its middle, `Introduction to the His…pplications in Science`, so the menu never stretches across the screen, and its tooltip says it whole.
 The preview's item is told apart by its name: its tooltip and VoiceOver call it `Tick Preview study timer`, and its menu begins with `Tick Preview`, while Tick's are `Tick study timer`.
+
+### The study timer in the window
+
+`Shift-Cmd-T` starts, pauses and resumes the timer from any focus, the capture field and an inline edit included.
+Idle, it starts the page on screen as Study, or with no class outside a page; running, it pauses; on a break, it resumes with the break's class and kind.
+The Study menu holds the same command, named for what it will do, Start Timer, Pause Timer or Resume Timer, then Stop Timer, which has no key and is enabled only while a session or a break runs.
+They wait where every command waits: while saved tasks load, under the shortcut sheet and under a row's popover; a key they cannot take is not swallowed.
+They leave what the window was in the middle of as it was: a capture draft stays, and an open edit or the sidebar's name field stays open.
+Tick has one window and offers no window tabs, `NSWindow.allowsAutomaticWindowTabbing` being off from launch, so View ▸ Show Tab Bar can never take the key.
+
+A page's header shows, after its name, the page's study this week, `3h 20m this week` (`StudyTime.text`), in quiet secondary text on the name's baseline: the page's own sessions only, the other Mac's included, Monday to Sunday, a running one up to now.
+A page with no study this week shows no total.
+Then comes its timer button, a play glyph that starts the page's class as Study, or as Homework with Option held, even while another class runs, which Start ends first in the same undo step.
+While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the running clock, `0:42`, and a click pauses it.
+On the page's own break the button is the play glyph again, and a click resumes the break with its kind, or with Option held starts Homework.
+Its tooltip says what a click does, and VoiceOver hears it with the page's name.
+The week's total and the clock redraw with the study timer's beat, which nothing else in the window reads, so the list never redraws for the clock.
+The total counts on live while this Mac's timer runs; a session only the other Mac is timing is counted up to the header's last redraw.
 
 ### Study time
 
@@ -680,6 +705,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures.
   The selected row is a neutral fill, not the accent, which stays the list's selection.
 - Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, and the name in 20 pt bold starting where row titles do.
+  10 pt after the name, the page's study this week in 12 pt secondary text with tabular figures on the name's baseline; 6 pt after that, the timer button, 20 pt high and centred on the week's figures, so the header's height never changes with it.
+  Idle, the button is a 9 pt bold play glyph in secondary in a 20 pt circle that tints primary at 7 % when hovered; running, a capsule in accent at 9 % (15 % hovered), 7 pt either side of a 9 pt pause glyph and the clock in 12 pt medium tabular figures, both in accent.
+  The name gives way before them, so they stay whole at the narrowest window.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
@@ -709,7 +737,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer in the menu bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer, in the menu bar and in a page's header), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
   Nothing else is ever coloured.
 
 Completing a task does not make it disappear.

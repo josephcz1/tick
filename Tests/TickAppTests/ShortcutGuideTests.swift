@@ -53,8 +53,8 @@ final class ShortcutGuideTests: XCTestCase {
         XCTAssertEqual(reachableActions(showingShortcuts: true), [.hideShortcutSheet, .toggleShortcutSheet])
     }
 
-    func testTheGroupsAreTheFourInOrderAndNoneIsEmpty() {
-        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing"])
+    func testTheGroupsAreTheFiveInOrderAndNoneIsEmpty() {
+        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing", "Study timer"])
         for group in ShortcutGroup.allCases {
             XCTAssertFalse(ShortcutGuide.entries(in: group).isEmpty, group.title)
         }

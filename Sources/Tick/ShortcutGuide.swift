@@ -38,12 +38,13 @@ struct ShortcutBinding: Hashable, Sendable {
     var isSystemWide = false
 }
 
-/// The four headings of the sheet, in display order.
+/// The five headings of the sheet, in display order.
 enum ShortcutGroup: String, CaseIterable, Identifiable, Sendable {
     case adding = "Adding"
     case movingAround = "Moving around"
     case dates = "Dates"
     case editing = "Editing"
+    case studyTimer = "Study timer"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -73,7 +74,7 @@ enum ShortcutGuide {
 
     /// The sheet of `flavor`, which differs only in the Quick Capture chord.
     static func entries(for flavor: AppFlavor) -> [ShortcutEntry] {
-        adding(quickCapture: flavor.quickCaptureChord) + movingAround + dates + editing
+        adding(quickCapture: flavor.quickCaptureChord) + movingAround + dates + editing + studyTimer
     }
 
     static func entries(in group: ShortcutGroup, for flavor: AppFlavor = .standard) -> [ShortcutEntry] {
@@ -141,6 +142,11 @@ enum ShortcutGuide {
         entry(.editing, "Undo or redo",
               bind(.letter("z", .command), .undo),
               bind(.letter("z", [.command, .shift]), .redo)),
+    ]
+
+    private static let studyTimer: [ShortcutEntry] = [
+        entry(.studyTimer, "Start, pause or resume",
+              bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
     ]
 
     // MARK: Builders

@@ -297,6 +297,14 @@ enum AppAction: Hashable, Sendable {
     /// screen, Today's or the Inbox's, as one undo step.
     case clearDone
 
+    /// `Shift-Cmd-T` or Study ▸ Start, Pause or Resume Timer, from any focus: start the study
+    /// timer on the page on screen as Study (with no class outside a page) while idle,
+    /// pause it while it runs, resume it on a break.
+    case toggleTimer
+
+    /// Study ▸ Stop Timer: end the running session, or the break. Not bound to a key.
+    case stopTimer
+
     /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
     ///
     /// A single printable key, so it is browsing-only like every single-letter command:
@@ -321,7 +329,7 @@ enum AppAction: Hashable, Sendable {
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
-             .undo, .redo, .rollDayForward, .clearDone,
+             .undo, .redo, .rollDayForward, .clearDone, .toggleTimer, .stopTimer,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }
@@ -416,6 +424,9 @@ enum KeyRouter {
             return digit.wholeNumberValue.map { .showPage(number: $0) }
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
+        // The study timer. Shift may arrive as the capital the key types.
+        case .character("t"), .character("T"):
+            return chord.modifiers == [.command, .shift] ? .toggleTimer : nil
         default:
             return nil
         }

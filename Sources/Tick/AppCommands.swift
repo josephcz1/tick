@@ -165,9 +165,15 @@ final class AppController {
     /// The page whose Delete Page is waiting on its confirmation.
     private(set) var pageToDelete: String?
 
-    init(store: TaskStore, flavor: AppFlavor = .standard) {
+    /// The study timer's clock, which the menu bar's label and the window's live study
+    /// times keep to. Started by the app; until then a live time shows what it is when
+    /// drawn.
+    @ObservationIgnored let studyTicker: StudyTicker
+
+    init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil) {
         self.store = store
         self.flavor = flavor
+        self.studyTicker = studyTicker ?? StudyTicker(store: store)
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
         store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
     }
@@ -234,6 +240,7 @@ final class AppController {
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
+        case .stopTimer: return store.studyTimer != .idle
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -289,8 +296,9 @@ final class AppController {
             return
         }
         // Anything else the window is asked to do moves on from the sidebar's name field,
-        // which keeps nothing.
-        if action != .toggleSidebar {
+        // which keeps nothing; the sidebar's own toggle and the study timer, which change
+        // nothing in the window, leave it open.
+        if ![.toggleSidebar, .toggleTimer, .stopTimer].contains(action) {
             cancelPageName()
         }
 
@@ -421,6 +429,14 @@ final class AppController {
             }
             touch()
             store.clearDone()
+
+        case .toggleTimer:
+            touch()
+            toggleTimer()
+
+        case .stopTimer:
+            touch()
+            store.stopTimer()
 
         case .toggleShortcutSheet:
             if isShowingShortcuts { hideShortcutSheet() } else { showShortcutSheet() }
@@ -617,6 +633,66 @@ final class AppController {
         store.destination = destination
         keepSelectionOnScreen()
         if store.focus != .capturing { transition(.focusList) }
+    }
+
+    // MARK: The study timer
+
+    /// `Shift-Cmd-T` and Study ▸ Start, Pause or Resume Timer: start the timer on the page on
+    /// screen as Study, or with no class outside a page; pause it while it runs; resume it
+    /// on a break.
+    ///
+    /// It leaves whatever the window is in the middle of as it is, an edit or a capture
+    /// draft included, since it changes nothing in the list.
+    private func toggleTimer() {
+        switch store.studyTimer {
+        case .idle: store.startTimer(page: store.destination.pageTag, kind: .study)
+        case .running: store.pauseTimer()
+        case .onBreak: store.resumeTimer()
+        }
+    }
+
+    /// The name Study ▸ Start, Pause or Resume Timer has now, for what `Shift-Cmd-T` does.
+    var timerToggleTitle: String {
+        switch store.studyTimer {
+        case .idle: "Start Timer"
+        case .running: "Pause Timer"
+        case .onBreak: "Resume Timer"
+        }
+    }
+
+    /// What a page header's timer button does for `tag` now.
+    enum PageTimerButton: Equatable {
+        /// Start the page's class, as Study, or as Homework with Option held.
+        case start
+        /// Pause the page's session, which is running.
+        case pause
+        /// Resume the break the page's session left, with its kind.
+        case resume
+    }
+
+    /// What `tag`'s header button does now: pause while this Mac times the page, resume on
+    /// the page's own break, and start it otherwise, even while another class runs, which
+    /// Start ends first.
+    func pageTimerButton(for tag: String) -> PageTimerButton {
+        switch store.studyTimer {
+        case .running(let session) where session.pageTag == tag: .pause
+        case .onBreak(let studyBreak) where studyBreak.pageTag == tag: .resume
+        default: .start
+        }
+    }
+
+    /// A click on a page header's timer button: Pause or Resume when the timer is on the
+    /// page, else Start on the page, as Study, or as Homework when `homework` (Option-click).
+    /// Option-click also starts Homework on the page's own break.
+    /// One undo step, as from the menu bar; nothing happens while Tick cannot take input.
+    func pressPageTimer(_ tag: String, homework: Bool) {
+        guard acceptsInput, !isShowingShortcuts, Tags.isName(tag) else { return }
+        touch()
+        switch pageTimerButton(for: tag) {
+        case .pause: store.pauseTimer()
+        case .resume where !homework: store.resumeTimer()
+        case .resume, .start: store.startTimer(page: tag, kind: homework ? .homework : .study)
+        }
     }
 
     // MARK: Pages
@@ -1301,6 +1377,11 @@ struct TickCommands: Commands {
             item("Earlier by a Week", .nudge(days: -7), key: .leftArrow, modifiers: [.command, .shift])
             Divider()
             item("Roll Day Forward", .rollDayForward)
+        }
+
+        CommandMenu("Study") {
+            item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
+            item("Stop Timer", .stopTimer)
         }
 
         // Tick ships no help book, so the default "Tick Help" item would only report

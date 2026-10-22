@@ -23,10 +23,37 @@ extension StudySession.Kind {
     }
 }
 
+// MARK: - Times as VoiceOver says them
+
+/// A study time as VoiceOver says it, to the minute: `under a minute`, `42 minutes`,
+/// `1 hour, 5 minutes`, in the Mac's language, where the screen writes `<1m` or `1h 5m`.
+enum SpokenTime {
+    @MainActor static func length(minutes: Int) -> String {
+        guard minutes > 0 else { return "under a minute" }
+        return formatter.string(from: TimeInterval(minutes) * 60) ?? StudyTime.text(TimeInterval(minutes) * 60)
+    }
+
+    /// `time`, counted down to whole minutes, as a running clock counts.
+    @MainActor static func length(_ time: TimeInterval) -> String {
+        length(minutes: Int(min(max(0, time) / 60, 1e12).rounded(.down)))
+    }
+
+    @MainActor private static let formatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .full
+        formatter.allowedUnits = [.hour, .minute]
+        return formatter
+    }()
+}
+
 // MARK: - The label
 
 /// What the menu bar item shows: a quiet clock symbol while idle, `● 0:42` while running,
 /// with the dot in the accent colour, and `Break 5:10` while on a break.
+///
+/// The preview's item carries marks Tick's never does, so the two tell apart at a glance
+/// side by side: a clock with a badge while idle, a ring in the accent colour where Tick
+/// has its dot while running, and a quiet ring before `Break 5:10`.
 ///
 /// The clock counts whole seconds (``StudyTime/clock(_:)``) in monospaced digits, so it
 /// never jiggles as it ticks. Worked out from the timer and the clock alone, so a test
@@ -42,12 +69,25 @@ struct MenuBarLabel: Equatable {
 
     var state: State
 
+    /// The whole minutes the session or the break has lasted, for VoiceOver, which hears
+    /// the time to the minute; 0 while idle.
+    var minutes: Int
+
     init(_ timer: StudyTimer, now: Date) {
+        let elapsed: TimeInterval
         switch timer {
-        case .idle: state = .idle
-        case .running(let session): state = .running(StudyTime.clock(session.length(now: now)))
-        case .onBreak(let studyBreak): state = .onBreak(StudyTime.clock(studyBreak.length(now: now)))
+        case .idle:
+            state = .idle
+            elapsed = 0
+        case .running(let session):
+            elapsed = session.length(now: now)
+            state = .running(StudyTime.clock(elapsed))
+        case .onBreak(let studyBreak):
+            elapsed = studyBreak.length(now: now)
+            state = .onBreak(StudyTime.clock(elapsed))
         }
+        // Capped far past any real time, so a corrupt start centuries away cannot trap.
+        minutes = Int(min(elapsed / 60, 1e12).rounded(.down))
     }
 
     /// The words the item shows, as the evidence reads them: none while idle.
@@ -59,19 +99,6 @@ struct MenuBarLabel: Equatable {
         }
     }
 
-    /// How long until the label next changes: just past the next whole second of the
-    /// running session or the break, or `nil` while idle, when nothing ticks at all.
-    static func untilNextChange(of timer: StudyTimer, now: Date) -> TimeInterval? {
-        let elapsed: TimeInterval
-        switch timer {
-        case .idle: return nil
-        case .running(let session): elapsed = session.length(now: now)
-        case .onBreak(let studyBreak): elapsed = studyBreak.length(now: now)
-        }
-        // A hair past the second, so the clock is sure to read the new one.
-        return elapsed.rounded(.down) + 1 - elapsed + 0.01
-    }
-
     /// The menu bar's own font size, in monospaced digits.
     @MainActor static let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
 
@@ -79,7 +106,10 @@ struct MenuBarLabel: Equatable {
     /// beside them rather than a letter.
     static let dotDiameter: CGFloat = 7
 
-    /// The running dot, filled with the accent colour as it is when the dot is drawn.
+    /// The preview's ring: as wide as the dot, its stroke this thick.
+    static let ringLineWidth: CGFloat = 1.5
+
+    /// Tick's running dot, filled with the accent colour as it is when the dot is drawn.
     @MainActor static let dot: NSImage = {
         let size = NSSize(width: dotDiameter, height: dotDiameter)
         let image = NSImage(size: size, flipped: false) { rect in
@@ -91,12 +121,48 @@ struct MenuBarLabel: Equatable {
         return image
     }()
 
+    /// The preview's running mark: a ring in the accent colour where Tick has its dot.
+    @MainActor static let ring = ring(template: false)
+
+    /// The preview's mark on a break: a ring the menu bar draws in its own quiet colour,
+    /// where Tick's break shows no mark.
+    @MainActor static let breakRing = ring(template: true)
+
+    @MainActor private static func ring(template: Bool) -> NSImage {
+        let size = NSSize(width: dotDiameter, height: dotDiameter)
+        let image = NSImage(size: size, flipped: false) { rect in
+            (template ? NSColor.black : NSColor.controlAccentColor).setStroke()
+            let path = NSBezierPath(ovalIn: rect.insetBy(dx: ringLineWidth / 2, dy: ringLineWidth / 2))
+            path.lineWidth = ringLineWidth
+            path.stroke()
+            return true
+        }
+        image.isTemplate = template
+        return image
+    }
+
+    /// The idle clock's symbol: a clock for Tick, and for the preview a clock with a badge.
+    static func idleSymbolName(_ flavor: AppFlavor) -> String {
+        flavor == .preview ? "clock.badge" : "clock"
+    }
+
     /// The idle clock: a template, so the menu bar draws it in its own quiet colour.
-    @MainActor static func clockSymbol(named name: String) -> NSImage? {
-        let image = NSImage(systemSymbolName: "clock", accessibilityDescription: name)?
+    @MainActor static func clockSymbol(_ flavor: AppFlavor, named name: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: idleSymbolName(flavor), accessibilityDescription: name)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: NSFont.menuBarFont(ofSize: 0).pointSize + 1, weight: .regular))
         image?.isTemplate = true
         return image
+    }
+
+    /// What VoiceOver hears: the item's name and what the timer is doing, its time to the
+    /// minute, so the words change once a minute rather than every second.
+    @MainActor func spoken(_ flavor: AppFlavor) -> String {
+        let name = Self.name(flavor)
+        switch state {
+        case .idle: return name + ", not timing"
+        case .running: return name + ", timing, " + SpokenTime.length(minutes: minutes)
+        case .onBreak: return name + ", on a break, " + SpokenTime.length(minutes: minutes)
+        }
     }
 
     /// What the item is called, for its tooltip and VoiceOver: the flavor's name, so the
@@ -106,13 +172,16 @@ struct MenuBarLabel: Equatable {
     }
 
     /// Draw the label on `button`: the status item's own, or the evidence's stand-in.
+    ///
+    /// What VoiceOver hears is written only when it changes, with the state or the minute,
+    /// so a running clock does not announce itself every second.
     @MainActor func apply(to button: NSButton, flavor: AppFlavor) {
         let name = Self.name(flavor)
         button.font = Self.font
         button.toolTip = name
         switch state {
         case .idle:
-            if let symbol = Self.clockSymbol(named: name) {
+            if let symbol = Self.clockSymbol(flavor, named: name) {
                 button.image = symbol
                 button.title = ""
                 button.imagePosition = .imageOnly
@@ -121,17 +190,18 @@ struct MenuBarLabel: Equatable {
                 button.title = flavor.displayName
                 button.imagePosition = .noImage
             }
-            button.setAccessibilityLabel(name + ", not timing")
         case .running(let clock):
-            button.image = Self.dot
+            button.image = flavor == .preview ? Self.ring : Self.dot
             button.imagePosition = .imageLeading
             button.title = clock
-            button.setAccessibilityLabel(name + ", timing, " + clock)
-        case .onBreak(let clock):
-            button.image = nil
-            button.imagePosition = .noImage
+        case .onBreak:
+            button.image = flavor == .preview ? Self.breakRing : nil
+            button.imagePosition = flavor == .preview ? .imageLeading : .noImage
             button.title = text
-            button.setAccessibilityLabel(name + ", on a break, " + clock)
+        }
+        let spoken = spoken(flavor)
+        if button.accessibilityLabel() != spoken {
+            button.setAccessibilityLabel(spoken)
         }
     }
 }
@@ -202,6 +272,34 @@ enum MenuBarMenu {
         return entries
     }
 
+    /// The widest a line of the menu may be before its middle gives way to `…`, so a page
+    /// with a very long name never stretches the menu across the screen.
+    static let titleMaxWidth: CGFloat = 280
+
+    /// `title` as a menu shows it, in `font`: whole when it fits in ``titleMaxWidth``, else
+    /// its start and its end around `…`, so both the class and the kind stay readable.
+    @MainActor static func fitted(_ title: String, font: NSFont = .menuFont(ofSize: 0)) -> String {
+        func width(_ text: String) -> CGFloat {
+            NSAttributedString(string: text, attributes: [.font: font]).size().width
+        }
+        guard width(title) > titleMaxWidth else { return title }
+        let characters = Array(title)
+        // The most characters that fit, half from each end.
+        var (low, high) = (0, characters.count)
+        while low < high {
+            let kept = (low + high + 1) / 2
+            if width(middleTruncated(characters, keeping: kept)) <= titleMaxWidth { low = kept } else { high = kept - 1 }
+        }
+        return middleTruncated(characters, keeping: low)
+    }
+
+    private static func middleTruncated(_ characters: [Character], keeping kept: Int) -> String {
+        let head = (kept + 1) / 2
+        let tail = kept - head
+        return String(characters.prefix(head)).trimmingCharacters(in: .whitespaces) + "…"
+            + String(characters.suffix(tail)).trimmingCharacters(in: .whitespaces)
+    }
+
     /// Every action the entries offer and allow, submenus included.
     static func offered(_ entries: [Entry]) -> Set<MenuBarAction> {
         var actions: Set<MenuBarAction> = []
@@ -221,23 +319,18 @@ enum MenuBarMenu {
 /// The study timer in the menu bar: its label and its menu, working with Tick's window
 /// open or closed.
 ///
-/// The label ticks from a clock of its own: it schedules itself just past the next whole
-/// second while a session or a break runs, and not at all while idle. A tick writes
-/// nothing any view observes, so the window never redraws for it; it reads the store's
-/// timer and clock and writes only to the item's button. Before every reading it lets the
-/// store follow a clock that was set (``TaskStore/followClockSetting()``), so it never
-/// shows a time the follow has yet to put right, and once a minute it notes that the
-/// timer is running (``TaskStore/noteTimerSeen()``).
-///
-/// It hears the timer start, pause, resume and stop, from the menu, the window, an undo
-/// or the other Mac's sessions, by observing ``TaskStore/studyTimer`` alone.
+/// The label keeps to the controller's ``StudyTicker``, the one beat every live study time
+/// keeps to: it is written on every beat, just past each whole second while a session or
+/// a break runs, at once when the timer changes from anywhere or the Mac's clock is set,
+/// and not at all while idle. Writing it writes nothing any view observes, only the
+/// item's button, so the window never redraws for it.
 /// The menu is built afresh each time it opens, and every choice in it goes through the
 /// timer's own intents.
 @MainActor
 final class MenuBarTimer: NSObject, NSMenuDelegate {
-    let store: TaskStore
     let controller: AppController
     let flavor: AppFlavor
+    var store: TaskStore { controller.store }
 
     /// The status item's button, or the evidence's stand-in.
     let button: NSButton
@@ -245,63 +338,41 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
     /// The item's menu, built afresh as it opens.
     let menu = NSMenu()
 
-    /// What the next tick waits on. Injected, so a test ticks by hand.
-    private let scheduler: any SyncScheduler
-
     /// The label on the button now; `nil` before ``start()``.
     private(set) var label: MenuBarLabel?
 
     private var isStarted = false
 
-    init(store: TaskStore, controller: AppController, flavor: AppFlavor, button: NSButton, scheduler: any SyncScheduler) {
-        self.store = store
+    init(controller: AppController, flavor: AppFlavor, button: NSButton) {
         self.controller = controller
         self.flavor = flavor
         self.button = button
-        self.scheduler = scheduler
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
     }
 
-    /// Show the label and keep it true for the life of the object. Idempotent.
+    /// Show the label and keep it true for the life of the object, starting the ticker if
+    /// nothing has yet. Idempotent.
     func start() {
         guard !isStarted else { return }
         isStarted = true
-        observe()
+        controller.studyTicker.onBeat { [weak self] in self?.show() }
+        controller.studyTicker.start()
+        show()
     }
 
-    /// Read the timer under observation and show it. A change re-reads on the next turn of
-    /// the main actor, so a burst of changes costs one read.
-    private func observe() {
-        store.followClockSetting()
-        let timer = withObservationTracking {
-            store.studyTimer
-        } onChange: {
-            _Concurrency.Task { @MainActor [weak self] in self?.observe() }
-        }
-        show(timer)
-    }
-
-    /// The clock's tick: follow a clock that was set, note the timer as seen, and show the
-    /// time. Called by the scheduler, and by tests standing in for it.
+    /// The ticker's beat, run by hand: for tests standing in for its clock.
     func tick() {
-        store.followClockSetting()
-        store.noteTimerSeen()
-        show(store.studyTimer)
+        controller.studyTicker.tick()
     }
 
-    /// Write the label when it changed, and schedule the next tick while anything runs.
-    private func show(_ timer: StudyTimer) {
-        let next = MenuBarLabel(timer, now: store.now)
-        if next != label {
-            label = next
-            next.apply(to: button, flavor: flavor)
-        }
-        guard let delay = MenuBarLabel.untilNextChange(of: timer, now: store.now) else { return }
-        scheduler.schedule(after: .milliseconds(Int((delay * 1_000).rounded(.up)))) { [weak self] in
-            self?.tick()
-        }
+    /// Write the label when it changed.
+    private func show() {
+        let next = MenuBarLabel(store.studyTimer, now: store.now)
+        guard next != label else { return }
+        label = next
+        next.apply(to: button, flavor: flavor)
     }
 
     // MARK: The menu
@@ -339,12 +410,14 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
         case .status(let title):
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
+            fit(item)
             return item
         case .action(let title, let action, let enabled):
             let item = NSMenuItem(title: title, action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = Choice(action)
             item.isEnabled = enabled
+            fit(item)
             return item
         case .submenu(let title, let entries):
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -356,6 +429,14 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
         case .separator:
             return .separator()
         }
+    }
+
+    /// A title too wide for the menu gives way in its middle, and its tooltip says it whole.
+    private func fit(_ item: NSMenuItem) {
+        let fitted = MenuBarMenu.fitted(item.title)
+        guard fitted != item.title else { return }
+        item.toolTip = item.title
+        item.title = fitted
     }
 
     @objc private func choose(_ sender: NSMenuItem) {

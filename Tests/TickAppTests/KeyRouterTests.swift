@@ -132,6 +132,25 @@ final class KeyRouterTests: XCTestCase {
         }
     }
 
+    /// The study timer took `Shift-Cmd-T` and no single letter: every letter, bare or with
+    /// Shift, in every focus, still means what it meant before. `T` is still Today's date
+    /// key in the list, and typed text everywhere else.
+    func testTheTimerChangedNoSingleLetter() {
+        func before(_ letter: Character, in mode: FocusMode) -> AppAction? {
+            guard mode == .browsing else { return nil }
+            if let shortcut = DateShortcut.forKey(letter) { return .schedule(shortcut) }
+            return letter == "d" ? .openDatePopover : .typeIntoCapture(letter)
+        }
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
+            for letter in "abcdefghijklmnopqrstuvwxyz" {
+                let capital = Character(letter.uppercased())
+                for chord in [KeyChord.letter(letter), .letter(capital), .letter(letter, .shift), .letter(capital, .shift)] {
+                    XCTAssertEqual(action(chord, mode), before(letter, in: mode), "\(chord) in \(mode)")
+                }
+            }
+        }
+    }
+
     func testEverySingleLetterIsInertWhileCapturing() {
         for letter in ["t", "m", "w", "n", "x", "d"] {
             guard let character = letter.first else { return XCTFail("bad fixture") }

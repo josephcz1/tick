@@ -131,7 +131,7 @@ struct RootContent: View {
             hairline
             // A search shows every list's tasks, so it has no page to head.
             if let tag = store.destination.pageTag, !store.isSearching {
-                PageHeaderView(store: store, tag: tag)
+                PageHeaderView(controller: controller, tag: tag)
                     .id(tag)
             }
             list

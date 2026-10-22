@@ -122,6 +122,8 @@ final class RememberedSession: SessionState {
     var isSidebarHidden = false
     var isStudyWeekOpen = false
     var studyBreak: StudyBreak?
+    var studySetup: StudySetup?
+    var studyRun: StudyRun?
     var timerSeen: TimerSeen? {
         didSet { timerSeenWrites += 1 }
     }

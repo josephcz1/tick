@@ -40,35 +40,44 @@ final class StudyTimerWindowTests: XCTestCase {
 
     private static let toggle = KeyChord.letter("t", [.command, .shift])
 
-    // MARK: - The shortcut starts, pauses and resumes
+    // MARK: - The shortcut shows the card, then pauses and resumes
 
-    /// From the list, the capture field and an inline edit alike: idle, `Shift-Cmd-T` starts
-    /// the page on screen as Study; running, it pauses; on a break, it resumes with the
-    /// same class and kind. What the window was in the middle of is left as it was.
-    func testTheShortcutStartsPausesAndResumesFromAnyFocus() throws {
+    /// Idle, `Shift-Cmd-T` shows the Study view with its card ready and starts nothing, even
+    /// from the capture field, and `Return` then starts the remembered setup. Running, from
+    /// the capture field and an inline edit alike, it pauses; on a break it resumes with the
+    /// same class and kind; what the window was in the middle of is left as it was.
+    func testTheShortcutShowsTheCardThenPausesAndResumesFromAnyFocus() throws {
         let task = AppFixtures.task("read chapter 5 #history", sortKey: 1000)
         let store = makeStore(tasks: [task])
+        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .timer, length: 45 * 60)
         let controller = makeController(store)
-        controller.perform(.show(.page("history")))
-        controller.perform(.clearCaptureAndBrowse)
-        XCTAssertEqual(store.focus, .browsing)
+        controller.perform(.show(.page("math")))
+        controller.perform(.focusCapture)
+        controller.captureText = "half typed"
 
-        // The list: start.
+        // Idle: the card, ready, with the list holding the keyboard so Return reaches it.
         XCTAssertTrue(controller.handle(Self.toggle))
+        XCTAssertEqual(store.studyTimer, .idle, "nothing starts")
+        XCTAssertEqual(store.destination, .study)
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .ready, digits: "0:45:00"))
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
         guard case .running(let first) = store.studyTimer else { return XCTFail("running") }
         XCTAssertEqual(first.pageTag, "history")
         XCTAssertEqual(first.kind, .study)
         XCTAssertEqual(undo.undoActionName, "Start Timer")
+        XCTAssertEqual(controller.captureText, "half typed", "the draft waits for the lists")
         advance(store, by: 600)
 
-        // The capture field, with a draft: pause, keeping the draft and the caret.
+        // A page's capture field, with the draft: pause, keeping the draft and the caret.
+        controller.perform(.show(.page("history")))
         controller.perform(.focusCapture)
-        controller.captureText = "half typed"
         XCTAssertTrue(controller.handle(Self.toggle))
         XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
         XCTAssertEqual(undo.undoActionName, "Pause Timer")
         XCTAssertEqual(controller.captureText, "half typed")
         XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(store.destination, .page("history"), "only the idle shortcut shows the card")
         advance(store, by: 60)
 
         // An inline edit: resume, a new session with the same class and kind, the edit open.
@@ -93,22 +102,20 @@ final class StudyTimerWindowTests: XCTestCase {
         XCTAssertEqual(store.studyTimer, .idle)
         XCTAssertEqual(controller.pageNaming, .new)
         XCTAssertEqual(controller.pageNameDraft, "Chemi")
-        XCTAssertTrue(controller.handle(Self.toggle))
-        XCTAssertNotEqual(store.studyTimer, .idle)
-        XCTAssertEqual(controller.pageNaming, .new, "the name field stays open")
     }
 
-    /// Outside a page the timer starts with no class; the capital the key types with Shift
-    /// held does the same.
-    func testOutsideAPageTheShortcutStartsWithNoClass() throws {
-        for destination in [Destination.today, .inbox] {
+    /// Idle, the shortcut shows the card from every list, the capital the key types with
+    /// Shift held doing the same, and starts nothing.
+    func testIdleTheShortcutShowsTheCardFromEveryList() throws {
+        for destination in [Destination.inbox, .today, .page("history"), .study] {
             let store = makeStore()
             let controller = makeController(store)
             controller.perform(.show(destination))
             XCTAssertTrue(controller.handle(KeyChord.letter("T", [.command, .shift])), "\(destination)")
-            guard case .running(let session) = store.studyTimer else { return XCTFail("running in \(destination)") }
-            XCTAssertNil(session.pageTag, "\(destination)")
-            XCTAssertEqual(session.kind, .study)
+            XCTAssertEqual(store.studyTimer, .idle, "\(destination)")
+            XCTAssertEqual(store.destination, .study, "\(destination)")
+            XCTAssertEqual(store.focus, .browsing, "\(destination)")
+            XCTAssertTrue(store.sessions.isEmpty, "\(destination)")
         }
     }
 
@@ -126,17 +133,23 @@ final class StudyTimerWindowTests: XCTestCase {
 
     // MARK: - The Study menu
 
-    /// Study ▸ Start, Pause or Resume Timer is named for what `Shift-Cmd-T` does now, and
-    /// Stop Timer is enabled only while there is something to stop.
+    /// Study ▸ Start Timer…, Pause Timer or Resume Timer is named for what `Shift-Cmd-T`
+    /// does now; Start (Return) is enabled only on the card while nothing runs; and Stop
+    /// Timer only while there is something to stop.
     func testTheStudyMenuOffersWhatTheTimerAllows() {
         let store = makeStore()
         let controller = makeController(store)
         controller.perform(.show(.page("math")))
-        XCTAssertEqual(controller.timerToggleTitle, "Start Timer")
+        XCTAssertEqual(controller.timerToggleTitle, "Start Timer…")
         XCTAssertTrue(controller.canPerform(.toggleTimer))
         XCTAssertFalse(controller.canPerform(.stopTimer), "nothing to stop")
+        XCTAssertFalse(controller.canPerform(.startStudy), "no card on a page")
 
         controller.perform(.toggleTimer)
+        XCTAssertEqual(store.destination, .study)
+        XCTAssertTrue(controller.canPerform(.startStudy))
+        controller.perform(.startStudy)
+        XCTAssertFalse(controller.canPerform(.startStudy), "it runs")
         XCTAssertEqual(controller.timerToggleTitle, "Pause Timer")
         XCTAssertTrue(controller.canPerform(.stopTimer))
         advance(store, by: 600)
@@ -174,22 +187,27 @@ final class StudyTimerWindowTests: XCTestCase {
         controller.dismissDatePopover()
         XCTAssertEqual(store.studyTimer, .idle)
         XCTAssertTrue(controller.handle(Self.toggle))
-        XCTAssertNotEqual(store.studyTimer, .idle)
+        XCTAssertEqual(store.destination, .study, "the card shows once the popover has gone")
     }
 
     // MARK: - The play button starts on that page
 
-    /// A page header's button starts that page, as Study, or as Homework with Option held,
-    /// even while another class runs, which it ends as one undo step; on the page's own
-    /// session it pauses, and on the page's own break it resumes with the break's kind.
+    /// A page header's button starts a stopwatch on that page with the last kind started,
+    /// or the other with Option held, even while another class runs, which it ends as one
+    /// undo step; on the page's own session it pauses, and on the page's own break it
+    /// resumes with the break's kind, or with Option held starts the other kind.
     func testThePlayButtonStartsOnThatPage() throws {
         let store = makeStore()
         let controller = makeController(store)
         controller.perform(.show(.page("math")))
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
 
-        controller.pressPageTimer("history", homework: false)
+        // The card was last set to a timer; the button still starts a stopwatch.
+        store.studySetup = StudySetup(kind: .study, mode: .timer, length: 45 * 60)
+        controller.pressPageTimer("history", option: false)
         guard case .running(let history) = store.studyTimer else { return XCTFail("running") }
+        XCTAssertNil(store.currentStudyRun?.countdown, "a stopwatch")
+        XCTAssertEqual(store.studySetup.length, 45 * 60, "the timer's length kept for the card")
         XCTAssertEqual(history.pageTag, "history", "the button's page, not the page on screen")
         XCTAssertEqual(history.kind, .study)
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .pause)
@@ -197,29 +215,30 @@ final class StudyTimerWindowTests: XCTestCase {
         advance(store, by: 600)
 
         // Math's button while History runs: History ends, Math starts, one undo step.
-        controller.pressPageTimer("math", homework: true)
+        controller.pressPageTimer("math", option: true)
         guard case .running(let math) = store.studyTimer else { return XCTFail("math running") }
         XCTAssertEqual(math.pageTag, "math")
-        XCTAssertEqual(math.kind, .homework, "Option-click is Homework")
+        XCTAssertEqual(math.kind, .homework, "Option-click is the kind the last start was not")
+        XCTAssertEqual(controller.pageTimerKind(for: "history", option: false), .homework, "now the last kind")
         XCTAssertEqual(store.sessions[history.id]?.endedAt, store.now)
         XCTAssertEqual(undo.undoActionName, "Start Timer")
         advance(store, by: 600)
 
-        controller.pressPageTimer("math", homework: false)
+        controller.pressPageTimer("math", option: false)
         XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "math", kind: .homework, since: store.now)))
         XCTAssertEqual(controller.pageTimerButton(for: "math"), .resume)
         XCTAssertEqual(controller.pageTimerButton(for: "history"), .start)
         advance(store, by: 60)
 
-        controller.pressPageTimer("math", homework: false)
+        controller.pressPageTimer("math", option: false)
         guard case .running(let resumed) = store.studyTimer else { return XCTFail("resumed") }
         XCTAssertEqual(resumed.kind, .homework, "Resume keeps the break's kind")
         XCTAssertEqual(undo.undoActionName, "Resume Timer")
         advance(store, by: 600)
-        controller.pressPageTimer("math", homework: false)
-        controller.pressPageTimer("math", homework: true)
-        XCTAssertEqual(store.runningSession?.kind, .homework)
-        XCTAssertEqual(undo.undoActionName, "Start Timer", "Option-click on a break starts Homework")
+        controller.pressPageTimer("math", option: false)
+        controller.pressPageTimer("math", option: true)
+        XCTAssertEqual(store.runningSession?.kind, .study, "Option-click on a Homework break starts Study")
+        XCTAssertEqual(undo.undoActionName, "Start Timer")
     }
 
     /// Nothing happens from the button while Tick cannot take input.
@@ -227,7 +246,7 @@ final class StudyTimerWindowTests: XCTestCase {
         let store = makeStore()
         let controller = makeController(store)
         controller.isPersistenceReady = false
-        controller.pressPageTimer("history", homework: false)
+        controller.pressPageTimer("history", option: false)
         XCTAssertEqual(store.studyTimer, .idle)
     }
 
@@ -311,14 +330,29 @@ final class StudyTimerWindowTests: XCTestCase {
     /// VoiceOver hears the running clock on the button itself, to the minute, and can start
     /// Homework, which a sighted user does with Option-click.
     func testVoiceOverHearsTheClockOnTheButtonAndCanStartHomework() {
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, elapsed: 42 * 60 + 5), "42 minutes")
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.start, elapsed: 0), "")
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, elapsed: 0), "")
-        XCTAssertEqual(PageTimerButton.homeworkAction, "Start Homework")
-        // The action runs the Option-click path, which starts Homework on the page.
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, clock: 42 * 60 + 5), "42 minutes")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, clock: 27 * 60 + 39, countsDown: true), "27 minutes left",
+                       "a timer's time left, as the menu bar says it")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.start, clock: 0), "")
+        // The header hands its button what it reads: a timer on the page, 17:21 in.
+        do {
+            let store = makeStore()
+            let controller = makeController(store)
+            controller.startStudy(StudySetup(pageTag: "history", kind: .study, mode: .timer, length: 45 * 60))
+            advance(store, by: 17 * 60 + 21)
+            let reading = PageStudyTime.timerReading(for: "history", in: controller)
+            XCTAssertEqual(PageTimerButton.accessibilityValue(reading.role, clock: reading.clock, countsDown: reading.countsDown),
+                           "27 minutes left", "the header's capsule says the time left, as the menu bar does")
+        }
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, clock: 0), "")
+        XCTAssertEqual(PageTimerButton.optionAction(.homework), "Start Homework")
+        XCTAssertEqual(PageTimerButton.optionAction(.study), "Start Study")
+        // The action runs the Option-click path, which starts the other kind than the last,
+        // Study before anything was started, on the page.
         let store = makeStore()
         let controller = makeController(store)
-        controller.pressPageTimer("history", homework: true)
+        XCTAssertEqual(controller.pageTimerKind(for: "history", option: true), .homework)
+        controller.pressPageTimer("history", option: true)
         XCTAssertEqual(store.runningSession?.kind, .homework)
         XCTAssertEqual(store.runningSession?.pageTag, "history")
     }

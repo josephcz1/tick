@@ -9,8 +9,12 @@ enum MenuBarAction: Hashable {
     case pause
     case resume
     case stop
-    /// Start a session in a class (a page's tag, or `nil` for none) as a kind.
+    /// Start a stopwatch in a class (a page's tag, or `nil` for none) as a kind.
     case start(page: String?, kind: StudySession.Kind)
+    /// Start the quick start card's remembered setup, as `Return` on the card does.
+    case startSetup
+    /// Bring the window forward on the Study view, its card ready.
+    case openStudy
 }
 
 extension StudySession.Kind {
@@ -69,18 +73,25 @@ struct MenuBarLabel: Equatable {
 
     var state: State
 
-    /// The whole minutes the session or the break has lasted, for VoiceOver, which hears
-    /// the time to the minute; 0 while idle.
+    /// The whole minutes the clock shows, for VoiceOver, which hears the time to the
+    /// minute; 0 while idle.
     var minutes: Int
 
-    init(_ timer: StudyTimer, now: Date) {
+    /// `true` while the clock counts a timer down, so VoiceOver hears the time as left.
+    var countsDown: Bool
+
+    /// The label for `timer` at `now`. While running, the clock shows `shown`, the run's
+    /// time as the card counts it (``running(in:)``), or else the session's own length.
+    init(_ timer: StudyTimer, now: Date, shown: TimeInterval? = nil, countsDown: Bool = false) {
         let elapsed: TimeInterval
+        // Only a running clock counts down; idle and a break count nothing down.
+        if case .running = timer { self.countsDown = countsDown } else { self.countsDown = false }
         switch timer {
         case .idle:
             state = .idle
             elapsed = 0
         case .running(let session):
-            elapsed = session.length(now: now)
+            elapsed = shown ?? session.length(now: now)
             state = .running(StudyTime.clock(elapsed))
         case .onBreak(let studyBreak):
             elapsed = studyBreak.length(now: now)
@@ -88,6 +99,22 @@ struct MenuBarLabel: Equatable {
         }
         // Capped far past any real time, so a corrupt start centuries away cannot trap.
         minutes = Int(min(elapsed / 60, 1e12).rounded(.down))
+    }
+
+    /// The label for what `store`'s timer is doing now: while it runs, a timer's time left
+    /// or the stopwatch's run total, as the card counts them.
+    @MainActor static func of(_ store: TaskStore) -> MenuBarLabel {
+        let running = running(in: store)
+        return MenuBarLabel(store.studyTimer, now: store.now, shown: running?.time, countsDown: running?.countsDown ?? false)
+    }
+
+    /// What a running clock shows, the menu bar's and a page header's alike: a timer's time
+    /// left, whole seconds rounded up so it reads `0:00` only at zero, or the stopwatch's
+    /// total across the run's breaks; `nil` unless this Mac's timer is running.
+    @MainActor static func running(in store: TaskStore) -> (time: TimeInterval, countsDown: Bool)? {
+        guard case .running = store.studyTimer, let run = store.currentStudyRun else { return nil }
+        if let left = store.timeLeft(in: run) { return (left.rounded(.up), true) }
+        return (store.timeWorked(in: run), false)
     }
 
     /// The words the item shows, as the evidence reads them: none while idle.
@@ -160,7 +187,7 @@ struct MenuBarLabel: Equatable {
         let name = Self.name(flavor)
         switch state {
         case .idle: return name + ", not timing"
-        case .running: return name + ", timing, " + SpokenTime.length(minutes: minutes)
+        case .running: return name + ", timing, " + SpokenTime.length(minutes: minutes) + (countsDown ? " left" : "")
         case .onBreak: return name + ", on a break, " + SpokenTime.length(minutes: minutes)
         }
     }
@@ -226,9 +253,11 @@ enum MenuBarMenu {
         case separator
     }
 
-    /// The menu for `timer`, its classes named by `className`.
+    /// The menu for `timer`, its classes named by `className`; idle, it starts with the
+    /// card's remembered `setup`.
     static func entries(
         timer: StudyTimer,
+        setup: StudySetup = .standard,
         classes: StudyClasses,
         className: (String?) -> String,
         flavor: AppFlavor,
@@ -238,7 +267,7 @@ enum MenuBarMenu {
         if flavor == .preview { entries.append(.header(flavor.displayName)) }
         switch timer {
         case .idle:
-            break
+            entries += [.action(startTitle(setup, className: className), .startSetup, enabled: enabled), .separator]
         case .running(let session):
             entries += [
                 .status(className(session.pageTag) + " · " + session.kind.title),
@@ -257,7 +286,17 @@ enum MenuBarMenu {
         for kind in [StudySession.Kind.study, .homework] {
             entries.append(.submenu("Start " + kind.title, classEntries(classes, kind: kind, enabled: enabled)))
         }
+        entries += [.separator, .action("Open Study…", .openStudy, enabled: enabled)]
         return entries
+    }
+
+    /// The idle menu's first line, naming the setup it starts: `Start Chem Homework · 45
+    /// min`, `Start World History Study · Stopwatch`, or with no class `Start Homework · 1
+    /// hr`.
+    static func startTitle(_ setup: StudySetup, className: (String?) -> String) -> String {
+        let what = [setup.pageTag.map { className($0) }, setup.kind.title].compactMap { $0 }.joined(separator: " ")
+        let how = setup.mode == .timer ? StudyText.minutes(setup.length) : "Stopwatch"
+        return "Start " + what + " · " + how
     }
 
     /// Recent pages, then the others, then No class, each starting `kind`.
@@ -343,10 +382,16 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
 
     private var isStarted = false
 
-    init(controller: AppController, flavor: AppFlavor, button: NSButton) {
+    /// `Open Study…`: brings the window forward, opening it again when it was closed, on
+    /// the Study view. The app's own environment hands this in; by default the window's
+    /// controller only shows the Study view.
+    let openStudy: @MainActor () -> Void
+
+    init(controller: AppController, flavor: AppFlavor, button: NSButton, openStudy: (@MainActor () -> Void)? = nil) {
         self.controller = controller
         self.flavor = flavor
         self.button = button
+        self.openStudy = openStudy ?? { [controller] in controller.summonStudy() }
         super.init()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -369,7 +414,7 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
 
     /// Write the label when it changed.
     private func show() {
-        let next = MenuBarLabel(store.studyTimer, now: store.now)
+        let next = MenuBarLabel.of(store)
         guard next != label else { return }
         label = next
         next.apply(to: button, flavor: flavor)
@@ -381,6 +426,7 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
     var entries: [MenuBarMenu.Entry] {
         MenuBarMenu.entries(
             timer: store.studyTimer,
+            setup: controller.studyCardSetup,
             classes: store.studyClasses(),
             className: { [store] tag in tag.map { Page.displayName(title: store.page($0)?.title, tag: $0) } ?? "No class" },
             flavor: flavor,
@@ -452,7 +498,9 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
         case .pause: store.pauseTimer()
         case .resume: store.resumeTimer()
         case .stop: store.stopTimer()
-        case .start(let page, let kind): store.startTimer(page: page, kind: kind)
+        case .start(let page, let kind): controller.startStopwatch(page: page, kind: kind)
+        case .startSetup: controller.startStudySetup()
+        case .openStudy: openStudy()
         }
     }
 

@@ -109,6 +109,21 @@ enum StudyText {
         return formatter("j", calendar).string(from: date)
     }
 
+    /// What a timer says at zero: `45 min of Organic Chemistry homework done`, or with no
+    /// class `1 hr 15 min of study done`.
+    static func done(_ done: StudyCountdownDone, className: String?) -> String {
+        let what = [className, done.kind.title.lowercased()].compactMap { $0 }.joined(separator: " ")
+        return minutes(done.length) + " of " + what + " done"
+    }
+
+    /// A timer's length in words: `45 min`, `1 hr`, `1 hr 15 min`.
+    nonisolated static func minutes(_ length: TimeInterval) -> String {
+        let total = Int(min(max(0, length) / 60, 1e9).rounded(.down))
+        let (hours, minutes) = (total / 60, total % 60)
+        guard hours > 0 else { return "\(minutes) min" }
+        return minutes == 0 ? "\(hours) hr" : "\(hours) hr \(minutes) min"
+    }
+
     /// Formatters are built per calendar, as the list's are, and cached by template,
     /// timezone and locale.
     private static var formatters: [String: DateFormatter] = [:]

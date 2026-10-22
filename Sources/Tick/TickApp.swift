@@ -67,7 +67,9 @@ final class AppEnvironment {
             openDatabase: { try TaskDatabase.open(at: databaseURL.get()) },
             session: session,
             sync: sync,
-            flavor: flavor)
+            flavor: flavor,
+            studyNotifier: SystemStudyNotifier(),
+            studySound: SystemStudySound())
     }
 
     /// The scene id of the one window.
@@ -139,7 +141,9 @@ final class AppEnvironment {
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
         session: (any SessionState)? = UserDefaultsSessionState(),
         sync: AppSyncConfiguration? = nil,
-        flavor: AppFlavor = .standard
+        flavor: AppFlavor = .standard,
+        studyNotifier: any StudyNotifier = QuietStudyNotifier(),
+        studySound: any StudySound = QuietStudySound()
     ) {
         self.flavor = flavor
         self.syncConfiguration = sync
@@ -167,7 +171,9 @@ final class AppEnvironment {
             session: session
         )
         self.store = store
-        self.controller = AppController(store: store, flavor: flavor)
+        // A timer's sound and notification are the app's alone: an environment a test
+        // builds stays quiet.
+        self.controller = AppController(store: store, flavor: flavor, studyNotifier: studyNotifier, studySound: studySound)
         self.dockBadge = DockBadge(store: store)
         controller.isPersistenceReady = false
         controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"
@@ -473,12 +479,15 @@ final class AppEnvironment {
 
     /// Bring Tick and its window forward: un-hiding, un-minimizing, or opening the window
     /// again when it was closed, which leaves Tick running in the menu bar.
-    func showMainWindow() {
+    ///
+    /// The window is looked for among `windows`, the app's own unless a test hands in the
+    /// ones its environment has.
+    func showMainWindow(among windows: [NSWindow]? = nil) {
         let app = NSApplication.shared
         app.unhide(nil)
         app.activate(ignoringOtherApps: true)
 
-        if let window = Self.mainWindow(in: app.windows) {
+        if let window = Self.mainWindow(in: windows ?? app.windows) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else if let openMainWindow {
@@ -489,6 +498,14 @@ final class AppEnvironment {
     }
 
     // MARK: The menu bar timer
+
+    /// The menu bar's `Open Study…`: bring the window forward, opening it again when it was
+    /// closed, on the Study view with its quick start card ready. `windows` is as for
+    /// ``showMainWindow(among:)``.
+    func openStudy(among windows: [NSWindow]? = nil) {
+        showMainWindow(among: windows)
+        controller.summonStudy()
+    }
 
     /// Put the study timer in the menu bar, for the life of the process. Idempotent.
     ///
@@ -506,7 +523,9 @@ final class AppEnvironment {
             NSStatusBar.system.removeStatusItem(item)
             return
         }
-        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button)
+        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button, openStudy: { [weak self] in
+            self?.openStudy()
+        })
         item.menu = timer.menu
         timer.start()
         statusItem = item

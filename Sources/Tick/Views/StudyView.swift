@@ -4,9 +4,10 @@ import TickCore
 
 // MARK: - The Study view
 
-/// The Study view, in place of the list: the totals for today, this week, this month and
-/// all time; time by class and Homework against Study for the period picked; the week
-/// graphic, closed until opened; and a day's sessions, newest first.
+/// The Study view, in place of the list: the quick start card, a classic clock; the
+/// totals for today, this week, this month and all time; time by class and Homework
+/// against Study for the period picked; the week graphic, closed until opened; and a day's
+/// sessions, newest first.
 ///
 /// Only the live times redraw with the study timer: the running session's clock once a
 /// second, and once a minute (``AppController/studyClock``) the totals, the classes and the
@@ -21,6 +22,7 @@ struct StudyView: View {
         let today = store.sectionDate
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
+                StudyCardView(controller: controller)
                 StudyTotalsView(controller: controller, today: today)
                 StudyBreakdownView(controller: controller, today: today)
                 StudyWeekSection(controller: controller, today: today)

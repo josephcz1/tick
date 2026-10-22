@@ -118,6 +118,44 @@ public final class TaskStore {
         didSet { session?.timerSeen = timerSeen }
     }
 
+    /// What the Study view's quick start card starts: the class, kind, mode and length
+    /// last chosen or last started on this Mac. Written through to ``session``, so it
+    /// survives a quit, and never synced.
+    ///
+    /// Every start records its class, kind and mode here (see ``startStudy(_:)``), so the
+    /// card and `Return` start what was used last; the card's own choices write it too.
+    public var studySetup: StudySetup {
+        didSet { if studySetup != oldValue { session?.studySetup = studySetup } }
+    }
+
+    /// The run the study clock is on, or `nil`: the timer's length and the sessions it
+    /// started, so the card counts the run's total across breaks and a countdown only the
+    /// time worked. Written through to ``session``, and never synced.
+    ///
+    /// Changed only by the timer's intents and their undo, through ``setStudyRun(_:)``, and
+    /// by a countdown reaching zero (``finishCountdownIfDue()``).
+    public private(set) var studyRun: StudyRun? {
+        didSet { session?.studyRun = studyRun }
+    }
+
+    /// Called when a timer reaches zero and ends its run, wherever that is noticed: a beat,
+    /// a timer action, or the launch after it passed while Tick was not running. The app
+    /// plays its sound and posts its notification from here.
+    @ObservationIgnored
+    public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
+
+    /// Where every study timer step is filed on the undo stacks, every run's Start, Pause,
+    /// Resume and Stop, the ending of a run a Start replaced, and every edit, Set End or
+    /// delete of a session while it runs: one target for them all, so a timer reaching zero
+    /// takes every one of them off both stacks, and no undo or redo can delete time a run
+    /// recorded, the timer's or one before it, or bring a session back running past zero
+    /// (``finishCountdownIfDue()``). Task edits, and fixes to sessions already ended, are
+    /// filed under the store, and keep their undo.
+    ///
+    /// Held for the life of the store, since the undo manager does not retain its targets.
+    @ObservationIgnored
+    let timerUndo = TimerUndo()
+
     /// The last reading of the wall clock beside the clock that is never set, which
     /// ``followClockSetting()`` compares the next reading with to tell the time that really
     /// passed from the Mac's clock being set.
@@ -314,6 +352,8 @@ public final class TaskStore {
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
         self.studyBreak = session?.studyBreak
         self.timerSeen = session?.timerSeen
+        self.studySetup = session?.studySetup ?? .standard
+        self.studyRun = session?.studyRun
         self.clockReading = (clock.now, clock.uptime)
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
@@ -350,6 +390,8 @@ public final class TaskStore {
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         // Before the roll, which moves `lastSeenAt` on to now.
         settleClockSetBackWhileAway()
+        // A timer whose zero passed while Tick was not running ends at its zero now.
+        finishCountdownIfDue()
         noteTimerSeen()
         rollDayForwardIfNeeded()
         applyHeldIncoming()
@@ -892,9 +934,17 @@ public final class TaskStore {
     /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
     /// This is the single path every intent method funnels through.
     public func perform(_ command: any Command) {
+        perform(command, undoTarget: nil)
+    }
+
+    /// ``perform(_:)``, with its undo filed under `undoTarget` rather than the store, so the
+    /// steps filed under one target can be taken off the stacks together
+    /// (``forgetUndo(of:)``), as the study timer's steps are once any timer reaches zero
+    /// (``timerUndo``).
+    func perform(_ command: any Command, undoTarget: TimerUndo?) {
         keepingSelectionOnScreen {
             let changes = command.apply(to: self)
-            registerUndo(for: command)
+            register(command, replaying: .backward, target: undoTarget)
             enqueue(changes)
             leaveVanishedPage()
         }
@@ -1038,6 +1088,12 @@ public final class TaskStore {
         }
     }
 
+    /// Take every undo and redo step filed under `target` off the stacks.
+    func forgetUndo(of target: TimerUndo) {
+        undoRevision &+= 1
+        undoManager?.removeAllActions(withTarget: target)
+    }
+
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
     /// re-applies it, naming the action ``Command/undoName``.
     ///
@@ -1080,16 +1136,27 @@ public final class TaskStore {
     ///
     /// When the manager does not group by event - which is how tests drive it - each
     /// step gets its own group, so one `undo()` reverses exactly one command.
-    private func register(_ command: any Command, replaying direction: Replay) {
+    ///
+    /// The step is filed under `target`, or the store when it is `nil`, and its opposite
+    /// under the same, so a target's steps can be forgotten together.
+    private func register(_ command: any Command, replaying direction: Replay, target: TimerUndo? = nil) {
         // Every registration and every replay passes through here, so this is the one
         // place the stacks can change: bump the revision the menu observes.
         undoRevision &+= 1
         guard let undoManager else { return }
         let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
         if opensGroup { undoManager.beginUndoGrouping() }
-        undoManager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated {
-                store.replay(command, direction)
+        if let target {
+            undoManager.registerUndo(withTarget: target) { [weak self] target in
+                MainActor.assumeIsolated {
+                    self?.replay(command, direction, target: target)
+                }
+            }
+        } else {
+            undoManager.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    store.replay(command, direction, target: nil)
+                }
             }
         }
         undoManager.setActionName(command.undoName)
@@ -1098,16 +1165,16 @@ public final class TaskStore {
 
     /// Run one replay step and register the opposite one, which the undo manager files
     /// on the other stack because it is mid-undo or mid-redo.
-    private func replay(_ command: any Command, _ direction: Replay) {
+    private func replay(_ command: any Command, _ direction: Replay, target: TimerUndo?) {
         keepingSelectionOnScreen {
             switch direction {
             case .backward:
                 let changes = command.revert(in: self)
-                register(command, replaying: .forward)
+                register(command, replaying: .forward, target: target)
                 enqueue(changes)
             case .forward:
                 let changes = command.reapply(to: self)
-                register(command, replaying: .backward)
+                register(command, replaying: .backward, target: target)
                 enqueue(changes)
             }
             leaveVanishedPage()
@@ -1435,6 +1502,12 @@ public final class TaskStore {
     func setStudyBreak(_ studyBreak: StudyBreak?) {
         guard self.studyBreak != studyBreak else { return }
         self.studyBreak = studyBreak
+    }
+
+    /// Set or clear the study clock's run. Only the timer's commands call this.
+    func setStudyRun(_ studyRun: StudyRun?) {
+        guard self.studyRun != studyRun else { return }
+        self.studyRun = studyRun
     }
 
     /// Replace every study session in memory, as a load does.

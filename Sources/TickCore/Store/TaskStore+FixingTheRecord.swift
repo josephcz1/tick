@@ -97,8 +97,21 @@ extension TaskStore {
             field.assign(field.value(of: edited), to: &new)
         }
         new.updatedAt = now
-        perform(EditSession(id: current.id, previous: current, new: new, fields: fields, undoName: undoName))
+        perform(EditSession(id: current.id, previous: current, new: new, fields: fields, undoName: undoName),
+                undoTarget: undoTarget(touching: current))
         return nil
+    }
+
+    /// Where a change to `session` is filed on the undo stacks: with the study timer's own
+    /// steps while it is running, this Mac's timer's or any other, so a timer reaching zero
+    /// takes it off the stacks with them (``timerUndo``) and no undo can reopen time after
+    /// a zero; with the store, keeping its undo, for a session already ended.
+    ///
+    /// A guard that refused every revert giving an ended session no end was weighed and
+    /// rejected: undoing a Stop must do exactly that, so the guard would need to tell the
+    /// timer's reverts from every other, where filing them together needs no exception.
+    private func undoTarget(touching session: StudySession) -> TimerUndo? {
+        session.isRunning ? timerUndo : nil
     }
 
     /// Record time studied without the timer, `Add Time…`: a session in `page`'s class (a
@@ -121,7 +134,8 @@ extension TaskStore {
     /// session back running from the same start.
     public func deleteSession(_ id: UUID, undoName: String = "Delete Session") {
         guard let session = sessions[id] else { return }
-        perform(EditSession(id: id, previous: session, new: nil, fields: [], undoName: undoName))
+        perform(EditSession(id: id, previous: session, new: nil, fields: [], undoName: undoName),
+                undoTarget: undoTarget(touching: session))
     }
 
     /// `true` while `session` is the one this Mac's timer is running, which only the timer

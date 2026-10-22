@@ -33,12 +33,12 @@ final class MenuBarTimerTests: XCTestCase {
     private func makeTimer(
         _ store: TaskStore, flavor: AppFlavor = .standard, scheduler: TickScheduler = TickScheduler(),
         activity: RecordingActivity = RecordingActivity(), notifications: NotificationCenter = NotificationCenter(),
-        button: NSButton = NSButton()
+        button: NSButton = NSButton(), notifier: RecordingNotifier = RecordingNotifier(), sound: RecordingSound = RecordingSound()
     ) -> (MenuBarTimer, AppController) {
         // A menu item's action is sent through the application, which must exist.
         _ = NSApplication.shared
         let ticker = StudyTicker(store: store, scheduler: scheduler, activity: activity, notifications: notifications)
-        let controller = AppController(store: store, studyTicker: ticker)
+        let controller = AppController(store: store, studyTicker: ticker, studyNotifier: notifier, studySound: sound)
         let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button)
         timer.start()
         return (timer, controller)
@@ -83,24 +83,30 @@ final class MenuBarTimerTests: XCTestCase {
     /// Every action the menu could ever hold, for the pages there are.
     private func candidates(_ store: TaskStore) -> [MenuBarAction] {
         let classes = store.sidebarPages().map { Optional($0.tag) } + [nil]
-        return [.pause, .resume, .stop] + classes.flatMap { page in
+        return [.pause, .resume, .stop, .startSetup] + classes.flatMap { page in
             StudySession.Kind.allCases.map { MenuBarAction.start(page: page, kind: $0) }
         }
     }
 
     /// The oracle, independent of the menu: an action is allowed when its intent, run on
     /// the store, does something, which it records as an undo step. Undone at once, so the
-    /// next candidate starts from the same state.
+    /// next candidate starts from the same state. `Open Study…` changes no timer and is
+    /// always offered.
     private func allowed(_ store: TaskStore) -> Set<MenuBarAction> {
-        var allowed: Set<MenuBarAction> = []
+        var allowed: Set<MenuBarAction> = [.openStudy]
         for action in candidates(store) {
             let before = store.studyTimer
+            let setup = store.studySetup
             switch action {
             case .pause: store.pauseTimer()
             case .resume: store.resumeTimer()
             case .stop: store.stopTimer()
             case .start(let page, let kind): store.startTimer(page: page, kind: kind)
+            // The card's setup starts only while nothing runs, as `Return` on the card.
+            case .startSetup: if store.studyTimer == .idle { store.startStudy(store.studySetup) }
+            case .openStudy: break
             }
+            store.studySetup = setup
             guard undo.canUndo else { continue }
             allowed.insert(action)
             undo.undo()
@@ -120,7 +126,10 @@ final class MenuBarTimerTests: XCTestCase {
             XCTAssertEqual(offered.contains(.pause), state == .running, "Pause only while running")
             XCTAssertEqual(offered.contains(.resume), state == .onBreak, "Resume only on a break")
             XCTAssertEqual(offered.contains(.stop), state != .idle, "Stop while running or on a break")
-            XCTAssertEqual(offered.subtracting([.pause, .resume, .stop]).count, 3 * 2, "every class, as both kinds, always")
+            XCTAssertEqual(offered.contains(.startSetup), state == .idle, "the remembered setup only while idle")
+            XCTAssertTrue(offered.contains(.openStudy), "Open Study… always")
+            XCTAssertEqual(offered.subtracting([.pause, .resume, .stop, .startSetup, .openStudy]).count, 3 * 2,
+                           "every class, as both kinds, always")
         }
     }
 
@@ -191,13 +200,182 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(unfiled.kind, .homework)
     }
 
+    // MARK: - The quick start card from the menu bar
+
+    /// Idle, the menu's first item names the card's remembered setup and starts it, through
+    /// the one path every start takes, which asks to post notifications the first time a
+    /// timer starts; a class whose page has gone is named and started as No class; at
+    /// `Done` the item is back for the next.
+    func testTheIdleMenusFirstItemStartsTheRememberedSetupAndNamesIt() throws {
+        let store = makeStore()
+        store.renamePage("math", to: "Chem")
+        let notifier = RecordingNotifier()
+        let (timer, _) = makeTimer(store, notifier: notifier)
+        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 45 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start Chem Homework · 45 min", .startSetup, enabled: true))
+
+        timer.rebuildMenu()
+        XCTAssertEqual(timer.menu.items.first?.title, "Start Chem Homework · 45 min")
+        timer.menu.performActionForItem(at: 0)
+        guard case .running(let session) = store.studyTimer else { return XCTFail("started from the menu") }
+        XCTAssertEqual(session.pageTag, "math")
+        XCTAssertEqual(session.kind, .homework)
+        XCTAssertEqual(store.currentStudyRun?.countdown, 45 * 60)
+        XCTAssertEqual(notifier.asks, 1, "asked as the card asks")
+        XCTAssertFalse(MenuBarMenu.offered(timer.entries).contains(.startSetup), "running: Pause and Stop instead")
+
+        advance(store, by: 46 * 60)
+        timer.tick()
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + 45 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start Chem Homework · 45 min", .startSetup, enabled: true), "Done: ready again")
+        timer.perform(.startSetup)
+        XCTAssertEqual(notifier.asks, 1, "asked once a launch")
+        store.stopTimer()
+
+        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: 45 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start History Study · Stopwatch", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: "gone", kind: .homework, mode: .timer, length: 75 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start Homework · 1 hr 15 min", .startSetup, enabled: true))
+        timer.perform(.startSetup)
+        XCTAssertNil(store.runningSession?.pageTag)
+    }
+
+    /// The label counts a timer down, its time left whole seconds rounded up, and a
+    /// stopwatch up, the run's total across its breaks, as the card does; a page's running
+    /// capsule shows the same time.
+    func testTheClockShowsTheTimeLeftForATimerAndTheRunTotalForAStopwatch() {
+        let store = makeStore()
+        let (timer, controller) = makeTimer(store)
+        controller.startStopwatch(page: "history", kind: .study)
+        advance(store, by: 10 * 60 + 5)
+        store.pauseTimer()
+        advance(store, by: 3 * 60)
+        timer.tick()
+        XCTAssertEqual(timer.label?.text, "Break 3:00")
+        store.resumeTimer()
+        advance(store, by: 2 * 60)
+        timer.tick()
+        XCTAssertEqual(timer.label?.text, "12:05", "the stopwatch's run total")
+        XCTAssertEqual(MenuBarLabel.running(in: store)?.time, 12 * 60 + 5, "as a page's capsule shows it")
+        store.stopTimer()
+
+        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 45 * 60)
+        controller.startStudySetup()
+        advance(store, by: 0.4)
+        timer.tick()
+        XCTAssertEqual(timer.label?.text, "45:00", "a second shows until it has gone")
+        advance(store, by: 17 * 60 + 21 - 0.4)
+        timer.tick()
+        XCTAssertEqual(timer.label?.text, "27:39", "the time left")
+        XCTAssertEqual(timer.label?.countsDown, true)
+        XCTAssertEqual(timer.button.accessibilityLabel(), "Tick study timer, timing, 27 minutes left")
+        store.pauseTimer()
+        advance(store, by: 5 * 60)
+        store.resumeTimer()
+        advance(store, by: 60)
+        timer.tick()
+        XCTAssertEqual(timer.label?.text, "26:39", "a break uses none of it")
+    }
+
+    /// A timer reaching zero with the window closed, the menu bar's beat alone running,
+    /// ends its session at zero, plays the sound and posts the notification once, and the
+    /// label goes back to idle.
+    func testATimerReachingZeroWithTheWindowClosedEndsItsSessionAtZero() async throws {
+        let clock = SteppingClock(now: AppFixtures.now, calendar: AppFixtures.calendar)
+        let store = makeStore(clock: clock)
+        let scheduler = TickScheduler()
+        let sound = RecordingSound()
+        let notifier = RecordingNotifier()
+        let (timer, _) = makeTimer(store, scheduler: scheduler, notifier: notifier, sound: sound)
+        store.studySetup = StudySetup(pageTag: nil, kind: .study, mode: .timer, length: 25 * 60)
+        timer.perform(.startSetup)
+        let session = try XCTUnwrap(store.runningSession)
+        await settle()
+        var beats = 0
+        while store.studyTimer != .idle, beats < 2_000 {
+            let delay = try XCTUnwrap(scheduler.delays.last)
+            clock.advance(by: Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
+            scheduler.runPending()
+            beats += 1
+        }
+        XCTAssertEqual(beats, 1_500, "a beat for each second of the countdown")
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + 25 * 60)
+        XCTAssertEqual(timer.label?.state, .idle)
+        XCTAssertEqual(sound.plays, 1)
+        XCTAssertEqual(notifier.posted, ["25 min of study done"])
+    }
+
+    /// A stopwatch run of 20 minutes, stopped, then a timer started from the menu's first
+    /// item and run to zero: `Cmd-Z` keeps both runs' sessions and the timer's `Done`, and
+    /// undoes the task edit made before them.
+    func testCmdZAfterAMenuTimersZeroKeepsTheRunBeforeIt() throws {
+        let store = makeStore()
+        let (timer, controller) = makeTimer(store)
+        let task = store.add(title: "read chapter 5")
+        controller.startStopwatch(page: "history", kind: .study)
+        let first = try XCTUnwrap(store.runningSession)
+        advance(store, by: 20 * 60)
+        timer.perform(.stop)
+        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 25 * 60)
+        timer.perform(.startSetup)
+        let second = try XCTUnwrap(store.runningSession)
+        advance(store, by: 30 * 60)
+        timer.tick()
+        let recorded = store.sessions
+        XCTAssertEqual(recorded[first.id]?.length(now: store.now), 20 * 60)
+        XCTAssertEqual(recorded[second.id]?.length(now: store.now), 25 * 60)
+
+        store.undo()
+        XCTAssertNil(store.task(id: task.id), "Cmd-Z undoes the task edit before the runs")
+        XCTAssertEqual(store.sessions, recorded)
+        XCTAssertEqual(controller.studyCardPhase, .done)
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    /// `Open Study…` is always offered and shows the Study view with its card ready; the
+    /// app hands in its own, which also brings the window back.
+    func testOpenStudyShowsTheCard() {
+        let store = makeStore()
+        let (timer, controller) = makeTimer(store)
+        controller.perform(.show(.inbox))
+        timer.perform(.openStudy)
+        XCTAssertEqual(store.destination, .study)
+        XCTAssertEqual(store.focus, .browsing, "Return reaches the card")
+        var opened = 0
+        let own = MenuBarTimer(controller: controller, flavor: .standard, button: NSButton(), openStudy: { opened += 1 })
+        own.perform(.openStudy)
+        XCTAssertEqual(opened, 1)
+    }
+
+    /// The app's own `Open Study…`, its environment's window closed: it asks the scene to
+    /// open the window again, as a Dock click and Quick Capture do, and shows the Study view.
+    /// What proves the window then shows is SwiftUI's `openWindow`, which only a running app
+    /// has; a counter stands in for it, and the environment's windows are none, whatever
+    /// windows other tests leave open in the process.
+    func testOpenStudyWithTheWindowClosedAsksTheSceneToOpenItOnTheStudyView() async throws {
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil)
+        await environment.load()
+        var reopened = 0
+        environment.openMainWindow = { reopened += 1 }
+        environment.controller.perform(.show(.inbox))
+        environment.openStudy(among: [])
+        XCTAssertEqual(reopened, 1, "the closed window is opened again")
+        XCTAssertEqual(environment.store.destination, .study)
+        XCTAssertEqual(environment.store.focus, .browsing, "Return reaches the card")
+    }
+
     // MARK: - What the menu says
 
     func testTheMenuNamesTheRunningClassAndKind() {
         let store = makeStore()
         store.renamePage("history", to: "World History")
         let (timer, _) = makeTimer(store)
-        XCTAssertEqual(timer.entries.first, .submenu("Start Study", classes(store, .study)), "idle: only Start")
+        XCTAssertEqual(Array(timer.entries.prefix(3)), [
+            .action("Start Study · Stopwatch", .startSetup, enabled: true),
+            .separator,
+            .submenu("Start Study", classes(store, .study)),
+        ], "idle: the remembered setup, then Start")
+        XCTAssertEqual(timer.entries.last, .action("Open Study…", .openStudy, enabled: true))
 
         store.startTimer(page: "history", kind: .study)
         XCTAssertEqual(Array(timer.entries.prefix(4)), [
@@ -231,11 +409,12 @@ final class MenuBarTimerTests: XCTestCase {
         advance(store, by: 600)
         store.stopTimer()
         let (timer, _) = makeTimer(store)
-        guard case .submenu(let title, let entries) = timer.entries.first else { return XCTFail("Start first while idle") }
-        XCTAssertEqual(title, "Start Study")
-        XCTAssertEqual(entries.map(\.title), ["Chem", "Math", "-", "Art", "History", "-", "No class"])
-        guard case .submenu(let homework, _) = timer.entries.last else { return XCTFail("Start Homework last") }
-        XCTAssertEqual(homework, "Start Homework")
+        let submenus = timer.entries.compactMap { entry -> (String, [MenuBarMenu.Entry])? in
+            guard case .submenu(let title, let entries) = entry else { return nil }
+            return (title, entries)
+        }
+        XCTAssertEqual(submenus.map(\.0), ["Start Study", "Start Homework"])
+        XCTAssertEqual(submenus.first?.1.map(\.title), ["Chem", "Math", "-", "Art", "History", "-", "No class"])
     }
 
     /// The preview's item and menu say `Tick Preview`, so the two are never taken for one

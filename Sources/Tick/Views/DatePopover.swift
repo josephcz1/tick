@@ -30,7 +30,8 @@ enum PopoverFocus: Hashable {
 ///
 /// A sentence on top says what the task has (`Do today`, `Due Fri`, `Do Mon · due Fri`,
 /// `No date`). Then four presets, each showing its **resolved** date so "next week" is
-/// never a guess, and each setting the day to do it; a text field that reads the same
+/// never a guess, unless the date would only repeat its name (`Today`, `Tomorrow`), and
+/// each setting the day to do it; a text field that reads the same
 /// words as capture, so `friday` sets the day and `by friday` the deadline; a mini month
 /// grid with today outlined and the day to do it filled, which sets the day; and
 /// `No date`, which takes away the day and the deadline.
@@ -124,18 +125,14 @@ struct DatePopover: View {
                 let shortcut = Self.presetOrder[index]
                 row(
                     title: shortcut.title,
-                    trailing: resolvedText(for: shortcut),
+                    trailing: InputDateFormatting.presetDetail(
+                        for: shortcut, on: controller.resolvedDate(for: shortcut), now: store.now, calendar: calendar) ?? "",
                     isFocused: focus == .preset(index)
                 ) {
                     commit(shortcut)
                 }
             }
         }
-    }
-
-    private func resolvedText(for shortcut: DateShortcut) -> String {
-        guard let date = controller.resolvedDate(for: shortcut) else { return "" }
-        return InputDateFormatting.day(date, now: store.now, calendar: calendar)
     }
 
     // MARK: Text field

@@ -130,6 +130,9 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
 - A task is dragged with its subtasks: the stack hides the task's block and draws a lifted copy of it, task and subtasks, in an overlay above the whole stack, following the pointer.
   A `LazyVStack` draws its rows in order whatever their `zIndex`, so offsetting the row inside the stack slid it under every row below it; the evidence's window capture caught that.
   Subtask rows have no drag gesture of their own, and a drop lands between tasks' blocks, never among a task's subtasks.
+  The 2 pt drop line is drawn under the lifted copy, so it never runs across the words being carried; where the copy covers the place it will land, the copy itself shows it.
+- Nothing a drag may have begun on is rebuilt mid-gesture: a mask wrapped in an `if` around a row's title, toggled when the drag started and hid the `+`, rebuilt the title and the drag never ended.
+  The `+`'s fade is an overlay for that reason.
 - `DragGesture` has no cancellation callback, and autoscroll can carry the dragged row out of the `LazyVStack`'s realised range, which destroys the view that owns the gesture. The row's `onDisappear` ends the drag for exactly that case; without it `drag` would stay non-nil, the list would freeze on its snapshot and the day roll would be deferred for the rest of the session.
 
 ## What would make me switch to `NSTableView`

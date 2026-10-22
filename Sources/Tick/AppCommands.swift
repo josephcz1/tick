@@ -911,17 +911,47 @@ final class AppController {
     /// - Edit Title on the row already being edited changes nothing: the user is already
     ///   where they asked to be, and restarting would lose the caret.
     /// - Capture focus is dismissed *without* clearing the half-typed draft.
+    /// - Settling the edit lets in changes from the other Mac that waited for it, so the
+    ///   row may be gone, or Complete may now be on a task already ticked off there: then
+    ///   the item does nothing rather than act on a row the user no longer sees.
     func perform(_ action: AppAction, onRow taskID: UUID) {
         guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, action.requiresSelection,
-              store.task(id: taskID) != nil else { return }
+              let shown = store.task(id: taskID) else { return }
         if let editingID = store.focus.editingTaskID {
             if action == .beginInlineEdit, editingID == taskID { return }
             finishInlineEdit()
             store.endUndoEntry()
+            guard let settled = store.task(id: taskID),
+                  action != .toggleComplete || settled.isCompleted == shown.isCompleted else { return }
         }
         store.selectedTaskID = taskID
         if store.focus == .capturing { transition(.captureDismissed) }
         perform(action)
+    }
+
+    /// A click on a row's checkbox, a task's or a subtask's, which showed `shownDone`: tick
+    /// the row off, or reopen it.
+    ///
+    /// It moves on from an open edit first, as a click on a row does, so what was typed is
+    /// kept: a title, or the add row's draft as a subtask, added before the tick lands, so
+    /// nothing is ever added to a task already ticked off. The tick is an undo step of its
+    /// own. The add row therefore closes whenever a checkbox is clicked, its own task's and
+    /// the one of a last open subtask that ticks off its task included, so it never stays
+    /// open under a task that has been ticked off.
+    ///
+    /// Changes from the other Mac wait while an edit is open, and settling it lets them in.
+    /// The click meant the opposite of what the checkbox showed, so when they have already
+    /// done that (the other Mac ticked the task off), or deleted the row, it does nothing:
+    /// a click that meant "done" never reopens a task.
+    func toggleComplete(_ id: UUID, shownDone: Bool) {
+        guard acceptsInput else { return }
+        touch()
+        if store.focus.editingTaskID != nil {
+            finishInlineEdit()
+            store.endUndoEntry()
+        }
+        guard store.task(id: id)?.isCompleted == shownDone else { return }
+        store.toggleComplete(id)
     }
 
     /// Start an inline edit on a specific row: a double-click, or the row menu's Edit Title.

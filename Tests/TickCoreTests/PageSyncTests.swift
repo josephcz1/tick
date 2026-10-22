@@ -66,7 +66,7 @@ final class PageSyncTests: XCTestCase {
         XCTAssertEqual(decode(op), .unsupported("op archive"))
     }
 
-    func testPageLinesNoTickWroteAreSkipped() {
+    func testPageLinesNoTickWritesDecodeAsMalformed() {
         let lines = [
             // Pages arrived with format 2.
             #"{"count":0,"device":"d","gen":"g","op":"delete","seq":1,"subject":"page","page":"school","v":1,"wall":1}"#,

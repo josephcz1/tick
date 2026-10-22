@@ -365,7 +365,8 @@ struct FocusHandoffSurface: View {
                 ),
                 onSelectTag: { controller.openPage($0) },
                 rowMenu: controller.rowMenuPresenter,
-                onClearDone: { controller.perform(.clearDone) }
+                onClearDone: { controller.perform(.clearDone) },
+                onToggleComplete: { controller.toggleComplete($0, shownDone: $1) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

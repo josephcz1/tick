@@ -41,6 +41,11 @@ struct TaskListView: View {
     /// The Done header's Clear button, routed to the controller like the menu item.
     let onClearDone: () -> Void
 
+    /// A click on a row's checkbox, with whether it showed the row ticked off. The
+    /// controller moves on from an open edit first. See
+    /// ``AppController/toggleComplete(_:shownDone:)``.
+    let onToggleComplete: (UUID, Bool) -> Void
+
     /// Groups the user has explicitly opened or closed, overriding the defaults
     /// (Done starts collapsed; a month collapses past 15 rows).
     @State private var collapseOverrides: [ListGroup: Bool] = [:]
@@ -65,7 +70,8 @@ struct TaskListView: View {
         notesPopover: RowPopoverPresenter,
         onSelectTag: @escaping (String) -> Void,
         rowMenu: RowMenuPresenter,
-        onClearDone: @escaping () -> Void
+        onClearDone: @escaping () -> Void,
+        onToggleComplete: @escaping (UUID, Bool) -> Void
     ) {
         self.store = store
         self._selection = selection
@@ -76,6 +82,7 @@ struct TaskListView: View {
         self.onSelectTag = onSelectTag
         self.rowMenu = rowMenu
         self.onClearDone = onClearDone
+        self.onToggleComplete = onToggleComplete
     }
 
     var body: some View {
@@ -105,8 +112,10 @@ struct TaskListView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .coordinateSpace(listSpace)
-                .overlay(alignment: .top) { liftedBlock }
+                // The line marks a place in the list, so it is under the block lifted above
+                // it, never across the words being carried.
                 .overlay(alignment: .top) { insertionIndicator }
+                .overlay(alignment: .top) { liftedBlock }
                 .background { ScrollViewBridge(controller: scroll) }
                 .padding(.bottom, Theme.sectionHeaderTopPadding)
                 .animation(Theme.rollAnimation, value: layoutSignature)
@@ -217,8 +226,10 @@ struct TaskListView: View {
                 notesPopover: notesPopover,
                 onSelectTag: onSelectTag,
                 onSelect: { select(task.id) },
-                onToggleComplete: { toggleComplete(task.id) },
-                showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !task.isCompleted && !hasAddRow,
+                onToggleComplete: { onToggleComplete(task.id, task.isCompleted) },
+                // Nor over its title's own edit, whose caret would go under the `+`'s fade.
+                showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !task.isCompleted && !hasAddRow
+                    && focus.editingTaskID != task.id,
                 onHover: { inside in hover(task.id, inside: inside, isLifted: isLifted) },
                 onAddSubtask: { addSubtask(to: task.id) }
             )
@@ -237,7 +248,7 @@ struct TaskListView: View {
                     showsSeparator: isLastStep && !hasAddRow && !isLast && selection != step.id && !nextIsSelected,
                     focus: $focus,
                     editor: editor,
-                    onToggleComplete: { toggleComplete(step.id) }
+                    onToggleComplete: { onToggleComplete(step.id, step.isCompleted) }
                 )
                 .id(isLifted ? AnyHashable("lifted-\(step.id)") : AnyHashable(step.id))
                 .onTapGesture(count: 2) { beginEditing(step.id) }
@@ -336,7 +347,8 @@ struct TaskListView: View {
     }
 
     /// The 2 pt bar showing where the dragged row will land. Drawn in content
-    /// coordinates, so it stays put while the list autoscrolls beneath it.
+    /// coordinates, so it stays put while the list autoscrolls beneath it, and under the
+    /// lifted block: where the block covers the place, the block itself shows it.
     @ViewBuilder
     private var insertionIndicator: some View {
         if let plan = drag?.plan {
@@ -499,23 +511,6 @@ struct TaskListView: View {
         selection = id
         store.selectedTaskID = id
         focus = .browsing
-    }
-
-    /// A click on a row's checkbox, a task's or a subtask's. It moves on from an open edit
-    /// first, as a click on a row does, so what was typed is kept: a title, or the add
-    /// row's draft as a subtask, added before the tick lands, so nothing is ever added to
-    /// a task already ticked off. The tick is an undo step of its own.
-    ///
-    /// The add row therefore closes whenever a checkbox is clicked, its own task's and the
-    /// one of a last open subtask that ticks off its task included, so it never stays open
-    /// under a task that has been ticked off.
-    private func toggleComplete(_ id: UUID) {
-        store.clearAwaySummary()
-        if focus.editingTaskID != nil {
-            editor.finish()
-            store.endUndoEntry()
-        }
-        store.toggleComplete(id)
     }
 
     /// Double-click. It goes through the controller rather than writing `focus` here, so

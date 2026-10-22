@@ -9,7 +9,7 @@ enum TaskDatabaseError: Error, CustomStringConvertible {
     /// A stored `id` or `parent_id` is not a UUID string.
     case malformedIdentifier(String)
 
-    /// A stored page's tag is not a tag, or its kind is not one Tick knows.
+    /// A stored page's tag is not a tag.
     case malformedPage(String)
 
     var description: String {

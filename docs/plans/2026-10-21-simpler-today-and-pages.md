@@ -1,6 +1,6 @@
 # Simpler Today and Pages
 
-Status: draft for Joseph's review, not yet built.
+Status: Built; awaiting Joseph's verdict on a fresh preview.
 Revises [Today and Pages](2026-10-17-today-and-pages.md), which is built on `feat/today-and-pages` but not shipped, after Joseph tried its preview.
 
 ## Goal
@@ -220,6 +220,18 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   `Cmd-Z` in the empty row reaches only the row's own subtasks, as the slice 5 decisions above now say; it once undid whatever came last, such as a task ticked off just before the row opened;
   changes from the other Mac already wait while the add row is open, as for any edit (`TaskStore.isInteracting`), so they never delete or tick off its task under it; the one way in was a click on a `+` that settles another open edit or popover, which lets the waiting changes in just before the row opens, and the row then opened under a task they had deleted, leaving the focus machine in an edit with no field; `beginAddingSubtask` now asks again, once what was open has settled, whether the task can take a subtask, the same question the `+` is offered by, and opens nothing when it cannot, so no hook after remote changes is needed;
   a checkbox's VoiceOver name for a title made only of tags was already the title whole (`Mark #school as done`), since `Tags.strippingTags` keeps a title that is nothing but tags; the row now takes its shown title and its checkbox's name from one function, `TaskRowView.shownTitle(of:)`, and a test pins both.
+- 2026-10-22, hand-off polish:
+  a click on a checkbox goes through `AppController.toggleComplete(_:shownDone:)` with what the checkbox showed; it moves on from an open edit, which lets in the changes from the other Mac that waited for it, and then does nothing when they already did what the click meant (the other Mac ticked the task off) or deleted the row, so a click that meant "done" never reopens a task, and the two-Mac test `SyncAppWiringTests.testAClickThatMeantDoneNeverReopensATaskTheOtherMacTickedOff` proves it;
+  the row menu's Complete and Reopen check the same after settling an edit, and any row menu item on a row those changes deleted does nothing rather than select a row that is gone;
+  while the `+` shows, a tag or the notes icon that reaches into the title's fade can be neither clicked nor read by VoiceOver, so a click on a faded `#school` selects the row instead of opening a page the user cannot see, while a tag still fully drawn stays a link;
+  the fade is no longer a mask on every row's title: it is drawn only while the `+` shows, as the row's own background (the list's colour, and the selection's tint on a selected row) laid over the end of the title from clear to whole, so no other row pays for an offscreen pass and nothing under it is rebuilt when it comes and goes; a mask applied only while the `+` showed was tried first and broke drags, as the Learnings say;
+  the `+` no longer shows over a title being edited, whose caret would sit under the fade;
+  a drag's drop line is drawn under the lifted block rather than across its words, so where the block covers the place it will land the block itself shows it, and the line shows where the block leaves that place clear; Joseph should judge in the preview whether that is enough to aim a drop by;
+  the date popover's Today and Tomorrow no longer repeat their own name after it, while This Weekend and Next Week still name their day, and a preset whose day has another name says so (This Weekend on a Friday reads `Tomorrow`);
+  the add row's `New subtask` was measured against the same words typed into it and against the subtask title above it, and starts on the same pixel column as both; the caret touching its first letter is AppKit's insertion point, about 2 pt wide and straddling the text origin, as it touches any first letter typed, so nothing was moved, and a test now pins the alignment;
+  the resident-memory harness draws the Inbox too, its seed leaves one open task in six with no date and no tag so the Inbox holds 167, and `docs/performance-contract.md` and `docs/known-issues.md` carry the new figures: 68.8 to 75.3 MB in two rounds, about 67 to 78 MB counting earlier runs, with up to 6 MB between runs of one case, still over the 60 MB budget and open for Joseph;
+  `TaskDatabaseError.malformedPage`'s comment no longer mentions a page's kind;
+  `PageSyncTests.testPageLinesNoTickWroteAreSkipped` is now `testPageLinesNoTickWritesDecodeAsMalformed`, which is what it asserts: the log reader skips a malformed line and holds its place before it, where an unsupported one stops the reader.
 
 ## Learnings
 
@@ -239,3 +251,13 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 - Slice 5 review, VoiceOver in a mounted window: SwiftUI builds no accessibility elements in a test process with no assistive client, so a hosting view's `accessibilityChildren()` is empty; a checkbox's name is tested through the function the row names it with.
 - Slice 5 review, a mask placed from the row's edge: the title's region ends wherever the row's badge begins, so a fade at a fixed distance from the row's trailing edge is placed with `GeometryProxy.bounds(of:)` on a coordinate space named on the row, and a `LinearGradient` whose unit points run past 0 and 1 carries its end colours on, so one gradient covers a region that ends before the fade or starts after it.
 - Slice 5, probing rows by pixels: check a probed row is on screen first; a ticked-off task sank below two dozen open rows, and the first check that it shows no `+` probed a point outside the window and passed for nothing, until a mutation of the rule survived it.
+- Hand-off polish, a mask that comes and goes: wrapping `.mask` in an `if` rebuilds every view under it each time it toggles, so a drag begun on a title lost its gesture when the `+` hid at the drag's start, the drag never ended and its interaction stayed open, which would hold back the day roll for good.
+  `testNoPlusWhileARowIsDragged` caught it by asserting the drag is over after the mouse-up.
+  An effect that must come and go over views a gesture, a field or a popover may be using is laid over them, never wrapped around them.
+- Hand-off polish, pixels of a selection: the selection's 9 % accent differs from white by 23 in its brightest channel, under the band comparison's default threshold of 24, so a fade that ignored the selection passed the old pixel test; compare against a background at a threshold of about 6.
+- Hand-off polish, probing what cannot be clicked: a notes icon's clickable box ends a few points short of the title's region, by an amount that moves with truncation, so a probe placed at the region's edge missed it and "cannot be clicked" would have passed for nothing.
+  Click the same point with the control in reach first and assert it acts, then assert it does not.
+  `onGeometryChange` reports its first value on the first layout, so a part already in the fade is out of reach at once.
+- Hand-off polish, the caret: AppKit's insertion point is about 2 pt wide and straddles the text origin, so it touches the first letter of any field, typed or placeholder; measure the placeholder against the same words typed before moving it.
+- Hand-off polish, memory: one case's peak moved by up to 6 MB between rounds in fresh processes at one commit, so record two rounds and a range, never one figure.
+- Hand-off polish, mutation checks restored with `git checkout -- <file>` need the work committed first, or the restore takes the fix with it; a temporary commit, squashed into the one commit afterwards, keeps both.

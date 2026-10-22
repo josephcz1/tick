@@ -1,6 +1,6 @@
 # Today and Pages
 
-Status: approved direction, not yet built.
+Status: built, then revised by [Simpler Today and Pages](2026-10-21-simpler-today-and-pages.md), which is built too; both await Joseph's verdict on a fresh preview.
 Design reference: `.lavish/tick-beyond-todo-20261017.html` (direction S1, subtasks B + C) and `.lavish/tick-deadlines-and-goals-20261017.html` (deadline countdown D1).
 Neither file is required reading; every decision they settled is restated here.
 

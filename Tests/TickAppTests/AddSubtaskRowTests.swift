@@ -215,6 +215,25 @@ final class AddSubtaskRowTests: XCTestCase {
         return 0
     }
 
+    /// Where a row's first letter starts, in points from the list's leading edge, looking
+    /// right of the checkboxes: the first column at least half as far from the background
+    /// as the darkest pixel, so a pale placeholder and black text are measured alike.
+    private func inkStart(contentY y: CGFloat) throws -> CGFloat {
+        let start = Theme.rowLeadingPadding + Theme.subtaskIndent + Theme.subtaskCheckboxDiameter + 2
+        let left = host.convert(try point(x: start, contentY: y), from: nil)
+        let rect = NSRect(x: left.x, y: left.y - 6, width: 40, height: 12)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+        host.cacheDisplay(in: rect, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / rect.width
+        let background = bitmap.colorAt(x: 0, y: bitmap.pixelsHigh / 2)?.brightnessComponent ?? 1
+        let columns = (0..<bitmap.pixelsWide).map { x in
+            (0..<bitmap.pixelsHigh).map { abs((bitmap.colorAt(x: x, y: $0)?.brightnessComponent ?? background) - background) }.max() ?? 0
+        }
+        let darkest = columns.max() ?? 0
+        let first = try XCTUnwrap(columns.firstIndex { $0 >= darkest / 2 && darkest > 0.1 }, "no text at \(y)")
+        return start + CGFloat(first) / scale
+    }
+
     /// A 20 pt band across a row between two x positions in content coordinates, as the
     /// window draws it: each pixel's red, green and blue out of 255, column by column, and
     /// pixels per point. Colour rather than brightness, since a pale yellow badge on white
@@ -453,7 +472,8 @@ final class AddSubtaskRowTests: XCTestCase {
 
     /// A title runs on under the `+`'s place while it is hidden, and while it shows, the
     /// title fades out a little before its box and is gone from there, under it and past
-    /// it, selected or not.
+    /// it, selected or not, into exactly the row's own background: the list's colour, and
+    /// the selection's tint on a selected row.
     func testALongTitleHasTheWholeRowAndFadesOutUnderThePlus() async throws {
         let today = AppFixtures.date(2026, 9, 22)
         let short = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
@@ -473,6 +493,11 @@ final class AddSubtaskRowTests: XCTestCase {
         for selected in [false, true] {
             controller.store.selectedTaskID = selected ? short.id : nil
             await settle()
+            // Either side of the `+`'s box, on a short row with the pointer away: the row's
+            // background alone, which is what the fade must leave where it takes a title.
+            let plusMaxX = try plusMinX + Theme.addSubtaskButtonSize
+            let beforePlus = try band(from: goneX, to: try plusMinX, of: short.id)
+            let pastPlus = try band(from: plusMaxX, to: dateMinX, of: short.id)
             try await hover(at: try titlePoint(of: short.id))
             let shortHovered = try band(from: goneX, to: dateMinX, of: short.id)
             controller.store.selectedTaskID = selected ? long.id : nil
@@ -481,12 +506,61 @@ final class AddSubtaskRowTests: XCTestCase {
             let longHovered = try band(from: goneX, to: dateMinX, of: long.id)
             XCTAssertNil(longHovered.changedSpan(from: shortHovered),
                          "selected: \(selected): from just before the + on, the long row shows only the +, as a short one does")
+            XCTAssertNil(try band(from: goneX, to: try plusMinX, of: long.id).changedSpan(from: beforePlus, threshold: 6),
+                         "selected: \(selected): the title is gone into the row's own background")
+            XCTAssertNil(try band(from: plusMaxX, to: dateMinX, of: long.id).changedSpan(from: pastPlus, threshold: 6),
+                         "selected: \(selected): under and past the + too")
             if !selected {
                 XCTAssertNil(try band(from: Theme.separatorInset, to: fadeStart - 1, of: long.id).changedSpan(from: titleRest),
                              "before the fade the title is as it was: the + takes no room from it")
             }
             try await leave(at: try point(x: 200, contentY: -40))
         }
+    }
+
+    /// While the `+` shows, a tag or the notes icon that the title's fade takes, faded or
+    /// gone under and past the `+`, cannot be clicked: a click on a `#school` the user
+    /// cannot see opens no page. One that is still fully drawn can, and with the `+` hidden
+    /// the same places work as ever.
+    func testATagOrNotesIconFadedForThePlusCannotBeClicked() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let short = AppFixtures.task("a #school", dueAt: today, sortKey: 0)
+        let tagged = AppFixtures.task("write up the lab report with every figure redrawn and the discussion rewritten #school",
+                                      dueAt: today, sortKey: SortKey.gap)
+        var noted = AppFixtures.task("read the chapters on thermodynamics and answer every question at the end",
+                                     dueAt: today, sortKey: SortKey.gap * 2)
+        noted.notes = "pages 40 to 90"
+        try await remount([short, tagged, noted])
+
+        // A long title truncates and its tag or notes icon ends where the title's region
+        // does, before the date column: there, right of the `+`'s box, is under the fade.
+        let regionEnd = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth - Theme.carryTrailingGap
+        XCTAssertGreaterThan(regionEnd - 10, try plusMinX + Theme.addSubtaskButtonSize, "the probe is past the +, not on it")
+        let tagPoint = try point(x: regionEnd - 10, contentY: midY(of: tagged.id))
+        let notesPoint = try point(x: regionEnd - 10, contentY: midY(of: noted.id))
+        let shortTagPoint = try point(x: Theme.separatorInset + 40, contentY: midY(of: short.id))
+
+        // With the `+` hidden, the probes are on the notes icon and the #school. First, since
+        // a click on a row that just took one waits out the double-click interval.
+        try await click(at: notesPoint)
+        XCTAssertEqual(controller.notesTaskID, noted.id, "with the + hidden, the probe is on the notes icon")
+        controller.closeNotes(on: noted.id)
+        await settle()
+        try await click(at: tagPoint)
+        XCTAssertEqual(controller.store.destination, .page("school"), "and this one on the #school")
+        controller.perform(.show(.today))
+        await settle()
+
+        try await hover(at: try titlePoint(of: tagged.id))
+        try await click(at: tagPoint)
+        XCTAssertEqual(controller.store.destination, .today, "a click on the faded #school opens no page")
+        try await move(to: try titlePoint(of: noted.id))
+        try await click(at: notesPoint)
+        XCTAssertNil(controller.notesTaskID, "a click on the notes icon under the + opens no notes box")
+
+        try await move(to: try titlePoint(of: short.id))
+        try await click(at: shortTagPoint)
+        XCTAssertEqual(controller.store.destination, .page("school"), "a tag fully drawn beside the + still opens its page")
     }
 
     // MARK: - The add row
@@ -541,6 +615,28 @@ final class AddSubtaskRowTests: XCTestCase {
         XCTAssertEqual(controller.store.steps(of: essay.id).map(\.title), ["outline", "draft", "draft notes", "edit it"],
                        "and adds nothing")
         XCTAssertEqual(controller.store.focus, .browsing)
+    }
+
+    /// The empty row's `New subtask` starts exactly where the same words typed into it
+    /// start, and where the subtask above it starts its title, so the caret stands before
+    /// the placeholder as it stands before a first letter typed.
+    func testTheAddRowsPlaceholderStartsWhereItsTextDoes() async throws {
+        controller.store.addStep(to: essay.id, title: "New subtask")
+        await settle()
+        let sibling = try XCTUnwrap(controller.store.steps(of: essay.id).last)
+        try await hover(at: try titlePoint(of: essay.id))
+        try await click(at: try plusPoint(on: essay.id))
+        let field = try addRowField()
+        XCTAssertTrue(window.makeFirstResponder(field))
+        await settle()
+        let row = try XCTUnwrap(layout().frameOfAddRow(under: essay.id))
+        let rowY = row.minY + row.height / 2
+        let placeholder = try inkStart(contentY: rowY)
+        try await type("New subtask")
+        XCTAssertEqual(controller.inlineEditText, "New subtask")
+        XCTAssertEqual(placeholder, try inkStart(contentY: rowY), accuracy: 0.25, "the placeholder starts where typed text does")
+        XCTAssertEqual(placeholder, try inkStart(contentY: try midY(of: sibling.id)), accuracy: 0.25,
+                       "and where the subtask above starts its title")
     }
 
     func testReturnOnTheEmptyRowClosesIt() async throws {

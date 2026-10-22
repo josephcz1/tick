@@ -198,6 +198,25 @@ final class DatePopoverControllerTests: XCTestCase {
         XCTAssertEqual(deadlineOnly, deadline, "with no day, No Date sends only the deadline")
     }
 
+    /// Each preset names the day it lands on, unless that would only repeat its name: no
+    /// `Today ... Today` or `Tomorrow ... Tomorrow`, while `This Weekend` and `Next Week`
+    /// say which day. On a Friday, This Weekend is tomorrow and says so; on a Sunday, Next
+    /// Week is tomorrow.
+    func testAPresetNamesItsDayOnlyWhenTheDayIsNotItsName() {
+        let calendar = AppFixtures.calendar
+        func details(on now: Date) -> [String] {
+            let controller = makeController(AppFixtures.task("essay"))
+            controller.store.clock = FixedClock(now: now, calendar: calendar)
+            return [DateShortcut.today, .tomorrow, .thisWeekend, .nextWeek].map {
+                InputDateFormatting.presetDetail(for: $0, on: controller.resolvedDate(for: $0), now: now, calendar: calendar) ?? ""
+            }
+        }
+        XCTAssertEqual(details(on: AppFixtures.now), ["", "", "Sat", "Mon"], "on the pinned Tuesday")
+        XCTAssertEqual(details(on: AppFixtures.date(2026, 9, 25, 10))[2], "Tomorrow", "This Weekend on a Friday")
+        XCTAssertEqual(details(on: AppFixtures.date(2026, 9, 27, 10))[3], "Tomorrow", "Next Week on a Sunday")
+        XCTAssertNil(InputDateFormatting.presetDetail(for: .today, on: nil, now: AppFixtures.now, calendar: calendar))
+    }
+
     // MARK: - What the task has
 
     func testTheSentenceSaysWhatTheTaskHas() {

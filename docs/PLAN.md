@@ -396,6 +396,7 @@ Each is one undo step and sends only what changed, and No Date on a task with ne
 
 On top, a sentence says what the task has: `Do today`, `Due Fri`, `Do Mon · due Fri`, `Was due Sat`, or `No date`.
 Then four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week; each sets the day to do the task.
+A preset whose day has its own name shows nothing after it, so Today and Tomorrow do not say their name twice, while This weekend reads `Sat` and, on a Friday, `Tomorrow`.
 A text field reads the same words as capture: `friday` sets the day to do it and leaves the deadline, and `by friday`, `due friday` or `before friday` set the deadline and leave the day; under it a line says what `Return` would set, in the sentence's words (`Do Fri`, `Due Fri`).
 A mini month grid with today outlined and the day to do it filled; a click sets that day.
 `No date` at the bottom takes away both the day and the deadline.
@@ -588,7 +589,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
 - The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box drawn over the row and centred on it, at one x on every task's row: 4 pt left of the 29 pt a three-digit badge takes beside the date column, so no badge ever reaches it and it never moves between a row with a badge and one without.
-  It takes no width from the row; while it shows, the title, its tags and its notes icon fade out over 16 pt that end 4 pt before its box and are gone under it and past it, through a mask, so the selection and the `+`'s own tint show through unchanged.
+  It takes no width from the row; while it shows, the title, its tags and its notes icon fade out over 16 pt that end 4 pt before its box and are gone under it and past it, under the row's own background (the list's colour, and the selection's tint on a selected row) laid over them from clear to whole, and the `+`'s own tint shows above it.
+  A tag or the notes icon that reaches into the fade can then be neither clicked nor read by VoiceOver; one still fully drawn stays a link.
+  It never shows over a title being edited.
   Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
   It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.

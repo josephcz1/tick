@@ -507,6 +507,72 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(a.store.steps(of: call.id).map(\.title), ["dial", "dial"], "each draft was kept as the edit settled")
     }
 
+    /// A click on a checkbox, or the row menu's Complete, moves on from an open edit, which
+    /// lets in the changes from the other Mac that waited for it. A click that meant "done"
+    /// on a task the other Mac has just ticked off leaves it ticked off rather than
+    /// reopening it, and one on a task the other Mac deleted does nothing; what was typed
+    /// is kept either way.
+    func testAClickThatMeantDoneNeverReopensATaskTheOtherMacTickedOff() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        let call = a.store.add(title: "call mom")
+        let rent = a.store.add(title: "pay rent")
+        let walk = a.store.add(title: "walk the dog")
+        await a.publish()
+        await b.folderChanged()
+
+        // A is adding a subtask to the essay while B ticks off the call.
+        a.controller.beginAddingSubtask(to: essay.id)
+        a.controller.inlineEditText = "outline"
+        b.store.toggleComplete(call.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, false, "B's tick waits while the row is open")
+        a.controller.toggleComplete(call.id, shownDone: false)
+        XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, true, "B's tick is in, and the click did not undo it")
+        XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline"], "the draft was kept as the row closed")
+        XCTAssertEqual(a.environment.undoManager.undoActionName, "Add Subtask", "the click recorded nothing")
+        XCTAssertFalse(a.store.hasHeldIncoming)
+
+        // A is renaming the walk while B deletes the rent: the click on the rent's checkbox
+        // does nothing, and the new title is kept.
+        a.controller.beginInlineEdit(for: walk.id)
+        a.controller.inlineEditText = "walk the dog twice"
+        b.store.delete(rent.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertNotNil(a.store.task(id: rent.id), "B's deletion waits while the title is edited")
+        a.controller.toggleComplete(rent.id, shownDone: false)
+        XCTAssertNil(a.store.task(id: rent.id))
+        XCTAssertEqual(a.store.task(id: walk.id)?.title, "walk the dog twice")
+        XCTAssertEqual(a.store.focus, .browsing)
+
+        // The row menu's Complete, picked while A adds a subtask and B ticks off the walk.
+        a.controller.beginAddingSubtask(to: essay.id)
+        a.controller.inlineEditText = "draft"
+        b.store.toggleComplete(walk.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, false, "B's tick waits while the row is open")
+        a.controller.perform(.toggleComplete, onRow: walk.id)
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, true, "Complete did not reopen what B ticked off")
+        XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline", "draft"])
+
+        // With nothing waiting, the click ticks off as ever, and reopens what it showed done.
+        a.controller.toggleComplete(essay.id, shownDone: false)
+        XCTAssertEqual(a.store.task(id: essay.id)?.isCompleted, true)
+        a.controller.toggleComplete(walk.id, shownDone: true)
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, false)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.task(id: call.id)?.isCompleted, true, "and B still has the call ticked off")
+        XCTAssertEqual(b.store.task(id: essay.id)?.isCompleted, true)
+        XCTAssertEqual(b.store.task(id: walk.id)?.isCompleted, false)
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

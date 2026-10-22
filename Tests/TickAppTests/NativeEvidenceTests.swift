@@ -1285,7 +1285,7 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         var peak = try mark("Today drawn")
         let page: Destination = count > 0 ? .page("page3") : .today
-        for destination in [Destination.scheduled, page, .today, .scheduled, page, .today] {
+        for destination in [Destination.inbox, .scheduled, page, .today, .inbox, .scheduled, page, .today] {
             controller.perform(.show(destination))
             await settle(host)
             peak = max(peak, try mark("\(destination) drawn"))
@@ -1304,7 +1304,7 @@ final class NativeEvidenceTests: XCTestCase {
         Case: \(name). Tasks on disk: \(count). Tasks in memory: \(store.tasks.count).
         Physical footprint (task_vm_info.phys_footprint, what Activity Monitor shows as Memory) of the test process.
         Before anything, with AppKit up: \(megabytes(baseline)).
-        Peak with Today, Scheduled, a page and a search drawn: \(megabytes(peak)).
+        Peak with Today, the Inbox, Scheduled, a page and a search drawn: \(megabytes(peak)).
         Above the baseline: \(megabytes(peak > baseline ? peak - baseline : 0)).
         By phase: \(phases.joined(separator: "; ")).
         """
@@ -1316,8 +1316,9 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertLessThan(mostViews, 500, "the list draws only the rows on screen: \(report)")
     }
 
-    /// A year and a half of use: 1,000 open tasks across twenty pages and the coming weeks,
-    /// and the rest ticked off over 540 days, tagged when `tagHistory` says so.
+    /// A year and a half of use: 1,000 open tasks across twenty pages, the Inbox (one in six,
+    /// undated with no tag) and the coming weeks, and the rest ticked off over 540 days,
+    /// tagged when `tagHistory` says so.
     private func seedMemoryDatabase(at url: URL, tasks count: Int, tagHistory: Bool) throws {
         let today = AppFixtures.date(2026, 9, 22)
         let calendar = AppFixtures.calendar
@@ -1325,7 +1326,8 @@ final class NativeEvidenceTests: XCTestCase {
         var seeds: [TickTask] = []
         for index in 0..<count {
             let open = index < 1_000
-            let tag = open || tagHistory ? " #page\(index % 20)" : ""
+            let inInbox = open && index % 6 == 0
+            let tag = (open && !inInbox) || (!open && tagHistory) ? " #page\(index % 20)" : ""
             let title = "\(words[index % words.count]) the item number \(index) for the week\(tag)"
             let day = calendar.date(byAdding: .day, value: open ? index % 40 - 5 : -(index % 540) - 1, to: today) ?? today
             var task = AppFixtures.task(title, dueAt: open && index % 3 == 0 ? nil : day, sortKey: Double(index) * SortKey.gap)

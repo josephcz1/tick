@@ -115,9 +115,7 @@ extension AppController {
     /// The day a preset resolves to, the way the date popover names it (`Sat`, `28 Sep`),
     /// or `nil` where it would only repeat the title, as for Today and Tomorrow.
     private func rowMenuDetail(for shortcut: DateShortcut) -> String? {
-        guard let date = resolvedDate(for: shortcut) else { return nil }
-        let day = InputDateFormatting.day(date, now: store.now, calendar: store.calendar)
-        return day == shortcut.title ? nil : day
+        InputDateFormatting.presetDetail(for: shortcut, on: resolvedDate(for: shortcut), now: store.now, calendar: store.calendar)
     }
 }
 

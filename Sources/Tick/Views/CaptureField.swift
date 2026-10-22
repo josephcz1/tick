@@ -30,6 +30,16 @@ enum InputDateFormatting {
         }
     }
 
+    /// What a date preset shows after its name, in the date popover and the row menu: the
+    /// day it lands on, so `This Weekend` reads `Sat` and `Next Week` `Mon`, or `nil` when
+    /// that day's name is the preset's own, as `Today` and `Tomorrow` always are, which
+    /// would only say the same word twice.
+    static func presetDetail(for shortcut: DateShortcut, on date: Date?, now: Date, calendar: Calendar) -> String? {
+        guard let date else { return nil }
+        let day = day(date, now: now, calendar: calendar)
+        return day.caseInsensitiveCompare(shortcut.title) == .orderedSame ? nil : day
+    }
+
     /// The day, plus the hour when the phrase named one.
     static func resolved(_ resolved: ResolvedDate, now: Date, calendar: Calendar) -> String {
         let day = day(resolved.date, now: now, calendar: calendar)

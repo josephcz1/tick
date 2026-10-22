@@ -21,7 +21,7 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 | Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | Tests assert apply and undo model work; `boundary.roll` instruments command apply only, not undo or animation. |
 | Drag frame time, 1,000 tasks | 8 ms | - | - | Neither an asserting test nor a signpost is implemented. Needs pointer/frame measurement. |
 | Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `testTheTodayLensAtFiveThousandTasksFitsInAFrame`, `testTheInboxAtFiveThousandTasksFitsInAFrame`, `testScheduledsGroupingAtFiveThousandTasksFitsInAFrame`, `testTheSidebarsPagesAtFiveThousandTasksFitInAFrame`, `testAListWithManySubtasksAtFiveThousandTasksFitsInAFrame` (partial) | - | Tests bound the model read relative to a sort of the same rows, not 120 fps (8.3 ms/frame): the day sections, the Today view with its open count, the Inbox with its count, Scheduled, the sidebar's pages, and a page of 1,250 tasks with three subtasks each under them, about 0.3 sorts, its subtasks found through the step index rather than a walk of every task; no scroll signpost is implemented. |
-| Resident memory, 5,000 tasks | 60 MB | `NativeEvidenceTests.testResidentMemory*` (opt-in, measures; asserts only that the list draws what is on screen) | - | Measured in the test process, not the app: 67 MB peak with every list drawn, over budget, almost all of it SwiftUI drawing each list the first time; keeping a page's history costs about 1 to 2 MB (see [Resident memory](#resident-memory)), and a manual observation of the app before the sidebar was 35 MB. |
+| Resident memory, 5,000 tasks | 60 MB | `NativeEvidenceTests.testResidentMemory*` (opt-in, measures; asserts only that the list draws what is on screen) | - | Measured in the test process, not the app: about 69 to 78 MB peak with every list drawn, the Inbox included, varying by up to 6 MB from run to run, over budget and open for Joseph; almost all of it is SwiftUI drawing each list the first time, and keeping a page's history costs at most a few MB (see [Resident memory](#resident-memory)); a manual observation of the app before the sidebar was 35 MB. |
 | Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
 | Importing 1,000 changes from the other Mac into 5,000 tasks (sync plan, check 10) | one change to `tasks`, a few sorts | `PerformanceBudgetTests.testImportingAThousandRemoteChangesIntoFiveThousandTasksIsOneChangeAndAFewSorts` | - | Counts the changes the list observes (exactly one) and bounds the cost relative to a sort of the same rows: about 5.7, held under 9. Sync's file work is checked off the main thread by `SyncSafetyTests.testFileWorkIsOffTheMainActor`. |
 
@@ -45,26 +45,32 @@ The sidebar's pages cost about half a sort and are held under 2; their tags come
 ## Resident memory
 
 Pages keep every task ticked off in them, so a year and a half of use can hold all 5,000 tasks in memory where the seven-day rule used to hold about a thousand.
-Measured on 2026-10-17 by `NativeEvidenceTests.testResidentMemory*`, which open a real database of 5,000 tasks, as the app does at launch, and draw the production window, sidebar shown, over Today, Upcoming (now Scheduled), a page and a search matching every task.
-The Inbox, added after, was not drawn in these runs.
+Measured on 2026-10-22 by `NativeEvidenceTests.testResidentMemory*`, which open a real database of 5,000 tasks, as the app does at launch, and draw the production window, sidebar shown, over Today, the Inbox, Scheduled, a page and a search matching every task.
+Of the 1,000 open tasks, one in six has no date and no tag, so the Inbox holds 167 of them.
 Each case runs twice in fresh processes: the first writes its database, the second measures, so writing 5,000 rows never inflates the reading.
 The figure is `task_vm_info.phys_footprint`, what Activity Monitor shows as Memory, of the whole test process.
+Each cell gives two rounds of seeding and measuring, at the same commit.
 
 | Case | Tasks in memory | Store loaded | Today drawn | Peak, every list drawn |
 |---|---|---|---|---|
-| The window over no tasks | 0 | 10.1 MB | 20.7 MB | 21.9 MB |
-| 5,000 tasks, 4,000 ticked off with no tag (hidden after seven days, as before pages) | 1,056 | 16.4 MB | 42.3 MB | 67.1 MB |
-| 5,000 tasks, every one ticked off carrying a tag (all held) | 5,000 | 17.5 MB | 40.9 MB | 67.3 MB |
+| The window over no tasks | 0 | 10.4, 10.0 MB | 22.8, 21.0 MB | 24.3, 22.4 MB |
+| 5,000 tasks, 4,000 ticked off with no tag (hidden after seven days, as before pages) | 1,056 | 15.1, 15.6 MB | 42.0, 40.8 MB | 68.8, 68.8 MB |
+| 5,000 tasks, every one ticked off carrying a tag (all held) | 5,000 | 14.8, 16.8 MB | 42.3, 41.1 MB | 75.3, 70.0 MB |
+
+A verifier's runs at 21c883d, before the Inbox was drawn, measured peaks of 68.9 MB and 78.5 MB for the last two cases.
+The first measurement, on 2026-10-17, read about 67 MB for both.
+So the peak is anywhere from about 67 to 78 MB depending on the run, and no single figure should be read closer than that.
 
 The same harness on `main` at c65e0ef, one list and no sidebar at 420 pt wide, over the 1,056-task case: 15.8 MB loaded, 37.7 MB drawn, 38.5 MB with a filter matching every task.
 
 What this says:
 
-- Holding a page's whole history costs about 1 to 2 MB of store at 5,000 tasks, within run-to-run noise of the peak.
-- The list stays lazy: about 330 views exist whatever the list's length.
-- Each list costs SwiftUI about 14 MB the first time it is drawn, and the footprint keeps its high-water mark: switching back and forth adds about 1 MB a round and then levels off.
-- So the 60 MB budget is exceeded by about 7 MB once Today, Scheduled and a page have all been drawn, with or without page history.
+- Holding a page's whole history costs at most a few MB at 5,000 tasks, less than the run-to-run noise of the peak, which reaches 6 MB on the same case.
+- The list stays lazy: between about 270 and 350 views exist whatever the list's length.
+- The first list drawn after Today costs SwiftUI about 12 to 15 MB, whichever list it is (the Inbox here, Scheduled before the Inbox was drawn), and each list after it a few MB more; the footprint keeps its high-water mark: switching back and forth adds a MB or two a round and then levels off.
+- So the 60 MB budget is exceeded by about 9 to 18 MB once Today, the Inbox, Scheduled and a page have all been drawn, with or without page history.
   That is the cost of the sidebar's several lists, not of pages keeping their history.
+- The budget stays at 60 MB, recorded as missed and open for Joseph: raise it, or spend a slice on cutting what SwiftUI keeps per list.
 
 The app's own footprint has not been measured on this branch: it can only be read from the app, and no build is installed before Joseph's verdict.
 

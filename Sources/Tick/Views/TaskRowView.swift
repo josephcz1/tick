@@ -45,8 +45,9 @@ struct TaskRowView: View {
     let onToggleComplete: () -> Void
 
     /// `true` while the pointer is over this open task's row and nothing else is going on,
-    /// such as a drag: the `+` shows, drawn over the end of the title, which fades out
-    /// under it. It takes no room in the row, so nothing moves when it appears.
+    /// such as a drag or an edit of its title: the `+` shows, drawn over the end of the
+    /// title, which fades out under it. It takes no room in the row, so nothing moves when
+    /// it appears.
     let showsAddSubtask: Bool
 
     /// The pointer came onto the row (`true`) or left it (`false`).
@@ -56,6 +57,12 @@ struct TaskRowView: View {
     let onAddSubtask: () -> Void
 
     @FocusState private var editFieldFocused: Bool
+
+    /// The tags and the notes icon that reach into where the title fades out for the `+`,
+    /// measured whether or not it shows. While it shows they can be neither clicked nor
+    /// read by VoiceOver, so a click on a faded `#school` selects the row rather than
+    /// opening a page the user cannot see.
+    @State private var partsInFade: Set<FadingPart> = []
 
     init(
         store: TaskStore,
@@ -113,7 +120,7 @@ struct TaskRowView: View {
 
                 notesIcon
             }
-            .mask { AddSubtaskFade(isShown: showsAddSubtask) }
+            .overlay { AddSubtaskFade(isShown: showsAddSubtask, isSelected: isSelected) }
 
             Spacer(minLength: Theme.carryTrailingGap)
 
@@ -228,6 +235,7 @@ struct TaskRowView: View {
                         color: Theme.tagColor(slot: store.tagColors.slot(for: tag)),
                         onSelect: { onSelectTag(tag) }
                     )
+                    .modifier(fadeReach(.tag(tag)))
                 }
             }
             .fixedSize()
@@ -253,10 +261,23 @@ struct TaskRowView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
+            .modifier(fadeReach(.notes))
             .padding(.leading, Theme.notesIconLeadingGap)
             .opacity(task.isCompleted ? Theme.completedOpacity : 1)
             .help(task.notes ?? "")
             .accessibilityLabel("Notes")
+        }
+    }
+
+    /// Keeps a tag label or the notes icon out of reach while the `+` shows and it reaches
+    /// into the fade. See ``partsInFade``.
+    private func fadeReach(_ part: FadingPart) -> AddSubtaskFade.Reach {
+        AddSubtaskFade.Reach(isOutOfReach: showsAddSubtask && partsInFade.contains(part)) { reaches in
+            if reaches {
+                partsInFade.insert(part)
+            } else {
+                partsInFade.remove(part)
+            }
         }
     }
 
@@ -429,36 +450,86 @@ struct AddSubtaskButton: View {
     }
 }
 
-/// The mask over a task's title, its tags and its notes icon: whole while the `+` is
-/// hidden, and while it shows, fading out over 16 pt that end 4 pt before the `+`'s box
-/// and gone from there to the row's end, so a long title never runs into the glyph or
-/// out the other side of it.
+/// A part of a task's row the `+` can fade out: one of its tag labels, or its notes icon.
+private enum FadingPart: Hashable {
+    case tag(String)
+    case notes
+}
+
+/// The fade over the end of a task's title, its tags and its notes icon while the `+`
+/// shows: they fade out over 16 pt that end 4 pt before the `+`'s box, and are gone from
+/// there to the row's end, so a long title never runs into the glyph or out the other
+/// side of it.
 ///
-/// A mask, not a fade painted in the list's colour, so the row's selection and the `+`'s
-/// own hover tint show through unchanged. The `+`'s place is counted from the row's
-/// trailing edge, found through the row's coordinate space, since the title's region
-/// ends wherever the row's badge begins.
+/// It is the row's own background, the list's colour and the selection's tint when the row
+/// is selected, drawn over them from clear to whole, so the title fades into exactly what
+/// is behind it. Laid over them rather than masking them, it leaves the views under it
+/// as they are while it comes and goes: nothing moves, nothing is rebuilt, and a drag, a
+/// field or a popover begun on them carries on. It is drawn only while the `+` shows, so
+/// it costs nothing on every other row; its own gradient is the one mask, on one row. The
+/// `+`, drawn over the whole row, keeps its hover tint above it.
+///
+/// The fade's place is counted from the row's trailing edge, found through the row's
+/// coordinate space, since the title's region ends wherever the row's badge begins.
 private struct AddSubtaskFade: View {
     let isShown: Bool
+    let isSelected: Bool
+
+    /// Where the title is gone, a little before the `+`'s box, for a row whose trailing
+    /// edge is at `rowMaxX`, in the same coordinates.
+    static func end(rowMaxX: CGFloat) -> CGFloat {
+        rowMaxX - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap
+    }
+
+    /// Where the title starts to fade.
+    static func start(rowMaxX: CGFloat) -> CGFloat {
+        end(rowMaxX: rowMaxX) - Theme.addSubtaskFadeWidth
+    }
+
+    /// `true` when the view `proxy` measures reaches past where the fade starts, so the
+    /// `+` showing would fade it out at least in part. `false` outside a task's row.
+    static func reachesFade(_ proxy: GeometryProxy) -> Bool {
+        guard let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) else { return false }
+        return proxy.size.width > start(rowMaxX: row.maxX)
+    }
 
     var body: some View {
         if isShown {
             GeometryReader { proxy in
                 let width = max(proxy.size.width, 1)
                 let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) ?? CGRect(origin: .zero, size: proxy.size)
-                // Where the title is gone, a little before the `+`'s box, in this region's
-                // own coordinates.
-                let cut = row.maxX - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap
-                // Unit points beyond 0...1 carry the end colours on, so a region that ends
-                // before the fade is whole and one that starts after it is gone.
-                LinearGradient(
-                    colors: [.black, .clear],
-                    startPoint: UnitPoint(x: (cut - Theme.addSubtaskFadeWidth) / width, y: 0.5),
-                    endPoint: UnitPoint(x: cut / width, y: 0.5)
-                )
+                ZStack {
+                    Theme.listBackground
+                    if isSelected { Theme.accent.opacity(Theme.selectionOpacity) }
+                }
+                .mask {
+                    // Unit points beyond 0...1 carry the end colours on, so a region that
+                    // ends before the fade is untouched and one that starts after it is
+                    // covered whole.
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: UnitPoint(x: Self.start(rowMaxX: row.maxX) / width, y: 0.5),
+                        endPoint: UnitPoint(x: Self.end(rowMaxX: row.maxX) / width, y: 0.5)
+                    )
+                }
             }
-        } else {
-            Color.black
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// A tag label or the notes icon, which reports whether it reaches into the fade and,
+    /// while the `+` shows and it does, can be neither clicked nor read by VoiceOver.
+    /// Only the part of the row still fully drawn stays interactive.
+    struct Reach: ViewModifier {
+        let isOutOfReach: Bool
+        let onChange: (Bool) -> Void
+
+        func body(content: Content) -> some View {
+            content
+                .onGeometryChange(for: Bool.self, of: AddSubtaskFade.reachesFade, action: onChange)
+                .allowsHitTesting(!isOutOfReach)
+                .accessibilityHidden(isOutOfReach)
         }
     }
 }

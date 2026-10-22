@@ -548,7 +548,7 @@ final class DragGapTests: XCTestCase {
         XCTAssertGreaterThan(inkPixels(try band(contentY: 142 + row / 2)), 50, "buy milk is drawn at the top of today's")
     }
 
-    // MARK: - With animations on
+    // MARK: - Update by update
 
     /// Where the first ink is in a one-point column at `x`, from content `top` down `height`.
     private func firstInk(x: CGFloat, top: CGFloat, height: CGFloat) throws -> CGFloat? {
@@ -566,37 +566,42 @@ final class DragGapTests: XCTestCase {
         return stride(from: 0, to: column.pixels.count, by: column.wide).map { column.pixels[$0].min() ?? 255 }.min() ?? 255
     }
 
-    /// `measure` about every 4 ms for `duration`, as the window draws: the frames of an
-    /// animation, with the milliseconds since sampling began. The window draws between
-    /// samples, so each sees whatever frame was last drawn.
-    private func frames<Value>(for duration: Duration, _ measure: () throws -> Value) async throws -> [(ms: Double, value: Value)] {
-        let clock = ContinuousClock()
-        let start = clock.now
-        var frames: [(ms: Double, value: Value)] = []
-        while clock.now - start < duration {
-            let elapsed = (clock.now - start).components
-            frames.append((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15, try measure()))
-            try await _Concurrency.Task.sleep(for: .milliseconds(4))
+    /// `measure` after each of the next `turns` turns of the main queue. SwiftUI draws a
+    /// change on a turn after the events that made it, and each reading is queued before
+    /// any later update can be, so every update the list draws is read before the next one
+    /// is drawn. Counted in turns, never timed: a busy machine makes the turns slower, not
+    /// fewer.
+    private func eachUpdate<Value>(_ turns: Int, _ measure: () throws -> Value) async throws -> [Value] {
+        var readings: [Value] = []
+        for _ in 0..<turns {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            readings.append(try measure())
         }
-        return frames
+        return readings
     }
 
     /// Picking a block up moves no row below it: its room closes as its gap opens in its
-    /// place, in one animation, so the total height above them never changes and they never
-    /// jump up and ease back down. Measured frame by frame with animations on: a long title
-    /// two rows under a block with subtasks stays within 1 pt from the moment the drag
-    /// starts until the block is carried into another place, and then the same probe sees
-    /// that title glide up between its two places, so it does watch frames mid-animation.
+    /// place, in one update, so the total height above them never changes and they never
+    /// jump up and ease back down.
+    ///
+    /// A hop needs the room to close in one update and the gap to open in a later one. With
+    /// animations off the list the first update leaves is drawn in full, the rows below a
+    /// whole block out of place, however soon the second follows, so the window is read on
+    /// every turn from the events that start the drag: a long title two rows under a block
+    /// with subtasks is within 1 pt of where it was in every reading, the block drawn lifted
+    /// in some. Then the same reading sees that title move up a block, in one step, on the
+    /// update that carries the block's gap below it.
     func testPickingUpABlockMovesNoRowBelowIt() async throws {
         let today = AppFixtures.date(2026, 9, 22)
         let titles = ["history essay", "call mom", "a much longer title that reaches far", "pay rent"]
         let tasks = titles.enumerated().map { AppFixtures.task($1, dueAt: today, sortKey: SortKey.gap * Double($0)) }
-        try await mount(tasks, steps: [(tasks[0].id, "outline"), (tasks[0].id, "draft")], animates: true)
+        try await mount(tasks, steps: [(tasks[0].id, "outline"), (tasks[0].id, "draft")])
         // At rest the essay's block runs 40 to 130, call mom to 164, the long title from 164.
         let essayBlock = row + Theme.subtaskRowHeight * 2
         let longTop = header + essayBlock + row
         let probe: CGFloat = 200
-        _ = try await frames(for: .milliseconds(300)) { () }
         let rest = try XCTUnwrap(try firstInk(x: probe, top: header, height: 220), "the probe finds the long title")
         XCTAssertGreaterThan(rest, longTop)
         XCTAssertLessThan(rest, longTop + row)
@@ -611,26 +616,41 @@ final class DragGapTests: XCTestCase {
             grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + travel)))
         }
         XCTAssertTrue(controller.store.isInteracting, "the drag started")
-        let lifting = try await frames(for: .milliseconds(300)) { try firstInk(x: probe, top: header, height: 220) }
-        XCTAssertGreaterThan(lifting.count, 20, "frames were sampled through the lift")
-        for frame in lifting {
-            XCTAssertLessThanOrEqual(abs((frame.value ?? .infinity) - rest), 1,
-                                     "\(Int(frame.ms)) ms after the drag started the long title is at \(frame.value ?? -1), not \(rest)")
+        let lifting = try await eachUpdate(24) { (title: try firstInk(x: probe, top: header, height: 220), lifted: try tintTop() != nil) }
+        XCTAssertTrue(lifting.contains(where: \.lifted), "the block was drawn lifted")
+        for (turn, reading) in lifting.enumerated() {
+            XCTAssertLessThanOrEqual(abs((reading.title ?? .infinity) - rest), 1,
+                                     "on turn \(turn + 1) of the drag the long title is at \(reading.title ?? -1), not \(rest)")
         }
-        let lifted = await liftedTint()
-        XCTAssertNotNil(lifted, "the block was lifted all along")
 
-        // Carried down until its top is nearest place 2, under the long title, which glides
+        // Carried down until its top is nearest place 2, under the long title, which moves
         // up into the block's room.
         grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - row * 2)))
-        let carrying = try await frames(for: .milliseconds(300)) { try firstInk(x: probe, top: header, height: 220) }
+        let carrying = try await eachUpdate(24) { try firstInk(x: probe, top: header, height: 220) }
         let moved = rest - essayBlock
-        XCTAssertEqual(carrying.last?.value ?? 0, moved, accuracy: 1, "the long title ends a block higher")
-        XCTAssertTrue(carrying.contains { ($0.value ?? 0) > moved + 4 && ($0.value ?? 0) < rest - 4 },
-                      "and is seen gliding: \(carrying.map { Int($0.value ?? -1) })")
+        XCTAssertEqual(carrying.last.flatMap { $0 } ?? 0, moved, accuracy: 1, "the long title ends a block higher")
+        XCTAssertTrue(carrying.allSatisfy { abs(($0 ?? 0) - rest) <= 1 || abs(($0 ?? 0) - moved) <= 1 },
+                      "in one step, as an update is drawn in full: \(carrying.map { Int($0 ?? -1) })")
         grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - row * 2)))
-        _ = try await frames(for: .milliseconds(300)) { () }
+        await settle()
         XCTAssertFalse(controller.store.isInteracting, "the drag is over")
+    }
+
+    // MARK: - With animations on
+
+    /// `measure` about every 4 ms for `duration`, as the window draws: the frames of an
+    /// animation, with the milliseconds since sampling began. The window draws between
+    /// samples, so each sees whatever frame was last drawn.
+    private func frames<Value>(for duration: Duration, _ measure: () throws -> Value) async throws -> [(ms: Double, value: Value)] {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var frames: [(ms: Double, value: Value)] = []
+        while clock.now - start < duration {
+            let elapsed = (clock.now - start).components
+            frames.append((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15, try measure()))
+            try await _Concurrency.Task.sleep(for: .milliseconds(4))
+        }
+        return frames
     }
 
     /// A drop the store refuses, as when the row was ticked off while it was carried: the

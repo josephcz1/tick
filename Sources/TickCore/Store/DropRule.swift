@@ -186,7 +186,8 @@ extension TaskStore {
         case .planned:
             return DropRule.Target(landsIn: .section(.today), zones: [.init(end: nil, rule: todays)])
         case .carried:
-            let sameDay = carried.indices.filter { isSamePlannedDay(carried[$0], task) }
+            let onItsDay = onDay(of: task.plannedFor)
+            let sameDay = carried.indices.filter { onItsDay(carried[$0].plannedFor) }
             let own: DropRule.Rule
             if let first = sameDay.first, let last = sameDay.last {
                 own = .among(first: deadlines + first, peers: Array(carried[first...last]), day: nil)
@@ -231,12 +232,22 @@ extension TaskStore {
     /// first. Alone on its day there is nothing to order it against: in its own month
     /// (`day` `nil`) a drop does nothing, and into another it lands where its day sorts.
     private func sameDayRule(for task: Task, among peers: [Task], day: Date?) -> DropRule.Rule {
-        let sameDay = peers.indices.filter { sameDueDay(peers[$0], task) }
+        let onItsDay = onDay(of: task.scheduledDate)
+        let sameDay = peers.indices.filter { onItsDay(peers[$0].scheduledDate) }
         guard let first = sameDay.first, let last = sameDay.last else {
             guard let day else { return .refused }
             return .byDay(place: peers.prefix { ($0.scheduledDate ?? .distantPast) < day }.count, day: day)
         }
         return .among(first: first, peers: Array(peers[first...last]), day: day)
+    }
+
+    /// Whether a date falls on the day `date` does, by the list's calendar, as
+    /// `Calendar.isDate(_:inSameDayAs:)` says; no date only matches no date. The day is
+    /// asked of the calendar once, so testing a month's rows against it is a comparison
+    /// each, where asking the calendar for every row cost a drag's start more than a sort.
+    private func onDay(of date: Date?) -> (Date?) -> Bool {
+        guard let date, let day = sectionCalendar.dateInterval(of: .day, for: date) else { return { $0 == date } }
+        return { other in other.map { day.start <= $0 && $0 < day.end } ?? false }
     }
 
     /// Every one of Scheduled's groups with its open rows, in the order it shows them, not

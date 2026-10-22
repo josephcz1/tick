@@ -517,10 +517,11 @@ final class ListLayoutTests: XCTestCase {
 
     /// The places are found once when a drag begins; each move of the pointer after that is
     /// a binary search, so a drag step at 5,000 rows costs a small fraction of one walk of
-    /// them, which is what every step cost while each one asked the whole list again.
+    /// them, which is what every step cost while each one asked the whole list again: about
+    /// a nine-hundredth here, bounded under a twentieth.
     ///
-    /// Timed against such a walk in the same process, the fastest of several rounds each,
-    /// so a busy machine slows both alike; and in a debug build, the pessimistic case.
+    /// Timed only against such a walk, never against the clock, as `PerformanceBudgetTests`
+    /// times the lists' reads against a sort; in a debug build, the pessimistic case.
     func testADragStepAtFiveThousandRowsIsABinarySearch() {
         let rows = (0..<5_000).map { ListEntry(task: AppFixtures.task("row \($0)", sortKey: Double($0)), steps: []) }
         let blocks = [SectionBlock(group: .inbox, entries: rows, isCollapsed: false, isCollapsible: false)]
@@ -528,27 +529,83 @@ final class ListLayoutTests: XCTestCase {
         XCTAssertEqual(places.places.count, 5_000)
         let height = Theme.rowHeight * 5_000
 
-        func fastest(_ work: () -> Void) -> Duration {
-            (0..<7).map { _ in
-                let start = ContinuousClock.now
-                work()
-                return ContinuousClock.now - start
-            }.min() ?? .zero
-        }
         let steps = 1_000
         var landed = 0
-        let step = fastest {
-            for index in 0..<steps {
-                landed &+= places.plan(liftedMinY: CGFloat(index) * height / CGFloat(steps))?.index ?? 0
-            }
-        } / steps
         var nearest = CGFloat.infinity
-        let walk = fastest {
-            for place in places.places { nearest = min(nearest, abs(place.y - height / 2)) }
-        }
+        let cost = fastestOfAlternating(
+            {
+                for index in 0..<steps {
+                    landed &+= places.plan(liftedMinY: CGFloat(index) * height / CGFloat(steps))?.index ?? 0
+                }
+            },
+            against: { for place in places.places { nearest = min(nearest, abs(place.y - height / 2)) } }
+        )
+        let step = cost.work / steps
         XCTAssertGreaterThan(landed, 0)
         XCTAssertLessThan(nearest, Theme.rowHeight)
-        XCTAssertLessThan(step * 20, walk, "a drag step took \(step), a walk of the places \(walk)")
-        XCTAssertLessThan(step, .microseconds(50), "a drag step took \(step), against a frame of 8 ms")
+        XCTAssertLessThan(step * 20, cost.against, "a drag step took \(step), a walk of the places \(cost.against)")
+    }
+
+    /// Five thousand tasks over forty days from ten days ago, 125 a day: the first ten days'
+    /// carried into today, the rest due on their day, through October, with a deadline on
+    /// every 25th.
+    private func fiveThousandTasks() -> [TickTask] {
+        let today = AppFixtures.date(2026, 9, 22)
+        return (0..<5_000).map { index in
+            let day = AppFixtures.date(2026, 9, 12 + index / 125)
+            let deadline = index % 25 == 0 ? AppFixtures.date(2026, 9, 20 + index % 10) : nil
+            return task("task \(index)", due: day < today ? today : day, planned: day, deadline: deadline,
+                        sortKey: Double(index % 125) * SortKey.gap)
+        }
+    }
+
+    /// What a drag's start costs at 5,000 tasks, in sorts of the same tasks: where the block
+    /// is, the store's rule for where it lands, and every place it may land at, found once.
+    /// Each move after that is a binary search among the places. In Today a carried row's
+    /// rule has two zones, its own day's rows and today's; in Scheduled a row has every day
+    /// and month to go to. The rule reads the list's rows once and the places walk them
+    /// once: about 1.1 sorts in Today and 3 in Scheduled, which shows 3,625 of the tasks;
+    /// bounded under 5. Asking the calendar about every row of a month, where the rule now
+    /// asks it about the day once, cost Scheduled 3.8. Timed only against the sort, as
+    /// `PerformanceBudgetTests` times the lists' reads, in a debug build.
+    func testADragsStartAtFiveThousandTasksCostsAFewSorts() throws {
+        let store = AppFixtures.store(tasks: fiveThousandTasks()).store
+        // Carried from 17 September; and due on 24 September.
+        for (destination, title) in [(Destination.today, "task 640"), (.scheduled, "task 1510")] {
+            store.destination = destination
+            let blocks = blocks(of: store)
+            let taskID = try id(title, in: store)
+            var placeCount = 0
+            let cost = fastestOfAlternating(
+                {
+                    let layout = ListLayout(blocks: blocks)
+                    guard layout.frame(of: taskID) != nil, layout.blockHeight(of: taskID) != nil else { return }
+                    let rule = store.dropRule(for: taskID, into: blocks.map(\.group))
+                    placeCount = closedUp(blocks, dragging: taskID)
+                        .dropPlaces { rule.landing(at: $0.index, in: $0.group) == $0 }.places.count
+                },
+                against: { _ = store.tasks.sorted(by: Sectioning.isOrderedBefore) }
+            )
+            let sorts = cost.work / cost.against
+            XCTAssertGreaterThan(placeCount, 200, "\(destination): the drag found its places")
+            XCTAssertLessThan(sorts, 5, "\(destination): a drag's start took \(cost.work), \(sorts) sorts")
+        }
+    }
+
+    /// How long `work` and `against` take, the fastest of nine rounds of each, alternately
+    /// in the same process: a busy machine slows both alike, and the fastest round drops any
+    /// that was preempted.
+    private func fastestOfAlternating(_ work: () -> Void, against: () -> Void) -> (work: Duration, against: Duration) {
+        func time(_ run: () -> Void) -> Duration {
+            let start = ContinuousClock.now
+            run()
+            return ContinuousClock.now - start
+        }
+        var fastest = (work: Duration.seconds(1_000), against: Duration.seconds(1_000))
+        for _ in 0..<9 {
+            fastest.work = min(fastest.work, time(work))
+            fastest.against = min(fastest.against, time(against))
+        }
+        return fastest
     }
 }

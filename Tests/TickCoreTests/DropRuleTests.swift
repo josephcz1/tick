@@ -159,6 +159,30 @@ final class DropRuleTests: XCTestCase {
         XCTAssertEqual(landing[6], 6)
     }
 
+    /// Dropped among today's, a carried row is rescheduled to today, so its carry badge goes:
+    /// its carry count is back to zero. The reschedule and the move are one undo step, which
+    /// puts back its day, its badge and its place among Friday's.
+    func testACarriedRowDroppedAmongTodaysLosesItsCarryBadgeInOneUndoStep() throws {
+        let store = store(todayRows, showing: .today)
+        let carried = try XCTUnwrap(store.tasks.first { $0.title == "friday 2" })
+        XCTAssertEqual(store.carriedDays(for: carried), 4, "carried from Friday")
+        let before = store.tasks
+
+        // Taken out: Friday's first at 2, Monday's at 3, today's from 4, so 5 is under today 1.
+        store.move(carried.id, toIndex: 5, in: .section(.today))
+        let dropped = try XCTUnwrap(store.task(id: carried.id))
+        XCTAssertEqual(store.carriedDays(for: dropped), 0, "no carry badge")
+        XCTAssertEqual(dropped.plannedFor, today)
+        XCTAssertEqual(store.todayGroup(of: dropped), .planned)
+        XCTAssertEqual(store.groupedTasks().first { $0.group == .section(.today) }?.tasks.firstIndex { $0.id == carried.id }, 5)
+        XCTAssertEqual(undo.undoActionName, "Move Task")
+
+        store.undo()
+        XCTAssertEqual(store.tasks, before, "one undo puts it back carried from Friday, among Friday's")
+        XCTAssertEqual(store.task(id: carried.id).map(store.carriedDays(for:)), 4)
+        XCTAssertFalse(undo.canUndo, "the reschedule and the move were one step")
+    }
+
     func testDeadlinesAndTickedOffRowsHaveNoPlaceAtAll() throws {
         for title in ["deadline thursday", "ticked off today", "ticked off yesterday"] {
             let landing = try places(of: title, in: todayRows)

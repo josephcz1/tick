@@ -1401,8 +1401,8 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// The Study view over a month of varied study, with a session running: at the
-    /// narrowest window and a wide one, the week graphic closed and open, a hovered block's
-    /// callout, a block clicked to pick its session in the day list, last week's fitted
+    /// narrowest window and a wide one, each with the week graphic closed and open, a
+    /// hovered block's callout, a block clicked to pick its session in the day list, last week's fitted
     /// axis, an empty week, the period picker's month and all time, the sidebar's Study row
     /// from Today, sessions from both Macs sharing an hour side by side, and a Study view
     /// with no study at all. Light and dark.
@@ -1468,7 +1468,14 @@ final class NativeEvidenceTests: XCTestCase {
         _ = try await frames("03-narrowest-week-open-tall")
         width = 1_180
         height = 940
-        let wide = try await frames("04-wide-week-open")
+        controller.toggleStudyWeek()
+        XCTAssertFalse(controller.isStudyWeekOpen)
+        let wideClosed = try await frames("04-wide-week-closed")
+        XCTAssertTrue(wideClosed.contains("THIS WEEK") && wideClosed.contains("40:00"), wideClosed)
+        XCTAssertFalse(wideClosed.contains("Mon 21"), "the graphic is closed: \(wideClosed)")
+        controller.toggleStudyWeek()
+        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
+        let wide = try await frames("05-wide-week-open")
         XCTAssertTrue(wide.contains("Mon 21") && wide.contains("Sun 27"), wide)
 
         // Where the graphic is: from its column labels, which OCR finds, and its layout.
@@ -1524,7 +1531,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         try await hover(at: point(of: afternoon))
-        let hovered = try await frames("05-wide-hover-callout")
+        let hovered = try await frames("06-wide-hover-callout")
         XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout")
         XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names the start and length: \(hovered)")
         try await unhover()
@@ -1534,15 +1541,15 @@ final class NativeEvidenceTests: XCTestCase {
         try await click(at: point(of: pastMidnight))
         XCTAssertEqual(controller.selectedSessionID, pastMidnight.session.id, "the click picked the session")
         XCTAssertTrue(controller.canStepStudyDayForward, "and showed Wednesday")
-        let picked = try await frames("06-wide-click-picks-the-session")
+        let picked = try await frames("07-wide-click-picks-the-session")
         XCTAssertTrue(picked.contains("Tue 11:30"), "a session from the night before says so: \(picked)")
         XCTAssertTrue(picked.contains("YESTERDAY"), picked)
 
         controller.stepStudyWeek(by: -1)
-        let lastWeek = try await frames("07-wide-last-week-fitted-axis")
+        let lastWeek = try await frames("08-wide-last-week-fitted-axis")
         XCTAssertTrue(lastWeek.contains("LAST WEEK"), lastWeek)
         controller.stepStudyWeek(by: -6)
-        let empty = try await frames("08-wide-empty-week")
+        let empty = try await frames("09-wide-empty-week")
         XCTAssertTrue(empty.contains("No study that week"), empty)
         controller.showThisStudyWeek()
         controller.showStudyToday()
@@ -1551,15 +1558,15 @@ final class NativeEvidenceTests: XCTestCase {
         height = Theme.windowMinHeight
         controller.toggleStudyWeek()
         controller.studyRange = .month
-        let month = try await frames("09-narrowest-this-month")
+        let month = try await frames("10-narrowest-this-month")
         XCTAssertTrue(month.contains(StudyTime.text(store.studyTimeByKind(in: .month(containing: store.now)).homework)), month)
         controller.studyRange = .allTime
-        let allTime = try await frames("10-narrowest-all-time")
+        let allTime = try await frames("11-narrowest-all-time")
         XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
         controller.studyRange = .week
 
         controller.perform(.show(.today))
-        let sidebar = try await frames("11-sidebar-study-row-from-today")
+        let sidebar = try await frames("12-sidebar-study-row-from-today")
         XCTAssertTrue(sidebar.contains(StudyTime.text(totals.today)), "the Study row counts today's time: \(sidebar)")
 
         // Sessions from both Macs that share an hour sit side by side: three at once on
@@ -1581,13 +1588,13 @@ final class NativeEvidenceTests: XCTestCase {
         host.rootView = surface(dark: false)
         await settle(host)
         try await hover(at: point(of: inside))
-        let overlapping = try await frames("13-wide-overlapping-sessions")
+        let overlapping = try await frames("14-wide-overlapping-sessions")
         XCTAssertTrue(overlapping.contains("6:20") && overlapping.contains("40m"),
                       "the session inside another is hovered by its own lane: \(overlapping)")
         try await unhover()
         width = Theme.windowMinWidth(sidebar: true)
         height = 1_000
-        _ = try await frames("14-narrowest-overlapping-sessions")
+        _ = try await frames("15-narrowest-overlapping-sessions")
         controller.toggleStudyWeek()
 
         // A Study view with no study at all, as on the first day.
@@ -1600,12 +1607,12 @@ final class NativeEvidenceTests: XCTestCase {
         first.toggleStudyWeek()
         host.rootView = EvidenceSurface(controller: first, sidebar: true)
         await settle(host)
-        let light = output.appendingPathComponent("12-no-study-yet-light.png")
+        let light = output.appendingPathComponent("13-no-study-yet-light.png")
         try snapshot(host, to: light)
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: first, dark: true, sidebar: true)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("12-no-study-yet-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("13-no-study-yet-dark.png"))
         window.appearance = NSAppearance(named: .aqua)
         let nothing = try recognizedText(light)
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)

@@ -862,12 +862,8 @@ struct StudySessionRow: View {
             }
             .padding(.trailing, Theme.rowTrailingPadding)
             .frame(height: Theme.studySessionRowHeight)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.selectionRadius, style: .continuous)
-                    .fill(Theme.accent.opacity(isPicked ? Theme.selectionOpacity : 0))
-                    .padding(.horizontal, Theme.selectionInsetX)
-                    .padding(.vertical, Theme.selectionInsetY)
-            )
+            // The task list's own selection, so a picked session sits in the same pill.
+            .background(alignment: .center) { RowSelection(isSelected: isPicked, leadingInset: 0) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

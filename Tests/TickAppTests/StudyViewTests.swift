@@ -689,6 +689,7 @@ final class StudyViewTests: XCTestCase {
         }
         await settle(live)
         await settle(list)
+        try await settleTheGridsComparison(ticking, in: live)
         RedrawProbe.counts = [:]
         let listLayouts = list.layouts
 
@@ -714,6 +715,27 @@ final class StudyViewTests: XCTestCase {
         await settle(live)
         XCTAssertGreaterThan(RedrawProbe.counts?["study.day-list"] ?? 0, 0)
         XCTAssertGreaterThan(RedrawProbe.counts?["study.week-grid"] ?? 0, 0)
+    }
+
+    /// Settle what SwiftUI needs before the week graphic's grid keeps still: the first
+    /// time a process compares two ``StudyWeekGrid`` values, AttributeGraph has not yet
+    /// built the type's comparison layout (it builds one off the main thread on first
+    /// use), so it calls them different without asking `==` and the grid redraws once,
+    /// whatever changed. Picking and letting go of the running session, which the grid
+    /// does not draw, compares the grid with itself until a round passes with no redraw:
+    /// a condition the framework reaches, not a time waited out.
+    private func settleTheGridsComparison(_ controller: AppController, in host: NSView) async throws {
+        let store = controller.store
+        let running = try XCTUnwrap(store.runningSession)
+        for _ in 0..<50 {
+            RedrawProbe.counts = [:]
+            controller.selectStudySession(running.id, on: store.now)
+            await settle(host)
+            controller.letGoOfSession(running.id)
+            await settle(host)
+            if (RedrawProbe.counts?["study.week-grid"] ?? 0) == 0 { return }
+        }
+        XCTFail("the grid kept redrawing for a change it does not draw: \(RedrawProbe.counts ?? [:])")
     }
 
     /// The ticker's minute changes exactly when a time to the minute does: as each whole

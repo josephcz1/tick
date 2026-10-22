@@ -123,8 +123,10 @@ struct SidebarView: View {
             isQuiet: true,
             action: { controller.perform(.newPage) },
             leading: {
+                // As quiet as its title.
                 Image(systemName: "plus")
                     .font(.system(size: Theme.sidebarIconSize - 3, weight: .medium))
+                    .foregroundStyle(.tertiary)
                     .frame(width: Theme.sidebarIconSize)
             },
             title: "New Page",

@@ -175,7 +175,8 @@ enum Theme {
 
     /// The popover is not in the visual spec's measurement list, so its numbers derive
     /// from the ones that are: rows reuse the selection radius and the accent fill, and
-    /// the month grid is seven ``popoverCellWidth`` columns inside the popover's width.
+    /// the month grid is seven columns sharing the popover's width, each day's box
+    /// ``popoverCellWidth`` wide in the middle of its column.
     static let popoverWidth: CGFloat = 268
     static let popoverRowRadius: CGFloat = selectionRadius
     static let popoverAccentOpacity: Double = selectionOpacity

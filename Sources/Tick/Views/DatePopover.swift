@@ -213,7 +213,7 @@ struct DatePopover: View {
                 Text(symbols[index])
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .frame(width: Theme.popoverCellWidth)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -255,6 +255,10 @@ struct DatePopover: View {
                     RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                         .strokeBorder(isToday && !isValue ? Color.accentColor : .clear, lineWidth: 1)
                 )
+                // The seven columns share the popover's width, so the grid spans it as the
+                // month header above does; the day's box keeps its size in the middle.
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

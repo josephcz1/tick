@@ -250,8 +250,12 @@ private struct GoalBar: View {
             Capsule().fill(Theme.accent).frame(width: width * progress.fraction)
             // Once the period is over there is no pace to keep.
             if !progress.isOver {
+                // Where the fill has reached it, the mark is a notch in the background's
+                // colour, which reads on the accent where a dark mark would not.
                 Rectangle()
-                    .fill(Color.primary.opacity(Theme.pageHeaderGoalPaceOpacity))
+                    .fill(progress.fraction >= progress.paceFraction
+                          ? AnyShapeStyle(Theme.listBackground)
+                          : AnyShapeStyle(Color.primary.opacity(Theme.pageHeaderGoalPaceOpacity)))
                     .frame(width: Theme.pageHeaderGoalPaceWidth, height: Theme.pageHeaderGoalPaceHeight)
                     .offset(x: max(0, width * progress.paceFraction - Theme.pageHeaderGoalPaceWidth / 2))
             }

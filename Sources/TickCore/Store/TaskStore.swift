@@ -47,10 +47,12 @@ public final class TaskStore {
         didSet { stepIndexCache = nil }
     }
 
-    /// Every task's id and every task's steps, worked out once per change to ``tasks``:
-    /// what keeps ``listRows()`` and a list's step counts from walking the array per row.
+    /// Every task's id and every task's steps, in order, worked out once per change to
+    /// ``tasks``: what keeps ``listRows()`` and a list's subtask rows from walking the
+    /// array per row.
     struct StepIndex {
         var ids: Set<UUID> = []
+        /// Each task's steps, in the order they show under it (``Lens/byHand``).
         var byParent: [UUID: [Task]] = [:]
     }
 
@@ -63,6 +65,9 @@ public final class TaskStore {
         for task in tasks {
             index.ids.insert(task.id)
             if let parent = task.parentID { index.byParent[parent, default: []].append(task) }
+        }
+        for (parent, steps) in index.byParent where steps.count > 1 {
+            index.byParent[parent] = steps.sorted(by: Lens.byHand)
         }
         stepIndexCache = index
         return index
@@ -410,9 +415,10 @@ public final class TaskStore {
         Sectioning.isPastDue(task, now: now, calendar: calendar)
     }
 
-    /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers.
+    /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers: every row on
+    /// screen top to bottom, each task's subtasks right after it.
     public func orderedTaskIDs() -> [UUID] {
-        groupedTasks().flatMap { $0.tasks.map(\.id) }
+        groupedEntries().flatMap { $0.entries.flatMap { [$0.task.id] + $0.steps.map(\.id) } }
     }
 
     /// One section's rows, in display order and *not* filtered.

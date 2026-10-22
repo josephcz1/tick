@@ -2,16 +2,19 @@ import AppKit
 import SwiftUI
 import TickCore
 
-/// The list: floating section headers, 34 pt rows, and drag-to-reorder.
+/// The list: floating section headers, 34 pt rows with their subtasks' 28 pt rows under
+/// them, and drag-to-reorder.
 ///
-/// The headers are whatever ``TaskStore/groupedTasks()`` says for the list the window
+/// The headers are whatever ``TaskStore/groupedEntries()`` says for the list the window
 /// shows: Today or the Inbox with Done below it, Scheduled's days and months, or a page.
+/// Each task is drawn as one block with its subtasks under it, so a subtask is on screen
+/// exactly when its task is and moves with it, a drag included.
 ///
-/// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every row is exactly
-/// ``Theme/rowHeight`` and every header exactly ``Theme/sectionHeaderHeight``, so the
-/// whole layout is arithmetic rather than measurement: scrolling never sizes content, and
-/// a drag can snapshot the entire geometry once at gesture start and never recompute it.
-/// See `docs/renderer-notes.md`.
+/// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every task row is exactly
+/// ``Theme/rowHeight``, every subtask row exactly ``Theme/subtaskRowHeight`` and every
+/// header exactly ``Theme/sectionHeaderHeight``, so the whole layout is arithmetic rather
+/// than measurement: scrolling never sizes content, and a drag can snapshot the entire
+/// geometry once at gesture start and never recompute it. See `docs/renderer-notes.md`.
 struct TaskListView: View {
     let store: TaskStore
 
@@ -71,8 +74,6 @@ struct TaskListView: View {
 
     var body: some View {
         let blocks = sectionBlocks()
-        // Every task's steps in one pass, handed to the rows: none walks the tasks itself.
-        let stepSummaries = store.stepSummaries()
 
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -80,12 +81,12 @@ struct TaskListView: View {
                     ForEach(blocks) { block in
                         if block.hasHeader {
                             SwiftUI.Section {
-                                rows(of: block, stepSummaries: stepSummaries)
+                                rows(of: block)
                             } header: {
                                 header(of: block)
                             }
                         } else {
-                            rows(of: block, stepSummaries: stepSummaries)
+                            rows(of: block)
                         }
                     }
                     // Today and the Inbox are always there to say they are empty.
@@ -98,6 +99,7 @@ struct TaskListView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .coordinateSpace(listSpace)
+                .overlay(alignment: .top) { liftedBlock }
                 .overlay(alignment: .top) { insertionIndicator }
                 .background { ScrollViewBridge(controller: scroll) }
                 .padding(.bottom, Theme.sectionHeaderTopPadding)
@@ -137,65 +139,105 @@ struct TaskListView: View {
     // MARK: - Content
 
     @ViewBuilder
-    private func rows(of block: SectionBlock, stepSummaries: [UUID: TaskStore.StepSummary]) -> some View {
+    private func rows(of block: SectionBlock) -> some View {
         if block.isCollapsed {
             EmptyView()
-        } else if block.rows.isEmpty {
+        } else if block.entries.isEmpty {
             // Today, the Inbox and a page's own list are always there, so only they can
             // be empty.
             emptyPlaceholder
         } else {
-            ForEach(Array(block.rows.enumerated()), id: \.element.id) { index, task in
-                let isSelected = selection == task.id
-                let nextIsSelected = index + 1 < block.rows.count
-                    && selection == block.rows[index + 1].id
-
-                TaskRowView(
-                    store: store,
-                    task: task,
-                    isSelected: isSelected,
-                    suppressesSeparator: isSelected || nextIsSelected,
-                    isLastInSection: index == block.rows.count - 1,
-                    // The header above names the page, so its rows leave its tag out.
-                    hiddenTag: block.group.pageTag ?? (isFiltering ? nil : store.destination.pageTag),
-                    steps: stepSummaries[task.id],
-                    // Only the Today view stands a task for its next step.
-                    showsNextStep: store.destination == .today && !isFiltering,
-                    focus: $focus,
-                    editor: editor,
-                    datePopover: datePopover,
-                    notesPopover: notesPopover,
-                    onSelectTag: onSelectTag,
-                    onSelect: { select(task.id) }
-                )
-                // Opaque, so a row sliding past another covers it instead of printing
-                // both titles on top of each other.
-                .background(Theme.listBackground)
-                // LazyVStack can reuse stale row inputs across sections. Give the
-                // content a section identity while keeping its UUID scroll anchor.
-                .id("\(block.id)-\(task.id)")
-                .id(task.id)
-                .opacity(drag?.taskID == task.id ? Theme.dragRowOpacity : 1)
-                .shadow(
-                    color: .black.opacity(drag?.taskID == task.id ? Theme.dragShadowOpacity : 0),
-                    radius: Theme.dragShadowRadius
-                )
-                .offset(y: drag?.taskID == task.id ? drag?.offset ?? 0 : 0)
-                .zIndex(drag?.taskID == task.id ? 1 : 0)
-                .onTapGesture(count: 2) { beginEditing(task.id) }
-                .onTapGesture { select(task.id) }
-                .gesture(dragGesture(taskID: task.id))
-                .contextMenu { rowMenuContent(for: task) }
-                // A `DragGesture` has no cancellation callback, and edge autoscroll can
-                // carry the dragged row out of the `LazyVStack`'s realized range, which
-                // destroys the view that owns the gesture: `onEnded` then never arrives,
-                // `drag` stays non-nil, the list freezes on its snapshot and the day roll
-                // is deferred forever. This is the escape hatch.
-                .onDisappear {
-                    guard drag?.taskID == task.id else { return }
-                    endDrag()
-                }
+            ForEach(Array(block.entries.enumerated()), id: \.element.id) { index, entry in
+                let task = entry.task
+                taskBlock(entry, at: index, in: block, isLifted: false)
+                    // Opaque, so a block sliding past another covers it instead of printing
+                    // both titles on top of each other.
+                    .background(Theme.listBackground)
+                    // LazyVStack can reuse stale row inputs across sections. Give the
+                    // content a section identity while keeping its UUID scroll anchor.
+                    .id("\(block.id)-\(task.id)")
+                    .id(task.id)
+                    // While it is dragged, the lifted copy above the stack stands in for it.
+                    .opacity(drag?.taskID == task.id ? 0 : 1)
+                    // A `DragGesture` has no cancellation callback, and edge autoscroll can
+                    // carry the dragged row out of the `LazyVStack`'s realized range, which
+                    // destroys the view that owns the gesture: `onEnded` then never arrives,
+                    // `drag` stays non-nil, the list freezes on its snapshot and the day roll
+                    // is deferred forever. This is the escape hatch.
+                    .onDisappear {
+                        guard drag?.taskID == task.id else { return }
+                        endDrag()
+                    }
             }
+        }
+    }
+
+    /// A task's row with its subtasks' rows under it. `isLifted` is the copy a drag
+    /// carries above the stack, which takes no clicks and names no row for scrolling.
+    @ViewBuilder
+    private func taskBlock(_ entry: ListEntry, at index: Int, in block: SectionBlock, isLifted: Bool) -> some View {
+        let task = entry.task
+        let isLast = index == block.entries.count - 1
+        // The row under this task's block, which a selection there takes the hairline from.
+        let nextIsSelected = !isLast && selection == block.entries[index + 1].task.id
+
+        VStack(spacing: 0) {
+            TaskRowView(
+                store: store,
+                task: task,
+                isSelected: selection == task.id,
+                // Its subtasks belong with it: the hairline goes under the last one.
+                showsSeparator: entry.steps.isEmpty && !isLast && selection != task.id && !nextIsSelected,
+                // The header above names the page, so its rows leave its tag out.
+                hiddenTag: block.group.pageTag ?? (isFiltering ? nil : store.destination.pageTag),
+                focus: $focus,
+                editor: editor,
+                datePopover: datePopover,
+                notesPopover: notesPopover,
+                onSelectTag: onSelectTag,
+                onSelect: { select(task.id) }
+            )
+            .onTapGesture(count: 2) { beginEditing(task.id) }
+            .onTapGesture { select(task.id) }
+            .gesture(dragGesture(taskID: task.id))
+            .contextMenu { rowMenuContent(for: task) }
+
+            ForEach(Array(entry.steps.enumerated()), id: \.element.id) { stepIndex, step in
+                let isLastStep = stepIndex == entry.steps.count - 1
+                SubtaskRowView(
+                    store: store,
+                    step: step,
+                    isTaskDone: task.isCompleted,
+                    isSelected: selection == step.id,
+                    showsSeparator: isLastStep && !isLast && selection != step.id && !nextIsSelected,
+                    focus: $focus,
+                    editor: editor
+                )
+                .id(isLifted ? AnyHashable("lifted-\(step.id)") : AnyHashable(step.id))
+                .onTapGesture(count: 2) { beginEditing(step.id) }
+                .onTapGesture { select(step.id) }
+                // A subtask is never dragged on its own: it moves with its task.
+                .contextMenu { rowMenuContent(for: step) }
+            }
+        }
+        .allowsHitTesting(!isLifted)
+    }
+
+    /// The dragged task's block, lifted above the whole stack and following the pointer,
+    /// its subtasks with it.
+    ///
+    /// Drawn here rather than by offsetting the row in the stack: a `LazyVStack` draws its
+    /// rows in order whatever their `zIndex`, so a row dragged down slid under the rows
+    /// below it.
+    @ViewBuilder
+    private var liftedBlock: some View {
+        if let drag, let frame = drag.layout.frame(of: drag.taskID),
+           let block = drag.blocks.first(where: { $0.group == drag.originGroup }),
+           block.entries.indices.contains(drag.originIndex) {
+            taskBlock(block.entries[drag.originIndex], at: drag.originIndex, in: block, isLifted: true)
+                .background(Theme.listBackground)
+                .shadow(color: .black.opacity(Theme.dragShadowOpacity), radius: Theme.dragShadowRadius)
+                .offset(y: frame.minY + drag.offset)
         }
     }
 
@@ -293,13 +335,13 @@ struct TaskListView: View {
     private func sectionBlocks() -> [SectionBlock] {
         if let drag { return drag.blocks }
 
-        return store.groupedTasks().map { group, rows in
+        return store.groupedEntries().map { group, entries in
             SectionBlock(
                 group: group,
-                rows: rows,
-                isCollapsed: isCollapsed(group, count: rows.count),
+                entries: entries,
+                isCollapsed: isCollapsed(group, count: entries.count),
                 // A search opens every group, so none offers to close.
-                isCollapsible: !isFiltering && isCollapsible(group, count: rows.count),
+                isCollapsible: !isFiltering && isCollapsible(group, count: entries.count),
                 // A page's own list sits under the page's header, which already names it.
                 hasHeader: isFiltering || group.pageTag == nil
             )
@@ -350,7 +392,8 @@ struct TaskListView: View {
     ///
     /// `Up`/`Down` walk `store.orderedTaskIDs()`, which does not know about collapsed
     /// sections, so selection can land on a row inside a closed Done or month. Silently
-    /// selecting something invisible is worse than opening the section.
+    /// selecting something invisible is worse than opening the section. A subtask's
+    /// section is its task's.
     private func reveal(_ id: UUID, using proxy: ScrollViewProxy) {
         guard expandSection(containing: id) else {
             withAnimation(Theme.revealAnimation) { proxy.scrollTo(id, anchor: nil) }
@@ -364,7 +407,9 @@ struct TaskListView: View {
 
     /// - Returns: `true` when a section had to be opened.
     private func expandSection(containing id: UUID) -> Bool {
-        guard let task = store.task(id: id), let group = store.group(of: task) else { return false }
+        guard var task = store.task(id: id) else { return false }
+        if store.isSubtask(task), let parent = task.parentID.flatMap(store.task(id:)) { task = parent }
+        guard let group = store.group(of: task) else { return false }
         let count = store.groupedTasks().first { $0.group == group }?.tasks.count ?? 0
         guard isCollapsed(group, count: count) else { return false }
         withAnimation(Theme.rollAnimation) { collapseOverrides[group] = false }
@@ -479,7 +524,7 @@ struct TaskListView: View {
     /// Where a row sits in a snapshot: its group and its index within it.
     private func origin(of taskID: UUID, in blocks: [SectionBlock]) -> (group: ListGroup, index: Int)? {
         for block in blocks {
-            if let index = block.rows.firstIndex(where: { $0.id == taskID }) {
+            if let index = block.entries.firstIndex(where: { $0.task.id == taskID }) {
                 return (block.group, index)
             }
         }
@@ -541,16 +586,19 @@ struct TaskListView: View {
 // MARK: - Section block
 
 /// One rendered group - Today, the Inbox, a day, a month, a page or Done - with its rows and
-/// whether it is showing them.
+/// whether it is showing them. Each entry is a task with its subtasks under it.
 struct SectionBlock: Identifiable {
     let group: ListGroup
-    let rows: [TickCore.Task]
+    let entries: [ListEntry]
     let isCollapsed: Bool
     let isCollapsible: Bool
     /// `false` for a page's own list, under the page's header instead of one of its own.
     var hasHeader = true
 
     var id: String { group.id }
+
+    /// The group's tasks, in order: what a drop index counts.
+    var rows: [TickCore.Task] { entries.map(\.task) }
 
     /// The section, when the group is one.
     var section: TickCore.Section? { group.section }
@@ -588,28 +636,44 @@ struct DropPlan: Equatable {
 
 // MARK: - Layout snapshot
 
-/// The list's vertical geometry, computed arithmetically from fixed row and header
-/// heights rather than measured.
+/// The list's vertical geometry, computed arithmetically from fixed row, subtask row and
+/// header heights rather than measured.
 ///
 /// Taken once at drag start. Nothing recomputes it mid-gesture, so the drop target
 /// cannot shift because a row somewhere else re-laid itself out.
 ///
 /// - Important: this mirrors what `TaskListView` renders. A change to the stack's
-///   structure - the empty-Today placeholder, the header's padding - has to be made in
-///   both places. That is the price of not measuring; see `docs/renderer-notes.md`.
+///   structure - the empty-Today placeholder, the header's padding, a subtask's row - has
+///   to be made in both places. That is the price of not measuring; see
+///   `docs/renderer-notes.md`.
 struct ListLayout {
+    /// One task's block: its row, then its subtasks' rows.
+    struct Entry {
+        let taskID: UUID
+        let stepIDs: [UUID]
+        let minY: CGFloat
+
+        var height: CGFloat { ListLayout.height(subtasks: stepIDs.count) }
+        var maxY: CGFloat { minY + height }
+    }
+
     struct Block {
         let group: ListGroup
         let headerMinY: CGFloat
         let rowsMinY: CGFloat
-        let rowIDs: [UUID]
-        /// How many of ``rowIDs`` are open. They come first; completed rows follow.
+        let entries: [Entry]
+        /// How many of ``entries`` are open. They come first; completed ones follow.
         let openCount: Int
         let maxY: CGFloat
     }
 
     let blocks: [Block]
     let contentHeight: CGFloat
+
+    /// A task's block: its own row and one subtask row per subtask.
+    static func height(subtasks: Int) -> CGFloat {
+        Theme.rowHeight + Theme.subtaskRowHeight * CGFloat(subtasks)
+    }
 
     init(blocks sectionBlocks: [SectionBlock]) {
         var cursor: CGFloat = 0
@@ -620,12 +684,18 @@ struct ListLayout {
             let headerMinY = cursor
             if block.hasHeader { cursor += Theme.sectionHeaderHeight }
             let rowsMinY = cursor
+            var entries: [Entry] = []
 
             if !block.isCollapsed {
-                if block.rows.isEmpty {
+                if block.entries.isEmpty {
                     cursor += Theme.rowHeight  // the empty-Today or empty-page placeholder
                 } else {
-                    cursor += Theme.rowHeight * CGFloat(block.rows.count)
+                    entries.reserveCapacity(block.entries.count)
+                    for entry in block.entries {
+                        let laid = Entry(taskID: entry.task.id, stepIDs: entry.steps.map(\.id), minY: cursor)
+                        entries.append(laid)
+                        cursor = laid.maxY
+                    }
                 }
             }
 
@@ -634,8 +704,8 @@ struct ListLayout {
                     group: block.group,
                     headerMinY: headerMinY,
                     rowsMinY: rowsMinY,
-                    rowIDs: block.isCollapsed ? [] : block.rows.map(\.id),
-                    openCount: block.isCollapsed ? 0 : block.rows.prefix { !$0.isCompleted }.count,
+                    entries: entries,
+                    openCount: block.isCollapsed ? 0 : block.entries.prefix { !$0.task.isCompleted }.count,
                     maxY: cursor
                 )
             )
@@ -645,17 +715,31 @@ struct ListLayout {
         self.contentHeight = cursor
     }
 
+    /// Where a task's or a subtask's row starts and how tall it is, in content
+    /// coordinates, or `nil` when it is not laid out.
+    func frame(of id: UUID) -> (minY: CGFloat, height: CGFloat)? {
+        for block in blocks {
+            for entry in block.entries {
+                if entry.taskID == id { return (entry.minY, Theme.rowHeight) }
+                if let index = entry.stepIDs.firstIndex(of: id) {
+                    return (entry.minY + Theme.rowHeight + Theme.subtaskRowHeight * CGFloat(index), Theme.subtaskRowHeight)
+                }
+            }
+        }
+        return nil
+    }
+
     /// The drop for a pointer at `pointerY` in content coordinates, or `nil` when it is
-    /// over a section that does not accept drops.
+    /// over a section that does not accept drops. A drop lands between tasks' blocks,
+    /// never among a task's subtasks.
     func dropPlan(pointerY: CGFloat, dragging taskID: UUID) -> DropPlan? {
         guard let last = blocks.last else { return nil }
         let block = blocks.first { pointerY < $0.maxY } ?? last
         guard block.group.acceptsDrop else { return nil }
 
         var index = 0
-        for position in block.rowIDs.indices {
-            let midY = block.rowsMinY + (CGFloat(position) + 0.5) * Theme.rowHeight
-            if pointerY >= midY { index = position + 1 }
+        for (position, entry) in block.entries.enumerated() where pointerY >= entry.minY + entry.height / 2 {
+            index = position + 1
         }
         // A dragged row is always open, and open rows always sit above completed ones.
         index = min(index, block.openCount)
@@ -663,7 +747,7 @@ struct ListLayout {
         return DropPlan(
             group: block.group,
             index: index,
-            indicatorY: block.rowsMinY + CGFloat(index) * Theme.rowHeight
+            indicatorY: block.entries.indices.contains(index) ? block.entries[index].minY : block.entries.last?.maxY ?? block.rowsMinY
         )
     }
 }

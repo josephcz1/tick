@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// Steps: checklist lines inside a task, stored as tasks with a parent. They are never
-/// rows or counted; every delete of a task takes its steps; ticking off the last open
-/// step ticks off the task; an orphan shows as a loose task; and they hide and come back
-/// with their task.
+/// Steps: a task's subtasks, stored as tasks with a parent. They show as rows under their
+/// task in every list and never alone, and are never a group's row or counted; every
+/// delete of a task takes its steps; ticking off the last open step ticks off the task;
+/// an orphan shows as a loose task; and they hide and come back with their task.
 ///
 /// Pinned to Tuesday 22 September 2026, 10:00 in Los Angeles.
 @MainActor
@@ -66,7 +66,7 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.id), [essay.id])
         store.destination = .scheduled
         XCTAssertTrue(store.groupedTasks().isEmpty, "an undated step is not the Inbox's")
-        XCTAssertEqual(store.stepProgress(of: essay.id).total, 4)
+        XCTAssertEqual(store.steps(of: essay.id).count, 4)
     }
 
     // MARK: - Ticking
@@ -76,7 +76,7 @@ final class StepsTests: XCTestCase {
         store.toggleStep(steps[0].id)
         store.toggleComplete(steps[1].id)
         XCTAssertNil(store.task(id: essay.id)?.completedAt)
-        XCTAssertEqual(store.stepProgress(of: essay.id).done, 2)
+        XCTAssertEqual(store.steps(of: essay.id).filter(\.isCompleted).count, 2)
 
         store.toggleStep(steps[2].id)
         XCTAssertNotNil(store.task(id: essay.id)?.completedAt, "the last step finishes the task")
@@ -179,78 +179,108 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(try database.loadAll().count, 4)
     }
 
-    // MARK: - The notes box closing
+    // MARK: - Subtask rows
 
-    func testClosingTheBoxWritesEveryStepChangeAndTheNotesAsOneUndoStep() {
-        let (store, essay, steps) = essayWithSteps()
-        let before = store.tasks
-        store.editStepsAndNotes(of: essay.id, steps: [
-            .init(id: steps[1].id, title: "first draft", isDone: true),
-            .init(id: nil, title: "find sources", isDone: false),
-            .init(id: steps[0].id, title: "outline", isDone: false),
-            .init(id: nil, title: "   ", isDone: false),
-        ], notes: "  due to Dr. Lee  ")
-        XCTAssertEqual(titles(store.steps(of: essay.id)), ["first draft", "find sources", "outline"],
-                       "the order shown; a blank line is no step; a step left out is deleted")
-        XCTAssertNotNil(store.task(id: steps[1].id)?.completedAt)
-        XCTAssertNil(store.task(id: steps[2].id))
-        XCTAssertEqual(store.task(id: essay.id)?.notes, "due to Dr. Lee")
-        XCTAssertNil(store.task(id: essay.id)?.completedAt)
-        XCTAssertEqual(undo.undoActionName, "Edit Steps")
-        store.undo()
-        XCTAssertEqual(Set(store.tasks), Set(before), "one undo step puts everything back")
+    /// What the list on screen draws, top to bottom: each task, then its subtasks
+    /// indented under it.
+    private func shown(_ store: TaskStore) -> [String] {
+        store.groupedEntries().flatMap { $0.entries.flatMap { [$0.task.title] + $0.steps.map { "  " + $0.title } } }
     }
 
-    func testClosingTheBoxWithEveryStepTickedOffTicksTheTaskOff() {
-        let (store, essay, steps) = essayWithSteps()
-        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: true) },
-                                notes: nil)
-        XCTAssertNotNil(store.task(id: essay.id)?.completedAt)
-        store.undo()
-        XCTAssertNil(store.task(id: essay.id)?.completedAt)
-        XCTAssertEqual(store.stepProgress(of: essay.id).done, 0)
+    /// `Up` / `Down` walk exactly what is drawn, subtasks included, in the same order.
+    private func walked(_ store: TaskStore) -> [String] {
+        store.orderedTaskIDs().map { id in
+            guard let task = store.task(id: id) else { return "?" }
+            return store.isSubtask(task) ? "  " + task.title : task.title
+        }
     }
 
-    func testClosingTheBoxUnchangedRecordsNothingAndSendsNoKey() {
+    func testATasksSubtasksFollowItInEveryListAndNeverAppearAlone() {
+        let thursday = Fixtures.date(2026, 9, 24)
+        let essay = Fixtures.task(title: "history essay #school", dueAt: today, plannedFor: today, sortKey: 0)
+        let call = Fixtures.task(title: "call mom", dueAt: today, plannedFor: today, sortKey: SortKey.gap)
+        let trip = Fixtures.task(title: "plan the trip")
+        let dentist = Fixtures.task(title: "dentist", dueAt: thursday, plannedFor: thursday)
+        let reading = Fixtures.task(title: "reading list #school", sortKey: SortKey.gap)
+        let store = store([essay, call, trip, dentist, reading])
+        for title in ["outline", "draft", "edit"] { store.addStep(to: essay.id, title: title) }
+        store.addStep(to: trip.id, title: "flights")
+        store.addStep(to: dentist.id, title: "forms")
+        // Added out of order: a subtask's place is its key among its siblings.
+        store.addStep(to: essay.id, title: "find sources", at: 1)
+
+        store.destination = .today
+        XCTAssertEqual(shown(store), ["history essay #school", "  outline", "  find sources", "  draft", "  edit", "call mom"])
+        XCTAssertEqual(walked(store), shown(store))
+        store.destination = .inbox
+        XCTAssertEqual(shown(store), ["plan the trip", "  flights"], "the essay is not here, so neither are its subtasks")
+        XCTAssertEqual(walked(store), shown(store))
+        store.destination = .scheduled
+        XCTAssertEqual(shown(store), ["dentist", "  forms"])
+        store.destination = .page("school")
+        XCTAssertEqual(shown(store), ["history essay #school", "  outline", "  find sources", "  draft", "  edit", "reading list #school"])
+        XCTAssertEqual(walked(store), shown(store))
+        XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).count, 2, "a subtask is never a row of a group")
+    }
+
+    func testASearchMatchingASubtaskShowsItsTaskWithAllItsSubtasks() {
+        let (store, _, _) = essayWithSteps()
+        store.upsert(Fixtures.task(title: "draft the email"))
+        store.destination = .inbox
+        store.filterText = "draft"
+        XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit", "draft the email"],
+                       "the match on a subtask brings its task, with every subtask, and nothing shows twice")
+        XCTAssertEqual(walked(store), shown(store))
+        store.filterText = "outline"
+        XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit"])
+    }
+
+    func testATickedOffSubtaskKeepsItsPlaceAndADoneTaskKeepsItsSubtasks() {
         let (store, essay, steps) = essayWithSteps()
-        let before = store.tasks
+        store.upsert(Fixtures.task(title: "call mom", dueAt: today, plannedFor: today, sortKey: SortKey.gap))
+        store.destination = .today
+        store.toggleComplete(steps[0].id)
+        XCTAssertEqual(shown(store), ["history essay", "  outline", "  draft", "  edit", "call mom"],
+                       "a ticked-off subtask stays where it was under its task")
+
+        store.toggleComplete(essay.id)
+        XCTAssertEqual(shown(store), ["call mom", "history essay", "  outline", "  draft", "  edit"],
+                       "a task ticked off today sinks below the open rows with its subtasks")
+        XCTAssertNil(store.task(id: steps[1].id)?.completedAt, "ticking off a task leaves its subtasks as they are")
+
+        // Tomorrow it is in Done, its subtasks still under it.
+        store.clock = Fixtures.clock.advanced(byDays: 1)
+        store.lastSeenAt = Fixtures.now
+        store.rollDayForwardIfNeeded()
+        let done = store.groupedEntries().first { $0.group == .section(.done) }
+        XCTAssertEqual(done?.entries.map(\.task.id), [essay.id])
+        XCTAssertEqual(done?.entries.first?.steps.map(\.id), steps.map(\.id))
+    }
+
+    func testCommandArrowsMoveASubtaskAmongItsSiblingsOnly() {
+        let (store, essay, steps) = essayWithSteps()
+        store.toggleComplete(steps[0].id)
         undo.removeAllActions()
-        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: false) },
-                                notes: nil)
-        XCTAssertFalse(undo.canUndo)
-        XCTAssertEqual(store.tasks, before)
+        store.moveWithinSection(steps[0].id, by: 1)
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "outline", "edit"], "ticked off or not, it moves")
+        XCTAssertEqual(undo.undoActionName, "Move Task")
+        store.moveWithinSection(steps[2].id, by: 1)
+        store.moveWithinSection(steps[1].id, by: -1)
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["draft", "outline", "edit"], "never past the first or the last")
+        XCTAssertEqual(store.todayRows().map(\.id), [essay.id], "nor out of its task")
+        store.undo()
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["outline", "draft", "edit"])
     }
 
-    func testStepKeysKeepRunsAndRenumberOnAMove() {
-        let gap = SortKey.gap
-        XCTAssertEqual(TaskStore.stepKeys(for: [gap, nil, 2 * gap]), [gap, 1.5 * gap, 2 * gap])
-        XCTAssertEqual(TaskStore.stepKeys(for: [nil, gap]), [0, gap])
-        XCTAssertEqual(TaskStore.stepKeys(for: [gap, nil, nil]), [gap, 2 * gap, 3 * gap])
-        XCTAssertEqual(TaskStore.stepKeys(for: [nil, nil]), [gap, 2 * gap])
-        XCTAssertEqual(TaskStore.stepKeys(for: [2 * gap, gap]), SortKey.rebalanced(count: 2), "a move renumbers")
-    }
-
-    func testStepSummariesCountAndNameTheNextOpenStep() {
+    func testDeletingASubtaskIsOneUndoStepAndLeavesItsTask() {
         let (store, essay, steps) = essayWithSteps()
-        store.toggleStep(steps[0].id)
-        let summary = store.stepSummaries()[essay.id]
-        XCTAssertEqual(summary?.done, 1)
-        XCTAssertEqual(summary?.total, 3)
-        XCTAssertEqual(summary?.next?.id, steps[1].id)
-        XCTAssertEqual(store.stepSummaries().count, 1, "tasks without steps are left out")
-    }
-
-    func testClosingTheBoxLeavesAStepTheOtherMacAddedWhileItWasOpen() {
-        let (store, essay, steps) = essayWithSteps()
-        let opened = Set(steps.map(\.id))
-        // The other Mac adds a step while the box shows these three, and deletes one of them.
-        let late = store.addStep(to: essay.id, title: "proofread")
-        store.deleteStep(steps[2].id)
-        store.editStepsAndNotes(of: essay.id, steps: steps.map { .init(id: $0.id, title: $0.title, isDone: false) },
-                                notes: nil, openedWith: opened)
-        XCTAssertNotNil(late.flatMap { store.task(id: $0.id) }, "not the box's to delete")
-        XCTAssertNil(store.task(id: steps[2].id), "and a step deleted meanwhile is not brought back")
-        XCTAssertEqual(store.steps(of: essay.id).count, 3)
+        undo.removeAllActions()
+        store.delete(steps[1].id)
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["outline", "edit"])
+        XCTAssertNotNil(store.task(id: essay.id))
+        store.undo()
+        XCTAssertEqual(titles(store.steps(of: essay.id)), ["outline", "draft", "edit"])
+        XCTAssertFalse(undo.canUndo, "one delete, one undo step")
     }
 
     // MARK: - Steps stay steps

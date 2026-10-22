@@ -7,8 +7,8 @@ import Foundation
 /// pages (an undated task, or one ticked off on an earlier day), then Done, what was ticked
 /// off on an earlier day with no tag, whether Today's or the Inbox's. No row
 /// is on screen twice: a task Today shows is left out of Scheduled, and a task with
-/// several tags shows under its first. A step that matches is shown as the task it
-/// belongs to.
+/// several tags shows under its first. A step that matches brings in the task it
+/// belongs to, which shows with all its steps under it, as everywhere.
 extension TaskStore {
     /// `true` while a search narrows the list. See ``filterText``.
     public var isSearching: Bool { isNarrowed }

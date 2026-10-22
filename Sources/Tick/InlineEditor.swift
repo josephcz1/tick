@@ -5,9 +5,9 @@ import SwiftUI
 /// happen to it.
 ///
 /// Both slices needed a piece of this. The list owns the editor's appearance, because the
-/// editor has to sit inside a 34 pt row it already lays out; ``AppController`` owns the
-/// draft and the focus transitions, because `Return` and `Esc` are keyboard commands and
-/// the focus machine is authoritative over those. Handing the list this value is what
+/// editor has to sit inside a task's or a subtask's row it already lays out;
+/// ``AppController`` owns the draft and the focus transitions, because `Return` and `Esc`
+/// are keyboard commands and the focus machine is authoritative over those. Handing the list this value is what
 /// keeps those two facts from becoming two draft buffers and two commit paths - which is
 /// exactly the shape of bug where a menu item commits a stale title.
 @MainActor

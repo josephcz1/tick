@@ -71,35 +71,6 @@ final class AppController {
     /// The notes the box opened with. Closing it with the draft unchanged writes nothing.
     private var notesAtOpen: String = ""
 
-    /// One line of the notes box's checklist while the box is open. `id` is the line's
-    /// own, for focus and SwiftUI; `stepID` the step it stands for, `nil` for a new one.
-    struct StepDraft: Identifiable, Equatable {
-        let id: UUID
-        var stepID: UUID?
-        var title: String
-        var isDone: Bool
-    }
-
-    /// The checklist as the box shows it. Like the notes, nothing is written until the
-    /// box closes, when every change is one undo step.
-    var stepDrafts: [StepDraft] = []
-    private var stepsAtOpen: [StepDraft] = []
-
-    /// Where the keyboard is in the box: a step's line, the Add a step line, or `nil` for
-    /// the notes.
-    enum StepFocus: Hashable {
-        case step(UUID)
-        case adder
-    }
-
-    var stepFocus: StepFocus?
-
-    /// Bumped to hand the notes the keyboard once: `Down` from the checklist's last line.
-    private(set) var notesKeyboardRequest = 0
-
-    /// What is typed in the Add a step line.
-    var newStepText = ""
-
     /// `true` while either row popover is open. Each one owns the keyboard, so every
     /// list command waits for it to close.
     var isRowPopoverOpen: Bool { datePopoverTaskID != nil || notesTaskID != nil }
@@ -217,10 +188,12 @@ final class AppController {
         switch action {
         case .undo: return store.canUndo && undoBelongsToTheList
         case .redo: return store.canRedo && undoBelongsToTheList
-        case .nudge: return selectedTask?.dueAt != nil
+        case .nudge: return selectedTask?.dueAt != nil && !isSubtaskSelected
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .clearDeadline: return selectedTask?.deadlineAt != nil
+        case .clearDeadline: return selectedTask?.deadlineAt != nil && !isSubtaskSelected
+        // A subtask has no date, so nothing that dates a row runs on one.
+        case .schedule, .openDatePopover: return !isSubtaskSelected
         // Today's and the Inbox's Done clear; a page's is its history.
         case .clearDone: return store.hasClearableDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
@@ -333,10 +306,11 @@ final class AppController {
             moveSelection(by: delta)
 
         case .toggleComplete:
-            guard let id = store.selectedTaskID, let task = store.task(id: id) else { return }
+            guard let id = store.selectedTaskID else { return }
             touch()
-            // In Today a row with steps ticks its next one, as its checkbox does.
-            store.toggleComplete(store.tickTarget(of: task, inToday: store.destination == .today && !store.isSearching))
+            // A task's own row ticks the task; a subtask's row ticks the subtask, the last
+            // open one ticking off its task as well.
+            store.toggleComplete(id)
 
         case .beginInlineEdit:
             beginInlineEdit()
@@ -374,8 +348,9 @@ final class AppController {
             store.setDeadline(id, to: nil)
 
         case .openNotes:
-            guard let id = store.selectedTaskID else { return }
-            openNotes(for: id)
+            guard let task = selectedTask else { return }
+            // A subtask has no notes of its own: `Cmd-I` on one opens its task's.
+            openNotes(for: store.isSubtask(task) ? task.parentID ?? task.id : task.id)
 
         case .nudge(let days):
             guard let id = store.selectedTaskID else { return }
@@ -409,6 +384,11 @@ final class AppController {
     /// The selected task, or `nil`.
     var selectedTask: Task? {
         store.selectedTaskID.flatMap { store.task(id: $0) }
+    }
+
+    /// `true` when the selected row is a subtask under its task.
+    var isSubtaskSelected: Bool {
+        selectedTask.map(store.isSubtask) ?? false
     }
 
     /// The live parse of whatever is in the capture field right now.
@@ -545,102 +525,15 @@ final class AppController {
     func closeNotes() {
         guard let id = notesTaskID else { return }
         let draft = notesDraft
-        // A step typed into Add a step and not yet entered is kept, as typed notes are.
-        if !newStepText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { commitNewStep() }
-        let steps = stepDrafts
-        let opened = Set(stepsAtOpen.compactMap(\.stepID))
-        let changed = draft != notesAtOpen || steps != stepsAtOpen
+        let changed = draft != notesAtOpen
         notesDraft = ""
         notesAtOpen = ""
-        stepDrafts = []
-        stepsAtOpen = []
-        stepFocus = nil
-        newStepText = ""
         // Saved tasks never loaded, so nothing can be written back.
         if isPersistenceReady {
             touch()
-            if changed {
-                store.editStepsAndNotes(of: id, steps: steps.map { .init(id: $0.stepID, title: $0.title, isDone: $0.isDone) },
-                                        notes: draft, openedWith: opened)
-            }
+            if changed { store.editNotes(id, to: draft) }
         }
         notesTaskID = nil
-    }
-
-    // MARK: Steps in the notes box
-
-    /// `Return` in a step's line: a new empty step below it, which takes the keyboard.
-    func insertStep(after line: UUID) {
-        guard let index = stepDrafts.firstIndex(where: { $0.id == line }) else { return }
-        let draft = StepDraft(id: UUID(), stepID: nil, title: "", isDone: false)
-        stepDrafts.insert(draft, at: index + 1)
-        stepFocus = .step(draft.id)
-    }
-
-    /// `Return` in the Add a step line: what it holds becomes the last step, and the line
-    /// stays ready for the next.
-    func commitNewStep() {
-        let title = newStepText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        stepDrafts.append(StepDraft(id: UUID(), stepID: nil, title: title, isDone: false))
-        newStepText = ""
-    }
-
-    /// `Backspace` in an empty step's line: the step goes and the line above takes the
-    /// keyboard, or the next one when it was the first.
-    func deleteEmptyStep(_ line: UUID) {
-        guard let index = stepDrafts.firstIndex(where: { $0.id == line }), stepDrafts[index].title.isEmpty else { return }
-        stepDrafts.remove(at: index)
-        if index > 0 {
-            stepFocus = .step(stepDrafts[index - 1].id)
-        } else {
-            stepFocus = stepDrafts.first.map { .step($0.id) } ?? .adder
-        }
-    }
-
-    /// `Up` / `Down` from a line of the checklist: the line above or below, `Down` from the
-    /// last step to Add a step and from there to the notes. `false` when there is nowhere
-    /// to go, so the key does what it would.
-    func moveStepFocus(from focus: StepFocus, by delta: Int) -> Bool {
-        let lines: [StepFocus] = stepDrafts.map { .step($0.id) } + [.adder]
-        guard let index = lines.firstIndex(of: focus) else { return false }
-        let target = index + delta
-        if target >= lines.count {
-            stepFocus = nil
-            notesKeyboardRequest += 1
-            return true
-        }
-        guard target >= 0 else { return false }
-        stepFocus = lines[target]
-        return true
-    }
-
-    /// `Backspace` in an empty Add a step line: back to the last step, if there is one.
-    func leaveEmptyAdder() -> Bool {
-        guard newStepText.isEmpty, let last = stepDrafts.last else { return false }
-        stepFocus = .step(last.id)
-        return true
-    }
-
-    /// `Up` on the notes' first line: into the checklist's Add a step line.
-    func moveUpFromNotes() {
-        stepFocus = .adder
-    }
-
-    /// A click on a step's circle, or `Command-Return` in its line.
-    func toggleStepDraft(_ line: UUID) {
-        guard let index = stepDrafts.firstIndex(where: { $0.id == line }) else { return }
-        stepDrafts[index].isDone.toggle()
-    }
-
-    /// Clicking into a line of the box hands it the keyboard; the notes take it back.
-    ///
-    /// Written only on a real change: a line taking the keyboard reports it from inside
-    /// AppKit's hand-over, and an unchanged write would still re-render the box mid-way,
-    /// sending the line to take the keyboard again before it holds it.
-    func setStepFocus(_ focus: StepFocus?) {
-        guard stepFocus != focus else { return }
-        stepFocus = focus
     }
 
     // MARK: Views and tags
@@ -796,15 +689,11 @@ final class AppController {
         os_signpost(.begin, log: TickLog.signposts, name: "notes.open", signpostID: signpost)
         notesDraft = task.notes ?? ""
         notesAtOpen = notesDraft
-        stepDrafts = store.steps(of: id).map { StepDraft(id: $0.id, stepID: $0.id, title: $0.title, isDone: $0.isCompleted) }
-        stepsAtOpen = stepDrafts
-        stepFocus = nil
-        newStepText = ""
         notesTaskID = id
     }
 
-    /// The notes box opening: from `Cmd-I` to the box's first appearance, its steps laid
-    /// out. The 60 ms popover budget holds for it as for the date popover.
+    /// The notes box opening: from `Cmd-I` to the box's first appearance. The 60 ms
+    /// popover budget holds for it as for the date popover.
     private var notesOpen: (signpost: OSSignpostID, start: ContinuousClock.Instant)?
 
     /// How long the last notes box took to open, for the evidence that holds it to its

@@ -26,7 +26,8 @@ extension TaskStore {
     // MARK: - Rows
 
     /// Every task that shows as a row of its own: every task but a step whose parent is
-    /// here. A step whose parent is missing is an orphan, and shows as a task.
+    /// here, which shows under its task instead (``entries(of:)``). A step whose parent is
+    /// missing is an orphan, and shows as a task.
     ///
     /// The one predicate the views, the counts and the badge leave steps out through.
     func listRows() -> [Task] {
@@ -286,9 +287,12 @@ extension TaskStore {
 
     /// `Cmd-Up` / `Cmd-Down`: move a row one step within its group in the list on screen,
     /// re-dating it when it crosses into the group next to it in Scheduled. Only open rows
-    /// move.
+    /// move. A subtask moves one place among its task's subtasks instead, ticked off or
+    /// not, since they keep their places.
     public func moveWithinSection(_ id: UUID, by delta: Int) {
-        guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
+        guard delta != 0, let task = task(id: id) else { return }
+        if isSubtask(task) { return moveStep(id, by: delta) }
+        guard !task.isCompleted else { return }
         switch destination {
         case .today: moveInToday(id, by: delta)
         case .scheduled: moveInScheduled(id, by: delta)

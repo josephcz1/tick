@@ -217,12 +217,17 @@ enum Theme {
     static let notesIconSize: CGFloat = 10.5
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
-    /// The checklist above the notes: lines a little tighter than a row, circles a size
-    /// down from the row's checkbox, at most this many lines before it scrolls.
-    static let notesStepRowHeight: CGFloat = 24
-    static let notesStepCircleSize: CGFloat = 13
-    static let notesStepGap: CGFloat = 8
-    static let notesStepsMaxVisible = 8
+
+    // MARK: - Subtask rows
+
+    /// A subtask's row under its task: shorter than a task's row, with a checkbox and a
+    /// title a size down, indented one checkbox and its gap so its checkbox starts where
+    /// the task's title does. The subtasks read as part of the task above them.
+    static let subtaskRowHeight: CGFloat = 28
+    static let subtaskIndent: CGFloat = checkboxDiameter + checkboxTrailingGap
+    static let subtaskCheckboxDiameter: CGFloat = 12
+    static let subtaskCheckboxGlyphSize: CGFloat = 7
+    static let subtaskTitleSize: CGFloat = 12
 
     // MARK: - Page header
 
@@ -284,10 +289,10 @@ enum Theme {
     static let insertionIndicatorHeight: CGFloat = 2
     static let insertionIndicatorRadius: CGFloat = 1
 
-    /// How lifted the dragged row looks while it is in the air.
+    /// How lifted the dragged row looks while it is in the air. It stays opaque, so the
+    /// rows it passes over never show through its subtasks.
     static let dragShadowRadius: CGFloat = 8
     static let dragShadowOpacity: Double = 0.18
-    static let dragRowOpacity: Double = 0.95
 
     /// Autoscroll starts when the pointer comes within this much of a viewport edge and
     /// ramps linearly to ``autoscrollMaxSpeed`` at the very edge.

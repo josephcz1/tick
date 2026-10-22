@@ -208,6 +208,38 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 3, "the Inbox's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
+    /// A page of 1,250 tasks with three subtasks each, 5,000 tasks in all: the list's read
+    /// with every task's subtasks under it, and the order `Up` / `Down` walk. The subtasks
+    /// come from the step index, one lookup per task, so the read costs about what the
+    /// page's own read does, about 0.3 sorts; a list asking every task for its subtasks by
+    /// walking the array would cost far more. Bounded under 3.
+    func testAListWithManySubtasksAtFiveThousandTasksFitsInAFrame() {
+        var seeds: [TickTask] = []
+        for index in 0..<1_250 {
+            let task = Fixtures.task(title: "task \(index) #course", sortKey: Double(index) * SortKey.gap)
+            seeds.append(task)
+            for step in 0..<3 {
+                var subtask = Fixtures.task(title: "step \(step) of \(index)", sortKey: Double(3 - step) * SortKey.gap)
+                subtask.parentID = task.id
+                seeds.append(subtask)
+            }
+        }
+        let store = Fixtures.store(tasks: seeds)
+        store.destination = .page("course")
+        _ = store.groupedEntries()
+        var rows = 0
+        var walked = 0
+        let cost = costInSorts(of: store) {
+            rows = store.groupedEntries().reduce(0) { $0 + $1.entries.reduce(0) { $0 + 1 + $1.steps.count } }
+            walked = store.orderedTaskIDs().count
+        }
+        XCTAssertEqual(rows, 5_000)
+        XCTAssertEqual(walked, 5_000)
+        XCTAssertEqual(store.groupedEntries().first?.entries.first?.steps.map(\.title), ["step 2 of 0", "step 1 of 0", "step 0 of 0"],
+                       "each task's subtasks in their order")
+        XCTAssertLessThan(cost.sorts, 3, "the list's read with its subtasks took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
     /// The sidebar's pages: every task's tags from the store's tag index, counted per tag.
     /// About half a sort; bounded under 2.
     func testTheSidebarsPagesAtFiveThousandTasksFitInAFrame() {

@@ -6,24 +6,20 @@ import TickCore
 /// The row never changes height. Completing a task dims it, strikes it through and slides
 /// it below the open rows of its section; it does not disappear. The date
 /// cell is a real control at a fixed x on every row, including a row with no date, which
-/// shows a dim `—` that is just as clickable.
+/// shows a dim `—` that is just as clickable. A task's subtasks are rows of their own
+/// under it (``SubtaskRowView``).
 struct TaskRowView: View {
     let store: TaskStore
     let task: TickCore.Task
     let isSelected: Bool
-    let suppressesSeparator: Bool
-    let isLastInSection: Bool
+
+    /// `false` above a selected row, beside a selected one, under the last row of a group,
+    /// and under a task whose subtasks follow it, which belong with it.
+    let showsSeparator: Bool
 
     /// The tag of the page this row sits in. The header already names it, so the row does
     /// not repeat it.
     let hiddenTag: String?
-
-    /// The task's steps, `nil` when it has none: the row shows `done/total`.
-    let steps: TaskStore.StepSummary?
-
-    /// `true` in the Today view: a row with an open step shows `task › next step`, and its
-    /// checkbox ticks that step.
-    let showsNextStep: Bool
 
     @Binding var focus: FocusMode
 
@@ -48,11 +44,8 @@ struct TaskRowView: View {
         store: TaskStore,
         task: TickCore.Task,
         isSelected: Bool,
-        suppressesSeparator: Bool,
-        isLastInSection: Bool,
+        showsSeparator: Bool,
         hiddenTag: String? = nil,
-        steps: TaskStore.StepSummary? = nil,
-        showsNextStep: Bool = false,
         focus: Binding<FocusMode>,
         editor: InlineEditor,
         datePopover: RowPopoverPresenter,
@@ -63,11 +56,8 @@ struct TaskRowView: View {
         self.store = store
         self.task = task
         self.isSelected = isSelected
-        self.suppressesSeparator = suppressesSeparator
-        self.isLastInSection = isLastInSection
+        self.showsSeparator = showsSeparator
         self.hiddenTag = hiddenTag
-        self.steps = steps
-        self.showsNextStep = showsNextStep
         self._focus = focus
         self.editor = editor
         self.datePopover = datePopover
@@ -98,7 +88,6 @@ struct TaskRowView: View {
             Spacer(minLength: Theme.carryTrailingGap)
 
             let shown = presentation
-            stepCount
             badge(shown.badge)
 
             dateCell(shown)
@@ -107,58 +96,19 @@ struct TaskRowView: View {
         .padding(.trailing, Theme.rowTrailingPadding)
         .frame(height: Theme.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(alignment: .center) { selectionBackground }
-        .overlay(alignment: .bottom) { separator }
+        .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }
+        .overlay(alignment: .bottom) { RowSeparator(isShown: showsSeparator) }
         .contentShape(Rectangle())
     }
 
     // MARK: - Checkbox
 
-    /// The step the row stands for in the Today view, or `nil` when it stands for itself.
-    private var nextStep: TickCore.Task? {
-        showsNextStep && !task.isCompleted ? steps?.next : nil
-    }
-
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
-    /// the task is complete. In the Today view it ticks the row's next step.
+    /// the task is complete.
     private var checkbox: some View {
-        Button {
+        RowCheckbox(isDone: task.isCompleted, diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize) {
             store.clearAwaySummary()
-            store.toggleComplete(nextStep?.id ?? task.id)
-        } label: {
-            ZStack {
-                Circle()
-                    .strokeBorder(Color.secondary.opacity(0.55), lineWidth: Theme.checkboxStroke)
-                    .opacity(task.isCompleted ? 0 : 1)
-                Circle()
-                    .fill(Theme.accent)
-                    .opacity(task.isCompleted ? 1 : 0)
-                Image(systemName: "checkmark")
-                    .font(.system(size: Theme.checkboxGlyphSize, weight: .bold))
-                    .foregroundStyle(.white)
-                    .opacity(task.isCompleted ? 1 : 0)
-            }
-            .frame(width: Theme.checkboxDiameter, height: Theme.checkboxDiameter)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(nextStep.map { "Mark \($0.title) as done" } ?? (task.isCompleted ? "Mark as not done" : "Mark as done"))
-    }
-
-    // MARK: - Steps
-
-    /// `2/4` in secondary text, just left of the badge and the date: how many of the
-    /// task's steps are ticked off. Dimmed with the row once it is done.
-    @ViewBuilder
-    private var stepCount: some View {
-        if let steps, steps.total > 0 {
-            Text("\(steps.done)/\(steps.total)")
-                .font(.system(size: Theme.dateFontSize))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .opacity(task.isCompleted ? Theme.completedOpacity : 1)
-                .padding(.trailing, Theme.carryTrailingGap)
-                .accessibilityLabel("\(steps.done) of \(steps.total) steps done")
+            store.toggleComplete(task.id)
         }
     }
 
@@ -200,14 +150,9 @@ struct TaskRowView: View {
         }
     }
 
-    /// The title as the row shows it: its tags are drawn as labels beside it instead. In
-    /// the Today view a row with an open step reads `history essay › draft`, the task in
-    /// secondary text and the step it stands for in the row's own.
+    /// The title as the row shows it: its tags are drawn as labels beside it instead.
     private var titleText: Text {
-        let base = Text(Tags.strippingTags(from: task.title))
-        guard let nextStep else { return base.font(.system(size: Theme.rowTitleSize)) }
-        return (base.foregroundStyle(.secondary) + Text(" \u{203A} ").foregroundStyle(.tertiary) + Text(nextStep.title))
-            .font(.system(size: Theme.rowTitleSize))
+        Text(Tags.strippingTags(from: task.title)).font(.system(size: Theme.rowTitleSize))
     }
 
     private var isEditing: Bool {
@@ -391,30 +336,6 @@ struct TaskRowView: View {
         case .primary: AnyShapeStyle(.primary)
         case .secondary: AnyShapeStyle(.secondary)
         case .tertiary: AnyShapeStyle(.tertiary)
-        }
-    }
-
-    // MARK: - Chrome
-
-    @ViewBuilder
-    private var selectionBackground: some View {
-        if isSelected {
-            RoundedRectangle(cornerRadius: Theme.selectionRadius, style: .continuous)
-                .fill(Theme.accent.opacity(Theme.selectionOpacity))
-                .padding(.horizontal, Theme.selectionInsetX)
-                .padding(.vertical, Theme.selectionInsetY)
-        }
-    }
-
-    /// The 1 pt hairline, inset 34 pt so it starts after the checkbox, suppressed above
-    /// and below a selected row and never drawn under the last row of a section.
-    @ViewBuilder
-    private var separator: some View {
-        if !suppressesSeparator && !isLastInSection {
-            Rectangle()
-                .fill(Theme.separatorColor)
-                .frame(height: Theme.separatorHeight)
-                .padding(.leading, Theme.separatorInset)
         }
     }
 }

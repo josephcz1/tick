@@ -842,7 +842,7 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// A search from Scheduled whose matches live in Today, the Inbox, Scheduled, a page
-    /// and Done, and a step that matches shown as its task, light and dark.
+    /// and Done, a task with a matching subtask shown with it under it, light and dark.
     func testSearchResultsSpanTodayInboxScheduledAndAPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -890,7 +890,7 @@ final class NativeEvidenceTests: XCTestCase {
             XCTAssertTrue(text.contains(expected), "\(expected) is on screen: \(text)")
         }
         XCTAssertFalse(text.contains("call mom"), text)
-        XCTAssertFalse(text.contains("draft the essay intro"), "a step shows as its task: \(text)")
+        XCTAssertTrue(text.contains("draft the essay intro"), "a subtask shows under its task: \(text)")
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
         await settle(host)
@@ -1297,12 +1297,15 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.clearFilter)
         await settle(host)
 
+        // Run after the 5,000-task cases in one process, the empty case starts above the
+        // peak it then draws, so the difference is clamped: unsigned, it overflowed and
+        // killed the whole run.
         let report = """
         Case: \(name). Tasks on disk: \(count). Tasks in memory: \(store.tasks.count).
         Physical footprint (task_vm_info.phys_footprint, what Activity Monitor shows as Memory) of the test process.
         Before anything, with AppKit up: \(megabytes(baseline)).
         Peak with Today, Scheduled, a page and a search drawn: \(megabytes(peak)).
-        Above the baseline: \(megabytes(peak - baseline)).
+        Above the baseline: \(megabytes(peak > baseline ? peak - baseline : 0)).
         By phase: \(phases.joined(separator: "; ")).
         """
         try report.write(to: output.appendingPathComponent("memory-\(name).txt"), atomically: true, encoding: .utf8)
@@ -1387,26 +1390,32 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("02-dark.png"))
     }
 
-    /// A task with steps: `task › next step` on its Today row, `2/4` on its page row, and
-    /// the notes box with its checklist above the notes, driven by real keys in its lines;
-    /// light and dark.
-    func testStepsInTodayOnAPageAndInTheNotesBox() async throws {
+    /// Subtask rows under their tasks, in Today and on a page: some ticked off, a task
+    /// ticked off with its subtasks dimmed under it, a selected subtask, a subtask being
+    /// edited in place, and the notes box holding only the task's notes; light and dark.
+    func testSubtaskRowsInTodayAndAPage() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("steps")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("subtasks")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
         let essay = AppFixtures.task("history essay #school", dueAt: today, sortKey: 1000)
-        let rows = [essay, AppFixtures.task("math pset #school", dueAt: today, sortKey: 2000),
-                    AppFixtures.task("call mom", dueAt: today, sortKey: 3000)]
+        let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 2000)
+        let rows = [essay, pset, AppFixtures.task("call mom", dueAt: today, sortKey: 3000),
+                    AppFixtures.task("water the plants", dueAt: today, sortKey: 4000)]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         for title in ["outline", "find sources", "draft", "edit"] { store.addStep(to: essay.id, title: title) }
         for step in store.steps(of: essay.id).prefix(2) { store.toggleStep(step.id) }
+        for title in ["problems 1 to 4", "problems 5 to 8"] { store.addStep(to: pset.id, title: title) }
+        if let first = store.steps(of: pset.id).first { store.toggleStep(first.id) }
+        // Ticked off with a subtask still open: every subtask dims with it.
+        store.toggleComplete(pset.id)
         store.editNotes(essay.id, to: "Due to Dr. Lee. Rubric at example.edu/hist101")
+        let draft = try XCTUnwrap(store.steps(of: essay.id).first { $0.title == "draft" })
         store.focus = .browsing
-        store.selectedTaskID = rows[2].id
+        store.selectedTaskID = draft.id
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
@@ -1435,20 +1444,80 @@ final class NativeEvidenceTests: XCTestCase {
             return try recognizedText(light)
         }
 
-        let todayText = try await frames("01-today-next-step")
-        for text in ["history essay", "draft", "math pset"] {
+        let todayText = try await frames("01-today")
+        for text in ["history essay", "outline", "find sources", "draft", "edit", "math pset", "problems 1 to 4",
+                     "problems 5 to 8", "call mom", "water the plants"] {
             XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
         }
-        // Vision reads the slash in `2/4` as a 1 at this size; the frame is the receipt.
-        XCTAssertNotNil(todayText.range(of: #"2[/1l|]4"#, options: .regularExpression), todayText)
-        XCTAssertFalse(todayText.contains("outline"), "a ticked-off step is not the next one: \(todayText)")
+        XCTAssertNil(todayText.range(of: #"[0-9][/1l|][0-9]"#, options: .regularExpression), "no step count: \(todayText)")
+        XCTAssertFalse(todayText.contains("\u{203A}"), "no next step: \(todayText)")
 
         controller.perform(.show(.page("school")))
-        let pageText = try await frames("02-page-step-count")
-        XCTAssertNotNil(pageText.range(of: #"2[/1l|]4"#, options: .regularExpression), pageText)
-        XCTAssertFalse(pageText.contains("draft"), "only Today stands a task for its next step: \(pageText)")
+        XCTAssertEqual(store.selectedTaskID, draft.id, "the subtask is on the page too, so it stays selected")
+        let pageText = try await frames("02-page")
+        for text in ["history essay", "outline", "draft", "math pset", "problems 5 to 8"] {
+            XCTAssertTrue(pageText.contains(text), "\(text) is on the page: \(pageText)")
+        }
 
-        // The notes box, opened on the row as Cmd-I does, light then dark.
+        // A subtask edited in place, as Return or a double-click opens it.
+        controller.beginInlineEdit(for: draft.id)
+        XCTAssertEqual(store.focus, .editing(taskID: draft.id))
+        await settle(host)
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }.first { $0.stringValue == "draft" },
+                                  "the subtask's title is a field in its row")
+        XCTAssertTrue(field.isEditable)
+        // The test's window is never key, so the field is handed the keyboard here, as a
+        // key window does; its text comes up selected, which is what the frame shows.
+        XCTAssertTrue(window.makeFirstResponder(field))
+        _ = try await frames("03-subtask-editing")
+        controller.perform(.cancelInlineEdit)
+        await settle(host)
+
+        // A drag of a task carries its subtasks: the whole block lifts and moves, and lands
+        // with them under it. Real mouse events on the task's title, from the list's own
+        // layout of its rows.
+        controller.perform(.show(.today))
+        await settle(host)
+        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
+            $0.convert($0.bounds, to: nil).minX >= Theme.sidebarWidth
+        }, "the list scrolls")
+        let document = try XCTUnwrap(scrollView.documentView)
+        let blocks = store.groupedEntries().map {
+            SectionBlock(group: $0.group, entries: $0.entries, isCollapsed: false, isCollapsible: false)
+        }
+        let essayRow = try XCTUnwrap(ListLayout(blocks: blocks).frame(of: essay.id))
+        func windowPoint(contentY: CGFloat) -> NSPoint {
+            let x = Theme.separatorInset + 20
+            return document.convert(NSPoint(x: x, y: document.isFlipped ? contentY : document.bounds.height - contentY), to: nil)
+        }
+        let start = windowPoint(contentY: essayRow.minY + essayRow.height / 2)
+        let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        // Down past the middle of `call mom`'s row, below the essay's block.
+        let blockHeight = ListLayout.height(subtasks: 4)
+        for step in 1...8 {
+            let y = essayRow.minY + essayRow.height / 2 + (blockHeight + Theme.rowHeight * 0.3) * CGFloat(step) / 8
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: windowPoint(contentY: y)))
+            await settle(host)
+        }
+        // The window as the screen shows it: a view snapshot draws each layer where its
+        // view sits and misses the lifted block's offset and order.
+        try await _Concurrency.Task.sleep(for: .milliseconds(200))
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("06-drag-light.png"))
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: windowPoint(contentY: essayRow.minY + blockHeight + Theme.rowHeight * 0.8)))
+        await settle(host)
+        XCTAssertEqual(store.todayRows().map(\.title).prefix(3), ["call mom", "history essay #school", "water the plants"],
+                       "the essay was dropped below call mom")
+        XCTAssertEqual(store.groupedEntries().first?.entries.dropFirst().first?.steps.map(\.title),
+                       ["outline", "find sources", "draft", "edit"], "its subtasks came with it, in order")
+        _ = try await frames("07-after-drag")
+
+        // The notes box holds the task's notes and nothing else.
         func notesBox() async throws -> NSWindow {
             await settle(host)
             try await _Concurrency.Task.sleep(for: .milliseconds(400))
@@ -1459,52 +1528,25 @@ final class NativeEvidenceTests: XCTestCase {
             throw CancellationError()
         }
         controller.perform(.show(.today))
-        // Eight steps, the most the checklist shows before it scrolls, for the open budget.
-        for title in ["submit", "print", "staple", "bind"] { store.addStep(to: essay.id, title: title) }
-        controller.requestNotes(for: essay.id)
+        store.selectedTaskID = draft.id
+        XCTAssertTrue(controller.handle(KeyChord.letter("i", .command)), "Cmd-I on a subtask opens its task's notes")
+        XCTAssertEqual(controller.notesTaskID, essay.id)
         let box = try await notesBox()
         let opened = try XCTUnwrap(controller.lastNotesOpenDuration, "the notes box's open is measured")
         XCTAssertLessThan(opened, .milliseconds(60), "the notes box opens within the 60 ms popover budget")
-        try "notes box with 8 steps opened in \(opened)\n".write(to: output.appendingPathComponent("notes-open.txt"),
-                                                                 atomically: true, encoding: .utf8)
-        let boxShot = output.appendingPathComponent("03-notes-box-light.png")
+        try "notes box opened in \(opened)\n".write(to: output.appendingPathComponent("notes-open.txt"),
+                                                  atomically: true, encoding: .utf8)
+        let boxShot = output.appendingPathComponent("04-notes-box-light.png")
         try ContextMenuEvidenceDriver.snapshot(box, to: boxShot)
         let boxText = try recognizedText(boxShot)
-        // Eight steps fill the list to its cap; Add a step stays in sight below them.
-        for text in ["outline", "find sources", "draft", "edit", "bind", "Add a step", "Dr. Lee"] {
-            XCTAssertTrue(boxText.contains(text), "\(text) is in the box: \(boxText)")
+        XCTAssertTrue(boxText.contains("Dr. Lee"), boxText)
+        for gone in ["Add a step", "outline", "find sources"] {
+            XCTAssertFalse(boxText.contains(gone), "the box has no checklist: \(boxText)")
         }
-
-        // Real keys in the checklist's lines: Return under draft adds a line that takes the
-        // keyboard; typed into, then Backspace in a fresh empty line deletes it.
-        // The box has a window of its own, so it is settled as well as the list.
-        func settleBoth() async {
-            await settle(host)
-            if let content = box.contentView { await settle(content) }
-        }
-        let fields = descendants(box.contentView ?? NSView()).compactMap { $0 as? NSTextField }
-        let draftField = try XCTUnwrap(fields.first { $0.stringValue == "draft" })
-        XCTAssertTrue(box.makeFirstResponder(draftField))
-        await settleBoth()
-        func editor() throws -> NSTextView { try XCTUnwrap(box.firstResponder as? NSTextView) }
-        try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.map(\.title).prefix(5), ["outline", "find sources", "draft", "", "edit"])
-        try editor().insertText("write the intro", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await settleBoth()
-        XCTAssertEqual(controller.stepDrafts[3].title, "write the intro", "the new line had the keyboard")
-        try editor().doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.count, 10)
-        try editor().doCommand(by: #selector(NSResponder.deleteBackward(_:)))
-        await settleBoth()
-        XCTAssertEqual(controller.stepDrafts.map(\.title).prefix(5), ["outline", "find sources", "draft", "write the intro", "edit"],
-                       "Backspace in the empty line deleted it")
-        try ContextMenuEvidenceDriver.snapshot(box, to: output.appendingPathComponent("04-notes-box-typed.png"))
-        XCTAssertEqual(store.steps(of: essay.id).count, 8, "nothing is written while the box is open")
+        XCTAssertFalse(descendants(box.contentView ?? NSView()).contains { $0 is NSTextField && ($0 as? NSTextField)?.isEditable == true },
+                       "the notes are the box's only field")
         controller.closeNotes()
         await settle(host)
-        XCTAssertEqual(store.steps(of: essay.id).map(\.title).prefix(5), ["outline", "find sources", "draft", "write the intro", "edit"])
 
         window.appearance = NSAppearance(named: .darkAqua)
         host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)

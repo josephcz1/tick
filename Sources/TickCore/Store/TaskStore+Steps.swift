@@ -1,48 +1,55 @@
 import Foundation
 
-/// Steps: checklist lines inside a task, stored as tasks whose ``Task/parentID`` names
-/// it.
+/// One row of a list as the window draws it: a task, and its steps under it in order.
 ///
-/// A step is never a row of its own (see ``listRows()``), has no day, deadline or notes,
-/// and is ordered among its siblings by `sortKey`. Deleting a task deletes its steps in
-/// the same undo step, on every path; ticking off a task's last open step ticks off the
-/// task too, in the same undo step. A step whose parent is missing is an orphan and shows
-/// as a loose task.
+/// A list's groups hold tasks; each task brings its steps with it, so a step is on screen
+/// exactly when its task is, and never alone. See ``TaskStore/entries(of:)``.
+public struct ListEntry: Identifiable, Equatable, Sendable {
+    public let task: Task
+    /// The task's steps, in the order they show under it. Empty for most tasks.
+    public let steps: [Task]
+
+    public var id: UUID { task.id }
+
+    public init(task: Task, steps: [Task]) {
+        self.task = task
+        self.steps = steps
+    }
+}
+
+/// Steps: a task's subtasks, stored as tasks whose ``Task/parentID`` names it.
+///
+/// A step shows as a small indented row under its task, in every list that shows the
+/// task, and never on its own (see ``entries(of:)``); it is never a row of a group, a
+/// count or a badge (see ``listRows()``). It has no day, deadline or notes, and is
+/// ordered among its siblings by `sortKey`, staying in place when it is ticked off.
+/// Deleting a task deletes its steps in the same undo step, on every path; ticking off a
+/// task's last open step ticks off the task too, in the same undo step. A step whose
+/// parent is missing is an orphan and shows as a loose task.
 extension TaskStore {
     /// `parent`'s steps, in order.
     public func steps(of parent: UUID) -> [Task] {
-        (stepIndex.byParent[parent] ?? []).sorted(by: Lens.byHand)
+        stepIndex.byParent[parent] ?? []
     }
 
-    /// What `Space` and the checkbox tick on `task`'s row in the Today view: its next open
-    /// step when it has one, else the task. Elsewhere a row's tick is the task's.
-    public func tickTarget(of task: Task, inToday: Bool) -> UUID {
-        guard inToday, !task.isCompleted else { return task.id }
-        return steps(of: task.id).first { !$0.isCompleted }?.id ?? task.id
+    /// `true` when `task` is a step shown under its task: a step whose task is here. A
+    /// step whose task is missing is a loose task, and this is `false`.
+    public func isSubtask(_ task: Task) -> Bool {
+        !isListRow(task)
     }
 
-    /// How many of `parent`'s steps are ticked off, and how many it has.
-    public func stepProgress(of parent: UUID) -> (done: Int, total: Int) {
-        let steps = stepIndex.byParent[parent] ?? []
-        return (steps.lazy.filter(\.isCompleted).count, steps.count)
+    /// `tasks`, each with its steps: what a list draws for a group's rows. One lookup in
+    /// the step index per task, so a list never walks every task per row.
+    public func entries(of tasks: [Task]) -> [ListEntry] {
+        let index = stepIndex.byParent
+        guard !index.isEmpty else { return tasks.map { ListEntry(task: $0, steps: []) } }
+        return tasks.map { ListEntry(task: $0, steps: index[$0.id] ?? []) }
     }
 
-    /// What a row shows of its steps: `done/total`, and the next open one.
-    public struct StepSummary: Equatable, Sendable {
-        public var done: Int
-        public var total: Int
-        /// The first open step in order, or `nil` when every step is ticked off.
-        public var next: Task?
-    }
-
-    /// Every task's step summary, in one walk of ``tasks``: what a list hands its rows, so
-    /// no row walks the array itself. Tasks without steps are left out.
-    public func stepSummaries() -> [UUID: StepSummary] {
-        stepIndex.byParent.mapValues { steps in
-            let done = steps.lazy.filter(\.isCompleted).count
-            let next = steps.filter { !$0.isCompleted }.min(by: Lens.byHand)
-            return StepSummary(done: done, total: steps.count, next: next)
-        }
+    /// ``groupedTasks()`` with each task's steps: every visible group with its entries,
+    /// top to bottom. What the list renders and `Up` / `Down` walk.
+    public func groupedEntries() -> [(group: ListGroup, entries: [ListEntry])] {
+        groupedTasks().map { ($0.group, entries(of: $0.tasks)) }
     }
 
     // MARK: - Intents
@@ -71,6 +78,16 @@ extension TaskStore {
         guard let step = task(id: id), step.isStep, !trimmed.isEmpty, trimmed != step.title else { return }
         perform(EditTitle(taskID: id, previousTitle: step.title, newTitle: trimmed,
                           previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
+    }
+
+    /// `Cmd-Up` / `Cmd-Down` on a step: one place up or down among its siblings, ticked
+    /// off or not, never past the first or the last.
+    public func moveStep(_ id: UUID, by delta: Int) {
+        guard let step = task(id: id), let parent = step.parentID,
+              let index = steps(of: parent).firstIndex(where: { $0.id == id }) else { return }
+        let target = index + delta
+        guard delta != 0, steps(of: parent).indices.contains(target) else { return }
+        moveStep(id, toIndex: target)
     }
 
     /// Move a step to `index` among its siblings, counted after taking it out.
@@ -109,114 +126,6 @@ extension TaskStore {
         guard task(id: id) == nil, let record = syncReplica?.state[id], !record.isDeleted,
               let synced = record.syncedTask(id: id, updatedAt: now) else { return false }
         return DayBoundary.isHidden(synced, now: sectionDate, calendar: sectionCalendar)
-    }
-
-    /// One line of the notes box's checklist as it stands when the box closes: an
-    /// existing step by its id, or a new one with none.
-    public struct StepEdit: Equatable, Sendable {
-        public var id: UUID?
-        public var title: String
-        public var isDone: Bool
-
-        public init(id: UUID?, title: String, isDone: Bool) {
-            self.id = id
-            self.title = title
-            self.isDone = isDone
-        }
-    }
-
-    /// Close the notes box: write every change to `parent`'s steps and its notes as one
-    /// undo step. Steps come in the order the box shows them; a step the box opened with
-    /// and left out is deleted, a blank one is left out. When the box leaves every step
-    /// ticked off and it ticked one off, the task is ticked off too. Nothing changed
-    /// records nothing.
-    ///
-    /// `openedWith` names the steps the box showed when it opened. A step the other Mac
-    /// added while it was open is not the box's to delete, and one the other Mac deleted
-    /// meanwhile is not brought back. `nil` means the steps there are now.
-    public func editStepsAndNotes(of parent: UUID, steps edits: [StepEdit], notes: String?, openedWith: Set<UUID>? = nil) {
-        guard let owner = task(id: parent) else { return }
-        let before = steps(of: parent)
-        let opened = openedWith ?? Set(before.map(\.id))
-        let present = Set(before.map(\.id))
-        let kept = edits.map { StepEdit(id: $0.id, title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines), isDone: $0.isDone) }
-            // A blank line is no step, and a step gone since the box opened stays gone.
-            .filter { !$0.title.isEmpty && ($0.id.map(present.contains) ?? true) }
-        let keptIDs = Set(kept.compactMap(\.id))
-        var commands: [any Command] = []
-
-        // Steps the box opened with and the user deleted.
-        for step in before where opened.contains(step.id) && !keptIDs.contains(step.id) { commands.append(DeleteTask(task: step)) }
-
-        // Keys in the order shown: existing keys where they still run upward, new ones
-        // between their neighbours, everything renumbered when a step moved.
-        let existing = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
-        let keys = Self.stepKeys(for: kept.map { $0.id.flatMap { existing[$0]?.sortKey } })
-        var tickedOff = false
-        for (index, edit) in kept.enumerated() {
-            guard let id = edit.id, let step = existing[id] else {
-                var step = Task(title: edit.title, sortKey: keys[index], createdAt: now, updatedAt: now, parentID: parent)
-                if edit.isDone { step.completedAt = now; tickedOff = true }
-                commands.append(AddTask(task: step))
-                continue
-            }
-            if edit.title != step.title {
-                commands.append(EditTitle(taskID: id, previousTitle: step.title, newTitle: edit.title,
-                                          previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
-            }
-            if edit.isDone != step.isCompleted {
-                commands.append(toggling(step))
-                if edit.isDone { tickedOff = true }
-            }
-            if keys[index] != step.sortKey {
-                commands.append(MoveTask(taskID: id, previousSortKey: step.sortKey, newSortKey: keys[index],
-                                         previousUpdatedAt: step.updatedAt, newUpdatedAt: now))
-            }
-        }
-
-        let cleaned = notes.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        if cleaned != owner.notes {
-            commands.append(EditTitle(taskID: parent, previousTitle: owner.title, newTitle: owner.title,
-                                      previousNotes: owner.notes, newNotes: cleaned, touchesNotes: true,
-                                      previousUpdatedAt: owner.updatedAt, newUpdatedAt: now))
-        }
-        if tickedOff, !owner.isCompleted, !kept.isEmpty, kept.allSatisfy(\.isDone) {
-            commands.append(toggling(owner))
-        }
-        guard !commands.isEmpty else { return }
-        perform(CompositeCommand(undoName: cleaned != owner.notes && commands.count == 1 ? "Edit Notes" : "Edit Steps", commands))
-    }
-
-    /// The keys for steps shown in this order, `existing` holding each one's current key
-    /// or `nil` for a new step. Existing keys are kept while they still run upward, so an
-    /// untouched list sends no key; new steps go between their neighbours; a move, or no
-    /// room left, renumbers them all.
-    static func stepKeys(for existing: [Double?]) -> [Double] {
-        let known = existing.compactMap { $0 }
-        let ascending = zip(known, known.dropFirst()).allSatisfy { $0 < $1 }
-        guard ascending else { return SortKey.rebalanced(count: existing.count) }
-        var keys: [Double] = []
-        var index = 0
-        while index < existing.count {
-            if let key = existing[index] {
-                keys.append(key)
-                index += 1
-                continue
-            }
-            // A run of new steps between the last key and the next one.
-            var end = index
-            while end < existing.count, existing[end] == nil { end += 1 }
-            let low = keys.last
-            let high = end < existing.count ? existing[end] : nil
-            let count = end - index
-            let lower = low ?? ((high ?? Double(count + 1) * SortKey.gap) - Double(count + 1) * SortKey.gap)
-            let upper = high ?? (lower + Double(count + 1) * SortKey.gap)
-            let step = (upper - lower) / Double(count + 1)
-            guard step > SortKey.minimumGap else { return SortKey.rebalanced(count: existing.count) }
-            for offset in 1...count { keys.append(lower + step * Double(offset)) }
-            index = end
-        }
-        return keys
     }
 
     // MARK: - Building blocks

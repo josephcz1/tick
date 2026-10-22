@@ -24,17 +24,8 @@ struct NotesPopover: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            StepsChecklist(controller: controller)
-            Rectangle()
-                .fill(Theme.separatorColor)
-                .frame(height: Theme.separatorHeight)
             ZStack(alignment: .topLeading) {
-                NotesTextView(
-                    text: $controller.notesDraft,
-                    onEditingChanged: { editing in if editing { controller.setStepFocus(nil) } },
-                    keyboardRequest: controller.notesKeyboardRequest,
-                    onMoveUpFromTop: { controller.moveUpFromNotes() }
-                )
+                NotesTextView(text: $controller.notesDraft)
                 if controller.notesDraft.isEmpty {
                     Text("Links, emails, anything this task needs")
                         .font(.system(size: Theme.notesFontSize))
@@ -47,119 +38,6 @@ struct NotesPopover: View {
         .padding(Theme.notesPadding)
         .frame(width: Theme.notesWidth)
         .onAppear { controller.didPresentNotes() }
-    }
-}
-
-// MARK: - Steps
-
-/// The notes box's checklist: one line per step, then Add a step.
-///
-/// `Return` in a step adds the next step below it; `Backspace` in an empty one deletes
-/// it; `Up` and `Down` move between the lines, `Down` from Add a step into the notes; a
-/// click on a step's circle or `Command-Return` ticks it. Nothing is written until the
-/// box closes. The list grows with its steps up to ``Theme/notesStepsMaxVisible`` lines,
-/// then scrolls, with Add a step kept in sight below it.
-private struct StepsChecklist: View {
-    @Bindable var controller: AppController
-
-    var body: some View {
-        let steps = controller.stepDrafts.count
-        VStack(alignment: .leading, spacing: 0) {
-            if steps > 0 {
-                // Only the steps scroll; Add a step stays in sight below them.
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach($controller.stepDrafts) { $draft in
-                                stepLine($draft).id(draft.id)
-                            }
-                        }
-                    }
-                    .scrollIndicators(steps > Theme.notesStepsMaxVisible ? .automatic : .never)
-                    .frame(height: CGFloat(min(steps, Theme.notesStepsMaxVisible)) * Theme.notesStepRowHeight)
-                    // The line with the keyboard is always on screen.
-                    .onChange(of: controller.stepFocus) { _, focus in
-                        if case .step(let line) = focus { proxy.scrollTo(line) }
-                    }
-                }
-            }
-            adderLine
-        }
-        .accessibilityIdentifier("notes-steps")
-    }
-
-    private func stepLine(_ draft: Binding<AppController.StepDraft>) -> some View {
-        let line = draft.wrappedValue
-        return HStack(spacing: Theme.notesStepGap) {
-            Button { controller.toggleStepDraft(line.id) } label: { StepCircle(isDone: line.isDone) }
-                .buttonStyle(.plain)
-                .accessibilityLabel(line.isDone ? "Mark step as not done" : "Mark step as done")
-            CaptureTextField(
-                text: draft.title,
-                placeholder: "Step",
-                isFirstResponder: controller.stepFocus == .step(line.id),
-                fontSize: Theme.notesFontSize,
-                onSubmit: { _ in controller.insertStep(after: line.id) },
-                onCancel: { controller.closeNotes() },
-                onFocus: { controller.setStepFocus(.step(line.id)) },
-                onVerticalMove: { controller.moveStepFocus(from: .step(line.id), by: $0) },
-                onDeleteWhenEmpty: {
-                    controller.deleteEmptyStep(line.id)
-                    return true
-                },
-                onCommandReturn: {
-                    controller.toggleStepDraft(line.id)
-                    return true
-                },
-                onTakeKeyboard: { controller.setStepFocus(.step(line.id)) },
-                isDimmed: line.isDone
-            )
-        }
-        .frame(height: Theme.notesStepRowHeight)
-    }
-
-    private var adderLine: some View {
-        HStack(spacing: Theme.notesStepGap) {
-            Image(systemName: "plus")
-                .font(.system(size: Theme.notesStepCircleSize - 4, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .frame(width: Theme.notesStepCircleSize, height: Theme.notesStepCircleSize)
-            CaptureTextField(
-                text: $controller.newStepText,
-                placeholder: "Add a step",
-                isFirstResponder: controller.stepFocus == .adder,
-                fontSize: Theme.notesFontSize,
-                onSubmit: { _ in controller.commitNewStep() },
-                onCancel: { controller.closeNotes() },
-                onFocus: { controller.setStepFocus(.adder) },
-                onVerticalMove: { controller.moveStepFocus(from: .adder, by: $0) },
-                onDeleteWhenEmpty: { controller.leaveEmptyAdder() },
-                onTakeKeyboard: { controller.setStepFocus(.adder) }
-            )
-        }
-        .frame(height: Theme.notesStepRowHeight)
-    }
-}
-
-/// A step's circle: the row's checkbox, a size down.
-private struct StepCircle: View {
-    let isDone: Bool
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .strokeBorder(Color.secondary.opacity(0.55), lineWidth: Theme.checkboxStroke)
-                .opacity(isDone ? 0 : 1)
-            Circle()
-                .fill(Theme.accent)
-                .opacity(isDone ? 1 : 0)
-            Image(systemName: "checkmark")
-                .font(.system(size: Theme.notesStepCircleSize * 0.55, weight: .bold))
-                .foregroundStyle(.white)
-                .opacity(isDone ? 1 : 0)
-        }
-        .frame(width: Theme.notesStepCircleSize, height: Theme.notesStepCircleSize)
-        .contentShape(Circle())
     }
 }
 
@@ -176,21 +54,10 @@ private struct StepCircle: View {
 struct NotesTextView: NSViewRepresentable {
     @Binding var text: String
 
-    /// Called when the box takes the keyboard and when it lets go of it.
-    var onEditingChanged: (Bool) -> Void = { _ in }
-
-    /// Bumped to hand the box the keyboard once, as `Down` from the last line of the
-    /// notes box's checklist does. Asked for, never held, so a click elsewhere wins.
-    var keyboardRequest = 0
-
-    /// `Up` on the first line. `nil` leaves `Up` to the text view.
-    var onMoveUpFromTop: (() -> Void)?
-
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let textView = NotesNSTextView(frame: .zero)
-        textView.onFirstResponderChange = onEditingChanged
         textView.delegate = context.coordinator
         // Rich, so detected links can carry a link attribute; `paste(_:)` keeps what the
         // user brings in plain.
@@ -227,12 +94,6 @@ struct NotesTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.text = $text
         guard let textView = scrollView.documentView as? NotesNSTextView else { return }
-        textView.onFirstResponderChange = onEditingChanged
-        textView.onMoveUpFromTop = onMoveUpFromTop
-        if keyboardRequest != context.coordinator.keyboardRequest {
-            context.coordinator.keyboardRequest = keyboardRequest
-            textView.window?.makeFirstResponder(textView)
-        }
         guard textView.string != text else { return }
         textView.string = text
         textView.setFontAndColor()
@@ -241,7 +102,6 @@ struct NotesTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
-        var keyboardRequest = 0
 
         init(text: Binding<String>) {
             self.text = text
@@ -278,30 +138,13 @@ final class NotesNSTextView: NSTextView {
         types: NSTextCheckingResult.CheckingType.link.rawValue
     )
 
-    /// See ``NotesTextView/onEditingChanged``. Told on the keyboard itself rather than on
-    /// the first change, so the box owns every key, menu equivalents included, from the
-    /// click that puts the caret in it.
-    var onFirstResponderChange: (Bool) -> Void = { _ in }
-
-    override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
-        onFirstResponderChange(true)
-        return true
-    }
-
-    override func resignFirstResponder() -> Bool {
-        guard super.resignFirstResponder() else { return false }
-        onFirstResponderChange(false)
-        return true
-    }
-
     /// Take the keyboard as soon as the popover shows, with the caret after the last
     /// character, so the user can start typing without clicking.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window else { return }
         // As the window becomes key AppKit hands the keyboard to its first key view, which
-        // with steps is a line of the checklist; naming this view keeps it here.
+        // need not be this one; naming this view keeps it here.
         window.initialFirstResponder = self
         window.makeFirstResponder(self)
         setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
@@ -318,21 +161,6 @@ final class NotesNSTextView: NSTextView {
     func setFontAndColor() {
         guard let storage = textStorage else { return }
         storage.setAttributes(Self.baseAttributes, range: NSRange(location: 0, length: storage.length))
-    }
-
-    /// See ``NotesTextView/onMoveUpFromTop``.
-    var onMoveUpFromTop: (() -> Void)?
-
-    /// `Up` with the caret on the first line leaves the notes for the checklist above.
-    override func moveUp(_ sender: Any?) {
-        guard let onMoveUpFromTop, let layout = layoutManager else { return super.moveUp(sender) }
-        let length = (string as NSString).length
-        guard length > 0 else { return onMoveUpFromTop() }
-        let caret = layout.glyphIndexForCharacter(at: min(selectedRange().location, length - 1))
-        let first = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
-        let line = layout.lineFragmentRect(forGlyphAt: caret, effectiveRange: nil)
-        guard line.minY <= first.minY else { return super.moveUp(sender) }
-        onMoveUpFromTop()
     }
 
     /// Whatever is on the clipboard arrives as plain text in the box's own font, so a

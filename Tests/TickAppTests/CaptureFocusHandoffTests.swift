@@ -218,6 +218,39 @@ final class CaptureFocusHandoffTests: XCTestCase {
         XCTAssertEqual(controller.store.task(id: task.id), task, "a typed letter acted on the selected row")
     }
 
+    // MARK: - The notes box
+
+    /// The notes box is a popover with a window of its own, so its text view is never the
+    /// main window's first responder and the capture field never has to wait for it to
+    /// take the keyboard: opened from the row's note icon while the capture field holds
+    /// a draft, the box keeps the keyboard however many updates run, and the draft stays.
+    /// This is why the capture field no longer defers taking the keyboard back from
+    /// another text view; that deferral was for the page notes and the checklist, both
+    /// gone, which lived in the main window.
+    func testTheNotesBoxKeepsTheKeyboardWhenOpenedWhileCaptureHoldsADraft() async throws {
+        var task = AppFixtures.task("email Dieter", dueAt: AppFixtures.date(2026, 9, 22))
+        task.notes = "dieter@stanford.edu"
+        try await mount(tasks: [task])
+        controller.perform(.focusCapture)
+        await settle()
+        try typeWhereTheKeyboardIs("call mom")
+        await settle()
+        XCTAssertTrue(try window.firstResponder === captureField.currentEditor(), "precondition: capture has the keyboard")
+
+        controller.requestNotes(for: task.id)
+        await settle()
+        let box = try XCTUnwrap(NSApp.windows.first { candidate in
+            candidate !== window && candidate.isVisible && descendants(candidate.contentView ?? NSView()).contains { $0 is NotesNSTextView }
+        }, "the notes box opened")
+        for _ in 0..<3 { await settle() }
+        XCTAssertTrue(box.firstResponder is NotesNSTextView, "the box keeps the keyboard")
+        XCTAssertEqual(controller.store.focus, .browsing, "the capture field gave the keyboard up")
+        XCTAssertEqual(controller.captureText, "call mom", "the draft is kept")
+
+        controller.closeNotes()
+        await settle()
+    }
+
     // MARK: - What the fix must not break
 
     /// Date shortcuts must still act on the row rather than starting a capture.

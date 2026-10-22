@@ -341,28 +341,12 @@ struct CaptureTextField: NSViewRepresentable {
     /// popover does to jump to its next or previous part. The default declines.
     var onTab: (_ backward: Bool) -> Bool = { _ in false }
 
-    /// `Backspace` with nothing left to delete. Return `true` to take the key, as the
-    /// notes box's checklist does to delete an empty step. The default declines.
-    var onDeleteWhenEmpty: () -> Bool = { false }
-
-    /// `Command-Return`. Return `true` to take the key, as a step's line does to tick the
-    /// step; the default declines, so it submits like `Return`.
-    var onCommandReturn: () -> Bool = { false }
-
-    /// The field took the keyboard: a click, or a tab into it. ``onFocus`` waits for the
-    /// first keystroke; this does not. The default does nothing.
-    var onTakeKeyboard: () -> Void = {}
-
-    /// `true` to draw the text in the tertiary label colour, as a ticked-off step's line
-    /// is: the field's own colour, so it follows light and dark as the system does.
-    var isDimmed = false
-
     func makeNSView(context: Context) -> NSTextField {
         let field = FirstResponderTextField(string: text)
         field.delegate = context.coordinator
-        field.onBecomeFirstResponder = { [weak coordinator = context.coordinator] in coordinator?.parent.onTakeKeyboard() }
         field.placeholderString = placeholder
         field.font = .systemFont(ofSize: fontSize)
+        field.textColor = .labelColor
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -383,26 +367,10 @@ struct CaptureTextField: NSViewRepresentable {
             field.stringValue = text
         }
         field.placeholderString = placeholder
-        let color: NSColor = isDimmed ? .tertiaryLabelColor : .labelColor
-        if field.textColor != color { field.textColor = color }
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
 
         guard let window = field.window else { return }
         guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
-        // Another text view mid-hand-over - the notes box's text, clicked while one of its
-        // checklist lines wanted the keyboard - is already the window's first responder but
-        // has not been told yet, so the focus state has not heard either, and SwiftUI
-        // updates in between. Taking the keyboard now would undo the click; once the
-        // hand-over finishes, look again.
-        if let other = window.firstResponder as? NSTextView, !other.isFieldEditor {
-            let coordinator = context.coordinator
-            _Concurrency.Task { @MainActor [weak field] in
-                guard let field, let window = field.window, coordinator.parent.isFirstResponder,
-                      !field.holdsKeyboard(in: window) else { return }
-                field.takeKeyboard(in: window)
-            }
-            return
-        }
         field.takeKeyboard(in: window)
     }
 
@@ -418,13 +386,6 @@ struct CaptureTextField: NSViewRepresentable {
     /// app must get right.
     final class FirstResponderTextField: NSTextField {
         var wantsKeyboard = false
-        var onBecomeFirstResponder: () -> Void = {}
-
-        override func becomeFirstResponder() -> Bool {
-            guard super.becomeFirstResponder() else { return false }
-            onBecomeFirstResponder()
-            return true
-        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -457,11 +418,8 @@ struct CaptureTextField: NSViewRepresentable {
         ) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                if NSApp.currentEvent?.modifierFlags.contains(.command) == true, parent.onCommandReturn() { return true }
                 parent.onSubmit(false)
                 return true
-            case #selector(NSResponder.deleteBackward(_:)):
-                return textView.string.isEmpty && parent.onDeleteWhenEmpty()
             case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
                 // Option-Return: commit the text exactly as typed, with no parsing.
                 parent.onSubmit(true)

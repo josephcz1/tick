@@ -9,7 +9,8 @@ Owned by the list slice.
 
 `ScrollView` + `LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders])`.
 
-Every row is exactly `Theme.rowHeight` (34 pt) and every section header is exactly `Theme.sectionHeaderHeight` (16 + 18 + 6 = 40 pt).
+Every task's row is exactly `Theme.rowHeight` (34 pt), every subtask's row under it exactly `Theme.subtaskRowHeight` (28 pt), and every section header exactly `Theme.sectionHeaderHeight` (16 + 18 + 6 = 40 pt).
+Two fixed heights are still arithmetic: a task's block is 34 pt plus 28 pt per subtask, known from the step index without building a row.
 Nothing in the list is self-sizing.
 That single constraint is what the rest of this document rests on, because it makes the list's vertical geometry arithmetic rather than measurement.
 
@@ -109,7 +110,7 @@ Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
 
-`ListLayout` mirrors what `TaskListView` renders: header height, row height, and the one-row placeholder an empty Today shows.
+`ListLayout` mirrors what `TaskListView` renders: header height, row height, subtask row height, and the one-row placeholder an empty Today shows.
 If the stack's structure changes, both change.
 
 That is the price of not measuring, and it is paid knowingly.
@@ -125,6 +126,9 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
 - Reorder is disabled while `Cmd-F` is filtering. A filtered section shows a subset, so a drop index computed from it does not mean what `TaskStore.move(_:toIndex:in:)` means by an index. Disabled beats subtly wrong.
 - The keyboard's `Cmd-Up` / `Cmd-Down` keeps working under a filter, because it does not compute an index here at all: `TaskStore.moveWithinSection(_:by:)` does the arithmetic on the unfiltered section. That matters most at the section edge, where reading the last *visible* row as the last row would re-date it into the next section - a `Reschedule` nobody asked for.
 - A drag begun while an inline edit is open commits that edit **before** it snapshots the list and before it opens its own interaction guard, because committing re-runs the parser and can move a row into another section. The guard itself is a depth counter in the store, so the edit's close cannot release the drag's guard.
+- A task is dragged with its subtasks: the stack hides the task's block and draws a lifted copy of it, task and subtasks, in an overlay above the whole stack, following the pointer.
+  A `LazyVStack` draws its rows in order whatever their `zIndex`, so offsetting the row inside the stack slid it under every row below it; the evidence's window capture caught that.
+  Subtask rows have no drag gesture of their own, and a drop lands between tasks' blocks, never among a task's subtasks.
 - `DragGesture` has no cancellation callback, and autoscroll can carry the dragged row out of the `LazyVStack`'s realised range, which destroys the view that owns the gesture. The row's `onDisappear` ends the drag for exactly that case; without it `drag` would stay non-nil, the list would freeze on its snapshot and the day roll would be deferred for the rest of the session.
 
 ## What would make me switch to `NSTableView`

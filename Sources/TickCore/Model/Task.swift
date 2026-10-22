@@ -6,8 +6,8 @@ import Foundation
 /// The SQLite representation (unix seconds for dates, `INTEGER` for `due_has_time`,
 /// a UUID string for `id`) is an encoding detail owned by `TaskDatabase`.
 ///
-/// A task whose ``parentID`` is set is a step: a checklist line inside its parent's
-/// notes box, never a row of its own.
+/// A task whose ``parentID`` is set is a step, a subtask: a small row shown under its
+/// parent wherever the parent shows, never a row of a list's own.
 ///
 /// - Note: This type shadows `_Concurrency.Task` inside this module and inside any
 ///   file that imports `TickCore`. Write `_Concurrency.Task { ... }` when you mean
@@ -113,7 +113,7 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// lives in the Inbox, a tagged one only in its pages.
     public var isUndated: Bool { dueAt == nil && deadlineAt == nil }
 
-    /// `true` when this is a step inside another task.
+    /// `true` when this is a step of another task, a subtask.
     public var isStep: Bool { parentID != nil }
 
     /// How many calendar days this task has been carried past the day the user chose.

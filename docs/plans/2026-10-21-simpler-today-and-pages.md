@@ -183,8 +183,25 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   `hasClearableDoneRows` and `clearableDoneRows()` now ask each row one shared predicate (`isClearableDone`), built from the ones Today's Done and the Inbox's are drawn with, and the flag stops at the first match without copying or sorting;
   the popover's `Tab` loop is `PopoverFocus.tabbed(backward:gridCell:)`, a pure function with plain unit tests;
   the line under the popover's field that says what `Return` would set now lines up with the typed text and the rows' titles rather than the field's box.
+- 2026-10-21, slice 4, decisions the plan left open:
+  a subtask's row is 28 pt, a task's stays 34 pt; it is indented 22 pt, one checkbox and its gap, so its 12 pt checkbox starts where its task's title does, with a 12 pt title; two fixed heights keep the list's geometry arithmetic, so the list stays a `LazyVStack` and a task's block is 34 pt plus 28 pt per subtask;
+  a task and its subtasks read as one block: no hairline under a task that has subtasks or between them, and one under its last subtask at the usual 34 pt inset;
+  a subtask's selection starts 6 pt before its checkbox, as a task's does before its own, so it hugs the indented row;
+  a ticked-off subtask keeps its place among its siblings rather than sinking, since a short list that reorders itself under the pointer is harder to work through; under a ticked-off task every subtask dims, and ticking off a task leaves its subtasks as they are;
+  `Space` and the checkbox on a task's row tick the task itself in Today as everywhere, since its subtasks are on screen under it and the row is the task; the old next-step behaviour is gone;
+  `Cmd-I` on a subtask opens its task's notes box and the subtask stays selected;
+  the date keys, the nudges, `D` and the Date menu are refused on a subtask, as on any row a command cannot act on, so the key does nothing and the menu items are disabled;
+  `Cmd-Up` and `Cmd-Down` on a subtask move it one place among its task's subtasks, ticked off or not, never past the ends, since the store already moved steps;
+  a subtask's row menu is Complete or Reopen, Edit Title and Delete;
+  a dragged task is drawn as a lifted, opaque copy of its block above the whole list, its subtasks with it, which also fixes a row dragged downward sliding under the rows below it (a `LazyVStack` ignores `zIndex` for drawing order); the lifted row lost its 95 % opacity, which let the rows it passed over show through;
+  the notes box lost its checklist, and with it `NotesTextView`'s `onMoveUpFromTop`, `keyboardRequest` and `onEditingChanged`, removed rather than made non-optional since nothing in the box moves the keyboard any more, and the capture field's wait for another text view's keyboard hand-over, kept until now for the page notes and the checklist, both of which lived in the main window: the notes box is a popover with a window of its own, and a mounted test proves it keeps the keyboard when opened while the capture field holds a draft;
+  until slice 5 adds the `+`, nothing in the window adds a subtask; the subtasks a task already has show and work.
 
 ## Learnings
 
 - Slice 3, popover bindings: a row's `isPresented` binding can be called with `false` after the popover has moved to another row, from the render that built it; a dismissal must name its row and be checked against the live state, never against a target captured when the binding was made.
   A popover evidence frame that draws a second row right after the first catches it, since the main window's list presents the real popover on visible rows too; assert the controller still holds the row before taking the frame.
+- Slice 4, drags: a `LazyVStack` draws its rows in order whatever their `zIndex`, so a row offset downward during a drag slides under every row below it; draw the lifted row in an overlay above the stack instead.
+  A view snapshot (`cacheDisplay`) misdrew the offset rows altogether; judge anything that moves with a capture of the window (`screencapture -l`), which shows what the window server draws.
+- Slice 4, clicks in a mounted window: mouse events with `clickCount` 1 then 2, sent to the view under the point, reach SwiftUI's double-tap gesture even though the test's window is never key, while a single tap beside a double tap waits out the double-click interval, so only the double-click can be tested without sleeping.
+  SwiftUI's `@FocusState` hands a text field no keyboard in a window that is not key; `window.makeFirstResponder` stands in, after the clicks have opened the edit.

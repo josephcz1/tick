@@ -17,7 +17,7 @@ final class ListLayoutTests: XCTestCase {
     ) -> SectionBlock {
         SectionBlock(
             group: .section(section),
-            rows: (0..<count).map { AppFixtures.task("t\($0)", sortKey: Double($0)) },
+            entries: (0..<count).map { ListEntry(task: AppFixtures.task("t\($0)", sortKey: Double($0)), steps: []) },
             isCollapsed: collapsed,
             isCollapsible: section == .done || section == .later
         )
@@ -26,7 +26,7 @@ final class ListLayoutTests: XCTestCase {
     private func block(_ group: ListGroup, _ count: Int, collapsed: Bool = false) -> SectionBlock {
         SectionBlock(
             group: group,
-            rows: (0..<count).map { AppFixtures.task("g\($0)", sortKey: Double($0)) },
+            entries: (0..<count).map { ListEntry(task: AppFixtures.task("g\($0)", sortKey: Double($0)), steps: []) },
             isCollapsed: collapsed,
             isCollapsible: group.isCollapsible(rowCount: count)
         )
@@ -78,7 +78,7 @@ final class ListLayoutTests: XCTestCase {
     func testCollapsedSectionIsJustItsHeader() {
         let layout = ListLayout(blocks: [block(.today, 1), block(.done, 4, collapsed: true)])
         XCTAssertEqual(layout.contentHeight, headerHeight * 2 + rowHeight)
-        XCTAssertEqual(layout.blocks[1].rowIDs, [])
+        XCTAssertTrue(layout.blocks[1].entries.isEmpty)
     }
 
     // MARK: - Drop index
@@ -92,7 +92,7 @@ final class ListLayoutTests: XCTestCase {
             done.completedAt = Date(timeIntervalSince1970: Double(index))
             rows.append(done)
         }
-        let today = SectionBlock(group: .section(.today), rows: rows, isCollapsed: false, isCollapsible: false)
+        let today = SectionBlock(group: .section(.today), entries: rows.map { ListEntry(task: $0, steps: []) }, isCollapsed: false, isCollapsible: false)
         let layout = ListLayout(blocks: [today])
 
         let plan = layout.dropPlan(pointerY: headerHeight + rowHeight * 3.9, dragging: UUID())
@@ -168,5 +168,46 @@ final class ListLayoutTests: XCTestCase {
         let layout = ListLayout(blocks: [])
         XCTAssertNil(layout.dropPlan(pointerY: 0, dragging: UUID()))
         XCTAssertEqual(layout.contentHeight, 0)
+    }
+
+    // MARK: - Subtasks
+
+    /// Today with three tasks, the first with two subtasks under it.
+    private func todayWithSubtasks() -> (layout: ListLayout, steps: [TickTask], tasks: [TickTask]) {
+        let tasks = (0..<3).map { AppFixtures.task("t\($0)", sortKey: Double($0)) }
+        let steps = (0..<2).map { index -> TickTask in
+            var step = AppFixtures.task("s\(index)", sortKey: Double(index))
+            step.parentID = tasks[0].id
+            return step
+        }
+        let entries = tasks.enumerated().map { ListEntry(task: $1, steps: $0 == 0 ? steps : []) }
+        let block = SectionBlock(group: .section(.today), entries: entries, isCollapsed: false, isCollapsible: false)
+        return (ListLayout(blocks: [block]), steps, tasks)
+    }
+
+    /// A task's block is its row and a subtask row per subtask, so every row below it
+    /// sits that much lower, and each row's frame is known without measuring.
+    func testSubtaskRowsAreLaidOutUnderTheirTask() {
+        let (layout, steps, tasks) = todayWithSubtasks()
+        let subtask = Theme.subtaskRowHeight
+        XCTAssertEqual(layout.contentHeight, headerHeight + rowHeight * 3 + subtask * 2)
+        XCTAssertEqual(layout.frame(of: tasks[0].id)?.minY, headerHeight)
+        XCTAssertEqual(layout.frame(of: steps[0].id)?.minY, headerHeight + rowHeight)
+        XCTAssertEqual(layout.frame(of: steps[1].id)?.minY, headerHeight + rowHeight + subtask)
+        XCTAssertEqual(layout.frame(of: steps[1].id)?.height, subtask)
+        XCTAssertEqual(layout.frame(of: tasks[1].id)?.minY, headerHeight + rowHeight + subtask * 2)
+    }
+
+    /// A drop lands between tasks' blocks, never among a task's subtasks: over the
+    /// subtasks of the first task it is still above or below that whole block.
+    func testADropLandsBetweenBlocksNeverAmongSubtasks() {
+        let (layout, _, _) = todayWithSubtasks()
+        let block = rowHeight + Theme.subtaskRowHeight * 2
+        // The first block's midpoint is inside its subtasks.
+        XCTAssertEqual(layout.dropPlan(pointerY: headerHeight + block * 0.49, dragging: UUID())?.index, 0)
+        let below = layout.dropPlan(pointerY: headerHeight + block * 0.51, dragging: UUID())
+        XCTAssertEqual(below?.index, 1)
+        XCTAssertEqual(below?.indicatorY, headerHeight + block, "the indicator sits under the last subtask")
+        XCTAssertEqual(layout.dropPlan(pointerY: headerHeight + block + rowHeight * 0.6, dragging: UUID())?.index, 2)
     }
 }

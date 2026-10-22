@@ -63,6 +63,22 @@ extension AppController {
     /// command, naming its key where it has one so the menu teaches it. The view renders this and
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
+        let complete = RowMenuItem(
+            title: task.isCompleted ? "Reopen" : "Complete",
+            action: .toggleComplete,
+            symbol: task.isCompleted ? "circle" : "checkmark.circle"
+        )
+        let editTitle = RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil")
+        let delete = RowMenuItem(
+            title: "Delete",
+            action: .deleteSelection,
+            symbol: "trash",
+            key: KeyChord(.delete, .command),
+            isDestructive: true
+        )
+        // A subtask has no date and no notes of its own, so its menu is what it does have.
+        if store.isSubtask(task) { return [[complete, editTitle], [delete]] }
+
         let dates = DateShortcut.allCases
             // No Date takes away the day and the deadline, so a row with neither has none.
             .filter { $0 != .clear || !task.isUndated }
@@ -78,12 +94,8 @@ extension AppController {
 
         return [
             [
-                RowMenuItem(
-                    title: task.isCompleted ? "Reopen" : "Complete",
-                    action: .toggleComplete,
-                    symbol: task.isCompleted ? "circle" : "checkmark.circle"
-                ),
-                RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil"),
+                complete,
+                editTitle,
                 RowMenuItem(
                     title: "Notes…",
                     action: .openNotes,
@@ -96,15 +108,7 @@ extension AppController {
                 // and leaves the day, which No Date would not.
                 + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")])
                 + [RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d"))],
-            [
-                RowMenuItem(
-                    title: "Delete",
-                    action: .deleteSelection,
-                    symbol: "trash",
-                    key: KeyChord(.delete, .command),
-                    isDestructive: true
-                ),
-            ],
+            [delete],
         ]
     }
 

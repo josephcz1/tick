@@ -6,7 +6,7 @@ import XCTest
 /// intents - adds, edits, ticks, reschedules, nudges, drags, deletes, Clear Done, page
 /// creation by tag and by name, renames, record deletes and Delete Page, setting and
 /// clearing deadlines, adding, editing, moving, ticking and deleting steps (and deleting
-/// tasks that have them), the notes box closing on a task's steps, undo, redo, clocks
+/// tasks that have them) through their own rows' keys, undo, redo, clocks
 /// running on and rolling past midnight - with deliveries between them at
 /// random points, partial, late and repeated. After a final full delivery both Macs
 /// hold the same synced state, it equals the reference model of Joseph's rules over
@@ -271,16 +271,15 @@ struct RandomHistory {
             guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
             store.deleteStep(step.id)
         case 32:
-            // The notes box closing: its steps reordered, some dropped, ticked or added.
-            guard let task = pickTask(), !task.isStep else { return }
-            var edits = store.steps(of: task.id).map { TaskStore.StepEdit(id: $0.id, title: $0.title, isDone: $0.isCompleted) }
-            edits.shuffle(using: &random)
-            if !edits.isEmpty, Bool.random(using: &random) { edits.removeLast() }
-            if !edits.isEmpty { edits[0].isDone.toggle() }
-            if Bool.random(using: &random) {
-                edits.append(.init(id: nil, title: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)], isDone: false))
+            // A subtask's row, as the keys work it: an edit in place, Space, Cmd-Up or
+            // Cmd-Down, and Cmd-Delete.
+            guard let step = store.tasks.filter(\.isStep).randomElement(using: &random) else { return }
+            switch Int.random(in: 0..<4, using: &random) {
+            case 0: store.editTitle(step.id, to: Self.stepTitles[Int.random(in: 0..<Self.stepTitles.count, using: &random)] + " by friday")
+            case 1: store.toggleComplete(step.id)
+            case 2: store.moveWithinSection(step.id, by: Bool.random(using: &random) ? 1 : -1)
+            default: store.delete(step.id)
             }
-            store.editStepsAndNotes(of: task.id, steps: edits, notes: Self.notes[Int.random(in: 0..<Self.notes.count, using: &random)])
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

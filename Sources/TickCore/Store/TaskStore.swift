@@ -229,11 +229,18 @@ public final class TaskStore {
     @ObservationIgnored
     public var didQueueSyncWork: (() -> Void)?
 
-    /// Called just before changes from the other Mac remove rows, so the app can move the
-    /// selection off a row that is going, as deleting it here would. When `nil`, a
-    /// selection on a removed row is simply cleared.
-    @ObservationIgnored
-    public var willRemoveRemotely: ((Set<UUID>) -> Void)?
+    /// Bumped each time a task or subtask in memory goes from open to ticked off, by this
+    /// Mac, an undo or redo, or the other Mac: what a list keys the fade of a ticked-off
+    /// row on, so an add, a delete or an edit never fades anything.
+    public private(set) var tickedOffRevision = 0
+
+    /// Bumped each time a task or subtask in memory goes from ticked off back to open, as
+    /// undoing a tick does: what a list keys a row's coming back on.
+    public private(set) var reopenedRevision = 0
+
+    /// `true` while ``keepingSelectionOnScreen(_:)`` runs a change, so a change it causes
+    /// inside, such as the winners an edit settles, is judged once, with the whole.
+    @ObservationIgnored private var isKeepingSelection = false
 
     /// The undo manager retained by the app environment; the store holds it weakly.
     /// `nil` in tests that do not exercise undo.
@@ -856,10 +863,36 @@ public final class TaskStore {
     /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
     /// This is the single path every intent method funnels through.
     public func perform(_ command: any Command) {
-        let changes = command.apply(to: self)
-        registerUndo(for: command)
-        enqueue(changes)
-        leaveVanishedPage()
+        keepingSelectionOnScreen {
+            let changes = command.apply(to: self)
+            registerUndo(for: command)
+            enqueue(changes)
+            leaveVanishedPage()
+        }
+    }
+
+    /// Run `change`, and when it takes the selected row off the screen the selection
+    /// moves to the row that takes its place: the next one shown below it, else the last
+    /// one above, else none. Whatever takes the row away - a tick, a reschedule, an undo, a
+    /// redo, the day roll or the other Mac's change - the selection is never left on a row
+    /// no longer shown, where `Space` would reopen it and `Cmd-Delete` delete it unseen.
+    ///
+    /// A selection already off screen before the change is left where it is, unless the
+    /// change deletes its row. A change that moves the selection itself is left to do so.
+    func keepingSelectionOnScreen(_ change: () -> Void) {
+        guard !isKeepingSelection, let selected = selectedTaskID else { return change() }
+        isKeepingSelection = true
+        defer { isKeepingSelection = false }
+        let shown = orderedTaskIDs()
+        change()
+        guard selectedTaskID == selected else { return }
+        guard let index = shown.firstIndex(of: selected) else {
+            if task(id: selected) == nil { selectedTaskID = nil }
+            return
+        }
+        let remaining = Set(orderedTaskIDs())
+        guard !remaining.contains(selected) else { return }
+        selectedTaskID = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
@@ -923,17 +956,19 @@ public final class TaskStore {
     /// Run one replay step and register the opposite one, which the undo manager files
     /// on the other stack because it is mid-undo or mid-redo.
     private func replay(_ command: any Command, _ direction: Replay) {
-        switch direction {
-        case .backward:
-            let changes = command.revert(in: self)
-            register(command, replaying: .forward)
-            enqueue(changes)
-        case .forward:
-            let changes = command.reapply(to: self)
-            register(command, replaying: .backward)
-            enqueue(changes)
+        keepingSelectionOnScreen {
+            switch direction {
+            case .backward:
+                let changes = command.revert(in: self)
+                register(command, replaying: .forward)
+                enqueue(changes)
+            case .forward:
+                let changes = command.reapply(to: self)
+                register(command, replaying: .backward)
+                enqueue(changes)
+            }
+            leaveVanishedPage()
         }
-        leaveVanishedPage()
     }
 
     /// Hand row changes to the write queue, with the ops they mean for sync when sync is
@@ -1038,6 +1073,7 @@ public final class TaskStore {
         var position = positions ?? rowPositions()
         for task in upserts {
             if let index = position[task.id] {
+                noteCompletion(from: next[index], to: task)
                 next[index] = task
             } else {
                 position[task.id] = next.count
@@ -1069,12 +1105,20 @@ public final class TaskStore {
     /// Insert a task, or replace the existing row with the same id.
     public func upsert(_ task: Task) {
         if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+            noteCompletion(from: tasks[index], to: task)
             tasks[index] = task
         } else {
             tasks.append(task)
         }
         indexTags(of: [task])
         colorTags(of: [task])
+    }
+
+    /// Bump ``tickedOffRevision`` or ``reopenedRevision`` when a row in memory changes from
+    /// open to ticked off, or back.
+    private func noteCompletion(from before: Task, to after: Task) {
+        if !before.isCompleted, after.isCompleted { tickedOffRevision &+= 1 }
+        if before.isCompleted, !after.isCompleted { reopenedRevision &+= 1 }
     }
 
     /// Remove the row with this id, if present.
@@ -1094,7 +1138,9 @@ public final class TaskStore {
     @discardableResult
     public func mutate(id: UUID, _ body: (inout Task) -> Void) -> Task? {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+        let before = tasks[index]
         body(&tasks[index])
+        noteCompletion(from: before, to: tasks[index])
         indexTags(of: [tasks[index]])
         colorTags(of: [tasks[index]])
         return tasks[index]

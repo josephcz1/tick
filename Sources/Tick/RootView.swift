@@ -173,7 +173,7 @@ struct RootContent: View {
             notesPopover: notesPopover,
             onSelectTag: { controller.openPage($0) },
             rowMenu: controller.rowMenuPresenter,
-            onToggleComplete: { controller.toggleComplete($0, shownDone: $1) }
+            onTickOff: { controller.tickOff($0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

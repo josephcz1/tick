@@ -178,6 +178,64 @@ final class TickAwayTests: XCTestCase {
         XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[0].id, tasks[1].id])
     }
 
+    /// Only a row ticked off fades with its checkbox filled: a row deleted with
+    /// `Cmd-Delete`, or one a search leaves out, fades with its circle as it was.
+    func testOnlyATickedRowFadesWithItsCheckboxFilled() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "buy milk"])
+        let rest = try titleInk(ofRow: 2)
+
+        controller.store.selectedTaskID = tasks[2].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        XCTAssertTrue(controller.handle(KeyChord(.delete, .command)))
+        XCTAssertNil(controller.store.task(id: tasks[2].id), "Cmd-Delete deleted it")
+        let deleting = try await frames(for: .milliseconds(450)) {
+            (ink: try titleInk(ofRow: 2), accent: try accentInCheckbox(ofRow: 2))
+        }
+        XCTAssertTrue(deleting.contains { $0.value.ink > rest + 40 && $0.value.ink < 215 },
+                      "the deleted row faded: \(deleting.map { $0.value.ink })")
+        XCTAssertTrue(deleting.allSatisfy { $0.value.accent <= 4 },
+                      "with its circle empty: \(deleting.map { $0.value.accent })")
+
+        controller.store.selectedTaskID = nil
+        _ = try await frames(for: .milliseconds(200)) { () }
+        controller.store.filterText = "rent"
+        let filtering = try await frames(for: .milliseconds(450)) { try accentInCheckbox(ofRow: 0) }
+        XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[1].id], "the search leaves call mom out")
+        XCTAssertTrue(filtering.allSatisfy { $0.value <= 4 }, "its circle stays empty: \(filtering.map(\.value))")
+    }
+
+    /// The ticked-off row fades out whole, hairline and all, where it was, before the rows
+    /// below move up over its place: nothing slides over it while it can still be seen.
+    func testATickedRowFadesWholeBeforeTheRowsBelowCloseUp() async throws {
+        let tasks = try await mount(["call mom", "pay rent", "water the plants", "buy milk"])
+        controller.store.selectedTaskID = tasks[3].id
+        _ = try await frames(for: .milliseconds(200)) { () }
+        let home = try XCTUnwrap(try tintTop(), "a selected row is tinted")
+        let rest = try titleInk(ofRow: 1)
+        // The hairline under pay rent, right of every title.
+        func hairline() throws -> Int {
+            let column = try pixels(x: 300, width: 1, contentY: header + row * 2 - 2, height: 5)
+            return column.pixels.map { $0.min() ?? 255 }.min() ?? 255
+        }
+        XCTAssertLessThan(try hairline(), 250, "the probe finds pay rent's hairline")
+
+        try clickCheckbox(ofRow: 1)
+        let going = try await frames(for: .milliseconds(600)) {
+            (ink: try titleInk(ofRow: 1), line: try hairline(), top: try tintTop())
+        }
+        let readings = going.map { "\(Int($0.ms)) ms: ink \($0.value.ink), line \($0.value.line), top \(Int($0.value.top ?? -1))" }
+            .joined(separator: "; ")
+        // Until the rows below first move, the band holds pay rent alone.
+        let firstMove = try XCTUnwrap(going.firstIndex { ($0.value.top ?? home) < home - 1 }, "the rows below moved up: \(readings)")
+        let beforeMoving = going[..<firstMove]
+        let fading = beforeMoving.filter { $0.value.ink > rest + 40 && $0.value.ink < 215 }
+        XCTAssertGreaterThanOrEqual(fading.count, 3, "pay rent faded through several frames before anything moved: \(readings)")
+        XCTAssertGreaterThan(beforeMoving.last?.value.ink ?? 0, 235, "the rows below moved only once it had all but gone: \(readings)")
+        XCTAssertTrue(beforeMoving.filter { $0.value.ink < 160 }.allSatisfy { $0.value.line < 252 },
+                      "its hairline stays, fading with it, while its title can be read: \(readings)")
+        XCTAssertEqual(going.last?.value.top ?? 0, home - row, accuracy: 1, "and buy milk ended a row up: \(readings)")
+    }
+
     /// A row ticked off in the middle of the list: the rows below it move up into its place
     /// in the same motion, through the frames between, rather than jumping.
     func testTheRowsBelowATickedRowCloseUpOverItsPlace() async throws {
@@ -278,7 +336,7 @@ final class TickAwayTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.space)))
         await drawThirtyFrames()
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        controller.toggleComplete(tasks[3].id, shownDone: false)
+        controller.tickOff(tasks[3].id)
         await drawThirtyFrames()
         XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[2].id])
         XCTAssertEqual(controller.store.selectedTaskID, tasks[2].id)
@@ -331,4 +389,17 @@ private final class RenderedFrames: NSObject {
 /// A test window here never draws on that thread, so the guard is the compiler's.
 nonisolated private func tickAwayBodyOffTheMainActor(_ transition: TickAway, _ content: TickAway.Content) -> some View {
     transition.body(content: content, phase: .didDisappear)
+}
+
+/// Compiles only while the list's modifiers that can run under an animation have
+/// `nonisolated` bodies, for the reason ``tickAwayBodyOffTheMainActor(_:_:)`` gives: the
+/// landing glide is animatable, and the other two sit on rows that fade away.
+nonisolated private func modifierBodiesOffTheMainActor(
+    _ glide: LandingGlide, _ glideContent: LandingGlide.Content,
+    _ reach: AddSubtaskFade.Reach, _ reachContent: AddSubtaskFade.Reach.Content,
+    _ wait: WaitsForTheFade, _ waitContent: WaitsForTheFade.Content
+) {
+    _ = glide.body(content: glideContent)
+    _ = reach.body(content: reachContent)
+    _ = wait.body(content: waitContent)
 }

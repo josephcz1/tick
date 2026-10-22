@@ -216,24 +216,12 @@ final class AppController {
         self.studyTicker = studyTicker ?? StudyTicker(store: store)
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
         self.isStudyWeekOpen = store.session?.isStudyWeekOpen ?? false
-        store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
     }
 
     /// A change from the other Mac never rewrites a row under an open date popover or
     /// notes box, nor a session under its open editor: it waits until they close.
     private func holdRemoteChangesWhilePopoverIsOpen() {
         store.holdsRemoteChanges = isRowPopoverOpen || sessionDraft != nil
-    }
-
-    /// The other Mac deleted rows: if the selected one is among them, the selection moves
-    /// to the row that takes its place, as deleting it here with `Cmd-Delete` would.
-    func moveSelection(awayFrom removed: Set<UUID>) {
-        guard let id = store.selectedTaskID, removed.contains(id) else { return }
-        let ids = store.orderedTaskIDs()
-        let index = ids.firstIndex(of: id) ?? 0
-        let remaining = ids.filter { !removed.contains($0) }
-        let above = ids[..<index].filter { !removed.contains($0) }.count
-        store.selectedTaskID = remaining.isEmpty ? nil : remaining[min(above, remaining.count - 1)]
     }
 
     // MARK: Key entry
@@ -412,7 +400,7 @@ final class AppController {
             touch()
             // A task's own row ticks the task; a subtask's row ticks the subtask, the last
             // open one ticking off its task as well.
-            tick(id)
+            store.toggleComplete(id)
 
         case .beginInlineEdit:
             beginInlineEdit()
@@ -1210,8 +1198,8 @@ final class AppController {
         perform(action)
     }
 
-    /// A click on a row's checkbox, a task's or a subtask's, which showed `shownDone`: tick
-    /// the row off, or reopen it.
+    /// A click on a row's checkbox, a task's or a subtask's: tick the row off. A list shows
+    /// only open rows, so a checkbox only ever ticks off.
     ///
     /// It moves on from an open edit first, as a click on a row does, so what was typed is
     /// kept: a title, or the add row's draft as a subtask, added before the tick lands, so
@@ -1221,37 +1209,25 @@ final class AppController {
     /// open under a task that has been ticked off.
     ///
     /// Changes from the other Mac wait while an edit is open, and settling it lets them in.
-    /// The click meant the opposite of what the checkbox showed, so when they have already
-    /// done that (the other Mac ticked the task off), or deleted the row, it does nothing:
-    /// a click that meant "done" never reopens a task.
+    /// When they have already ticked the task off there, or deleted the row, the click does
+    /// nothing: a click that meant "done" never reopens a task.
     ///
     /// While Tick takes no input (``acceptsInput`` is `false`: the saved tasks are still
     /// loading or could not be, or Tick is quitting) the click does nothing at all: it
-    /// neither ticks nor reopens, and does not move on from an open edit, whose draft
-    /// waits for a click that counts, as every other command waits.
-    func toggleComplete(_ id: UUID, shownDone: Bool) {
+    /// ticks nothing off, and does not move on from an open edit, whose draft waits for a
+    /// click that counts, as every other command waits.
+    ///
+    /// The row leaves the list, and when it held the selection the store moves it to the
+    /// row that takes its place (``TaskStore/keepingSelectionOnScreen(_:)``).
+    func tickOff(_ id: UUID) {
         guard acceptsInput else { return }
         touch()
         if store.focus.editingTaskID != nil {
             finishInlineEdit()
             store.endUndoEntry()
         }
-        guard store.task(id: id)?.isCompleted == shownDone else { return }
-        tick(id)
-    }
-
-    /// Tick `id` off, or put it back. A ticked-off row leaves the list, so when it was the
-    /// selected one, or the task of the selected subtask, the selection moves to the row
-    /// that takes its place, as `Cmd-Delete`'s does: `Space` twice ticks off two neighbours
-    /// rather than reaching a row no longer on screen.
-    private func tick(_ id: UUID) {
-        let shown = store.orderedTaskIDs()
+        guard store.task(id: id)?.isCompleted == false else { return }
         store.toggleComplete(id)
-        guard let selected = store.selectedTaskID, let index = shown.firstIndex(of: selected) else { return }
-        let remaining = Set(store.orderedTaskIDs())
-        guard !remaining.contains(selected) else { return }
-        let next = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
-        store.selectedTaskID = next
     }
 
     /// Start an inline edit on a specific row: a double-click, or the row menu's Edit Title.

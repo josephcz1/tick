@@ -30,7 +30,7 @@ struct SubtaskRowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            RowCheckbox(title: step.title, diameter: Theme.subtaskCheckboxDiameter,
+            RowCheckbox(store: store, taskID: step.id, title: step.title, diameter: Theme.subtaskCheckboxDiameter,
                         glyphSize: Theme.subtaskCheckboxGlyphSize, action: onToggleComplete)
             .padding(.trailing, Theme.checkboxTrailingGap)
 
@@ -134,17 +134,27 @@ extension View {
 // MARK: - Row chrome
 
 /// A row's checkbox: a circle at a 1.25 pt stroke, filled with the accent and a white
-/// check while its row fades away (``TickAway``). A task's is 15 pt, a subtask's a size
-/// down. VoiceOver names the row it ticks: "Mark draft as done".
+/// check while its row fades away after its tick (``TickAway``). A task's is 15 pt, a
+/// subtask's a size down. VoiceOver names the row it ticks: "Mark draft as done".
 struct RowCheckbox: View {
+    let store: TaskStore
+    /// The row's task or subtask, which is asked, as the row fades, whether it was ticked
+    /// off: a row deleted, or left out by a search, fades with its circle as it was.
+    let taskID: UUID
     /// The row's title as it reads, for VoiceOver.
     let title: String
     let diameter: CGFloat
     let glyphSize: CGFloat
     let action: () -> Void
 
-    /// `true` while the row is fading away after its tick.
-    @Environment(\.isTickedAway) private var isDone
+    /// `true` while the row is leaving the list, for whatever reason.
+    @Environment(\.isTickedAway) private var isLeaving
+
+    /// Filled only while the row leaves because it was ticked off. The store is asked only
+    /// then, so a row at rest observes nothing of it.
+    private var isDone: Bool {
+        isLeaving && store.task(id: taskID)?.isCompleted == true
+    }
 
     /// What VoiceOver says for the checkbox of a row titled `title`.
     static func accessibilityLabel(title: String) -> String {
@@ -173,10 +183,10 @@ struct RowCheckbox: View {
     }
 }
 
-/// How a row leaves the list when it is ticked off: it fades out, its checkbox filled, as
-/// the rows below close up over it, and comes back the same way, its checkbox empty, when
-/// the tick is undone. Opacity is all it animates, so the motion is the rows below moving
-/// up, which the list's animation carries; with no animation the row goes at once.
+/// How a row leaves the list: it fades out where it is, its checkbox filled when it was
+/// ticked off (``RowCheckbox``), and comes back the same way, its checkbox empty, when the
+/// tick is undone. Opacity is all it animates; the rows below moving up over its place are
+/// the list's own animation.
 ///
 /// `nonisolated`: SwiftUI asks a transition for its body on its render thread while an
 /// animation runs, and a main-actor body traps there on Swift 6's isolation check.

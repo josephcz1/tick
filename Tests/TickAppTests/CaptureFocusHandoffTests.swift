@@ -268,6 +268,9 @@ final class CaptureFocusHandoffTests: XCTestCase {
         await settle()
 
         for letter in ["t", "m", "w", "n", "x", "d"] {
+            // A date key can take the row out of the list on screen, and the selection with
+            // it: each key starts from the row selected.
+            controller.store.selectedTaskID = task.id
             XCTAssertTrue(controller.handle(KeyChord(.character(Character(letter)))))
             await settle()
             XCTAssertEqual(
@@ -372,7 +375,7 @@ struct FocusHandoffSurface: View {
                 ),
                 onSelectTag: { controller.openPage($0) },
                 rowMenu: controller.rowMenuPresenter,
-                onToggleComplete: { controller.toggleComplete($0, shownDone: $1) }
+                onTickOff: { controller.tickOff($0) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -531,7 +531,7 @@ final class SyncAppWiringTests: XCTestCase {
         await b.publish()
         await a.folderChanged()
         XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, false, "B's tick waits while the row is open")
-        a.controller.toggleComplete(call.id, shownDone: false)
+        a.controller.tickOff(call.id)
         XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, true, "B's tick is in, and the click did not undo it")
         XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline"], "the draft was kept as the row closed")
         XCTAssertEqual(a.environment.undoManager.undoActionName, "Add Subtask", "the click recorded nothing")
@@ -545,7 +545,7 @@ final class SyncAppWiringTests: XCTestCase {
         await b.publish()
         await a.folderChanged()
         XCTAssertNotNil(a.store.task(id: rent.id), "B's deletion waits while the title is edited")
-        a.controller.toggleComplete(rent.id, shownDone: false)
+        a.controller.tickOff(rent.id)
         XCTAssertNil(a.store.task(id: rent.id))
         XCTAssertEqual(a.store.task(id: walk.id)?.title, "walk the dog twice")
         XCTAssertEqual(a.store.focus, .browsing)
@@ -561,16 +561,17 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, true, "Complete did not reopen what B ticked off")
         XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline", "draft"])
 
-        // With nothing waiting, the click ticks off as ever, and reopens what it showed done.
-        a.controller.toggleComplete(essay.id, shownDone: false)
+        // With nothing waiting, the click ticks off as ever, and a click on what B ticked
+        // off never reopens it.
+        a.controller.tickOff(essay.id)
         XCTAssertEqual(a.store.task(id: essay.id)?.isCompleted, true)
-        a.controller.toggleComplete(walk.id, shownDone: true)
-        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, false)
+        a.controller.tickOff(walk.id)
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, true)
         await a.publish()
         await b.folderChanged()
         XCTAssertEqual(b.store.task(id: call.id)?.isCompleted, true, "and B still has the call ticked off")
         XCTAssertEqual(b.store.task(id: essay.id)?.isCompleted, true)
-        XCTAssertEqual(b.store.task(id: walk.id)?.isCompleted, false)
+        XCTAssertEqual(b.store.task(id: walk.id)?.isCompleted, true)
     }
 
     /// A row's menu picked while A edits a title and B has deleted that row: settling the

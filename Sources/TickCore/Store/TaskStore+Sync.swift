@@ -136,6 +136,13 @@ extension TaskStore {
     /// newer stamp already merged (``SyncWrite/overruled``): the row then shows the winner,
     /// as the other Mac does.
     func settle(_ ids: Set<UUID>) -> [TaskChange] {
+        var changes: [TaskChange] = []
+        keepingSelectionOnScreen { changes = settleRows(ids) }
+        return changes
+    }
+
+    /// ``settle(_:)``'s work, without minding the selection.
+    private func settleRows(_ ids: Set<UUID>) -> [TaskChange] {
         guard let replica = syncReplica, !ids.isEmpty else { return [] }
         let positions = rowPositions()
         var upserts: [Task] = []
@@ -169,13 +176,6 @@ extension TaskStore {
         if !hiddenParents.isEmpty {
             for (parent, steps) in stepIndex.byParent where hiddenParents.contains(parent) {
                 removals.formUnion(steps.map(\.id))
-            }
-        }
-        if !removals.isEmpty {
-            if let willRemoveRemotely {
-                willRemoveRemotely(removals)
-            } else if let selectedTaskID, removals.contains(selectedTaskID) {
-                self.selectedTaskID = nil
             }
         }
         // Colours are resolved again only when some row's tags changed: walking every

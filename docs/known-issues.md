@@ -14,7 +14,8 @@
 A ticked-off task now fades out of every list and nothing on screen offers it back, only `Cmd-Z` ([Two Lists and Quick Study](plans/2026-10-22-two-lists-and-quick-study.md), slice 1).
 It is covered by tests, frame by frame in a mounted window, and by `NativeEvidenceTests` frames, but no one has ticked off a task by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
 
-- While a row fades, the rows below slide up over it, so for a moment its lower part is covered rather than faded, as in Apple's own lists; the mid-fade evidence frame shows it, and Joseph should say whether it reads as smooth.
+- A tick now takes about 0.4 s in all: the row fades whole in 0.25 s, then the rows below close up in 0.2 s; Joseph should say whether the pause before they move reads as smooth or slow.
+- A date key or a nudge that takes the selected row out of the list on screen now moves the selection to the row that takes its place, so a second press acts on that row rather than on the one that left; before, it acted on a row no longer shown.
 - A page whose tasks are all ticked off stays in the sidebar, saying `Nothing left to do`, until Delete Page: tagged completed rows are never hidden from memory, so their tag keeps the page, as before.
 - Reduce Motion is read from SwiftUI's environment; the tests set it through the environment's underscored `_accessibilityReduceMotion`, since the public value is read-only, and no one has watched a tick with the system setting on.
 - SwiftUI asks the fading row's transition for its body on its render thread only in some windows: the evidence run's two windows do and crashed until it was `nonisolated`, while the regular tests' windows never do, so the regular suite holds the `nonisolated` at compile time rather than by drawing.

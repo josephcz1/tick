@@ -237,8 +237,11 @@ Within its own group a drop only reorders, and a month's rows reorder only among
 
 Ticking a task off, by its checkbox, `Space`, its menu's Complete, or ticking off its last open subtask, takes it out of every list at once: Today, the Inbox, Scheduled, its pages and a search.
 Its subtasks go with it, and a ticked-off subtask leaves its task's rows the same way.
-On screen the row fades out over 0.25 s (`easeOut`, `Theme.tickAwayAnimation`), its checkbox filled, while the rows below close up over its place in the same motion; with Reduce Motion on it goes at once (see [Visual spec](#visual-spec)).
-When the row ticked off was the selected one, or held the selected subtask, the selection moves to the row that takes its place, as after `Cmd-Delete`, so `Space` twice ticks off two neighbours.
+On screen the row fades out where it is, whole, over 0.25 s (`easeOut`, `Theme.tickAwayAnimation`), its checkbox filled, and only then do the rows below close up over its place (`Theme.tickCloseAnimation`); with Reduce Motion on it goes at once (see [Visual spec](#visual-spec)).
+Only a row ticked off shows its checkbox filled as it goes: a row deleted, or left out by a search, fades with its circle as it was.
+The fade follows ticks alone (`TaskStore.tickedOffRevision`), so a capture, an add, a delete or an edit animates as it did before.
+The selection never stays on a row that has left the list on screen, whatever took it away: a tick, a date key, an undo, a redo, the day roll or the other Mac's change (`TaskStore.keepingSelectionOnScreen`).
+It moves to the row that takes its place, the next one below, else the last one above, as after `Cmd-Delete`, so `Space` twice ticks off two neighbours and no key acts on a row that is not shown.
 `Cmd-Z` puts the row back where it was, because ticking off never touches its `sort_key`; nothing on screen offers to reopen a task.
 The row stays in the database and keeps syncing, and the day boundary's hiding of old completed rows is unchanged (see [Carry-forward](#carry-forward)).
 
@@ -820,7 +823,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
   It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.
-- Checkbox is a 15 pt circle, 1.25 pt stroke. It fills with the accent and a white check while its row fades away after the tick.
+- Checkbox is a 15 pt circle, 1.25 pt stroke.
+  It fills with the accent and a white check while its row fades away after the tick.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
@@ -842,9 +846,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's; Homework is told from Study by hatching, never by a colour, and the bar of Homework against Study is grey.
   Nothing else is ever coloured.
 
-A ticked-off row fades out where it is over 0.25 s, `easeOut`, as the rows below move up over its place in the same animation, so the ticked-off row itself never moves and nothing piles up below; a ticked-off subtask's row does the same under its task (see [Ticking off](#ticking-off)).
-With Reduce Motion on, the row is gone and the rows below in its place at once.
-`Cmd-Z` brings it back the same way, fading in as the rows part for it.
+A ticked-off row fades out where it is over 0.25 s, `easeOut`, whole, its hairline with it, while the rows below wait; once it is drawn at about 4 % they close up over its place in 0.2 s, so nothing is ever seen sliding over it and nothing piles up below; a ticked-off subtask's row does the same under its task (see [Ticking off](#ticking-off)).
+With Reduce Motion on, the row is gone and the rows below in its place at once, and the list's other motion, a day roll's included, is drawn at once too.
+`Cmd-Z` brings it back, fading in as the rows part for it.
 A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and follows the pointer.
 The rows part to show where it will land: its own place closes up and a gap its height opens at the place it would drop, moving as it moves, so nothing is ever drawn across the words being carried.
 The gap opens only where a drop there puts the row, by the one rule the drop itself follows (`TaskStore.dropRule(for:into:)`), in every list.

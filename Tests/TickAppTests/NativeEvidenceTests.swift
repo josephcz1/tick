@@ -437,6 +437,39 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.todayRows().map(\.title), ["pay invoice", "buy 2 tickets", "water the plants"])
         try snapshot(host, to: output.appendingPathComponent("03-dark-undone.png"))
         XCTAssertNotNil(store.task(id: read.id)?.completedAt, "and stays on record")
+
+        // The window as the screen shows it, frame after frame: a tick by a real click,
+        // light, the row fading whole before the rows below close up.
+        window.appearance = NSAppearance(named: .aqua)
+        host.rootView = EvidenceSurface(controller: controller, animates: true)
+        await settle(host)
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        let payBox = try XCTUnwrap(try textBox("pay invoice", in: probe))
+        try? FileManager.default.removeItem(at: probe)
+        let payPoint = NSPoint(x: Theme.rowLeadingPadding + Theme.checkboxDiameter / 2,
+                               y: (host.isFlipped ? 1 - payBox.midY : payBox.midY) * host.bounds.height)
+        let payHit = try XCTUnwrap(host.hitTest(payPoint))
+        func click(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(payPoint, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        let down = try click(.leftMouseDown), up = try click(.leftMouseUp)
+        try await recordFrames(of: window, for: .milliseconds(600), to: output.appendingPathComponent("04-light-window-frames")) {
+            payHit.mouseDown(with: down)
+            payHit.mouseUp(with: up)
+        }
+        XCTAssertEqual(store.todayRows().map(\.title), ["buy 2 tickets", "water the plants"])
+
+        // A search leaving rows out: they fade with their circles empty, never ticked.
+        controller.perform(.beginFilter)
+        try await recordFrames(of: window, for: .milliseconds(500), to: output.appendingPathComponent("05-search-window-frames")) {
+            store.filterText = "water"
+        }
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("05-search-after.png"))
+        XCTAssertEqual(store.orderedTaskIDs().count, 3, "the plants and their two subtasks")
     }
 
     /// One window as the screen shows it, from ScreenCaptureKit: the real pixels, window

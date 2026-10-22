@@ -202,6 +202,83 @@ final class TickedOffTests: XCTestCase {
         }
     }
 
+    // MARK: - What a list fades on
+
+    /// A tick and a redone tick move ``TaskStore/tickedOffRevision``, an undone tick
+    /// ``TaskStore/reopenedRevision``, and nothing else moves either: an add, a subtask
+    /// added, an edit, a reschedule, a delete and its undo, and a day roll that hides old
+    /// completed rows leave both as they were, so none of them fades a row as a tick does.
+    func testOnlyATickOrItsUndoMovesTheTickRevisions() throws {
+        let (store, essay, steps) = world()
+        func revisions() -> [Int] { [store.tickedOffRevision, store.reopenedRevision] }
+        let start = revisions()
+
+        let added = store.add(title: "a new thought")
+        store.addStep(to: essay.id, title: "proofread")
+        store.editTitle(added.id, to: "a newer thought", reparse: false)
+        store.reschedule(added.id, to: tomorrow, hasTime: false)
+        store.delete(added.id)
+        store.undo()
+        store.clock = Fixtures.clock.advanced(byDays: 9)
+        store.rollDayForwardIfNeeded()
+        XCTAssertNil(store.task(id: try XCTUnwrap(store.tasks.first { $0.title == "renew passport" }).id)?.completedAt)
+        XCTAssertFalse(store.tasks.contains { $0.title == "ticked off yesterday" }, "the roll hid an old completed row")
+        XCTAssertEqual(revisions(), start, "none of those is a tick")
+
+        store.toggleComplete(steps[0].id)
+        XCTAssertEqual(revisions(), [start[0] + 1, start[1]], "a tick")
+        store.undo()
+        XCTAssertEqual(revisions(), [start[0] + 1, start[1] + 1], "its undo")
+        store.redo()
+        XCTAssertEqual(revisions(), [start[0] + 2, start[1] + 1], "its redo")
+        store.toggleComplete(steps[1].id)
+        store.toggleComplete(steps[2].id)
+        XCTAssertEqual(revisions()[0], start[0] + 4)
+        let proofread = try XCTUnwrap(store.steps(of: essay.id).first { $0.title == "proofread" })
+        store.toggleComplete(proofread.id)
+        XCTAssertEqual(revisions()[0], start[0] + 6, "the last open subtask ticks off its task in the same change")
+    }
+
+    // MARK: - The selection
+
+    /// The selection never stays on a row that has left the screen, whatever took it off:
+    /// an undo of an add, a redo of a tick, a reschedule, as well as a tick. It moves to the
+    /// row that takes its place, the next one below, else the last one above, so `Space`
+    /// never reaches a row no longer shown. A change that keeps the row leaves it be.
+    func testTheSelectionMovesOffARowThatAnyChangeTakesOffTheScreen() throws {
+        let (store, _, _) = world()
+        store.destination = .inbox
+        let card = try XCTUnwrap(store.tasks.first { $0.title == "buy a card" })
+        let mail = try XCTUnwrap(store.tasks.first { $0.title == "sort the mail" })
+        let print = try XCTUnwrap(store.tasks.first { $0.title == "frame the print" })
+        XCTAssertEqual(store.orderedTaskIDs(), [card.id, mail.id, print.id])
+
+        // Made a minute later, so it is placed after the others whatever their ids.
+        store.clock = Fixtures.clock.advanced(by: 60)
+        let added = store.add(title: "post the letter")
+        XCTAssertEqual(store.orderedTaskIDs().last, added.id)
+        store.selectedTaskID = added.id
+        store.undo()
+        XCTAssertEqual(store.selectedTaskID, print.id, "the add undone, the row above takes the selection")
+
+        store.selectedTaskID = mail.id
+        store.toggleComplete(mail.id)
+        XCTAssertEqual(store.selectedTaskID, print.id, "a tick moves it to the row below")
+        store.undo()
+        store.selectedTaskID = mail.id
+        store.redo()
+        XCTAssertEqual(store.selectedTaskID, print.id, "and so does the tick redone")
+
+        store.selectedTaskID = card.id
+        store.reschedule(card.id, to: tomorrow, hasTime: false)
+        XCTAssertEqual(store.selectedTaskID, print.id, "a row given a day leaves the Inbox, and the selection with it")
+
+        store.editTitle(print.id, to: "frame the poster", reparse: false)
+        XCTAssertEqual(store.selectedTaskID, print.id, "a change that keeps the row keeps the selection")
+        store.toggleComplete(print.id)
+        XCTAssertNil(store.selectedTaskID, "with no row left there is nothing to select")
+    }
+
     // MARK: - Kept on disk
 
     /// Ticking off, a subtask ticking off its task, the days rolling past and Tick opening

@@ -11,9 +11,10 @@ import TickCore
 /// task is and moves with it, a drag included. The add row a task's `+` opens sits at the
 /// end of its block, a subtask row's height like the rows above it.
 ///
-/// A row ticked off fades away (``Theme/tickAwayAnimation``) and the rows below close up
-/// over it in the same motion; with Reduce Motion on it goes at once. `Cmd-Z` brings it
-/// back the same way.
+/// A row ticked off fades away where it is, whole (``Theme/tickAwayAnimation``), and only
+/// then do the rows below close up over its place (``Theme/tickCloseAnimation``); with
+/// Reduce Motion on it goes at once. `Cmd-Z` brings it back, the rows parting as it fades
+/// in (``Theme/reopenAnimation``).
 ///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every task row is exactly
 /// ``Theme/rowHeight``, every subtask row exactly ``Theme/subtaskRowHeight`` and every
@@ -42,10 +43,9 @@ struct TaskListView: View {
     /// its key's path and undo.
     let rowMenu: RowMenuPresenter
 
-    /// A click on a row's checkbox, with whether it showed the row ticked off. The
-    /// controller moves on from an open edit first. See
-    /// ``AppController/toggleComplete(_:shownDone:)``.
-    let onToggleComplete: (UUID, Bool) -> Void
+    /// A click on a row's checkbox, which ticks it off. The controller moves on from an
+    /// open edit first. See ``AppController/tickOff(_:)``.
+    let onTickOff: (UUID) -> Void
 
     /// Groups the user has explicitly opened or closed, overriding the default: a month
     /// collapses past 15 rows.
@@ -79,7 +79,7 @@ struct TaskListView: View {
         notesPopover: RowPopoverPresenter,
         onSelectTag: @escaping (String) -> Void,
         rowMenu: RowMenuPresenter,
-        onToggleComplete: @escaping (UUID, Bool) -> Void
+        onTickOff: @escaping (UUID) -> Void
     ) {
         self.store = store
         self._selection = selection
@@ -89,7 +89,7 @@ struct TaskListView: View {
         self.notesPopover = notesPopover
         self.onSelectTag = onSelectTag
         self.rowMenu = rowMenu
-        self.onToggleComplete = onToggleComplete
+        self.onTickOff = onTickOff
     }
 
     var body: some View {
@@ -104,6 +104,7 @@ struct TaskListView: View {
                                 rows(of: block)
                             } header: {
                                 header(of: block)
+                                    .modifier(waitsForTheFade)
                             }
                         } else {
                             rows(of: block)
@@ -126,9 +127,11 @@ struct TaskListView: View {
                 .background { ScrollViewBridge(controller: scroll) }
                 .padding(.bottom, Theme.sectionHeaderTopPadding)
                 .animation(reducesMotion ? nil : Theme.rollAnimation, value: layoutSignature)
-                // A tick, or its undo, changes how many rows are open, which a roll never
-                // does, so a tick fades its row away and a roll keeps its own animation.
-                .animation(reducesMotion ? nil : Theme.tickAwayAnimation, value: openRowCount)
+                // Keyed on ticks alone, so an add, a delete or an edit animates as it always
+                // has. The row a tick takes away fades on this; the rows that stay wait
+                // for it on their own (``waitsForTheFade``).
+                .animation(reducesMotion ? nil : Theme.tickAwayAnimation, value: store.tickedOffRevision)
+                .animation(reducesMotion ? nil : Theme.reopenAnimation, value: store.reopenedRevision)
             }
             .background(Theme.listBackground)
             .onChange(of: selection) { _, newValue in
@@ -231,6 +234,7 @@ struct TaskListView: View {
                         guard drag?.taskID == task.id else { return }
                         endDrag()
                     }
+                    .modifier(waitsForTheFade)
                     .transition(TickAway())
             }
         }
@@ -239,6 +243,7 @@ struct TaskListView: View {
         Color.clear
             .frame(height: gap != nil && gap == placeCount(in: block) ? gapHeight : 0)
             .accessibilityHidden(true)
+            .modifier(waitsForTheFade)
     }
 
     /// The place among `block`'s tasks where the dragged block's gap is open, or `nil`.
@@ -307,7 +312,7 @@ struct TaskListView: View {
                 notesPopover: notesPopover,
                 onSelectTag: onSelectTag,
                 onSelect: { select(task.id) },
-                onToggleComplete: { onToggleComplete(task.id, task.isCompleted) },
+                onToggleComplete: { onTickOff(task.id) },
                 // Nor over its title's own edit, whose caret would go under the `+`'s fade.
                 showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !hasAddRow
                     && focus.editingTaskID != task.id,
@@ -328,13 +333,14 @@ struct TaskListView: View {
                     showsSeparator: isLastStep && !hasAddRow && !isLast && selection != step.id && !nextIsSelected,
                     focus: $focus,
                     editor: editor,
-                    onToggleComplete: { onToggleComplete(step.id, step.isCompleted) }
+                    onToggleComplete: { onTickOff(step.id) }
                 )
                 .id(isLifted ? AnyHashable("lifted-\(step.id)") : AnyHashable(step.id))
                 .onTapGesture(count: 2) { beginEditing(step.id) }
                 .onTapGesture { select(step.id) }
                 // A subtask is never dragged on its own: it moves with its task.
                 .contextMenu { rowMenuContent(for: step) }
+                .modifier(waitsForTheFade)
                 .transition(TickAway())
             }
 
@@ -344,6 +350,13 @@ struct TaskListView: View {
             }
         }
         .allowsHitTesting(!isLifted)
+    }
+
+    /// A row that stays while a tick takes another away moves to its new place only once
+    /// the other has faded (``Theme/tickCloseAnimation``), so nothing slides over a row that
+    /// can still be seen. The row that goes fades on the list's own animation.
+    private var waitsForTheFade: WaitsForTheFade {
+        WaitsForTheFade(revision: store.tickedOffRevision, animation: reducesMotion ? nil : Theme.tickCloseAnimation)
     }
 
     /// The dragged task's block, lifted above the whole stack and following the pointer,
@@ -527,12 +540,6 @@ struct TaskListView: View {
         // So is the add row opening or closing.
         hasher.combine(editor.addRowTask())
         return hasher.finalize()
-    }
-
-    /// How many tasks and subtasks are open: what a tick, and the undo of one, change and
-    /// nothing else does on its own, so the row's fade has a value of its own to follow.
-    private var openRowCount: Int {
-        store.tasks.lazy.filter { !$0.isCompleted }.count
     }
 
     /// Where the add row is: its task and the subtasks above it, or `nil` when it is
@@ -934,18 +941,23 @@ private struct Landing {
 /// Draws a lifted block `progress` of the way from `from` to `to`, its shadow fading as it
 /// comes, and says when it has arrived. `progress` is what animates, so the block glides
 /// under an animation, lands at once without one, and arrives either way.
-private struct LandingGlide: ViewModifier, Animatable {
+///
+/// Its body is `nonisolated`: SwiftUI may ask an animatable modifier for its body with
+/// each frame of its animation on its render thread, where a main-actor body traps (see
+/// ``TickAway``).
+struct LandingGlide: ViewModifier, Animatable {
     let from: CGFloat
     let to: CGFloat
     var progress: CGFloat
-    let onLanded: () -> Void
+    /// Called from `onChange`'s action, which runs on the main thread.
+    let onLanded: @MainActor () -> Void
 
     nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
 
-    func body(content: Content) -> some View {
+    nonisolated func body(content: Content) -> some View {
         content
             // A carried block has no hairline; a landing one has its row's, coming in as
             // its shadow goes, so it is whole when it turns into the row.
@@ -953,7 +965,7 @@ private struct LandingGlide: ViewModifier, Animatable {
             .shadow(color: Theme.dragShadowColor.opacity(1 - progress), radius: Theme.dragShadowRadius)
             .offset(y: from + (to - from) * progress)
             .onChange(of: progress >= 1) { _, arrived in
-                if arrived { onLanded() }
+                if arrived { MainActor.assumeIsolated { onLanded() } }
             }
     }
 }
@@ -1332,5 +1344,19 @@ struct ScrollViewBridge: NSViewRepresentable {
             super.viewDidMoveToWindow()
             onAttach?(enclosingScrollView)
         }
+    }
+}
+
+/// Moves a row to its new place, when a tick took another row away, on
+/// ``Theme/tickCloseAnimation`` rather than the list's own animation.
+///
+/// `nonisolated`, as every modifier and transition here whose body SwiftUI may ask for
+/// while an animation runs: see ``TickAway``.
+struct WaitsForTheFade: ViewModifier {
+    let revision: Int
+    let animation: Animation?
+
+    nonisolated func body(content: Content) -> some View {
+        content.animation(animation, value: revision)
     }
 }

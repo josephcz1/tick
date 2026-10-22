@@ -173,10 +173,15 @@ Everything visual here is `Theme` plus four small view files, and none of it is 
 
 ## A ticked-off row fading away
 
-A ticked-off row leaves `TaskStore.groupedEntries()` in the same update as the tick, and the list lets SwiftUI's removal transition draw its going: the task's block, or a subtask's row, carries `TickAway`, which fades it out and fills its checkbox while the rows below close up with the list's layout animation.
-The animation is implicit, `.animation(_:value:)` on the stack keyed on how many tasks and subtasks are open, which a tick or its undo changes and a day roll never does, so a tick takes `Theme.tickAwayAnimation` and a roll keeps its own; under Reduce Motion both are `nil`.
+A ticked-off row leaves `TaskStore.groupedEntries()` in the same update as the tick, and the list lets SwiftUI's removal transition draw its going: the task's block, or a subtask's row, carries `TickAway`, which fades it out, and sets an environment value its checkbox reads to fill itself when its task is ticked off in the store, so a row deleted or searched away fades with its circle empty.
+The fade is the stack's implicit `.animation(Theme.tickAwayAnimation, value: store.tickedOffRevision)`, a counter the store bumps only when a row goes from open to ticked off, so nothing but a tick fades; an undone tick bumps `reopenedRevision`, which parts the rows at once.
+The rows, headers and spacers that stay carry `WaitsForTheFade`, an inner `.animation(Theme.tickCloseAnimation, value:)` on the same counter, delayed 0.2 s, so they hold still while the leaving row fades whole and close up only once it is all but gone: a `LazyVStack` draws a removed row under the rows after it, whatever its `zIndex`, so moving them at once wiped it.
+Giving the transition an animation of its own (`Transition.animation`) timed the fade right, but its content then never received the environment value, so its checkbox stayed empty; the inner animation on the rows that stay keeps the fade on the transaction.
+Under Reduce Motion every one of these is `nil`, the roll's included.
 No row is kept on screen after its tick and no timer waits on it, so the list never holds a row the store has let go, and a drag's snapshot or `Up` / `Down` never meets one.
 `TickAway.body` is `nonisolated`: SwiftUI asks a transition for its body on its render thread while an animation runs, and a main-actor body traps there on Swift 6's isolation check.
 The evidence run's two windows crashed on the first tick until it was; `TickAwayTests` holds it at compile time, since a test window never draws on that thread.
+So are the bodies of the list's modifiers that can run under an animation, `LandingGlide`, `WaitsForTheFade` and the row's `AddSubtaskFade.Reach`, their callbacks typed `@MainActor` and called through `MainActor.assumeIsolated` from actions that run on the main thread.
+The custom `Layout`s and `Shape` (`CaptureLineLayout`, `StudyCalloutPlacement`, `StudyHatching`) need nothing: those protocols' requirements are `nonisolated`, so the compiler already holds them to it.
 The header's count changes at once, as the footer's does, or the old number and the new are drawn over each other while the row fades.
 `TickAwayTests` judges the fade frame by frame in a mounted window with animations on: the title's ink between full and gone over several frames, the checkbox in the accent while it fades, the rows below through the positions between, and none of that under Reduce Motion.

@@ -92,6 +92,8 @@ final class DatePopoverControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.task(id: task.id), task, "one undo step")
         XCTAssertFalse(controller.store.canUndo)
 
+        // Undone, its deadline no longer shows it in Today, so the selection moved off it.
+        controller.store.selectedTaskID = task.id
         controller.perform(.openDatePopover)
         controller.applyPopoverPhrase(try XCTUnwrap(controller.popoverPhrase(for: "friday")))
         after = try XCTUnwrap(controller.store.task(id: task.id))
@@ -174,6 +176,8 @@ final class DatePopoverControllerTests: XCTestCase {
 
         func sent(_ change: () throws -> Void) async throws -> Set<SyncField> {
             let before = try database.loadOutbox().count
+            // A change before may have taken the row out of Today, and the selection with it.
+            store.selectedTaskID = added.id
             controller.perform(.openDatePopover)
             try change()
             try await store.flush()

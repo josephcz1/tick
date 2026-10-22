@@ -556,11 +556,19 @@ enum Theme {
     /// A dropped block gliding the last few points into its gap, its shadow going with it.
     static var dropAnimation: Animation { .snappy(duration: 0.16) }
 
-    /// A ticked-off row fading away as the rows below close up over it. See ``TickAway``.
+    /// A ticked-off row fading away where it is, whole, its checkbox filled; a row put back
+    /// fading in. See ``TickAway``.
     static var tickAwayAnimation: Animation { .easeOut(duration: tickAwayDuration) }
 
     /// How long a ticked-off row takes to fade away, in seconds.
     static let tickAwayDuration: Double = 0.25
+
+    /// The rows below a ticked-off row closing up over its place, once it has all but
+    /// gone: by then it is drawn at 4 % and nothing is seen sliding over it.
+    static var tickCloseAnimation: Animation { .easeOut(duration: 0.2).delay(0.2) }
+
+    /// The rows parting for a row put back with `Cmd-Z`, as it fades in.
+    static var reopenAnimation: Animation { .easeOut(duration: tickAwayDuration) }
 
     // MARK: - Coordinate spaces
 

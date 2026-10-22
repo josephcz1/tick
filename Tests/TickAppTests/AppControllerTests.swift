@@ -298,12 +298,17 @@ final class AppControllerTests: XCTestCase {
 
         XCTAssertTrue(controller.handle(KeyChord(.rightArrow, .command)))
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 23))
+        XCTAssertNil(store.selectedTaskID, "tomorrow it has left Today, and the selection with it")
 
+        // Scheduled shows it wherever the nudges take it.
+        controller.perform(.show(.scheduled))
+        store.selectedTaskID = task.id
         XCTAssertTrue(controller.handle(KeyChord(.rightArrow, [.command, .shift])))
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 30))
 
         XCTAssertTrue(controller.handle(KeyChord(.leftArrow, .command)))
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 29))
+        XCTAssertEqual(store.selectedTaskID, task.id)
     }
 
     func testNudgeIsUnavailableOnATaskWithNoDate() {
@@ -440,11 +445,11 @@ final class AppControllerTests: XCTestCase {
         store.selectedTaskID = rows[0].id
         store.focus = .browsing
 
-        controller.toggleComplete(rows[2].id, shownDone: false)
+        controller.tickOff(rows[2].id)
         XCTAssertEqual(store.selectedTaskID, rows[0].id, "another row's tick leaves the selection be")
 
         store.selectedTaskID = step?.id
-        controller.toggleComplete(rows[1].id, shownDone: false)
+        controller.tickOff(rows[1].id)
         XCTAssertEqual(store.orderedTaskIDs(), [rows[0].id])
         XCTAssertEqual(store.selectedTaskID, rows[0].id, "the selected subtask went with its task")
     }
@@ -1363,8 +1368,8 @@ final class AppControllerTests: XCTestCase {
         for refuse in [{ controller.isPersistenceReady = false }, { controller.isShuttingDown = true }] {
             refuse()
             XCTAssertFalse(controller.acceptsInput)
-            controller.toggleComplete(call.id, shownDone: false)
-            controller.toggleComplete(rent.id, shownDone: true)
+            controller.tickOff(call.id)
+            controller.tickOff(rent.id)
             XCTAssertEqual(store.task(id: call.id)?.isCompleted, false, "nothing ticked off")
             XCTAssertEqual(store.task(id: rent.id)?.isCompleted, true, "nothing reopened")
             XCTAssertEqual(store.focus, .editing(taskID: call.id), "the edit is still open")
@@ -1376,7 +1381,7 @@ final class AppControllerTests: XCTestCase {
         }
 
         // Taking input again, the same click moves on from the edit and ticks off.
-        controller.toggleComplete(call.id, shownDone: false)
+        controller.tickOff(call.id)
         XCTAssertEqual(store.task(id: call.id)?.title, "call mom back")
         XCTAssertEqual(store.task(id: call.id)?.isCompleted, true)
         XCTAssertEqual(store.focus, .browsing)

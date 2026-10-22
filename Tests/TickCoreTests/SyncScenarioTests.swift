@@ -636,11 +636,20 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(b.task(id: task.id)?.title, "buy milk", "applied once the load finished, not wiped by it")
     }
 
-    func testARemoteDeleteOfTheSelectedTaskClearsTheSelectionOrAsksTheApp() async throws {
+    /// The other Mac's change that takes the selected row off the screen, a delete or a
+    /// tick, moves the selection to the row that takes its place, as the same change made
+    /// here does; an edit that keeps the row keeps it.
+    func testARemoteChangeThatTakesTheSelectedRowAwayMovesTheSelectionToTheRowInItsPlace() async throws {
         let macs = try await makeMacs()
-        let first = macs.a.store.add(title: "first")
-        let second = macs.a.store.add(title: "second")
+        let made = ["first", "second", "third"].map { macs.a.store.add(title: $0) }
         try await macs.sync()
+        macs.b.store.destination = .inbox
+        // Made at one instant, they are ordered by id: read the order rather than assume it.
+        let order = macs.b.store.orderedTaskIDs()
+        XCTAssertEqual(Set(order), Set(made.map(\.id)))
+        let first = try XCTUnwrap(macs.a.store.task(id: order[0]))
+        let second = try XCTUnwrap(macs.a.store.task(id: order[1]))
+        let third = try XCTUnwrap(macs.a.store.task(id: order[2]))
 
         macs.b.store.selectedTaskID = first.id
         macs.a.store.editTitle(first.id, to: "first, renamed", reparse: false)
@@ -649,13 +658,10 @@ final class SyncScenarioTests: XCTestCase {
 
         macs.a.store.delete(first.id)
         try await macs.sync()
-        XCTAssertNil(macs.b.store.selectedTaskID)
+        XCTAssertEqual(macs.b.store.selectedTaskID, second.id, "a remote delete moves it to the row below")
 
-        var asked: Set<UUID> = []
-        macs.b.store.selectedTaskID = second.id
-        macs.b.store.willRemoveRemotely = { asked = $0 }
-        macs.a.store.delete(second.id)
+        macs.a.store.toggleComplete(second.id)
         try await macs.sync()
-        XCTAssertEqual(asked, [second.id], "the app is told before the row goes, to move the selection")
+        XCTAssertEqual(macs.b.store.selectedTaskID, third.id, "and so does a remote tick")
     }
 }

@@ -157,7 +157,7 @@ struct TaskRowView: View {
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check as the
     /// row fades away after its tick.
     private var checkbox: some View {
-        RowCheckbox(title: Self.shownTitle(of: task),
+        RowCheckbox(store: store, taskID: task.id, title: Self.shownTitle(of: task),
                     diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize, action: onToggleComplete)
     }
 
@@ -439,24 +439,24 @@ private enum FadingPart: Hashable {
 ///
 /// The fade's place is counted from the row's trailing edge, found through the row's
 /// coordinate space, since the title's region ends wherever the row's badge begins.
-private struct AddSubtaskFade: View {
+struct AddSubtaskFade: View {
     let isShown: Bool
     let isSelected: Bool
 
     /// Where the title is gone, a little before the `+`'s box, for a row whose trailing
     /// edge is at `rowMaxX`, in the same coordinates.
-    static func end(rowMaxX: CGFloat) -> CGFloat {
+    nonisolated static func end(rowMaxX: CGFloat) -> CGFloat {
         rowMaxX - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap
     }
 
     /// Where the title starts to fade.
-    static func start(rowMaxX: CGFloat) -> CGFloat {
+    nonisolated static func start(rowMaxX: CGFloat) -> CGFloat {
         end(rowMaxX: rowMaxX) - Theme.addSubtaskFadeWidth
     }
 
     /// `true` when the view `proxy` measures reaches past where the fade starts, so the
     /// `+` showing would fade it out at least in part. `false` outside a task's row.
-    static func reachesFade(_ proxy: GeometryProxy) -> Bool {
+    nonisolated static func reachesFade(_ proxy: GeometryProxy) -> Bool {
         guard let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) else { return false }
         return proxy.size.width > start(rowMaxX: row.maxX)
     }
@@ -489,13 +489,19 @@ private struct AddSubtaskFade: View {
     /// A tag label or the notes icon, which reports whether it reaches into the fade and,
     /// while the `+` shows and it does, can be neither clicked nor read by VoiceOver.
     /// Only the part of the row still fully drawn stays interactive.
+    ///
+    /// `nonisolated`, as every modifier here whose body SwiftUI may ask for while an
+    /// animation runs (see ``TickAway``): its row can be fading away.
     struct Reach: ViewModifier {
         let isOutOfReach: Bool
-        let onChange: (Bool) -> Void
+        /// Called from `onGeometryChange`'s action, which runs on the main thread.
+        let onChange: @MainActor (Bool) -> Void
 
-        func body(content: Content) -> some View {
+        nonisolated func body(content: Content) -> some View {
             content
-                .onGeometryChange(for: Bool.self, of: AddSubtaskFade.reachesFade, action: onChange)
+                .onGeometryChange(for: Bool.self, of: AddSubtaskFade.reachesFade) { reaches in
+                    MainActor.assumeIsolated { onChange(reaches) }
+                }
                 .allowsHitTesting(!isOutOfReach)
                 .accessibilityHidden(isOutOfReach)
         }

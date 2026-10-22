@@ -62,7 +62,7 @@ final class AddSubtaskControllerTests: XCTestCase {
         controller.beginAddingSubtask(to: steps[0].id)
         XCTAssertNil(controller.subtaskDraft, "a subtask has no subtasks")
         controller.beginAddingSubtask(to: done.id)
-        XCTAssertNil(controller.subtaskDraft, "a ticked-off task is reopened before it takes more to do")
+        XCTAssertNil(controller.subtaskDraft, "a ticked-off task takes no more to do")
         XCTAssertEqual(controller.store.focus, .browsing)
     }
 

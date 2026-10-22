@@ -600,14 +600,21 @@ enum Theme {
 
     /// The rows below a ticked-off row closing up over its place, once it has all but
     /// gone: by then it is drawn at 4 % and nothing is seen sliding over it.
-    static var tickCloseAnimation: Animation { .easeOut(duration: 0.2).delay(0.2) }
+    static var tickCloseAnimation: Animation { .easeOut(duration: tickCloseDuration).delay(tickCloseDelay) }
+
+    /// How long the rows below wait for a ticked-off row to fade before closing up, and
+    /// how long they take, in seconds.
+    static let tickCloseDelay: Double = 0.2
+    static let tickCloseDuration: Double = 0.2
 
     /// The rows parting for a row put back with `Cmd-Z`, as it fades in.
     static var reopenAnimation: Animation { .easeOut(duration: tickAwayDuration) }
 
-    /// How long the rows move for after a tick or its undo, the close's delay and length
-    /// and a frame to spare: what the other Mac's changes wait for (see `TaskListView`).
-    static let tickMotionDuration: Duration = .milliseconds(450)
+    /// How long the rows move for after a tick or its undo, the longer of the fade and the
+    /// close's delay and length, and a few frames to spare: what the other Mac's changes
+    /// wait for (``TaskStore/rowMotionDuration``).
+    static let tickMotionDuration: Duration = .seconds(max(tickAwayDuration, tickCloseDelay + tickCloseDuration))
+        + .milliseconds(50)
 
     // MARK: - Coordinate spaces
 

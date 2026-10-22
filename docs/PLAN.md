@@ -250,7 +250,7 @@ It moves to the row that takes its place, the next one below, else the last one 
 A change that shows another list, as when the page on screen goes away, selects that list's first row unless it shows the selected one, as showing any list does.
 The rule reads no list of its own: the list before the change is the one the window last drew, and after it only the selected row, and the rows next to it when it left, are asked whether they are on screen.
 The selection moves at once: `Space` tints the row below as the ticked row starts to fade, where that row still is, and only one row is ever tinted.
-While a ticked row fades and the rows close up, or an undone tick parts them, about 0.45 s (`Theme.tickMotionDuration`), the other Mac's changes wait (`TaskStore.holdWhileRowsMove`), so a row arriving then never lands over a row that has not moved yet; with Reduce Motion on nothing waits.
+From the moment of a tick or its undo, for as long as the rows fade and close up or part, about 0.45 s (`Theme.tickMotionDuration`, from the fade's and the close's own lengths), the other Mac's changes wait (`TaskStore.rowMotionDuration`), so a row arriving then never lands over a row that has not moved yet; with Reduce Motion on nothing waits.
 `Cmd-Z` puts the row back where it was, because ticking off never touches its `sort_key`; nothing on screen offers to reopen a task.
 The row stays in the database and keeps syncing, and the day boundary's hiding of old completed rows is unchanged (see [Carry-forward](#carry-forward)).
 
@@ -627,7 +627,7 @@ Each is one undo step, named `Start Timer`, `Pause Timer`, `Resume Timer` and `S
 Every one that ends a session discards it when it ran less than 30 seconds, and Pause still begins its break.
 They are the only way a session starts running, and the only way the session this Mac is timing ends; time studied without the timer is added afterwards (see [Fixing the record](#fixing-the-record)).
 
-A break is this Mac's alone: it is never synced, and lives in `UserDefaults` beside the list the window shows (`tick.studyBreak`, through `SessionState`), so a break taken before a quit is still there to resume after it.
+A break is this Mac's alone: it is never synced, and lives in `UserDefaults` beside whether the sidebar is hidden (`tick.studyBreak`, through `SessionState`), so a break taken before a quit is still there to resume after it.
 Should a crash leave a break beside a session running here, the running session is what shows, and the next Start, Pause or Stop replaces or clears the break.
 
 The timer never pauses or stops by itself: not on sleep, idle, a new day, or after any time at all.
@@ -869,7 +869,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   While a run goes on, the chips give way to one line, the class's 8 pt dot, its name in 13 pt semibold and its kind and mode in secondary.
 - Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, a segmented Study and Homework, and stepper date and time fields.
   Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
-- Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity, shown and hidden at once, never faded, while it moves with its row.
+- Row height 34 pt.
+  Selection is a 5 pt rounded rect in accent at 9 % opacity, shown and hidden at once, never faded, while it moves with its row.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.

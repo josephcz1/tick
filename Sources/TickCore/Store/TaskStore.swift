@@ -296,6 +296,18 @@ public final class TaskStore {
     /// Mac's changes wait for them (``holdWhileRowsMove()``).
     @ObservationIgnored var rowMotions = 0
 
+    /// How long the list's rows move after a tick or its undo, set by the list; `nil` while
+    /// nothing moves, as with Reduce Motion on, so nothing waits.
+    @ObservationIgnored public var rowMotionDuration: Duration?
+
+    /// Runs `release` once `duration` has passed: a sleep in the app, by hand in a test.
+    @ObservationIgnored public var afterRowMotion: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = { duration, release in
+        _Concurrency.Task { @MainActor in
+            try? await _Concurrency.Task.sleep(for: duration)
+            release()
+        }
+    }
+
     /// `true` while ``keepingSelectionOnScreen(_:)`` runs a change, so a change it causes
     /// inside, such as the winners an edit settles, is judged once, with the whole.
     @ObservationIgnored private var isKeepingSelection = false
@@ -1325,10 +1337,22 @@ public final class TaskStore {
     }
 
     /// Bump ``tickedOffRevision`` or ``reopenedRevision`` when a row in memory changes from
-    /// open to ticked off, or back.
+    /// open to ticked off, or back, and hold the other Mac's changes while the list's rows
+    /// move for it.
     private func noteCompletion(from before: Task, to after: Task) {
-        if !before.isCompleted, after.isCompleted { tickedOffRevision &+= 1 }
-        if before.isCompleted, !after.isCompleted { reopenedRevision &+= 1 }
+        guard before.isCompleted != after.isCompleted else { return }
+        if after.isCompleted { tickedOffRevision &+= 1 } else { reopenedRevision &+= 1 }
+        holdWhileRowsMoveAfterATick()
+    }
+
+    /// Hold the other Mac's changes from the moment of a tick or its undo, not from the
+    /// list's next redraw, for as long as the list says its rows move
+    /// (``rowMotionDuration``): a batch arriving before the redraw would otherwise land
+    /// mid-fade, over a row that has not moved yet.
+    private func holdWhileRowsMoveAfterATick() {
+        guard let duration = rowMotionDuration else { return }
+        holdWhileRowsMove()
+        afterRowMotion(duration) { [weak self] in self?.rowsStoppedMoving() }
     }
 
     /// Remove the row with this id, if present.

@@ -200,6 +200,22 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(titles(store.todayRows()).last, "call the bank")
     }
 
+    /// `Cmd-Up` and `Cmd-Down` in No date step among its open rows alone: the last open row
+    /// has nowhere further down to go, whatever ticked-off rows no list shows lie beyond it,
+    /// so `Cmd-Down` there changes nothing and records no undo step.
+    func testCmdUpAndCmdDownInNoDateStepAmongItsOpenRowsAlone() {
+        let first = task("first", sortKey: 1)
+        let last = task("last", sortKey: 2)
+        let ticked = task("ticked off", completed: Fixtures.date(2026, 9, 22, 8), sortKey: 3)
+        let store = store([first, last, ticked])
+        XCTAssertEqual(layout(store), ["no date: first, last"])
+        store.moveInInbox(last.id, by: 1)
+        XCTAssertEqual(store.task(id: last.id)?.sortKey, last.sortKey, "nowhere further down")
+        XCTAssertFalse(undo.canUndo, "and no undo step")
+        store.moveInInbox(first.id, by: 1)
+        XCTAssertEqual(layout(store), ["no date: last, first"], "one step down is past last")
+    }
+
     /// No date reorders by hand, and captures land at its bottom in the order they were
     /// added.
     func testNoDateIsOrderedByHandAndCapturesLandAtItsBottom() {

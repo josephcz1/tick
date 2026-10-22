@@ -194,7 +194,7 @@ extension TaskStore {
     /// filtered: the groups ordered by hand alone.
     func openRowsByHand(of group: ListGroup) -> [Task] {
         switch group {
-        case .noDate: return noDateRows()
+        case .noDate: return openRows(of: .noDate)
         case .page(let tag): return pageRows(tag)
         default: return []
         }

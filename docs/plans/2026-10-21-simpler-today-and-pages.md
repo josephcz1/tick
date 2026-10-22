@@ -265,6 +265,12 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   `DragGapTests.testPickingUpABlockMovesNoRowBelowIt` no longer samples frames every 4 ms against the clock, which failed 4 of 30 runs beside a `swift build` for too few frames: with animations off it reads the window on every turn of the main queue from the events that start the drag, so a hop is a whole block's jump in the update that draws it, and it passed 30 of 30 beside the build;
   `ListLayoutTests.testADragsStartAtFiveThousandTasksCostsAFewSorts` bounds a drag's start at 5,000 tasks in Today and Scheduled, the block's frame, the store's rule and the places, against a sort of the same tasks: about 1.1 sorts and 3, under 5, where Scheduled cost 3.8 until the rule asked the calendar for a day once rather than for every row of a month;
   `DropRuleTests.testACarriedRowDroppedAmongTodaysLosesItsCarryBadgeInOneUndoStep` proves a carried row dropped among today's has no carry badge after the drop and gets it back with one undo.
+- 2026-10-22, revised by [Two Lists and Quick Study](2026-10-22-two-lists-and-quick-study.md), built after Joseph tried the integrated preview, which wins wherever the two differ.
+  Scheduled is gone: the sidebar is Inbox, Today, Study, then the pages, on `Cmd-1` to `Cmd-3`, and Tick always opens on the Inbox with the capture field ready rather than on the list remembered at the last quit.
+  The Inbox holds every open task by day, Today's rows first, then the week, the months and No date, tagged or not, rather than only the undated untagged ones; search groups its matches the same way.
+  A deadline joins Today only on its day or once missed, not three days ahead, and text with no date words typed into Today lands on today.
+  A ticked-off task fades out of every list: the completed-today group, the Done sections, their Clear buttons and Clear Done are gone, and only `Cmd-Z` brings a task back.
+  A row with no date shows nothing in its date column, where it showed a dim dash.
 
 ## Learnings
 

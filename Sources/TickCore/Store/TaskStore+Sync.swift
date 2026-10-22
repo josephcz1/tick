@@ -92,12 +92,12 @@ extension TaskStore {
 
     /// Hold the other Mac's changes while the list's rows move after a tick or its undo,
     /// until ``rowsStoppedMoving()``. Motions nest, each released once.
-    public func holdWhileRowsMove() {
+    func holdWhileRowsMove() {
         rowMotions += 1
     }
 
     /// The list's rows are still again: apply what waited, if nothing else holds it.
-    public func rowsStoppedMoving() {
+    func rowsStoppedMoving() {
         guard rowMotions > 0 else { return }
         rowMotions -= 1
         applyHeldIncoming()

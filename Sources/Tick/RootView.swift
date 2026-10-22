@@ -79,8 +79,9 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
-        // A capture bar that goes away while it holds the keyboard, as when Tick opens on
-        // the Study view, hands it to the list, so `Return` and `Space` reach the card.
+        // A capture bar that goes away while it holds the keyboard, as when the Study view
+        // is shown with the field holding it, hands it to the list, so `Return` and `Space`
+        // reach the card.
         .onChange(of: controller.isCaptureBarHidden, initial: true) { _, hidden in
             if hidden { controller.leaveTheHiddenCaptureBar() }
         }

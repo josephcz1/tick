@@ -133,8 +133,12 @@ struct TaskListView: View {
                 .animation(reducesMotion ? nil : Theme.reopenAnimation, value: store.reopenedRevision)
             }
             .background(Theme.listBackground)
-            .onChange(of: store.tickedOffRevision) { holdChangesWhileRowsMove() }
-            .onChange(of: store.reopenedRevision) { holdChangesWhileRowsMove() }
+            // How long the rows move after a tick, for the store to hold the other Mac's
+            // changes from the tick itself (``TaskStore/rowMotionDuration``); with Reduce
+            // Motion on nothing moves, so nothing waits.
+            .onChange(of: reducesMotion, initial: true) { _, reduces in
+                store.rowMotionDuration = reduces ? nil : Theme.tickMotionDuration
+            }
             .onChange(of: selection) { _, newValue in
                 store.selectedTaskID = newValue
                 guard let newValue, drag == nil else { return }
@@ -455,20 +459,6 @@ struct TaskListView: View {
             .padding(.leading, Theme.separatorInset)
             .frame(height: Theme.rowHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// While a ticked row fades and the rows below close up, or an undone tick parts them,
-    /// the other Mac's changes wait (``TaskStore/holdWhileRowsMove()``): a row arriving then
-    /// would be drawn where the rows are going, over a row that has not moved yet. They
-    /// are let through once the rows are still. With Reduce Motion on nothing moves, so
-    /// nothing waits.
-    private func holdChangesWhileRowsMove() {
-        guard !reducesMotion else { return }
-        store.holdWhileRowsMove()
-        _Concurrency.Task { @MainActor [store] in
-            try? await _Concurrency.Task.sleep(for: Theme.tickMotionDuration)
-            store.rowsStoppedMoving()
-        }
     }
 
     private var emptyText: String {

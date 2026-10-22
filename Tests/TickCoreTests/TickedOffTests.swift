@@ -245,6 +245,32 @@ final class TickedOffTests: XCTestCase {
     /// an undo of an add, a redo of a tick, a reschedule, as well as a tick. It moves to the
     /// row that takes its place, the next one below, else the last one above, so `Space`
     /// never reaches a row no longer shown. A change that keeps the row leaves it be.
+    /// A tick or its undo holds the other Mac's changes from the moment it is made, for as
+    /// long as the list says its rows move, and lets them through once released; with no
+    /// motion, as with Reduce Motion on, nothing is held.
+    func testATickHoldsTheOtherMacsChangesWhileTheListsRowsMove() {
+        let (store, row, _) = world()
+        var releases: [@MainActor () -> Void] = []
+        var asked: [Duration] = []
+        store.afterRowMotion = { duration, release in
+            asked.append(duration)
+            releases.append(release)
+        }
+        store.toggleComplete(row.id)
+        XCTAssertFalse(store.isHoldingIncoming, "no motion set, nothing held")
+        store.undo()
+
+        store.rowMotionDuration = .milliseconds(450)
+        store.toggleComplete(row.id)
+        XCTAssertTrue(store.isHoldingIncoming, "held from the tick")
+        store.undo()
+        XCTAssertEqual(asked, [.milliseconds(450), .milliseconds(450)], "the tick and its undo each hold")
+        releases.removeFirst()()
+        XCTAssertTrue(store.isHoldingIncoming, "until the last motion ends")
+        releases.removeFirst()()
+        XCTAssertFalse(store.isHoldingIncoming)
+    }
+
     func testTheSelectionMovesOffARowThatAnyChangeTakesOffTheScreen() throws {
         let card = task("buy a card", due: today, sortKey: 1)
         let mail = task("sort the mail", due: today, sortKey: 2)

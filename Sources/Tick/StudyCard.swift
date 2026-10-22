@@ -39,8 +39,9 @@ extension AppController {
         store.destination == .study && !isFilterActive && !store.isSearching
     }
 
-    /// The capture bar went away while it held the keyboard, as when Tick opens on the
-    /// Study view: the list takes the keyboard, keeping any draft for the bar's return.
+    /// The capture bar went away while it held the keyboard, as when the Study view is
+    /// shown with the field holding it: the list takes the keyboard, keeping any draft for
+    /// the bar's return.
     func leaveTheHiddenCaptureBar() {
         guard isCaptureBarHidden, store.focus == .capturing, !isSideFieldActive else { return }
         focusTheList()

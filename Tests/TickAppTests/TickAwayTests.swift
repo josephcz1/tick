@@ -452,6 +452,28 @@ final class TickAwayTests: XCTestCase {
         XCTAssertFalse(controller.store.isInteracting)
     }
 
+    /// The hold starts with the tick itself, not once the window has drawn it: a batch from
+    /// the other Mac arriving before the next redraw waits too.
+    func testTheOtherMacsChangesWaitFromTheMomentOfTheTick() async throws {
+        let tasks = try await mount(["call mom", "pay rent"])
+        XCTAssertFalse(controller.store.isHoldingIncoming)
+        controller.store.toggleComplete(tasks[1].id)
+        XCTAssertTrue(controller.store.isHoldingIncoming, "held as the tick returns")
+        undo?.undo()
+        XCTAssertTrue(controller.store.isHoldingIncoming, "and as its undo returns")
+        let going = try await frames(for: .milliseconds(700)) { controller.store.isHoldingIncoming }
+        XCTAssertEqual(going.last?.value, false, "let through once the rows are still")
+    }
+
+    /// The hold lasts as long as the fade and the close, from their own constants, so
+    /// retiming either keeps the other Mac's changes waiting until the rows are still.
+    func testTheHoldLastsAsLongAsTheFadeAndTheClose() {
+        let close = Duration.seconds(Theme.tickCloseDelay + Theme.tickCloseDuration)
+        XCTAssertGreaterThan(Theme.tickMotionDuration, close)
+        XCTAssertGreaterThan(Theme.tickMotionDuration, .seconds(Theme.tickAwayDuration))
+        XCTAssertLessThan(Theme.tickMotionDuration, close + .milliseconds(100), "and not much longer")
+    }
+
     /// With Reduce Motion on nothing moves, so nothing waits.
     func testWithReduceMotionTheOtherMacsChangesNeverWait() async throws {
         let tasks = try await mount(["call mom", "pay rent"], reducesMotion: true)

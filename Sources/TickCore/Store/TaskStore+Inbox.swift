@@ -79,12 +79,6 @@ extension TaskStore {
         return (Lens.ordered(today, calendar: sectionCalendar), result)
     }
 
-    /// The Inbox's No date: every open task with no day and no deadline, tagged or not, by
-    /// hand, not filtered.
-    func noDateRows() -> [Task] {
-        listRows().filter { !$0.isCompleted && $0.isUndated }.sorted(by: Sectioning.isOrderedBefore)
-    }
-
     /// `rows` grouped by the month they are due in, in order, asking `Calendar` once per
     /// month rather than once per row.
     private func months(of rows: [Task]) -> [(month: Date, rows: [Task])] {
@@ -174,7 +168,7 @@ extension TaskStore {
         case .section(.today): moveInToday(id, by: delta)
         case .day, .month: moveAmongDays(id, by: delta)
         case .noDate:
-            let rows = noDateRows()
+            let rows = openRows(of: .noDate)
             guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + delta) else { return }
             perform(reorder(task, among: rows.filter { $0.id != id }, at: index + delta))
         case .section, .page, nil: return

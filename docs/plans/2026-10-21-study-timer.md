@@ -395,6 +395,12 @@ Evidence: a day's session list and the edit sheet, light and dark.
   A picked session's row now draws the task list's own `RowSelection` rather than a copy of it, so the two cannot drift apart.
   Measured in fresh evidence, its tint spans 207 to 615 pt of a 621 pt window and 207 to 1,174 pt of a 1,180 pt one, light and dark, exactly as a selected task's does, 6 pt inside the column's edges and 1 pt inside the row's top and bottom; no overshoot past the task list's insets was found.
   The Study view's evidence gains `04-wide-week-closed`, light and dark, and the frames after it are renumbered.
+- 2026-10-22, revised by [Two Lists and Quick Study](2026-10-22-two-lists-and-quick-study.md), built after Joseph tried the integrated preview, which wins wherever the two differ.
+  The Study view gains a quick start card with a stopwatch or a countdown timer that stops and logs at zero, with a sound and a notification, and it has no capture bar.
+  Idle `Shift-Cmd-T` shows that card rather than starting the timer on the page on screen, and `Return` and `Space` on the Study view start, pause and resume.
+  Study takes `Cmd-3`, the sidebar is Inbox, Today, Study, then the pages, and Tick always opens on the Inbox rather than on a remembered Study view.
+  A page's play button starts the kind last started, Option-click the other, where Option-click was always Homework; the menu bar's idle menu starts the card's remembered setup, and `Open Study…` opens the window on the Study view.
+  Every timer step is taken off the undo stacks once any timer reaches zero, so a finished timer's time is never undone.
 
 ## Learnings
 

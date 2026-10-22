@@ -6,8 +6,8 @@ import XCTest
 /// The add row a task's `+` opens, through the controller, as the keys reach it: `Return`
 /// adds a subtask, its words kept as typed, and leaves an empty row open under it;
 /// `Return` on an empty row or `Esc` closes it; each subtask is one undo step, and `Cmd-Z`
-/// in the empty row takes back the last one; the window moving on keeps a typed draft as
-/// a subtask; single letters and the arrows stay in the row.
+/// in the empty row takes back the last one, never anything older; the window moving on
+/// keeps a typed draft as a subtask; single letters and the arrows stay in the row.
 ///
 /// The `+` itself, the click on it and typing into the row are proved in a mounted window
 /// by ``AddSubtaskRowTests``.
@@ -147,7 +147,58 @@ final class AddSubtaskControllerTests: XCTestCase {
         XCTAssertEqual(titles(controller, of: essay), ["outline", "draft", "edit"], "redo brings it back")
     }
 
-    func testAnUndoThatTakesAwayTheRowsTaskClosesTheRow() {
+    /// `Cmd-Z` in the empty row reaches only the subtasks this opening of the row added:
+    /// never what came before it, such as a task ticked off just before, and not past
+    /// the last of its own once they are all taken back.
+    func testCommandZInTheEmptyRowTakesBackOnlyTheSubtasksItAdded() {
+        let (controller, essay, _, call, _) = today()
+        XCTAssertTrue(controller.handle(KeyChord(.space)), "call mom is ticked off")
+        XCTAssertEqual(controller.store.task(id: call.id)?.isCompleted, true)
+
+        controller.beginAddingSubtask(to: essay.id)
+        XCTAssertFalse(controller.canPerform(.undo), "a row that has added nothing reaches nothing")
+        XCTAssertFalse(controller.handle(KeyChord.letter("z", .command)), "the key goes to the field")
+        XCTAssertEqual(controller.store.task(id: call.id)?.isCompleted, true, "the tick before the row stays")
+
+        controller.inlineEditText = "edit"
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+        XCTAssertTrue(controller.handle(KeyChord.letter("z", .command)))
+        XCTAssertEqual(titles(controller, of: essay), ["outline", "draft"], "its own subtask is taken back")
+        XCTAssertFalse(controller.canPerform(.undo), "and nothing older")
+        XCTAssertFalse(controller.handle(KeyChord.letter("z", .command)))
+        XCTAssertEqual(controller.store.task(id: call.id)?.isCompleted, true)
+        XCTAssertNotNil(controller.subtaskDraft, "the row stays open")
+
+        XCTAssertTrue(controller.handle(KeyChord.letter("z", [.command, .shift])), "Cmd-Shift-Z brings it back")
+        XCTAssertEqual(titles(controller, of: essay), ["outline", "draft", "edit"])
+        XCTAssertFalse(controller.canPerform(.redo), "and only it")
+
+        // Closed and opened again, the row reaches none of its earlier subtasks.
+        XCTAssertTrue(controller.handle(KeyChord(.escape)))
+        controller.beginAddingSubtask(to: essay.id)
+        XCTAssertFalse(controller.handle(KeyChord.letter("z", .command)))
+        XCTAssertEqual(titles(controller, of: essay), ["outline", "draft", "edit"])
+    }
+
+    /// Once anything else is the history's last step, the row lets the history be: `Cmd-Z`
+    /// there would take back that, not the row's subtask.
+    func testCommandZInTheEmptyRowLetsTheHistoryBeOnceSomethingElseCameLast() {
+        let (controller, essay, _, call, _) = today()
+        controller.beginAddingSubtask(to: essay.id)
+        controller.inlineEditText = "edit"
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+        // Any other step while the row is open, as a change made elsewhere would be.
+        controller.store.toggleComplete(call.id)
+        XCTAssertFalse(controller.canPerform(.undo))
+        XCTAssertFalse(controller.handle(KeyChord.letter("z", .command)))
+        XCTAssertEqual(controller.store.task(id: call.id)?.isCompleted, true)
+        XCTAssertEqual(titles(controller, of: essay), ["outline", "draft", "edit"])
+        XCTAssertNotNil(controller.subtaskDraft)
+    }
+
+    /// A capture made just before the row opened is out of its reach, so `Cmd-Z` there
+    /// can never take away the very task the row adds to.
+    func testCommandZInAFreshRowLeavesTheTaskItAddsTo() {
         let (controller, _, _, _, _) = today()
         controller.captureText = "plan the trip"
         controller.store.focus = .capturing
@@ -156,11 +207,33 @@ final class AddSubtaskControllerTests: XCTestCase {
             return XCTFail("the capture landed nowhere")
         }
         controller.beginAddingSubtask(to: trip.id)
-        XCTAssertTrue(controller.handle(KeyChord.letter("z", .command)))
-        XCTAssertNil(controller.store.task(id: trip.id), "the capture is undone")
-        XCTAssertNil(controller.subtaskDraft, "so there is nothing left to add to")
-        XCTAssertEqual(controller.store.focus, .browsing)
-        XCTAssertFalse(controller.store.isInteracting)
+        XCTAssertFalse(controller.handle(KeyChord.letter("z", .command)))
+        XCTAssertNotNil(controller.store.task(id: trip.id), "the capture stays")
+        XCTAssertEqual(controller.subtaskDraft?.parentID, trip.id, "and the row stays open under it")
+    }
+
+    // MARK: - Ticking off
+
+    /// The row never stays open under a ticked-off task. Its task's row menu moves on from
+    /// it first, as any click away does, keeping a typed draft as a subtask before the tick;
+    /// `Space` and the Task menu's Complete wait while the row holds the keyboard. A click on
+    /// a checkbox is proved in a mounted window by ``AddSubtaskRowTests``.
+    func testTickingTheTaskOffFromItsMenuKeepsTheDraftAndClosesTheRow() {
+        for draft in ["find sources", ""] {
+            let (controller, essay, _, _, _) = today()
+            controller.beginAddingSubtask(to: essay.id)
+            controller.inlineEditText = draft
+            XCTAssertFalse(controller.canPerform(.toggleComplete), "the Task menu's Complete waits for the row")
+            XCTAssertFalse(controller.handle(KeyChord(.space)), "Space is typed into the row")
+
+            controller.rowMenuPresenter.perform(.toggleComplete, essay.id)
+            XCTAssertEqual(controller.store.task(id: essay.id)?.isCompleted, true)
+            XCTAssertEqual(titles(controller, of: essay), draft.isEmpty ? ["outline", "draft"] : ["outline", "draft", draft],
+                           "kept first, or nothing added: \(draft.debugDescription)")
+            XCTAssertNil(controller.subtaskDraft)
+            XCTAssertEqual(controller.store.focus, .browsing)
+            XCTAssertFalse(controller.store.isInteracting)
+        }
     }
 
     // MARK: - Keys in the row

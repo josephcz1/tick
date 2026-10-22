@@ -457,6 +457,56 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(b.store.steps(of: essay.id).map(\.title), ["outline"], "each subtask is its own undo step, on both Macs")
     }
 
+    /// The other Mac deleting or ticking off a task never leaves an add row open under it.
+    /// Its changes wait while the row is open, as they wait for any edit, and arrive when it
+    /// closes; and when a click on a task's `+` settles another edit and lets them in, the
+    /// row does not open under a task they took away or ticked off, leaving the list with
+    /// the keyboard rather than an edit with no field.
+    func testTheOtherMacTakingAwayOrTickingOffTheTaskNeverStrandsTheAddRow() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        let call = a.store.add(title: "call mom")
+        let walk = a.store.add(title: "walk the dog")
+        let rent = a.store.add(title: "pay rent")
+        await a.publish()
+        await b.folderChanged()
+
+        // Open on the essay while B deletes it: the deletion waits for the row.
+        a.store.selectedTaskID = essay.id
+        a.store.focus = .browsing
+        a.controller.beginAddingSubtask(to: essay.id)
+        b.store.delete(essay.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertNotNil(a.store.task(id: essay.id), "the deletion waits while the row is open")
+        XCTAssertEqual(a.controller.subtaskDraft?.parentID, essay.id)
+        XCTAssertTrue(a.controller.handle(KeyChord(.escape)))
+        XCTAssertNil(a.store.task(id: essay.id), "and arrives when it closes")
+        XCTAssertEqual(a.store.focus, .browsing)
+        XCTAssertNotEqual(a.store.selectedTaskID, essay.id, "the selection moved off the deleted task")
+
+        // With an edit open, B deletes the walk and ticks off the rent; both wait. A click on
+        // either one's `+` settles the edit, lets them in, and opens nothing.
+        for (target, change) in [(walk.id, { b.store.delete(walk.id) }), (rent.id, { b.store.toggleComplete(rent.id) })] {
+            a.controller.beginAddingSubtask(to: call.id)
+            a.controller.inlineEditText = "dial"
+            change()
+            await b.publish()
+            await a.folderChanged()
+            a.controller.beginAddingSubtask(to: target)
+            XCTAssertNil(a.controller.subtaskDraft, "no row under a task the other Mac took away or ticked off")
+            XCTAssertEqual(a.store.focus, .browsing, "the list holds the keyboard, not an edit with no field")
+            XCTAssertFalse(a.store.isInteracting)
+            XCTAssertFalse(a.store.hasHeldIncoming, "B's change is in")
+        }
+        XCTAssertNil(a.store.task(id: walk.id))
+        XCTAssertEqual(a.store.task(id: rent.id)?.isCompleted, true)
+        XCTAssertEqual(a.store.steps(of: call.id).map(\.title), ["dial", "dial"], "each draft was kept as the edit settled")
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

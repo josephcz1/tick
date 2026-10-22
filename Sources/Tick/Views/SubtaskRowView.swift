@@ -27,16 +27,16 @@ struct SubtaskRowView: View {
     /// The app's single inline-edit session, as a task's row uses it.
     let editor: InlineEditor
 
+    /// A click on the checkbox, which the list ticks the subtask for, as a task's row's.
+    let onToggleComplete: () -> Void
+
     @FocusState private var editFieldFocused: Bool
 
     var body: some View {
         HStack(spacing: 0) {
             // The ring keeps its contrast under a ticked-off task: the subtask is still to do.
             RowCheckbox(isDone: step.isCompleted, title: step.title, diameter: Theme.subtaskCheckboxDiameter,
-                        glyphSize: Theme.subtaskCheckboxGlyphSize) {
-                store.clearAwaySummary()
-                store.toggleComplete(step.id)
-            }
+                        glyphSize: Theme.subtaskCheckboxGlyphSize, action: onToggleComplete)
             .padding(.trailing, Theme.checkboxTrailingGap)
 
             title

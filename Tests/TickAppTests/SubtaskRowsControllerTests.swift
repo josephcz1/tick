@@ -153,6 +153,19 @@ final class SubtaskRowsControllerTests: XCTestCase {
         XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "draft", isDone: true), "Mark draft as not done")
     }
 
+    /// A task's checkbox says the title its row shows, without the tags drawn beside it; a
+    /// title that is nothing but tags is shown and named whole, never as "Mark  as done".
+    /// A subtask's row shows its title as typed, and its checkbox says that.
+    func testACheckboxNamesARowWhoseTitleIsOnlyTagsByItsTags() {
+        func label(_ title: String) -> String {
+            RowCheckbox.accessibilityLabel(title: TaskRowView.shownTitle(of: AppFixtures.task(title)), isDone: false)
+        }
+        XCTAssertEqual(label("math pset #school"), "Mark math pset as done")
+        XCTAssertEqual(label("#school"), "Mark #school as done")
+        XCTAssertEqual(label("#school #math"), "Mark #school #math as done")
+        XCTAssertEqual(RowCheckbox.accessibilityLabel(title: "#reading", isDone: true), "Mark #reading as not done")
+    }
+
     func testASubtasksRowMenuOffersOnlyWhatASubtaskHas() {
         let (controller, essay, steps, _) = essay()
         let menu = controller.rowMenu(for: steps[0]).map { $0.map(\.action) }

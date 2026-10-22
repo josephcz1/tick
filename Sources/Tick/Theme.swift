@@ -232,13 +232,35 @@ enum Theme {
     // MARK: - Adding a subtask
 
     /// The `+` on an open task's row while the pointer is over it: a secondary glyph in an
-    /// 18 pt box just left of the badge and the date, its place kept on every row so
-    /// nothing moves when it shows. Hovering the `+` tints its box like a key cap.
+    /// 18 pt box drawn over the row, at one x on every task's row, just left of where the
+    /// widest carry or deadline badge would sit, so no badge ever reaches it and it never
+    /// moves from row to row. It takes no width from the row: while it shows, the end of
+    /// the title under it fades out, and while it is hidden the title has the whole row.
+    /// Hovering the `+` tints its box like a key cap.
     static let addSubtaskSymbol = "plus"
     static let addSubtaskButtonSize: CGFloat = 18
     static let addSubtaskGlyphSize: CGFloat = 11
-    static let addSubtaskTrailingGap: CGFloat = 8
     static let addSubtaskHoverOpacity: Double = keyCapFillOpacity
+
+    /// The room the `+` leaves for a badge: a three-digit one, 999 days, measures 28.9 pt
+    /// in the badge's 10.5 pt semibold figures and its padding.
+    static let addSubtaskBadgeClearance: CGFloat = 29
+
+    /// Between the `+`'s box and the room it leaves for a badge.
+    static let addSubtaskBadgeGap: CGFloat = 4
+
+    /// From the row's trailing edge to the `+`'s box: the gutter, the date column, the
+    /// badge's gap to it, the room for a badge and the gap to that.
+    static let addSubtaskTrailingInset: CGFloat = rowTrailingPadding + dateColumnWidth + carryTrailingGap
+        + addSubtaskBadgeClearance + addSubtaskBadgeGap
+
+    /// How far a title under the `+` takes to fade to nothing, and the clear air it then
+    /// leaves before the `+`'s box, so the last faded letters never crowd the glyph.
+    static let addSubtaskFadeWidth: CGFloat = 16
+    static let addSubtaskFadeGap: CGFloat = 4
+
+    /// The coordinate space of one task's row, which the title's fade is placed in.
+    static let taskRowCoordinateSpace = "tick.taskRow"
 
     /// The add row's checkbox ring, fainter than a subtask's until it is one.
     static let subtaskDraftRingOpacity: Double = 0.5

@@ -1,7 +1,8 @@
 import SwiftUI
 import TickCore
 
-/// One 34 pt row: checkbox, title, the `+` that adds a subtask, carry badge, date column.
+/// One 34 pt row: checkbox, title, carry badge, date column, and over them the `+` that
+/// adds a subtask.
 ///
 /// The row never changes height. Completing a task dims it, strikes it through and slides
 /// it below the open rows of its section; it does not disappear. The date
@@ -39,9 +40,13 @@ struct TaskRowView: View {
 
     let onSelect: () -> Void
 
+    /// A click on the checkbox. The list ticks the task, after moving on from whatever
+    /// edit is open, as a click on a row does.
+    let onToggleComplete: () -> Void
+
     /// `true` while the pointer is over this open task's row and nothing else is going on,
-    /// such as a drag: the `+` shows. Its place is kept either way, so nothing moves when
-    /// it appears.
+    /// such as a drag: the `+` shows, drawn over the end of the title, which fades out
+    /// under it. It takes no room in the row, so nothing moves when it appears.
     let showsAddSubtask: Bool
 
     /// The pointer came onto the row (`true`) or left it (`false`).
@@ -64,6 +69,7 @@ struct TaskRowView: View {
         notesPopover: RowPopoverPresenter,
         onSelectTag: @escaping (String) -> Void,
         onSelect: @escaping () -> Void,
+        onToggleComplete: @escaping () -> Void,
         showsAddSubtask: Bool,
         onHover: @escaping (Bool) -> Void,
         onAddSubtask: @escaping () -> Void
@@ -79,6 +85,7 @@ struct TaskRowView: View {
         self.notesPopover = notesPopover
         self.onSelectTag = onSelectTag
         self.onSelect = onSelect
+        self.onToggleComplete = onToggleComplete
         self.showsAddSubtask = showsAddSubtask
         self.onHover = onHover
         self.onAddSubtask = onAddSubtask
@@ -89,24 +96,26 @@ struct TaskRowView: View {
             checkbox
                 .padding(.trailing, Theme.checkboxTrailingGap)
 
-            title
-                // Attached here, not to the list, so the arrow points at the task the
-                // notes are about. Only one row can match `targetID`.
-                .popover(
-                    isPresented: notesPopover.isPresented(for: task.id),
-                    arrowEdge: .bottom
-                ) {
-                    notesPopover.content()
-                }
+            // The title and what follows it, which the `+` is drawn over: under it they
+            // fade out while it shows, and they have the whole row while it is hidden.
+            HStack(spacing: 0) {
+                title
+                    // Attached here, not to the list, so the arrow points at the task the
+                    // notes are about. Only one row can match `targetID`.
+                    .popover(
+                        isPresented: notesPopover.isPresented(for: task.id),
+                        arrowEdge: .bottom
+                    ) {
+                        notesPopover.content()
+                    }
 
-            tagLabels
+                tagLabels
 
-            notesIcon
+                notesIcon
+            }
+            .mask { AddSubtaskFade(isShown: showsAddSubtask) }
 
             Spacer(minLength: Theme.carryTrailingGap)
-
-            AddSubtaskButton(isShown: showsAddSubtask, isOffered: !task.isCompleted, action: onAddSubtask)
-                .padding(.trailing, Theme.addSubtaskTrailingGap)
 
             let shown = presentation
             badge(shown.badge)
@@ -117,6 +126,13 @@ struct TaskRowView: View {
         .padding(.trailing, Theme.rowTrailingPadding)
         .frame(height: Theme.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .coordinateSpace(.named(Theme.taskRowCoordinateSpace))
+        // Over the row rather than in it, at one x on every row whatever its badge, so it
+        // takes no width from the title and never moves.
+        .overlay(alignment: .trailing) {
+            AddSubtaskButton(isShown: showsAddSubtask, isOffered: !task.isCompleted, action: onAddSubtask)
+                .padding(.trailing, Theme.addSubtaskTrailingInset)
+        }
         .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }
         .overlay(alignment: .bottom) { RowSeparator(isShown: showsSeparator) }
         .contentShape(Rectangle())
@@ -135,11 +151,8 @@ struct TaskRowView: View {
     /// A 15 pt circle at a 1.25 pt stroke; filled with the accent and a white check once
     /// the task is complete.
     private var checkbox: some View {
-        RowCheckbox(isDone: task.isCompleted, title: Tags.strippingTags(from: task.title),
-                    diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize) {
-            store.clearAwaySummary()
-            store.toggleComplete(task.id)
-        }
+        RowCheckbox(isDone: task.isCompleted, title: Self.shownTitle(of: task),
+                    diameter: Theme.checkboxDiameter, glyphSize: Theme.checkboxGlyphSize, action: onToggleComplete)
     }
 
     // MARK: - Title
@@ -180,9 +193,15 @@ struct TaskRowView: View {
         }
     }
 
-    /// The title as the row shows it: its tags are drawn as labels beside it instead.
     private var titleText: Text {
-        Text(Tags.strippingTags(from: task.title)).font(.system(size: Theme.rowTitleSize))
+        Text(Self.shownTitle(of: task)).font(.system(size: Theme.rowTitleSize))
+    }
+
+    /// The title as the row shows it and as its checkbox names it for VoiceOver: without
+    /// its tags, which are drawn as labels beside it, or whole when it is nothing but tags
+    /// (`#school`), so the row and its checkbox are never left without a name.
+    static func shownTitle(of task: TickCore.Task) -> String {
+        Tags.strippingTags(from: task.title)
     }
 
     private var isEditing: Bool {
@@ -201,7 +220,7 @@ struct TaskRowView: View {
     @ViewBuilder
     private var tagLabels: some View {
         let tags = task.tags.filter { $0 != hiddenTag }
-        if !tags.isEmpty && !isEditing && Tags.strippingTags(from: task.title) != task.title {
+        if !tags.isEmpty && !isEditing && Self.shownTitle(of: task) != task.title {
             HStack(spacing: Theme.tagSpacing) {
                 ForEach(tags, id: \.self) { tag in
                     TagLabel(
@@ -372,9 +391,10 @@ struct TaskRowView: View {
 
 // MARK: - Add a subtask
 
-/// The quiet `+` just left of a task's badge and date that opens an empty subtask row
-/// under the task. It always keeps its place in the row, drawn only while the pointer is
-/// over an open task, so the badge, the date and the title never move when it appears.
+/// The quiet `+` that opens an empty subtask row under a task, drawn over the row while
+/// the pointer is over an open task. It sits at one x on every task's row, just left of
+/// the room the widest badge takes, so a badge never reaches it and it never moves from
+/// row to row; it takes no width from the row, so nothing moves when it appears.
 /// Hovering the `+` itself tints a box in behind it, as a tag label's does.
 struct AddSubtaskButton: View {
     /// Drawn and clickable: the pointer is over the row.
@@ -406,6 +426,40 @@ struct AddSubtaskButton: View {
         .help(isShown ? "Add a subtask" : "")
         .accessibilityLabel("Add a subtask")
         .accessibilityHidden(!isOffered)
+    }
+}
+
+/// The mask over a task's title, its tags and its notes icon: whole while the `+` is
+/// hidden, and while it shows, fading out over 16 pt that end 4 pt before the `+`'s box
+/// and gone from there to the row's end, so a long title never runs into the glyph or
+/// out the other side of it.
+///
+/// A mask, not a fade painted in the list's colour, so the row's selection and the `+`'s
+/// own hover tint show through unchanged. The `+`'s place is counted from the row's
+/// trailing edge, found through the row's coordinate space, since the title's region
+/// ends wherever the row's badge begins.
+private struct AddSubtaskFade: View {
+    let isShown: Bool
+
+    var body: some View {
+        if isShown {
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 1)
+                let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) ?? CGRect(origin: .zero, size: proxy.size)
+                // Where the title is gone, a little before the `+`'s box, in this region's
+                // own coordinates.
+                let cut = row.maxX - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap
+                // Unit points beyond 0...1 carry the end colours on, so a region that ends
+                // before the fade is whole and one that starts after it is gone.
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: UnitPoint(x: (cut - Theme.addSubtaskFadeWidth) / width, y: 0.5),
+                    endPoint: UnitPoint(x: cut / width, y: 0.5)
+                )
+            }
+        } else {
+            Color.black
+        }
     }
 }
 

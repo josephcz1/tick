@@ -412,7 +412,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
-`Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell commit an open inline edit too, as a click on another row does, so typed work is never thrown away.
+`Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
 
 ### Search
@@ -532,7 +532,8 @@ There is no step count on a task's row, and the Today view shows a task as itsel
 
 ### Adding a subtask
 
-While the pointer is over an open task's row, a quiet `+` shows just left of its badge and date; it says `Add a subtask` when hovered.
+While the pointer is over an open task's row, a quiet `+` shows on it, at the same place on every task's row, just left of where its badge and date sit; it says `Add a subtask` when hovered.
+It takes no room from the row: while it shows, the end of a long title fades out before it, and while it is hidden the title has the whole row.
 It never shows on a subtask's row, which has no subtasks, nor on a ticked-off task's, which is reopened first, nor while a row is being dragged.
 Only the row under the pointer shows one: leaving the row or the window takes it away, and so does a scroll, since the rows move under a still pointer, until the pointer moves again.
 
@@ -542,10 +543,13 @@ The row is an inline edit of a subtask not yet added, so the keyboard works ther
 - `Return` adds what was typed as a subtask, its words kept as typed and never read as a date, and opens another empty row under it, so a list of subtasks is typed one `Return` after another.
 - `Return` on an empty row, or `Esc`, closes the row and adds nothing; `Esc` drops what was typed.
 - Each subtask is one undo step and reaches the other Mac like any change.
-  While the row is empty `Cmd-Z` takes back the subtask just added and the row stays open; with text typed it edits the text, as in the capture field.
+  While the row is empty `Cmd-Z` takes back the subtask just added and the row stays open, and `Cmd-Shift-Z` brings it back; with text typed it edits the text, as in the capture field.
+  The row reaches only the subtasks it added since it opened, and only while the last change made is one of them: anything older, such as a task ticked off just before the row opened, is out of its reach, and there `Cmd-Z` does nothing.
 - Single letters, `Space` and `?` are typed into the row, and `Up` and `Down` move the caret, never the selection.
-- Anything else the window is asked to do keeps a typed draft as a subtask and closes the row, as a click away from an inline edit keeps the title: a click on another row or on another task's `+`, another list, the capture field, `Cmd-N`, `Cmd-F`, a row's menu, a date cell, the shortcut sheet and Quick Capture.
-- An undo that takes away the row's task closes the row.
+- Anything else the window is asked to do keeps a typed draft as a subtask and closes the row, as a click away from an inline edit keeps the title: a click on another row or on another task's `+`, a click on any checkbox, another list, the capture field, `Cmd-N`, `Cmd-F`, a row's menu, a date cell, the shortcut sheet and Quick Capture.
+- So the row never stays open under a ticked-off task: a click on its task's checkbox, the Complete in its task's menu, or a click on the checkbox of the last open subtask keeps the draft first and closes the row, and only then ticks; a draft kept that way is still to do, so the last open subtask's tick then leaves the task open.
+  `Space` and the Task menu's Complete wait while the row holds the keyboard.
+- Changes from the other Mac wait while the row is open, as they wait for any edit, and arrive when it closes; a `+` clicked on a task the other Mac has deleted or ticked off by then opens nothing.
 
 ## Tags
 
@@ -583,8 +587,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
-- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box 8 pt left of the carry badge or, on a row without one, of the date column, and centred on the row.
-  Every task's row keeps its place, shown or not, so nothing moves when it shows; hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
+- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box drawn over the row and centred on it, at one x on every task's row: 4 pt left of the 29 pt a three-digit badge takes beside the date column, so no badge ever reaches it and it never moves between a row with a badge and one without.
+  It takes no width from the row; while it shows, the title, its tags and its notes icon fade out over 16 pt that end 4 pt before its box and are gone under it and past it, through a mask, so the selection and the `+`'s own tint show through unchanged.
+  Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
   It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.

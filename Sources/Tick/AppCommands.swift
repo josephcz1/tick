@@ -61,6 +61,24 @@ final class AppController {
     /// leaves the edit, so no route out of it can leave the row standing.
     private(set) var subtaskDraft: SubtaskDraft?
 
+    /// What `Cmd-Z` and `Cmd-Shift-Z` in the empty add row may take back or bring back:
+    /// only subtasks added through this opening of the row, and only while the last step
+    /// on the history is one of theirs. Anything older is out of the row's reach, so a
+    /// `Cmd-Z` there can never reopen a task ticked off before the row opened.
+    private struct AddRowHistory {
+        /// Subtasks the row added, the newest on top of the undo stack, none in between.
+        var undoable = 0
+        /// Subtasks the row's `Cmd-Z` took back, the latest on top of the redo stack.
+        var redoable = 0
+        /// ``TaskStore/undoRevision`` when the counts were last true. Any other step taken,
+        /// undone or redone since moves it, and the row lets the history be.
+        var revision: Int
+    }
+
+    /// The open add row's own steps on the history, or `nil` before it has added any.
+    /// Cleared with ``subtaskDraft``.
+    private var addRowHistory: AddRowHistory?
+
     /// The row whose date popover is open, or `nil`.
     ///
     /// Opened by ``requestDatePopover(for:)`` and the `D` key, closed by
@@ -203,8 +221,8 @@ final class AppController {
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
-        case .undo: return store.canUndo && undoBelongsToTheList
-        case .redo: return store.canRedo && undoBelongsToTheList
+        case .undo: return store.canUndo && historyBelongsToTheList(redo: false)
+        case .redo: return store.canRedo && historyBelongsToTheList(redo: true)
         case .nudge: return selectedTask?.dueAt != nil && !isSubtaskSelected
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -241,13 +259,18 @@ final class AppController {
     /// ever sees the key, so leaving Undo enabled mid-typing means `Cmd-Z` deletes the
     /// last task instead of the last typo. Mid inline edit it is worse: the row undo
     /// removes can be the row being edited. Disabled, the key falls through to the field.
-    private var undoBelongsToTheList: Bool {
+    private func historyBelongsToTheList(redo: Bool) -> Bool {
         switch store.focus {
         case .browsing: return true
-        // A title being typed owns the key. The add row once its draft is empty has no text
-        // to undo, as the empty capture bar has none: `Cmd-Z` takes back the subtask just
-        // added, and the row stays open for the next.
-        case .editing(let id): return id == subtaskDraft?.rowID && inlineEditText.isEmpty
+        // A title being typed owns the key. The empty add row has no text to undo, as the
+        // empty capture bar has none, but it reaches only its own subtasks: `Cmd-Z` takes
+        // back the one just added and the row stays open for the next, and once they are
+        // all taken back, or anything else is the history's last step, the key is the
+        // field's.
+        case .editing(let id):
+            guard id == subtaskDraft?.rowID, inlineEditText.isEmpty,
+                  let history = addRowHistory, history.revision == store.undoRevision else { return false }
+            return redo ? history.redoable > 0 : history.undoable > 0
         // An empty capture bar has no text to undo, so the history is the only sensible
         // meaning of the key. A filter field showing at all means the same as typing.
         case .capturing: return captureText.isEmpty && !isFilterActive && !isSideFieldActive
@@ -354,12 +377,12 @@ final class AppController {
         case .undo:
             touch()
             store.undo()
-            closeAddRowIfItsTaskIsGone()
+            noteAddRowReplay(undid: true)
 
         case .redo:
             touch()
             store.redo()
-            closeAddRowIfItsTaskIsGone()
+            noteAddRowReplay(undid: false)
 
         case .schedule(let shortcut):
             schedule(shortcut)
@@ -788,6 +811,7 @@ final class AppController {
         if store.focus.editingTaskID != nil, next.editingTaskID == nil {
             inlineEditText = ""
             subtaskDraft = nil
+            addRowHistory = nil
             store.endInteraction()
         }
         store.focus = next
@@ -985,8 +1009,7 @@ final class AppController {
     /// edit is kept, another add row included, a popover closes and a capture draft stays
     /// in its field.
     func beginAddingSubtask(to parentID: UUID) {
-        guard acceptsInput, !isShowingShortcuts, pageToDelete == nil,
-              let parent = store.task(id: parentID), !store.isSubtask(parent), !parent.isCompleted else { return }
+        guard acceptsInput, !isShowingShortcuts, pageToDelete == nil, canTakeSubtasks(parentID) else { return }
         if subtaskDraft?.parentID == parentID { return }
         closeNotes()
         dismissDatePopover()
@@ -995,15 +1018,27 @@ final class AppController {
             finishInlineEdit()
             store.endUndoEntry()
         }
+        // Changes from the other Mac wait while an edit or a popover is open, and settling
+        // it lets them in: they may have deleted the task or ticked it off, and then there
+        // is nothing to add to. Once the row is open they wait for it in turn.
+        guard canTakeSubtasks(parentID) else { return }
         touch()
         store.selectedTaskID = parentID
         if store.focus != .browsing { transition(.focusList) }
         let draft = SubtaskDraft(parentID: parentID, rowID: UUID())
         inlineEditText = ""
+        addRowHistory = nil
         // A day roll arriving while the row is open waits, as it does for an inline edit.
         store.beginInteraction()
         transition(.beginEditing(taskID: draft.rowID))
         subtaskDraft = draft
+    }
+
+    /// `true` when the task can take a subtask from its `+`: it is here, it is a task and
+    /// not a subtask, and it is still open.
+    private func canTakeSubtasks(_ id: UUID) -> Bool {
+        guard let task = store.task(id: id) else { return false }
+        return !store.isSubtask(task) && !task.isCompleted
     }
 
     /// Add the add row's draft as a subtask, its words kept as typed: one undo step, sent
@@ -1012,15 +1047,27 @@ final class AppController {
         let title = inlineEditText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return endInlineEdit() }
         touch()
+        let before = store.undoRevision
         guard store.addStep(to: draft.parentID, title: title) != nil, keepsOpen else { return endInlineEdit() }
         inlineEditText = ""
+        // On top of the row's earlier subtasks only when nothing came between them.
+        let earlier = addRowHistory.flatMap { $0.revision == before ? $0.undoable : nil } ?? 0
+        addRowHistory = AddRowHistory(undoable: earlier + 1, revision: store.undoRevision)
     }
 
-    /// An undo or redo that took away the add row's task closes the row: there is nothing
-    /// left to add to.
-    private func closeAddRowIfItsTaskIsGone() {
-        guard let draft = subtaskDraft, store.task(id: draft.parentID) == nil else { return }
-        endInlineEdit()
+    /// The empty add row's `Cmd-Z` took back one of its subtasks, or its `Cmd-Shift-Z`
+    /// brought one back. No-op with the row closed.
+    private func noteAddRowReplay(undid: Bool) {
+        guard subtaskDraft != nil, var history = addRowHistory else { return }
+        if undid {
+            history.undoable -= 1
+            history.redoable += 1
+        } else {
+            history.redoable -= 1
+            history.undoable += 1
+        }
+        history.revision = store.undoRevision
+        addRowHistory = history
     }
 
     /// Ending the edit is exactly the focus transition; `write(_:)` does the rest.

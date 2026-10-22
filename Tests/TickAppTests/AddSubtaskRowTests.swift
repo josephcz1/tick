@@ -57,6 +57,18 @@ final class AddSubtaskRowTests: XCTestCase {
         await settle()
     }
 
+    /// Today holding `tasks` in place of the usual ones, with nothing selected, so rows can
+    /// be told apart by their pixels alone.
+    private func remount(_ tasks: [TickTask]) async throws {
+        window?.close()
+        let made = AppFixtures.store(tasks: tasks)
+        undo = made.undo
+        controller = AppController(store: made.store)
+        controller.perform(.clearCaptureAndBrowse)
+        controller.store.selectedTaskID = nil
+        try await mount()
+    }
+
     override func tearDown() async throws {
         window?.close()
         window = nil
@@ -103,12 +115,19 @@ final class AddSubtaskRowTests: XCTestCase {
         return frame.minY + frame.height / 2
     }
 
-    /// Where a task's `+` is drawn: just left of the date column, on a row with no badge.
+    /// The list's width, which the trailing edge of every row is.
+    private var listWidth: CGFloat {
+        get throws { try XCTUnwrap(try scrollView.documentView).bounds.width }
+    }
+
+    /// Where the `+`'s box starts, in content coordinates: one x on every task's row.
+    private var plusMinX: CGFloat {
+        get throws { try listWidth - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize }
+    }
+
+    /// Where a task's `+` is drawn: at one x on every row, left of the room for a badge.
     private func plusPoint(on id: UUID) throws -> NSPoint {
-        let width = try XCTUnwrap(try scrollView.documentView).bounds.width
-        let x = width - Theme.rowTrailingPadding - Theme.dateColumnWidth - Theme.addSubtaskTrailingGap
-            - Theme.addSubtaskButtonSize / 2
-        return try point(x: x, contentY: midY(of: id))
+        try point(x: try plusMinX + Theme.addSubtaskButtonSize / 2, contentY: midY(of: id))
     }
 
     /// A point over a row's title, where the pointer rests on its way along the list.
@@ -194,6 +213,42 @@ final class AddSubtaskRowTests: XCTestCase {
         }
         XCTFail("no text at \(y)")
         return 0
+    }
+
+    /// A 20 pt band across a row between two x positions in content coordinates, as the
+    /// window draws it: each pixel's red, green and blue out of 255, column by column, and
+    /// pixels per point. Colour rather than brightness, since a pale yellow badge on white
+    /// is as bright as the white.
+    private struct Band {
+        let minX: CGFloat
+        let columns: [[[Int]]]
+        let scale: CGFloat
+
+        /// The span, in content coordinates, of the columns where some pixel's channel
+        /// differs by more than `threshold` from the same band in `other`, or `nil`.
+        func changedSpan(from other: Band, threshold: Int = 24) -> ClosedRange<CGFloat>? {
+            let changed = zip(columns, other.columns).enumerated()
+                .filter { _, pair in
+                    zip(pair.0, pair.1).contains { zip($0, $1).contains { abs($0 - $1) > threshold } }
+                }
+                .map { $0.offset }
+            guard let first = changed.first, let last = changed.last else { return nil }
+            return (minX + CGFloat(first) / scale)...(minX + CGFloat(last + 1) / scale)
+        }
+    }
+
+    private func band(from minX: CGFloat, to maxX: CGFloat, of id: UUID) throws -> Band {
+        let topLeft = host.convert(try point(x: minX, contentY: try midY(of: id)), from: nil)
+        let rect = NSRect(x: topLeft.x, y: topLeft.y - 10, width: maxX - minX, height: 20)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+        host.cacheDisplay(in: rect, to: bitmap)
+        let columns = (0..<bitmap.pixelsWide).map { x in
+            (0..<bitmap.pixelsHigh).map { y in
+                let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+                return [color?.redComponent, color?.greenComponent, color?.blueComponent].map { Int((($0 ?? 0) * 255).rounded()) }
+            }
+        }
+        return Band(minX: minX, columns: columns, scale: CGFloat(bitmap.pixelsWide) / rect.width)
     }
 
     /// How many pixels differ visibly between two looks of the same box.
@@ -355,6 +410,85 @@ final class AddSubtaskRowTests: XCTestCase {
         XCTAssertGreaterThan(changed(rest, try pixels(around: try plusPoint(on: errand.id))), 20, "the + is back once the drag is over")
     }
 
+    /// The `+` takes no room in the row: it is drawn at one x on every task's row, with a
+    /// badge or without one, a three-digit badge included, and never touches the badge.
+    func testThePlusSitsAtOneXOnEveryTaskRowClearOfItsBadge() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let plain = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
+        var putOff = AppFixtures.task("pay rent", dueAt: today, sortKey: SortKey.gap)
+        putOff.plannedFor = AppFixtures.date(2026, 9, 19)
+        var longPutOff = AppFixtures.task("renew passport", dueAt: today, sortKey: SortKey.gap * 2)
+        longPutOff.plannedFor = AppFixtures.date(2026, 5, 25)
+        try await remount([plain, putOff, longPutOff])
+        XCTAssertEqual(controller.store.carriedDays(for: putOff), 3)
+        XCTAssertEqual(controller.store.carriedDays(for: longPutOff), 120, "a three-digit badge, the widest the + leaves room for")
+
+        // From just left of the `+`'s place to the date column: the `+` and any badge.
+        let minX = try plusMinX - 4
+        let maxX = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth
+        var spans: [ClosedRange<CGFloat>] = []
+        let plainRest = try band(from: minX, to: maxX, of: plain.id)
+        for (index, id) in [plain.id, putOff.id, longPutOff.id].enumerated() {
+            let rest = try band(from: minX, to: maxX, of: id)
+            if index == 0 {
+                try await hover(at: try titlePoint(of: id))
+            } else {
+                try await move(to: try titlePoint(of: id))
+            }
+            let span = try XCTUnwrap(try band(from: minX, to: maxX, of: id).changedSpan(from: rest), "the + shows")
+            XCTAssertGreaterThanOrEqual(span.lowerBound, try plusMinX, "inside its box")
+            XCTAssertLessThanOrEqual(span.upperBound, try plusMinX + Theme.addSubtaskButtonSize)
+            spans.append(span)
+            if index > 0 {
+                // Its box at the faintest: a day's pale yellow on white.
+                let badge = try XCTUnwrap(rest.changedSpan(from: plainRest, threshold: 4), "the row has its badge")
+                XCTAssertGreaterThanOrEqual(badge.lowerBound - span.upperBound, 4, "the + keeps clear of a \(index == 1 ? "one" : "three")-digit badge")
+            }
+        }
+        for span in spans.dropFirst() {
+            XCTAssertEqual(span.lowerBound, spans[0].lowerBound, accuracy: 0.5, "the + is at one x with or without a badge")
+            XCTAssertEqual(span.upperBound, spans[0].upperBound, accuracy: 0.5)
+        }
+    }
+
+    /// A title runs on under the `+`'s place while it is hidden, and while it shows, the
+    /// title fades out a little before its box and is gone from there, under it and past
+    /// it, selected or not.
+    func testALongTitleHasTheWholeRowAndFadesOutUnderThePlus() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let short = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
+        let long = AppFixtures.task("write up the lab report with every figure redrawn and the discussion rewritten",
+                                    dueAt: today, sortKey: SortKey.gap)
+        try await remount([short, long])
+
+        let fadeStart = try plusMinX - Theme.addSubtaskFadeGap - Theme.addSubtaskFadeWidth
+        let dateMinX = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth
+        // From where the title must be gone to the date column.
+        let goneX = try plusMinX - Theme.addSubtaskFadeGap
+        let shortRest = try band(from: goneX, to: dateMinX, of: short.id)
+        let longRest = try band(from: goneX, to: dateMinX, of: long.id)
+        let titleRest = try band(from: Theme.separatorInset, to: fadeStart - 1, of: long.id)
+        XCTAssertNotNil(longRest.changedSpan(from: shortRest), "hidden, the + leaves the title the whole row")
+
+        for selected in [false, true] {
+            controller.store.selectedTaskID = selected ? short.id : nil
+            await settle()
+            try await hover(at: try titlePoint(of: short.id))
+            let shortHovered = try band(from: goneX, to: dateMinX, of: short.id)
+            controller.store.selectedTaskID = selected ? long.id : nil
+            await settle()
+            try await move(to: try titlePoint(of: long.id))
+            let longHovered = try band(from: goneX, to: dateMinX, of: long.id)
+            XCTAssertNil(longHovered.changedSpan(from: shortHovered),
+                         "selected: \(selected): from just before the + on, the long row shows only the +, as a short one does")
+            if !selected {
+                XCTAssertNil(try band(from: Theme.separatorInset, to: fadeStart - 1, of: long.id).changedSpan(from: titleRest),
+                             "before the fade the title is as it was: the + takes no room from it")
+            }
+            try await leave(at: try point(x: 200, contentY: -40))
+        }
+    }
+
     // MARK: - The add row
 
     /// The click on the `+` opens the row under the task's last subtask, where a subtask
@@ -421,6 +555,74 @@ final class AddSubtaskRowTests: XCTestCase {
         XCTAssertNil(controller.subtaskDraft)
         XCTAssertFalse(hasAddRowField)
         XCTAssertTrue(controller.store.steps(of: call.id).isEmpty)
+        XCTAssertEqual(controller.store.focus, .browsing)
+    }
+
+    // MARK: - Ticking off with the row open
+
+    /// A task's checkbox in content coordinates, or a subtask's, at its row's middle.
+    private func checkboxPoint(of id: UUID, subtask: Bool = false) throws -> NSPoint {
+        let x = subtask
+            ? Theme.rowLeadingPadding + Theme.subtaskIndent + Theme.subtaskCheckboxDiameter / 2
+            : Theme.rowLeadingPadding + Theme.checkboxDiameter / 2
+        return try point(x: x, contentY: midY(of: id))
+    }
+
+    /// Opens the add row under `id` with the `+` and types `draft` into it.
+    private func openAddRow(under id: UUID, typing draft: String) async throws {
+        try await hover(at: try titlePoint(of: id))
+        try await click(at: try plusPoint(on: id))
+        XCTAssertEqual(controller.subtaskDraft?.parentID, id, "the + opened the row")
+        XCTAssertTrue(window.makeFirstResponder(try addRowField()))
+        try await type(draft)
+        XCTAssertEqual(controller.inlineEditText, draft)
+    }
+
+    /// The row must never stay open under a task that is ticked off. A click on the task's
+    /// own checkbox moves on from the row first, as any click away does: what was typed is
+    /// kept as a subtask, and then the task is ticked off, each its own undo step.
+    func testTickingTheTaskOffByItsCheckboxKeepsTheDraftAndClosesTheRow() async throws {
+        try await openAddRow(under: essay.id, typing: "find sources")
+        try await click(at: try checkboxPoint(of: essay.id))
+        XCTAssertEqual(controller.store.task(id: essay.id)?.isCompleted, true, "the task is ticked off")
+        XCTAssertEqual(controller.store.steps(of: essay.id).map(\.title), ["outline", "draft", "find sources"],
+                       "the draft was kept, before the tick")
+        XCTAssertNil(controller.subtaskDraft, "the row closed")
+        XCTAssertFalse(hasAddRowField)
+        XCTAssertEqual(controller.store.focus, .browsing)
+        XCTAssertFalse(controller.store.isInteracting)
+
+        controller.perform(.undo)
+        XCTAssertEqual(controller.store.task(id: essay.id)?.isCompleted, false, "Cmd-Z takes back the tick")
+        XCTAssertEqual(controller.store.steps(of: essay.id).map(\.title), ["outline", "draft", "find sources"],
+                       "and only the tick")
+    }
+
+    /// Ticking off the last open subtask ticks off its task, so the row closes; with a draft
+    /// typed, the draft is kept first, and as a subtask still to do it keeps the task open.
+    func testTickingTheLastOpenSubtaskClosesTheRow() async throws {
+        controller.store.toggleComplete(steps[0].id)
+        undo?.removeAllActions()
+        await settle()
+
+        try await openAddRow(under: essay.id, typing: "")
+        try await click(at: try checkboxPoint(of: steps[1].id, subtask: true))
+        XCTAssertEqual(controller.store.task(id: steps[1].id)?.isCompleted, true)
+        XCTAssertEqual(controller.store.task(id: essay.id)?.isCompleted, true, "the last open subtask ticked off its task")
+        XCTAssertNil(controller.subtaskDraft, "and the row closed")
+        XCTAssertFalse(hasAddRowField)
+        XCTAssertEqual(controller.store.focus, .browsing)
+        XCTAssertEqual(controller.store.steps(of: essay.id).count, 2, "adding nothing")
+
+        // Again on `call mom`, with a draft typed this time.
+        guard let dial = controller.store.addStep(to: call.id, title: "dial") else { return XCTFail("no subtask") }
+        await settle()
+        try await openAddRow(under: call.id, typing: "leave a message")
+        try await click(at: try checkboxPoint(of: dial.id, subtask: true))
+        XCTAssertEqual(controller.store.steps(of: call.id).map(\.title), ["dial", "leave a message"], "the draft was kept first")
+        XCTAssertEqual(controller.store.task(id: dial.id)?.isCompleted, true)
+        XCTAssertEqual(controller.store.task(id: call.id)?.isCompleted, false, "so the task has a subtask left to do")
+        XCTAssertNil(controller.subtaskDraft)
         XCTAssertEqual(controller.store.focus, .browsing)
     }
 

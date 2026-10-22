@@ -217,6 +217,7 @@ struct TaskListView: View {
                 notesPopover: notesPopover,
                 onSelectTag: onSelectTag,
                 onSelect: { select(task.id) },
+                onToggleComplete: { toggleComplete(task.id) },
                 showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !task.isCompleted && !hasAddRow,
                 onHover: { inside in hover(task.id, inside: inside, isLifted: isLifted) },
                 onAddSubtask: { addSubtask(to: task.id) }
@@ -235,7 +236,8 @@ struct TaskListView: View {
                     isSelected: selection == step.id,
                     showsSeparator: isLastStep && !hasAddRow && !isLast && selection != step.id && !nextIsSelected,
                     focus: $focus,
-                    editor: editor
+                    editor: editor,
+                    onToggleComplete: { toggleComplete(step.id) }
                 )
                 .id(isLifted ? AnyHashable("lifted-\(step.id)") : AnyHashable(step.id))
                 .onTapGesture(count: 2) { beginEditing(step.id) }
@@ -497,6 +499,23 @@ struct TaskListView: View {
         selection = id
         store.selectedTaskID = id
         focus = .browsing
+    }
+
+    /// A click on a row's checkbox, a task's or a subtask's. It moves on from an open edit
+    /// first, as a click on a row does, so what was typed is kept: a title, or the add
+    /// row's draft as a subtask, added before the tick lands, so nothing is ever added to
+    /// a task already ticked off. The tick is an undo step of its own.
+    ///
+    /// The add row therefore closes whenever a checkbox is clicked, its own task's and the
+    /// one of a last open subtask that ticks off its task included, so it never stays open
+    /// under a task that has been ticked off.
+    private func toggleComplete(_ id: UUID) {
+        store.clearAwaySummary()
+        if focus.editingTaskID != nil {
+            editor.finish()
+            store.endUndoEntry()
+        }
+        store.toggleComplete(id)
     }
 
     /// Double-click. It goes through the controller rather than writing `focus` here, so

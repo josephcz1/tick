@@ -1574,7 +1574,12 @@ final class NativeEvidenceTests: XCTestCase {
         var call = AppFixtures.task("call mom", dueAt: today, sortKey: 2000)
         call.plannedFor = AppFixtures.date(2026, 9, 21)
         let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 3000)
-        let rows = [essay, call, pset, AppFixtures.task("water the plants", dueAt: today, sortKey: 4000)]
+        // Long enough to run on under the `+`'s place, and put off long enough for a
+        // two-digit badge.
+        var report = AppFixtures.task("write up the chemistry lab report with every figure redrawn #school",
+                                      dueAt: today, sortKey: 3500)
+        report.plannedFor = AppFixtures.date(2026, 9, 10)
+        let rows = [essay, call, pset, report, AppFixtures.task("water the plants", dueAt: today, sortKey: 4000)]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         for title in ["outline", "find sources"] { store.addStep(to: essay.id, title: title) }
@@ -1629,9 +1634,9 @@ final class NativeEvidenceTests: XCTestCase {
             return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
         }
         func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
-        func plus(of id: UUID, badge: CGFloat = 0) throws -> NSPoint {
-            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.dateColumnWidth - badge
-                            - Theme.addSubtaskTrailingGap - Theme.addSubtaskButtonSize / 2, of: id)
+        // One x on every task's row, whatever its badge.
+        func plus(of id: UUID) throws -> NSPoint {
+            try windowPoint(x: document.bounds.width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize / 2, of: id)
         }
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func hover(at location: NSPoint, entering: Bool = false) async throws {
@@ -1661,9 +1666,12 @@ final class NativeEvidenceTests: XCTestCase {
 
         try await hover(at: try title(of: essay.id), entering: true)
         _ = try await frames("01-hover-task-with-subtasks")
-        // `call mom` was put off a day: its `+` sits left of the badge.
+        // `call mom` was put off a day: its `+` is where the essay's is, left of the badge.
         try await hover(at: try title(of: call.id))
         _ = try await frames("02-hover-task-with-a-badge-and-no-subtasks")
+        // The report's title runs on under the `+`'s place and fades out before it.
+        try await hover(at: try title(of: report.id))
+        _ = try await frames("02b-hover-a-long-title")
 
         try await hover(at: try title(of: essay.id))
         let plusPoint = try plus(of: essay.id)

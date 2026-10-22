@@ -261,7 +261,9 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.orderedTaskIDs(), [verbatim.id, first.id], "T took it to the Inbox's Today")
         try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-explicit-today.png"))
 
-        // Typed into Today, words with no date land on today.
+        // Typed into Today, words with no date land on today. A minute later again, so it is
+        // placed after the row T sent there whatever their ids.
+        store.clock = AppFixtures.clock.advanced(by: 120)
         XCTAssertTrue(controller.handle(.letter("2", .command)))
         await settle(host)
         XCTAssertEqual(store.destination, .today)

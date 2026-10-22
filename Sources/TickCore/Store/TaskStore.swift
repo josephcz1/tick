@@ -109,6 +109,32 @@ public final class TaskStore {
         didSet { session?.timerSeen = timerSeen }
     }
 
+    /// What the Study view's quick start card starts: the class, kind, mode and length
+    /// last chosen or last started on this Mac. Written through to ``session``, so it
+    /// survives a quit, and never synced.
+    ///
+    /// Every start records its class, kind and mode here (see ``startStudy(_:)``), so the
+    /// card and `Return` start what was used last; the card's own choices write it too.
+    public var studySetup: StudySetup {
+        didSet { if studySetup != oldValue { session?.studySetup = studySetup } }
+    }
+
+    /// The run the study clock is on, or `nil`: the timer's length and the sessions it
+    /// started, so the card counts the run's total across breaks and a countdown only the
+    /// time worked. Written through to ``session``, and never synced.
+    ///
+    /// Changed only by the timer's intents and their undo, through ``setStudyRun(_:)``, and
+    /// by a countdown reaching zero (``finishCountdownIfDue()``).
+    public private(set) var studyRun: StudyRun? {
+        didSet { session?.studyRun = studyRun }
+    }
+
+    /// Called when a timer reaches zero and ends its run, wherever that is noticed: a beat,
+    /// a timer action, or the launch after it passed while Tick was not running. The app
+    /// plays its sound and posts its notification from here.
+    @ObservationIgnored
+    public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
+
     /// The last reading of the wall clock beside the clock that is never set, which
     /// ``followClockSetting()`` compares the next reading with to tell the time that really
     /// passed from the Mac's clock being set.
@@ -287,6 +313,8 @@ public final class TaskStore {
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
         self.studyBreak = session?.studyBreak
         self.timerSeen = session?.timerSeen
+        self.studySetup = session?.studySetup ?? .standard
+        self.studyRun = session?.studyRun
         self.clockReading = (clock.now, clock.uptime)
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
@@ -321,6 +349,8 @@ public final class TaskStore {
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         // Before the roll, which moves `lastSeenAt` on to now.
         settleClockSetBackWhileAway()
+        // A timer whose zero passed while Tick was not running ends at its zero now.
+        finishCountdownIfDue()
         noteTimerSeen()
         rollDayForwardIfNeeded()
         applyHeldIncoming()
@@ -1268,6 +1298,12 @@ public final class TaskStore {
     func setStudyBreak(_ studyBreak: StudyBreak?) {
         guard self.studyBreak != studyBreak else { return }
         self.studyBreak = studyBreak
+    }
+
+    /// Set or clear the study clock's run. Only the timer's commands call this.
+    func setStudyRun(_ studyRun: StudyRun?) {
+        guard self.studyRun != studyRun else { return }
+        self.studyRun = studyRun
     }
 
     /// Replace every study session in memory, as a load does.

@@ -189,4 +189,26 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 
 ## Amendments
 
+- 2026-10-22, slice 3, decisions the plan left open:
+  a run is kept as the timer's length and the ids of the sessions it started (`StudyRun`, `tick.studyRun`), never as a time of its own, so its total is always its sessions as they now are, and an edit, a delete or an undo of one counts at once;
+  the run changes in the same undo step as Start, Resume and Stop (`SetStudyRun`), as the break does, so undo can never leave the run and the sessions apart;
+  a stretch shorter than 30 seconds is discarded as before, so it counts toward neither the stopwatch's total nor the timer's time worked;
+  the end at zero is no undo step, since the user did not make it, and an undo that brought the session back running past zero would only end it again, so `Cmd-Z` after it undoes the Start or Resume before it;
+  every timer action, every beat and the launch end a countdown whose zero has passed before anything else, so a Pause or Stop after a sleep through zero records the length, never the night;
+  every start records the setup, the card's and a page's play button or the menu bar's alike, which start a stopwatch and keep the timer's length, so the card always starts what was used last;
+  a remembered class whose page has gone is shown and started as No class;
+  the class chips follow the sidebar's order, so a chip never moves under the pointer, where the menu bar lists recent classes first;
+  the lengths show only for the timer, as the plan's sketch has them, and the card's rows are centred under the clock, the lengths wrapping to their own row, with their field, at the narrowest window;
+  the custom field's `Return` starts that timer at once, so `50` `Return` is a 50 minute timer, and while it is typed in the focus machine is capturing, as for the sidebar's name field;
+  `Return` on the card starts only while nothing runs, and `Space` is the card's own button, Start, Pause or Resume; both reach the card the way `Cmd-Delete` reaches a picked session, as row keys with no task selected, which the Study view never has, and the shortcut sheet lists them on one line;
+  idle `Shift-Cmd-T` starts nothing, as the plan says, and no longer starts the page on screen; Study ▸ Start Timer… opens the card, and Study ▸ Start (Return) is enabled on the card while nothing runs;
+  with the capture bar hidden, entering the Study view hands the keyboard to the list, keeping a capture draft for the lists; a letter typed there goes through untouched; `Cmd-N` shows the Inbox with its field ready, as Quick Capture does; and `Cmd-F` shows the bar with its search field, its matches standing in for the Study view as before, the bar hiding again when the search closes;
+  the notification is asked for the first time a timer starts in each launch, the system asking the user only once ever, and it shows as a banner even while Tick is in front, since its window may be on another list;
+  the running digits are in the accent colour, the mark the colour rule already gives a running timer, and the chips are picked by a neutral fill, as the sidebar's selection is.
+
 ## Learnings
+
+- Slice 3, a field that moves the focus machine when clicked: `controlTextDidBeginEditing` comes with the first keystroke, not the click, so the card's length field reports taking the keyboard from `becomeFirstResponder` (`CaptureTextField.onTakeKeyboard`); otherwise the state set on the first keystroke clobbered what was typed.
+- Slice 3, the ticker in a synchronous test: it hears the timer change on the next turn of the main queue, so a test that starts a run and then reads the scheduler's next beat must await a turn first, or it finds no beat scheduled.
+- Slice 3, OCR and the middle dot: Vision reads `·` inconsistently, as `.` or not at all, so an evidence check on `Study · Stopwatch` looks for its words apart.
+- Slice 3, prominent buttons in evidence: the test process is never the active app, and AppKit draws `.borderedProminent` buttons as an inactive app's, grey, even in a window that says it is key.

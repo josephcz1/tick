@@ -297,10 +297,17 @@ enum AppAction: Hashable, Sendable {
     /// screen, Today's or the Inbox's, as one undo step.
     case clearDone
 
-    /// `Shift-Cmd-T` or Study ▸ Start, Pause or Resume Timer, from any focus: start the study
-    /// timer on the page on screen as Study (with no class outside a page) while idle,
-    /// pause it while it runs, resume it on a break.
+    /// `Shift-Cmd-T` or Study ▸ Start Timer…, Pause Timer or Resume Timer, from any focus:
+    /// while idle, show the Study view with its quick start card ready for `Return`; pause
+    /// the timer while it runs, resume it on a break.
     case toggleTimer
+
+    /// `Return` on the Study view, which lists no task, or the card's Start button: start
+    /// the card's remembered setup. Only while the timer is idle.
+    case startStudy
+
+    /// `Space` on the Study view: the card's own button, Start, Pause or Resume.
+    case toggleStudy
 
     /// Study ▸ Stop Timer: end the running session, or the break. Not bound to a key.
     case stopTimer
@@ -349,7 +356,7 @@ enum AppAction: Hashable, Sendable {
         switch self {
         case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
-             .toggleShortcutSheet, .deleteStudySession:
+             .toggleShortcutSheet, .deleteStudySession, .startStudy, .toggleStudy:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
@@ -405,9 +412,17 @@ enum KeyRouter {
     ) -> AppAction? {
         let resolved = showingShortcuts ? shortcutSheet(chord) : unchecked(chord, mode)
         guard var action = resolved else { return nil }
-        // `Cmd-Delete` with no task selected is the Study view's, which lists no task: its
-        // picked session. Elsewhere `AppController.canPerform` lets the key through.
-        if action == .deleteSelection, !hasSelection { action = .deleteStudySession }
+        // `Cmd-Delete`, `Return` and `Space` with no task selected are the Study view's,
+        // which lists no task: its picked session, and its quick start card's Start and its
+        // Start, Pause or Resume. Elsewhere `AppController.canPerform` lets the key through.
+        if !hasSelection {
+            switch action {
+            case .deleteSelection: action = .deleteStudySession
+            case .beginInlineEdit: action = .startStudy
+            case .toggleComplete: action = .toggleStudy
+            default: break
+            }
+        }
         // The first of the two state assertions. `AppController.perform` repeats it.
         guard FocusMachine.allows(action, in: mode) else { return nil }
         guard !action.requiresSelection || hasSelection else { return nil }

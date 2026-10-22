@@ -352,6 +352,15 @@ struct CaptureTextField: NSViewRepresentable {
     /// popover does to jump to its next or previous part. The default declines.
     var onTab: (_ backward: Bool) -> Bool = { _ in false }
 
+    /// How the text sits in the field: leading, or centred as in the quick start card's
+    /// length chip.
+    var alignment: NSTextAlignment = .natural
+
+    /// Called when a click hands the field the keyboard, before anything is typed, for a
+    /// field whose taking the keyboard is itself what moves the focus machine, as the
+    /// quick start card's length field. The default does nothing.
+    var onTakeKeyboard: (() -> Void)?
+
     func makeNSView(context: Context) -> NSTextField {
         let field = FirstResponderTextField(string: text)
         field.delegate = context.coordinator
@@ -362,6 +371,7 @@ struct CaptureTextField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.lineBreakMode = .byTruncatingTail
+        field.alignment = alignment
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
@@ -378,7 +388,9 @@ struct CaptureTextField: NSViewRepresentable {
             field.stringValue = text
         }
         field.placeholderString = placeholder
+        if field.alignment != alignment { field.alignment = alignment }
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
+        (field as? FirstResponderTextField)?.onTakeKeyboard = onTakeKeyboard
 
         guard let window = field.window else { return }
         guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
@@ -397,6 +409,13 @@ struct CaptureTextField: NSViewRepresentable {
     /// app must get right.
     final class FirstResponderTextField: NSTextField {
         var wantsKeyboard = false
+        var onTakeKeyboard: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let took = super.becomeFirstResponder()
+            if took { onTakeKeyboard?() }
+            return took
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

@@ -2,8 +2,9 @@ import Foundation
 
 /// The facts about the app that have to outlive the process but are not task data: when
 /// it was last running, which colour each `#tag` wears, which list the window shows,
-/// whether the sidebar is hidden, whether the Study view's week graphic is open, and the
-/// study timer's break and when it was last seen timing.
+/// whether the sidebar is hidden, whether the Study view's week graphic is open, the
+/// study timer's break and when it was last seen timing, and the quick start card's setup
+/// and run.
 ///
 /// None belongs in the task table, whose columns are the task and nothing else. They
 /// are small values the window remembers between launches, which is what `UserDefaults`
@@ -40,6 +41,15 @@ public protocol SessionState: AnyObject {
     /// The last instant Tick was seen timing a session, or `nil`. This Mac's alone, like
     /// the break. See ``TimerSeen``.
     var timerSeen: TimerSeen? { get set }
+
+    /// The quick start card's remembered setup, or `nil` before one was ever chosen. This
+    /// Mac's alone. See ``StudySetup``.
+    var studySetup: StudySetup? { get set }
+
+    /// The run the study clock is on, or `nil` for none: the timer's length and the
+    /// sessions it started, which the card counts across breaks. This Mac's alone, like
+    /// the break. See ``StudyRun``.
+    var studyRun: StudyRun? { get set }
 }
 
 /// ``SessionState`` in `UserDefaults`. The app's implementation.
@@ -53,6 +63,8 @@ public final class UserDefaultsSessionState: SessionState {
     private let studyWeekKey: String
     private let studyBreakKey: String
     private let timerSeenKey: String
+    private let studySetupKey: String
+    private let studyRunKey: String
 
     public init(
         defaults: UserDefaults = .standard,
@@ -62,7 +74,9 @@ public final class UserDefaultsSessionState: SessionState {
         sidebarKey: String = "tick.sidebarHidden",
         studyWeekKey: String = "tick.studyWeekOpen",
         studyBreakKey: String = "tick.studyBreak",
-        timerSeenKey: String = "tick.timerSeen"
+        timerSeenKey: String = "tick.timerSeen",
+        studySetupKey: String = "tick.studySetup",
+        studyRunKey: String = "tick.studyRun"
     ) {
         self.defaults = defaults
         self.key = key
@@ -72,6 +86,8 @@ public final class UserDefaultsSessionState: SessionState {
         self.studyWeekKey = studyWeekKey
         self.studyBreakKey = studyBreakKey
         self.timerSeenKey = timerSeenKey
+        self.studySetupKey = studySetupKey
+        self.studyRunKey = studyRunKey
     }
 
     public var lastSeenAt: Date? {
@@ -113,29 +129,37 @@ public final class UserDefaultsSessionState: SessionState {
     /// Kept as JSON. A value this build cannot read, such as one a later Tick wrote, reads
     /// as no break rather than failing the launch.
     public var studyBreak: StudyBreak? {
-        get {
-            guard let data = defaults.data(forKey: studyBreakKey) else { return nil }
-            return try? JSONDecoder().decode(StudyBreak.self, from: data)
-        }
-        set {
-            guard let newValue, let data = try? JSONEncoder().encode(newValue) else {
-                return defaults.removeObject(forKey: studyBreakKey)
-            }
-            defaults.set(data, forKey: studyBreakKey)
-        }
+        get { json(studyBreakKey) }
+        set { setJSON(newValue, studyBreakKey) }
     }
 
     /// Kept as JSON, like the break, and read as none when this build cannot read it.
     public var timerSeen: TimerSeen? {
-        get {
-            guard let data = defaults.data(forKey: timerSeenKey) else { return nil }
-            return try? JSONDecoder().decode(TimerSeen.self, from: data)
+        get { json(timerSeenKey) }
+        set { setJSON(newValue, timerSeenKey) }
+    }
+
+    /// Kept as JSON, like the break, and read as none when this build cannot read it.
+    public var studySetup: StudySetup? {
+        get { json(studySetupKey) }
+        set { setJSON(newValue, studySetupKey) }
+    }
+
+    /// Kept as JSON, like the break, and read as none when this build cannot read it.
+    public var studyRun: StudyRun? {
+        get { json(studyRunKey) }
+        set { setJSON(newValue, studyRunKey) }
+    }
+
+    private func json<Value: Decodable>(_ key: String) -> Value? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Value.self, from: data)
+    }
+
+    private func setJSON<Value: Encodable>(_ value: Value?, _ key: String) {
+        guard let value, let data = try? JSONEncoder().encode(value) else {
+            return defaults.removeObject(forKey: key)
         }
-        set {
-            guard let newValue, let data = try? JSONEncoder().encode(newValue) else {
-                return defaults.removeObject(forKey: timerSeenKey)
-            }
-            defaults.set(data, forKey: timerSeenKey)
-        }
+        defaults.set(data, forKey: key)
     }
 }

@@ -159,7 +159,7 @@ final class AppController {
     /// `true` while a field other than the capture and search fields holds the keyboard
     /// in the capturing state: the sidebar's name field.
     var isSideFieldActive: Bool {
-        pageNaming != nil
+        pageNaming != nil || isEditingStudyLength
     }
 
     /// The page whose Delete Page is waiting on its confirmation.
@@ -186,6 +186,29 @@ final class AppController {
     /// The session picked in the Study view's day list or week graphic, or `nil`.
     private(set) var selectedSessionID: UUID?
 
+    /// `true` while the quick start card's own length field holds the keyboard, which it
+    /// does as the sidebar's name field does: the focus machine is capturing, so no single
+    /// letter acts on the window while a length is typed.
+    var isEditingStudyLength = false
+
+    /// What is typed in the card's length field while it holds the keyboard.
+    var studyLengthDraft = ""
+
+    /// `true` once `Return` in the length field met a length it cannot read, until the
+    /// text changes or the field closes, so the card can say what it reads.
+    var isStudyLengthRefused = false
+
+    /// Says a timer reached zero: the system's notifications in the app, and nothing in a
+    /// test, which hands in its own.
+    @ObservationIgnored let studyNotifier: any StudyNotifier
+
+    /// Plays the sound a timer makes at zero: the system's `Glass` in the app.
+    @ObservationIgnored let studySound: any StudySound
+
+    /// `true` once this launch asked to post notifications, which it does the first time a
+    /// timer starts; the system remembers the answer.
+    @ObservationIgnored var hasAskedToNotify = false
+
     /// The session editor's draft while Edit Session… or Add Time… is open, or `nil`.
     ///
     /// Opened by ``beginEditingSession(_:)`` and ``beginAddingTime()``, closed by
@@ -210,13 +233,17 @@ final class AppController {
         didSet { store.session?.isStudyWeekOpen = isStudyWeekOpen }
     }
 
-    init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil) {
+    init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil,
+         studyNotifier: any StudyNotifier = QuietStudyNotifier(), studySound: any StudySound = QuietStudySound()) {
         self.store = store
         self.flavor = flavor
         self.studyTicker = studyTicker ?? StudyTicker(store: store)
+        self.studyNotifier = studyNotifier
+        self.studySound = studySound
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
         self.isStudyWeekOpen = store.session?.isStudyWeekOpen ?? false
         store.willRemoveRemotely = { [weak self] removed in self?.moveSelection(awayFrom: removed) }
+        store.didFinishCountdown = { [weak self] done in self?.countdownDidFinish(done) }
     }
 
     /// A change from the other Mac never rewrites a row under an open date popover or
@@ -282,6 +309,12 @@ final class AppController {
         case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
         case .stopTimer: return store.studyTimer != .idle
+        // The quick start card's keys, only while it is on screen: Return starts while
+        // nothing runs, Space is its own button.
+        case .startStudy: return isStudyViewShown && store.studyTimer == .idle
+        case .toggleStudy: return isStudyViewShown
+        // The Study view has no capture bar, so a letter typed there is nobody's.
+        case .typeIntoCapture: return !isCaptureBarHidden
         // The Study view's arrows and fold, only while it is on screen, as its own
         // controls are; neither arrow steps past today or this week.
         case .stepStudyDay(let delta): return isStudyViewShown && (delta < 0 || canStepStudyDayForward)
@@ -349,10 +382,14 @@ final class AppController {
         // nothing in the window, leave it open.
         if ![.toggleSidebar, .toggleTimer, .stopTimer].contains(action) {
             cancelPageName()
+            cancelStudyLength()
         }
 
         switch action {
         case .focusCapture:
+            // The Study view has no capture bar: `Cmd-N` there shows the Inbox, where an
+            // undated task lands, with the field ready, as Quick Capture does.
+            if isCaptureBarHidden { show(.inbox) }
             // `Cmd-N` or a click into the field moves on from an open edit, which keeps
             // what was typed, as a click on another row does.
             finishInlineEdit()
@@ -482,6 +519,18 @@ final class AppController {
         case .toggleTimer:
             touch()
             toggleTimer()
+
+        case .startStudy:
+            touch()
+            startStudySetup()
+
+        case .toggleStudy:
+            touch()
+            switch store.studyTimer {
+            case .idle: startStudySetup()
+            case .running: store.pauseTimer()
+            case .onBreak: store.resumeTimer()
+            }
 
         case .stepStudyDay(let delta):
             stepStudyDay(by: delta)
@@ -693,6 +742,7 @@ final class AppController {
     /// and a selection the new list does not show moves to its first row.
     private func show(_ destination: Destination) {
         dropPageNaming()
+        dropStudyLength()
         closeNotes()
         dismissDatePopover()
         finishInlineEdit()
@@ -705,29 +755,33 @@ final class AppController {
         }
         store.destination = destination
         keepSelectionOnScreen()
-        if store.focus != .capturing { transition(.focusList) }
+        // The Study view has no capture bar, so the list takes the keyboard there whatever
+        // held it, and `Return` and `Space` reach the quick start card.
+        if store.focus != .capturing || isCaptureBarHidden { transition(.focusList) }
     }
 
     // MARK: The study timer
 
-    /// `Shift-Cmd-T` and Study ▸ Start, Pause or Resume Timer: start the timer on the page on
-    /// screen as Study, or with no class outside a page; pause it while it runs; resume it
-    /// on a break.
+    /// `Shift-Cmd-T` and Study ▸ Start Timer…, Pause Timer or Resume Timer: while idle,
+    /// show the Study view with its quick start card ready, so `Return` starts the
+    /// remembered setup; pause the timer while it runs; resume it on a break.
     ///
-    /// It leaves whatever the window is in the middle of as it is, an edit or a capture
-    /// draft included, since it changes nothing in the list.
+    /// Running or on a break, it leaves whatever the window is in the middle of as it is,
+    /// an edit or a capture draft included, since it changes nothing in the list. Idle, it
+    /// moves on as showing any list does.
     private func toggleTimer() {
         switch store.studyTimer {
-        case .idle: store.startTimer(page: store.destination.pageTag, kind: .study)
+        case .idle: show(.study)
         case .running: store.pauseTimer()
         case .onBreak: store.resumeTimer()
         }
     }
 
-    /// The name Study ▸ Start, Pause or Resume Timer has now, for what `Shift-Cmd-T` does.
+    /// The name Study ▸ Start Timer…, Pause Timer or Resume Timer has now, for what
+    /// `Shift-Cmd-T` does: idle, it opens the card, so it ends in an ellipsis.
     var timerToggleTitle: String {
         switch store.studyTimer {
-        case .idle: "Start Timer"
+        case .idle: "Start Timer…"
         case .running: "Pause Timer"
         case .onBreak: "Resume Timer"
         }
@@ -883,6 +937,7 @@ final class AppController {
         guard [.editStudySession, .deleteStudySession].contains(action), acceptsInput, !isShowingShortcuts,
               sessionDraft == nil, store.sessions[id] != nil else { return }
         cancelPageName()
+        cancelStudyLength()
         if store.focus == .capturing { transition(.captureDismissed) }
         selectStudySession(id, on: day)
         perform(action)
@@ -1092,6 +1147,17 @@ final class AppController {
         write(FocusMachine.next(store.focus, on: event))
     }
 
+    /// Hand the keyboard to a field of the window's own, as the sidebar's name field and
+    /// the quick start card's length field take it.
+    func transitionToCapture() {
+        transition(.focusCapture)
+    }
+
+    /// Hand the keyboard to the list.
+    func focusTheList() {
+        transition(.focusList)
+    }
+
     /// The only writer of `store.focus`.
     ///
     /// An inline edit holds a ``TaskStore/beginInteraction()`` open so a day roll cannot
@@ -1102,6 +1168,9 @@ final class AppController {
     /// by any one of them would defer the day roll forever.
     private func write(_ next: FocusMode) {
         guard next != store.focus else { return }
+        // The quick start card's length field holds the keyboard only while capturing, so
+        // it closes whenever the keyboard goes anywhere else.
+        if next != .capturing { dropStudyLength() }
         if store.focus.editingTaskID != nil, next.editingTaskID == nil {
             inlineEditText = ""
             subtaskDraft = nil
@@ -1600,6 +1669,7 @@ struct TickCommands: Commands {
 
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
+            item(MenuTitle.with("Start", key: "Return"), .startStudy)
             item("Stop Timer", .stopTimer)
             Divider()
             item("Add Time…", .addStudyTime)

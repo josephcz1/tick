@@ -79,6 +79,11 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
+        // A capture bar that goes away while it holds the keyboard, as when Tick opens on
+        // the Study view, hands it to the list, so `Return` and `Space` reach the card.
+        .onChange(of: controller.isCaptureBarHidden, initial: true) { _, hidden in
+            if hidden { controller.leaveTheHiddenCaptureBar() }
+        }
         .sheet(isPresented: Binding(get: { controller.sessionDraft != nil },
                                     set: { if !$0 { controller.cancelSessionDraft() } })) {
             SessionEditorSheet(controller: controller)
@@ -118,7 +123,8 @@ struct RootContent: View {
         return (lines + ["You can undo this."]).joined(separator: " ")
     }
 
-    /// The capture bar, the list or the Study view, and the footer.
+    /// The capture bar, the list or the Study view, and the footer. The Study view has no
+    /// capture bar.
     private var main: some View {
         VStack(spacing: 0) {
             if let message = controller.persistenceMessage {
@@ -130,9 +136,13 @@ struct RootContent: View {
                     .background(Color.orange.opacity(0.2))
                     .accessibilityIdentifier("persistence-status")
             }
-            CaptureBar(controller: controller)
-                .disabled(!controller.acceptsInput)
-            hairline
+            // The Study view lists no task, so it has no capture bar; a search opened there
+            // shows the bar with its field, over its matches.
+            if !controller.isCaptureBarHidden {
+                CaptureBar(controller: controller)
+                    .disabled(!controller.acceptsInput)
+                hairline
+            }
             // A search shows every list's tasks, so it has no page to head.
             if let tag = store.destination.pageTag, !store.isSearching {
                 PageHeaderView(controller: controller, tag: tag)

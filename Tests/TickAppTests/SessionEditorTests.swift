@@ -62,11 +62,14 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertFalse(controller.handle(delete), "nothing picked")
         controller.selectStudySession(session.id, on: session.startedAt)
         XCTAssertFalse(controller.handle(KeyChord(.delete)), "a bare Delete destroys nothing")
-        controller.perform(.focusCapture)
-        XCTAssertFalse(controller.handle(delete), "the capture field's own Cmd-Delete")
+        // The Study view has no capture bar; a search opened over it shows its field.
+        controller.perform(.beginFilter)
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertFalse(controller.handle(delete), "the search field's own Cmd-Delete")
         XCTAssertNotNil(store.sessions[session.id])
 
-        controller.perform(.clearCaptureAndBrowse)
+        controller.perform(.clearFilter)
+        XCTAssertEqual(store.focus, .browsing)
         XCTAssertTrue(controller.handle(delete))
         XCTAssertNil(store.sessions[session.id])
         XCTAssertNil(controller.selectedSessionID, "let go with its session")
@@ -106,14 +109,17 @@ final class SessionEditorTests: XCTestCase {
     // MARK: - The right-click menu
 
     /// A session's right-click Edit Session… and Delete Session pick it first, showing its
-    /// day, as a click would, then run the Study menu's own action; a capture draft is kept.
+    /// day, as a click would, then run the Study menu's own action; a capture draft kept for
+    /// the lists is kept, and a length being typed on the card moves on.
     func testTheRightClickMenuPicksItsSessionThenEditsOrDeletesIt() throws {
         let store = fixture()
         let controller = studyView(store)
         let tuesday = try XCTUnwrap(store.sessions.values.first { $0.startedAt == AppFixtures.date(2026, 9, 22, 15, 30) })
-        controller.perform(.focusCapture)
         controller.captureText = "half typed"
+        controller.beginStudyLength()
+        controller.studyLengthDraft = "5"
         controller.perform(.editStudySession, onSession: tuesday.id, on: tuesday.startedAt)
+        XCTAssertFalse(controller.isEditingStudyLength, "the length field moved on")
         XCTAssertEqual(controller.selectedSessionID, tuesday.id)
         XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22), "its day shown")
         XCTAssertEqual(controller.sessionDraft?.target, .session(tuesday.id))

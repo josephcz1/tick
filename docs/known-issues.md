@@ -27,6 +27,13 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
 - A session left running with no Mac timing it, as when the other Mac undoes the delete of a session after this Mac's timer has moved on, is never ended by itself: it is marked in the day list, and Set End in its editor gives it an end.
   The other Mac cannot tell such a session from one the first Mac is timing, and shows it as `Running on another Mac`.
 - The preview's menu bar item idles as `clock.badge`, which reads a little like a notification dot; Joseph should say whether it is the mark he wants.
+- A timer's `Glass` sound and its notification at zero have not been heard or seen in a real bundle.
+  Tests hold when they come and what the notification says through an injected notifier and sound, and never post a real one; the system's notifications exist only for a Tick running from its bundle, so a build run any other way says nothing.
+- In the evidence the quick start card's Start and Resume are drawn grey rather than in the accent colour.
+  That is the test process, which is never the active app, so AppKit draws its prominent buttons as in an inactive app; in Tick's own window they are the system's default buttons.
+- A timer's end at zero is no undo step, so `Cmd-Z` after it undoes the Start or Resume before it, which deletes that stretch's session, as it would have before zero.
+- The menu bar's label still counts the running session alone, not the run's total or a timer's time left; slice 4 of [Two Lists and Quick Study](plans/2026-10-22-two-lists-and-quick-study.md) changes it.
+  Its beat now keeps to the run's whole seconds, so after a break its clock can show a second up to a second late, never skipping one.
 - Format 3 stops a Mac still on format 2: once this ships, Joseph's MacBook Air says "Update Tick on this Mac to sync." until it updates, as it did for format 2.
 
 ## Fixed

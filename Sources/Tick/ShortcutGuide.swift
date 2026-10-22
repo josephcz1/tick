@@ -36,6 +36,9 @@ struct ShortcutBinding: Hashable, Sendable {
     let action: AppAction
     let contexts: [ShortcutContext]
     var isSystemWide = false
+    /// `true` for a chord that means `action` only with no task selected, as on the Study
+    /// view, which lists none: `Return` and `Space` there are its quick start card's.
+    var withoutSelection = false
 }
 
 /// The five headings of the sheet, in display order.
@@ -145,8 +148,12 @@ enum ShortcutGuide {
     ]
 
     private static let studyTimer: [ShortcutEntry] = [
-        entry(.studyTimer, "Start, pause or resume",
+        entry(.studyTimer, "Show the timer, or pause and resume",
               bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
+        // On the Study view, which lists no task: Return starts, Space is the card's button.
+        entry(.studyTimer, "Start, or pause and resume",
+              ShortcutBinding(chord: KeyChord(.return), action: .startStudy, contexts: [.list], withoutSelection: true),
+              ShortcutBinding(chord: KeyChord(.space), action: .toggleStudy, contexts: [.list], withoutSelection: true)),
         entry(.studyTimer, "Earlier or later day",
               bind(KeyChord(.leftArrow), .stepStudyDay(delta: -1)),
               bind(KeyChord(.rightArrow), .stepStudyDay(delta: 1))),

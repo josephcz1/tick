@@ -1467,7 +1467,7 @@ final class NativeEvidenceTests: XCTestCase {
         height = 1_000
         _ = try await frames("03-narrowest-week-open-tall")
         width = 1_180
-        height = 940
+        height = 1_240
         controller.toggleStudyWeek()
         XCTAssertFalse(controller.isStudyWeekOpen)
         let wideClosed = try await frames("04-wide-week-closed")
@@ -1578,7 +1578,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.toggleStudyWeek()
         XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
         width = 1_180
-        height = 940
+        height = 1_240
         let shared = store.studyWeek(containing: store.now)
         XCTAssertEqual(shared.hours, hours, "the overlaps fit the axis measured above")
         let inside = try XCTUnwrap(shared.placedBlocks.first { $0.session.id == overlaps[0].id })
@@ -1616,6 +1616,117 @@ final class NativeEvidenceTests: XCTestCase {
         window.appearance = NSAppearance(named: .aqua)
         let nothing = try recognizedText(light)
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
+    }
+
+    /// The quick start card, two lists and quick study slice 3: ready as a stopwatch and as a
+    /// timer, a length being typed and one picked, a running stopwatch, a running timer, a
+    /// break and `Done`, at the narrowest window with the sidebar and wide, light and dark.
+    /// The window says it is key, as Tick's is when used, so Start is drawn as it is there.
+    func testTheQuickStartCard() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("quick-start-card")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let (store, undo) = StudyFixtures.store(running: false)
+        _ = undo
+        let start = store.now
+        func at(_ seconds: TimeInterval) {
+            store.clock = FixedClock(now: start.addingTimeInterval(seconds), calendar: AppFixtures.calendar)
+        }
+        let controller = AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
+        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: 45 * 60)
+        controller.perform(.show(.study))
+        XCTAssertTrue(controller.isCaptureBarHidden)
+        _ = NSApplication.shared
+        var width = Theme.windowMinWidth(sidebar: true)
+        let height = Theme.windowMinHeight
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = KeyLookingWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            window.setContentSize(NSSize(width: width, height: height))
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, width: width, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        let ready = try await frames("01-ready-stopwatch")
+        for text in ["World History", "Organic Chemistry", "No class", "Homework", "Stopwatch", "Timer", "0:00:00", "Start"] {
+            XCTAssertTrue(ready.contains(text), "\(text) is on the card: \(ready)")
+        }
+        XCTAssertFalse(ready.contains("What needs doing?"), "no capture bar: \(ready)")
+
+        controller.pickStudyClass("chem")
+        controller.pickStudyKind(.homework)
+        controller.pickStudyMode(.timer)
+        let timer = try await frames("02-ready-timer")
+        for text in ["25m", "45m", "1h", "2h", "0:45:00"] {
+            XCTAssertTrue(timer.contains(text), "\(text): \(timer)")
+        }
+
+        controller.beginStudyLength()
+        controller.studyLengthDraft = "1h 15m"
+        let typing = try await frames("03-typing-a-length")
+        XCTAssertTrue(typing.contains("1h 15m"), typing)
+        controller.commitStudyLength(andStart: false)
+        let custom = try await frames("04-ready-custom-length")
+        XCTAssertTrue(custom.contains("1:15:00") && custom.contains("1h 15m"), custom)
+        controller.pickStudyLength(45 * 60)
+
+        // A stopwatch: World History as Study, twelve minutes in, then a break and on again.
+        controller.pickStudyClass("history")
+        controller.pickStudyKind(.study)
+        controller.pickStudyMode(.stopwatch)
+        controller.perform(.startStudy)
+        at(TimeInterval(754))
+        let stopwatch = try await frames("05-running-stopwatch")
+        XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Pause") && stopwatch.contains("Stop"), stopwatch)
+        XCTAssertTrue(stopwatch.contains("World History") && stopwatch.contains("Stopwatch"), "the setup as text: \(stopwatch)")
+        controller.perform(.stopTimer)
+
+        // A timer: Organic Chemistry Homework, 45 minutes, 17 minutes worked.
+        store.studySetup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        at(20 * 60)
+        controller.perform(.startStudy)
+        at(TimeInterval(2_241))
+        let running = try await frames("06-running-timer")
+        XCTAssertTrue(running.contains("0:27:39") && running.contains("45m timer"), running)
+
+        controller.perform(.toggleStudy)
+        at(TimeInterval(2_551))
+        let onBreak = try await frames("07-on-a-break")
+        XCTAssertTrue(onBreak.contains("0:27:39") && onBreak.contains("5:10") && onBreak.contains("Resume"), onBreak)
+
+        controller.perform(.toggleStudy)
+        at(3 * 3_600)
+        controller.studyTicker.tick()
+        XCTAssertEqual(controller.studyCardPhase, .done)
+        let done = try await frames("08-done")
+        XCTAssertTrue(done.contains("Done") && done.contains("0:00:00") && done.contains("Start"), done)
+
+        width = 1_180
+        _ = try await frames("09-wide-done")
+        controller.perform(.startStudy)
+        at(TimeInterval(11_345))
+        _ = try await frames("10-wide-running-timer")
     }
 
     /// Fixing the record, slice 5: a day's sessions with one picked by a real click and its
@@ -2741,7 +2852,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         // A taller window shows the whole list in a card that hugs it, with no scroller.
-        let tall: CGFloat = 880
+        let tall: CGFloat = 920
         window.setContentSize(NSSize(width: Theme.windowMinWidth, height: tall))
         for (dark, name) in [(false, "03-tall-light.png"), (true, "04-tall-dark.png")] {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

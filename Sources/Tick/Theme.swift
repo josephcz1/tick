@@ -346,6 +346,43 @@ enum Theme {
     /// The plus of the day list's `Add Time…` row.
     static let studyAddTimeGlyphSize: CGFloat = 11
 
+    // The quick start card, at the top of the Study view: a faint rounded panel inset from
+    // the window's edges as rows are, its choices in rows of chips, then the clock and its
+    // buttons centred under them.
+    static let studyCardMargin: CGFloat = rowLeadingPadding
+    static let studyCardPadding: CGFloat = 14
+    static let studyCardRadius: CGFloat = 10
+    static let studyCardFillOpacity: Double = 0.03
+    static let studyCardBorderOpacity: Double = separatorOpacity
+    /// Between the rows of chips, and between chips in a row.
+    static let studyCardRowSpacing: CGFloat = 8
+    static let studyChipSpacing: CGFloat = 6
+    /// Between the kind's chips and the lengths, which follow the mode's on its row.
+    static let studyChipGroupGap: CGFloat = 14
+    /// A chip: a neutral pill, picked by a fill as the sidebar's selection is, never by
+    /// colour; a class's chip leads with its tag's dot.
+    static let studyChipHeight: CGFloat = 22
+    static let studyChipPaddingX: CGFloat = 9
+    static let studyChipRadius: CGFloat = 6
+    static let studyChipFontSize: CGFloat = 12
+    static let studyChipDotSize: CGFloat = 7
+    static let studyChipDotGap: CGFloat = 5
+    static let studyChipMaxWidth: CGFloat = 170
+    static let studyChipBorderOpacity: Double = 0.12
+    static let studyChipPickedOpacity: Double = 0.09
+    static let studyChipHoverOpacity: Double = sidebarHoverOpacity
+    /// The length field, a chip that takes typing.
+    static let studyLengthFieldWidth: CGFloat = 58
+    /// The clock: large light digits, each the same width, so it never jiggles.
+    static let studyDialFontSize: CGFloat = 52
+    static let studyDialTopPadding: CGFloat = 12
+    /// The line under the digits saying `Done` or how long the break has been.
+    static let studyDialCaptionHeight: CGFloat = 16
+    static let studyDialCaptionFontSize: CGFloat = 12
+    static let studyCardButtonWidth: CGFloat = 92
+    static let studyCardButtonSpacing: CGFloat = 10
+    static let studyCardButtonTopPadding: CGFloat = 10
+
     // The session editor, Edit Session… and Add Time…: a sheet on the window.
     static let sessionEditorWidth: CGFloat = 340
     static let sessionEditorPadding: CGFloat = 20

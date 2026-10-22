@@ -97,34 +97,71 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(store.destination, .page("calc"), "Cmd-4 is still the first page")
     }
 
-    /// The Study view lists no task: a key that acts on a row finds none, the footer counts
-    /// none, and the capture field and a search work as anywhere, the capture landing where
-    /// its words say and the search showing every list's matches.
-    func testTheStudyViewListsNoTaskAndCaptureAndSearchStillWork() throws {
+    /// The Study view lists no task and has no capture bar: a key that acts on a row finds
+    /// none, the footer counts none, the list holds the keyboard, a typed letter is nobody's,
+    /// `Cmd-N` shows the Inbox with its field ready, and a search shows its field over the
+    /// Study view and every list's matches in its place.
+    func testTheStudyViewListsNoTaskHasNoCaptureBarAndSearchStillWorks() throws {
         let store = fixture()
         let controller = makeController(store)
         controller.perform(.show(.scheduled))
         store.selectedTaskID = store.orderedTaskIDs().first
         XCTAssertNotNil(store.selectedTaskID)
+        controller.perform(.focusCapture)
+        controller.captureText = "half typed"
         controller.perform(.show(.study))
         XCTAssertEqual(store.orderedTaskIDs(), [])
         XCTAssertNil(store.selectedTaskID, "no hidden row stays selected for Space or a date key")
         XCTAssertFalse(controller.canPerform(.toggleComplete))
         XCTAssertEqual(store.openCountOnScreen, 0)
         XCTAssertFalse(store.offersClearDone)
+        XCTAssertTrue(controller.isCaptureBarHidden)
+        XCTAssertEqual(store.focus, .browsing, "the list holds the keyboard, though the field had it")
+        XCTAssertEqual(controller.captureText, "half typed", "the draft waits for the lists")
 
-        controller.perform(.focusCapture)
-        controller.captureText = "buy flashcards"
-        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "Inbox")
-        controller.perform(.commitCapture(verbatim: false))
-        XCTAssertTrue(store.tasks.contains { $0.title == "buy flashcards" }, "added, to the Inbox")
-        XCTAssertNil(store.selectedTaskID, "nothing selected that the window does not show")
+        XCTAssertFalse(controller.handle(.letter("b")), "a letter is nobody's, and goes through")
+        XCTAssertEqual(controller.captureText, "half typed")
         XCTAssertEqual(store.destination, .study)
 
+        XCTAssertTrue(controller.handle(.letter("n", .command)))
+        XCTAssertEqual(store.destination, .inbox, "Cmd-N shows the Inbox")
+        XCTAssertEqual(store.focus, .capturing)
+        XCTAssertFalse(controller.isCaptureBarHidden)
+        controller.captureText = "buy flashcards"
+        controller.perform(.commitCapture(verbatim: false))
+        XCTAssertTrue(store.tasks.contains { $0.title == "buy flashcards" }, "added, to the Inbox")
+
+        controller.perform(.show(.study))
         controller.perform(.beginFilter)
+        XCTAssertFalse(controller.isCaptureBarHidden, "a search shows its field")
+        XCTAssertEqual(store.focus, .capturing)
         store.filterText = "chapter"
         XCTAssertTrue(store.isSearching)
+        XCTAssertFalse(controller.isStudyViewShown, "its matches stand in for the Study view")
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.title), ["read chapter 5 #history"])
+        controller.perform(.clearFilter)
+        controller.perform(.clearFilter)
+        XCTAssertTrue(controller.isCaptureBarHidden, "closing the search hides the bar again")
+        XCTAssertEqual(store.focus, .browsing)
+    }
+
+    /// Tick opening on the Study view, its capture field holding the keyboard as at every
+    /// launch, hands the keyboard to the list once it is drawn, so `Return` reaches the card.
+    func testOpeningOnTheStudyViewHandsTheKeyboardToTheList() async throws {
+        let store = fixture(running: false)
+        store.destination = .study
+        let controller = makeController(store)
+        XCTAssertEqual(store.focus, .capturing, "as at launch")
+        let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        await settle(host)
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+        XCTAssertNotEqual(store.studyTimer, .idle, "Return started the card's setup")
     }
 
     /// The Study view holds no rows, so a drag has nothing to pick up there and the drop

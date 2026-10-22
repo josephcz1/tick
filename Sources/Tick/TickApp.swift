@@ -67,7 +67,9 @@ final class AppEnvironment {
             openDatabase: { try TaskDatabase.open(at: databaseURL.get()) },
             session: session,
             sync: sync,
-            flavor: flavor)
+            flavor: flavor,
+            studyNotifier: SystemStudyNotifier(),
+            studySound: SystemStudySound())
     }
 
     /// The scene id of the one window.
@@ -139,7 +141,9 @@ final class AppEnvironment {
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
         session: (any SessionState)? = UserDefaultsSessionState(),
         sync: AppSyncConfiguration? = nil,
-        flavor: AppFlavor = .standard
+        flavor: AppFlavor = .standard,
+        studyNotifier: any StudyNotifier = QuietStudyNotifier(),
+        studySound: any StudySound = QuietStudySound()
     ) {
         self.flavor = flavor
         self.syncConfiguration = sync
@@ -167,7 +171,9 @@ final class AppEnvironment {
             session: session
         )
         self.store = store
-        self.controller = AppController(store: store, flavor: flavor)
+        // A timer's sound and notification are the app's alone: an environment a test
+        // builds stays quiet.
+        self.controller = AppController(store: store, flavor: flavor, studyNotifier: studyNotifier, studySound: studySound)
         self.dockBadge = DockBadge(store: store)
         controller.isPersistenceReady = false
         controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"

@@ -2,7 +2,8 @@ import Foundation
 
 /// The facts about the app that have to outlive the process but are not task data: when
 /// it was last running, which colour each `#tag` wears, which list the window shows,
-/// whether the sidebar is hidden, and the study timer's break.
+/// whether the sidebar is hidden, and the study timer's break and when it was last seen
+/// timing.
 ///
 /// None belongs in the task table, whose columns are the task and nothing else. They
 /// are small values the window remembers between launches, which is what `UserDefaults`
@@ -31,6 +32,10 @@ public protocol SessionState: AnyObject {
     /// The study timer's break, or `nil` when it is not on one. This Mac's alone, so it
     /// lives here rather than in the synced tables. See ``StudyBreak``.
     var studyBreak: StudyBreak? { get set }
+
+    /// The last instant Tick was seen timing a session, or `nil`. This Mac's alone, like
+    /// the break. See ``TimerSeen``.
+    var timerSeen: TimerSeen? { get set }
 }
 
 /// ``SessionState`` in `UserDefaults`. The app's implementation.
@@ -42,6 +47,7 @@ public final class UserDefaultsSessionState: SessionState {
     private let destinationKey: String
     private let sidebarKey: String
     private let studyBreakKey: String
+    private let timerSeenKey: String
 
     public init(
         defaults: UserDefaults = .standard,
@@ -49,7 +55,8 @@ public final class UserDefaultsSessionState: SessionState {
         tagColorsKey: String = "tick.tagColors",
         destinationKey: String = "tick.destination",
         sidebarKey: String = "tick.sidebarHidden",
-        studyBreakKey: String = "tick.studyBreak"
+        studyBreakKey: String = "tick.studyBreak",
+        timerSeenKey: String = "tick.timerSeen"
     ) {
         self.defaults = defaults
         self.key = key
@@ -57,6 +64,7 @@ public final class UserDefaultsSessionState: SessionState {
         self.destinationKey = destinationKey
         self.sidebarKey = sidebarKey
         self.studyBreakKey = studyBreakKey
+        self.timerSeenKey = timerSeenKey
     }
 
     public var lastSeenAt: Date? {
@@ -102,6 +110,20 @@ public final class UserDefaultsSessionState: SessionState {
                 return defaults.removeObject(forKey: studyBreakKey)
             }
             defaults.set(data, forKey: studyBreakKey)
+        }
+    }
+
+    /// Kept as JSON, like the break, and read as none when this build cannot read it.
+    public var timerSeen: TimerSeen? {
+        get {
+            guard let data = defaults.data(forKey: timerSeenKey) else { return nil }
+            return try? JSONDecoder().decode(TimerSeen.self, from: data)
+        }
+        set {
+            guard let newValue, let data = try? JSONEncoder().encode(newValue) else {
+                return defaults.removeObject(forKey: timerSeenKey)
+            }
+            defaults.set(data, forKey: timerSeenKey)
         }
     }
 }

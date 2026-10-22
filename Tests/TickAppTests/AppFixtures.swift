@@ -90,4 +90,5 @@ final class RememberedSession: SessionState {
     var destination: Destination?
     var isSidebarHidden = false
     var studyBreak: StudyBreak?
+    var timerSeen: TimerSeen?
 }

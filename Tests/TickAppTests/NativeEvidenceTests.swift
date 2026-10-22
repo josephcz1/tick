@@ -2722,6 +2722,170 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
+    /// The study timer's menu bar item idle, running, over an hour and on a break, and its
+    /// menu in each state with the classes Start offers, light and dark, for Tick and for
+    /// the preview.
+    ///
+    /// The menu bar itself follows the system's appearance and wallpaper, so the item's
+    /// label is drawn by the production code (``MenuBarLabel/apply(to:flavor:)``) on a
+    /// stand-in button over a strip the menu bar's height, in its light and dark colours,
+    /// beside a clock in the menu bar's font for scale. The menus are the real `NSMenu`s
+    /// the item opens, popped up and captured from the window server. One more frame
+    /// captures a real status item in the real menu bar, in whatever appearance it has.
+    func testTheMenuBarTimer() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("menu-bar-timer", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        let store = TaskStore(clock: AppFixtures.clock)
+        store.lastSeenAt = AppFixtures.now
+        for (tag, title) in [("history", "World History"), ("math", nil), ("chem", "Chemistry"), ("japan-trip", nil), ("art", nil)] {
+            XCTAssertNotNil(store.createPage(tag: tag, title: title))
+        }
+        // Earlier study, so Start has recent classes: Chemistry, then Math, then History.
+        for (tag, daysAgo) in [("history", 3), ("math", 2), ("chem", 1)] {
+            let start = AppFixtures.now.addingTimeInterval(-Double(daysAgo) * 86_400)
+            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + 3_600,
+                                             createdAt: start, updatedAt: start, timedHere: true))
+        }
+        let controller = AppController(store: store)
+        func advance(_ interval: TimeInterval) {
+            store.clock = FixedClock(now: store.now.addingTimeInterval(interval), calendar: AppFixtures.calendar)
+        }
+
+        // The menu bar's height on this screen, 37 pt beside a notch, where the status bar
+        // reports its classic 22.
+        let thickness = max(NSStatusBar.system.thickness, NSScreen.main.map { $0.frame.maxY - $0.visibleFrame.maxY } ?? 0)
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: thickness))
+        strip.wantsLayer = true
+        /// The light and dark menu bar over a plain wallpaper.
+        func stripColor(dark: Bool) -> CGColor {
+            (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.93, alpha: 1)).cgColor
+        }
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        // The menu bar draws a template image in its text colour; a button in a window that
+        // is never key would draw it dimmed.
+        button.contentTintColor = .labelColor
+        strip.addSubview(button)
+        let clockText = NSTextField(labelWithString: "Tue 22 Sep  10:00")
+        clockText.font = NSFont.menuBarFont(ofSize: 0)
+        clockText.textColor = .labelColor
+        strip.addSubview(clockText)
+        let window = NSWindow(contentRect: strip.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = strip
+        window.setFrameOrigin(NSPoint(x: 200, y: 400))
+        window.orderFrontRegardless()
+        defer { window.close() }
+
+        let scheduler = TickScheduler()
+        let preview = MenuBarTimer(store: store, controller: controller, flavor: .preview, button: NSButton(), scheduler: scheduler)
+        let timer = MenuBarTimer(store: store, controller: controller, flavor: .standard, button: button, scheduler: scheduler)
+        timer.start()
+
+        /// The strip in `dark` or light, the label as the timer has it now.
+        func label(_ name: String, expect text: String?) async throws {
+            for dark in [false, true] {
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                strip.layer?.backgroundColor = stripColor(dark: dark)
+                timer.tick()
+                button.sizeToFit()
+                button.setFrameOrigin(NSPoint(x: 16, y: ((thickness - button.frame.height) / 2).rounded()))
+                clockText.sizeToFit()
+                clockText.setFrameOrigin(NSPoint(x: strip.bounds.width - clockText.frame.width - 16,
+                                                 y: ((thickness - clockText.frame.height) / 2).rounded()))
+                await settle(strip)
+                await waitForFrames(strip)
+                let file = output.appendingPathComponent("item-\(name)-\(dark ? "dark" : "light").png")
+                try ContextMenuEvidenceDriver.snapshot(window, to: file)
+                if let text {
+                    let read = try recognizedText(file)
+                    XCTAssertTrue(read.contains(text), "\(name): \(read)")
+                }
+            }
+        }
+
+        /// The menu `owner` opens, or one of its submenus, popped up below the item.
+        func menu(_ name: String, of owner: MenuBarTimer, submenu: String? = nil, expect words: [String]) async throws {
+            for dark in [false, true] {
+                owner.rebuildMenu()
+                var shown = owner.menu
+                if let submenu {
+                    // The submenu's own items, moved into a menu of their own, since a menu
+                    // that is another's submenu does not pop up by itself.
+                    let inner = try XCTUnwrap(owner.menu.item(withTitle: submenu)?.submenu)
+                    shown = NSMenu(title: submenu)
+                    shown.autoenablesItems = false
+                    for item in inner.items {
+                        inner.removeItem(item)
+                        shown.addItem(item)
+                    }
+                }
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                strip.layer?.backgroundColor = stripColor(dark: dark)
+                shown.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                await settle(strip)
+                let file = output.appendingPathComponent("menu-\(name)-\(dark ? "dark" : "light").png")
+                let peek = MenuPeek(window: window, screenshot: file)
+                NotificationCenter.default.addObserver(peek, selector: #selector(MenuPeek.menuOpened(_:)),
+                                                       name: NSMenu.didBeginTrackingNotification, object: nil)
+                // Should the capture never run, the menu still closes, so the run never hangs.
+                let watchdog = Timer(timeInterval: 5, target: shown, selector: #selector(NSMenu.cancelTracking),
+                                     userInfo: nil, repeats: false)
+                RunLoop.main.add(watchdog, forMode: .eventTracking)
+                // Just below the strip, where a status item's menu opens.
+                shown.popUp(positioning: nil, at: NSPoint(x: button.frame.minX, y: -6), in: strip)
+                watchdog.invalidate()
+                NotificationCenter.default.removeObserver(peek)
+                if let error = peek.error { throw error }
+                let read = try recognizedText(file)
+                for word in words {
+                    XCTAssertTrue(read.contains(word), "\(name) shows \(word): \(read)")
+                }
+            }
+        }
+
+        try await label("1-idle", expect: nil)
+        XCTAssertEqual(button.title, "")
+        try await menu("1-idle", of: timer, expect: ["Start Study", "Start Homework"])
+        try await menu("2-start-study", of: timer, submenu: "Start Study",
+                       expect: ["Chemistry", "Math", "World History", "Art", "Japan trip", "No class"])
+
+        store.startTimer(page: "history", kind: .study)
+        advance(42)
+        try await label("2-running", expect: "0:42")
+        try await menu("3-running", of: timer, expect: ["World History", "Pause", "Stop", "Start Study"])
+        advance(3_600 + 5 * 60)
+        try await label("3-running-over-an-hour", expect: "1:05:42")
+
+        store.pauseTimer()
+        advance(310)
+        try await label("4-on-a-break", expect: "Break 5:10")
+        try await menu("4-on-a-break", of: timer, expect: ["World History", "Resume", "Stop"])
+
+        try await menu("5-preview-on-a-break", of: preview, expect: ["Tick Preview", "Resume"])
+
+        // A real status item in the real menu bar, as it shows on this Mac now.
+        store.resumeTimer()
+        advance(42)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let real = try XCTUnwrap(item.button)
+        MenuBarLabel(store.studyTimer, now: store.now).apply(to: real, flavor: .standard)
+        await settle(real)
+        await waitForFrames(real)
+        if let itemWindow = real.window {
+            let file = output.appendingPathComponent("item-real-menu-bar-running.png")
+            try ContextMenuEvidenceDriver.snapshot(itemWindow, to: file)
+            XCTAssertTrue(try recognizedText(file).contains("0:42"), "the real item shows the time")
+        }
+        withExtendedLifetime(preview) {}
+    }
+
     /// Let the native renderer present 30 frames, so an animation that started has ended
     /// before a screenshot.
     private func waitForFrames(_ view: NSView) async {

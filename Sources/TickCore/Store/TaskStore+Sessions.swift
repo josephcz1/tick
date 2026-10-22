@@ -162,12 +162,36 @@ extension TaskStore {
     /// How long it ran while Tick was away cannot be known, so it keeps the time it had run
     /// when Tick was last seen running, and counts on from now: its start moves to now less
     /// that time, never less than none.
+    ///
+    /// Tick was last seen at the later of ``lastSeenAt``, which a quit writes, and the
+    /// timer's own sighting of this session (``timerSeen``), which the menu bar writes once
+    /// a minute while it runs, so a crash keeps the time to within a minute.
     func settleClockSetBackWhileAway() {
         for running in runningHereIDs.compactMap({ sessions[$0] }) where running.startedAt > now {
-            let ranBefore = max(0, (lastSeenAt ?? running.startedAt).timeIntervalSince(running.startedAt))
+            let sighting = timerSeen.flatMap { $0.sessionID == running.id ? $0.at : nil }
+            let seen = [lastSeenAt, sighting].compactMap { $0 }.max() ?? running.startedAt
+            let ranBefore = max(0, seen.timeIntervalSince(running.startedAt))
             TickLog.store.info("the clock was set back past the running session while Tick was away")
             move(running, startingAt: now.addingTimeInterval(-ranBefore))
         }
+    }
+
+    /// How often ``noteTimerSeen()`` writes, at most.
+    static let timerSeenInterval: TimeInterval = 60
+
+    /// Remember that this Mac's timer is running its session now, so a crash followed by
+    /// the clock being set back past its start still keeps the time it had run (see
+    /// ``settleClockSetBackWhileAway()``).
+    ///
+    /// Cheap to call every second, as the menu bar's clock does: it writes only for a
+    /// session it has not seen yet, once ``timerSeenInterval`` has passed since the last
+    /// sighting, or when the clock reads before that sighting, so the defaults are written
+    /// at most once a minute. Does nothing while no session runs here.
+    public func noteTimerSeen() {
+        guard let running = runningSession else { return }
+        if let seen = timerSeen, seen.sessionID == running.id,
+           (0..<Self.timerSeenInterval).contains(now.timeIntervalSince(seen.at)) { return }
+        timerSeen = TimerSeen(sessionID: running.id, at: now)
     }
 
     /// Move a session's start without an undo step, sending the new start to the other Mac.

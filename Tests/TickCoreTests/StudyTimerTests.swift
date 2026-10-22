@@ -435,6 +435,130 @@ final class StudyTimerTests: XCTestCase {
         XCTAssertEqual(store.sessions[started.id]?.length(now: store.now), minutes(45))
     }
 
+    /// The clock being kept in time wobbles it by under a second; only a reading 2 seconds
+    /// or more away from the time that passed is the clock being set.
+    func testAClockWobbleOfASecondLeavesTheStartAndTwoSecondsMoveIt() async throws {
+        let store = try await makeStore()
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        advance(store, by: minutes(10))
+        setTime(store, by: -1)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.runningSession?.startedAt, started.startedAt, "a 1 s wobble leaves the start alone")
+        setTime(store, by: 1.999)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.runningSession?.startedAt, started.startedAt, "nor does one just under 2 s")
+
+        setTime(store, by: -2)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.runningSession?.startedAt, started.startedAt.addingTimeInterval(-2), "2 s moves it")
+        setTime(store, by: 2)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(store.runningSession?.startedAt, started.startedAt, "and back")
+    }
+
+    /// Each Mac times its own work: the clock being set here moves only the session this
+    /// Mac's timer runs, never the one the other Mac is timing, which that Mac follows.
+    func testTheFollowLeavesASessionTheOtherMacIsTimingAlone() async throws {
+        let macs = try await TwoMacs.make()
+        let theirs = try XCTUnwrap(macs.b.store.startTimer(page: "math", kind: .homework))
+        try await macs.sync()
+        let ours = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+        XCTAssertTrue(macs.a.store.sessions[theirs.id]?.isRunning ?? false, "B's session runs on A too")
+
+        macs.a.advance(by: minutes(30))
+        guard let clock = macs.a.store.clock as? FixedClock else { return XCTFail("a fixed clock") }
+        macs.a.store.clock = clock.settingTime(by: -3_600)
+        macs.a.store.rollDayForwardIfNeeded()
+
+        XCTAssertEqual(macs.a.store.runningSession?.startedAt, ours.startedAt.addingTimeInterval(-3_600), "A's own moves")
+        XCTAssertEqual(macs.a.store.sessions[theirs.id]?.startedAt, theirs.startedAt, "B's is B's to follow")
+        XCTAssertEqual(macs.a.store.sessions[theirs.id]?.isRunning, true)
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.sessions[theirs.id]?.startedAt, theirs.startedAt, "and B never hears of a move")
+    }
+
+    /// The slice 1 review: a crash writes no `lastSeenAt`, so a clock then set back past
+    /// the running session's start would lose all it had run; the timer's own sighting,
+    /// written once a minute as the menu bar's clock ticks, keeps it to within a minute.
+    func testACrashThenAClockSetBackKeepsTheTimeTheTimerWasLastSeen() async throws {
+        let remembered = RememberedSession()
+        let database = try TaskDatabase.inMemory()
+        var store = try await makeStore(database: database, session: remembered)
+        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let writesBefore = remembered.timerSeenWrites
+        // The menu bar's clock ticks once a second for a minute and a half.
+        for _ in 0..<90 {
+            advance(store, by: 1)
+            store.noteTimerSeen()
+        }
+        XCTAssertEqual(remembered.timerSeenWrites - writesBefore, 2, "written once a minute, not every second")
+        XCTAssertEqual(remembered.timerSeen, TimerSeen(sessionID: started.id, at: Fixtures.now.addingTimeInterval(61)))
+        try await store.flush()
+
+        // Tick crashes, so no quit marks it seen, and the clock is set back three hours.
+        let relaunch = FixedClock(now: Fixtures.now.addingTimeInterval(95 - 3 * 3_600), calendar: Fixtures.calendar)
+        store = try await makeStore(clock: relaunch, database: database, session: remembered)
+        let running = try XCTUnwrap(store.runningSession)
+        XCTAssertEqual(running.id, started.id)
+        XCTAssertEqual(running.length(now: store.now), 61, "the time it had run when the timer was last seen")
+        XCTAssertEqual(remembered.timerSeen, TimerSeen(sessionID: started.id, at: relaunch.now), "seen again at launch")
+    }
+
+    /// A sighting names its session, so one left from a session since ended never counts
+    /// for the next; and it is written again as soon as the clock reads before it.
+    func testATimerSightingBelongsToItsSession() async throws {
+        let remembered = RememberedSession()
+        let store = try await makeStore(session: remembered)
+        store.noteTimerSeen()
+        XCTAssertNil(remembered.timerSeen, "nothing runs, so nothing is seen")
+        let first = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        store.noteTimerSeen()
+        XCTAssertEqual(remembered.timerSeen?.sessionID, first.id)
+        advance(store, by: 10)
+        let second = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
+        store.noteTimerSeen()
+        XCTAssertEqual(remembered.timerSeen, TimerSeen(sessionID: second.id, at: store.now), "a new session is seen at once")
+        setTime(store, by: -3_600)
+        store.noteTimerSeen()
+        XCTAssertEqual(remembered.timerSeen?.at, store.now, "a clock behind the sighting writes it again")
+    }
+
+    func testTheTimerSightingIsRememberedInUserDefaults() throws {
+        let suite = "tick.tests.timerSeen.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let seen = TimerSeen(sessionID: UUID(), at: Date(timeIntervalSinceReferenceDate: 812_345_678.25))
+
+        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).timerSeen)
+        UserDefaultsSessionState(defaults: defaults).timerSeen = seen
+        XCTAssertEqual(UserDefaultsSessionState(defaults: defaults).timerSeen, seen)
+        UserDefaultsSessionState(defaults: defaults).timerSeen = nil
+        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).timerSeen)
+        defaults.set(Data("not a sighting".utf8), forKey: "tick.timerSeen")
+        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).timerSeen, "unreadable reads as none")
+    }
+
+    /// The app's monotonic clock: it never goes back, and it counts the time the Mac
+    /// sleeps, so it never reads less than the uptime that stops while the Mac sleeps, and
+    /// agrees with `mach_continuous_time`, which counts sleep too, to within the few parts
+    /// per million by which `CLOCK_MONOTONIC` keeps the wall clock's corrected rate (6 s in
+    /// 18 days on this Mac). The clock is read, never waited on.
+    ///
+    /// On a Mac that has slept longer than that allowance since it started, a clock that
+    /// stops during sleep, such as `CLOCK_UPTIME_RAW`, fails the last check.
+    func testTheSystemClocksUptimeCountsSleepAndNeverGoesBack() {
+        let clock = SystemClock()
+        let awake = ProcessInfo.processInfo.systemUptime
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let first = clock.uptime
+        let continuous = Double(mach_continuous_time()) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+        let second = clock.uptime
+        XCTAssertGreaterThanOrEqual(second, first, "never goes back")
+        XCTAssertGreaterThanOrEqual(first, awake, "counts at least the time awake")
+        XCTAssertEqual(first, continuous, accuracy: max(1, continuous * 1e-5), "counts the time asleep too, as mach_continuous_time does")
+    }
+
     func testTheMovedStartReachesTheOtherMac() async throws {
         let macs = try await TwoMacs.make()
         let started = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))

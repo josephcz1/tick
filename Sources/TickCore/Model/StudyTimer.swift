@@ -46,3 +46,24 @@ public struct StudyBreak: Hashable, Sendable, Codable {
 }
 
 extension StudySession.Kind: Codable {}
+
+/// The last instant Tick was seen timing a session: what a running session keeps when the
+/// clock was set back past its start while Tick was not running, after a crash as much as
+/// after a quit.
+///
+/// Written at most once a minute while the session runs (see
+/// ``TaskStore/noteTimerSeen()``), and remembered between launches in ``SessionState``.
+/// It names its session, so a sighting of a session that has since ended never counts
+/// for the next one.
+public struct TimerSeen: Hashable, Sendable, Codable {
+    /// The session this Mac's timer was running.
+    public var sessionID: UUID
+
+    /// When Tick last saw it running, on the clock as it read then.
+    public var at: Date
+
+    public init(sessionID: UUID, at: Date) {
+        self.sessionID = sessionID
+        self.at = at
+    }
+}

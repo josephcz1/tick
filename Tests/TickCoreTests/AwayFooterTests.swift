@@ -122,6 +122,11 @@ final class RememberedSession: SessionState {
     var destination: Destination?
     var isSidebarHidden = false
     var studyBreak: StudyBreak?
+    var timerSeen: TimerSeen? {
+        didSet { timerSeenWrites += 1 }
+    }
+    /// How many times ``timerSeen`` was written, to hold the timer to once a minute.
+    var timerSeenWrites = 0
 
     init(lastSeenAt: Date? = nil, tagColorSlots: [String: Int] = [:], destination: Destination? = nil) {
         self.lastSeenAt = lastSeenAt

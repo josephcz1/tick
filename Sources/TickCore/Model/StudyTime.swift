@@ -240,4 +240,18 @@ public enum StudyTime {
         guard hours > 0 else { return "\(rest)m" }
         return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m"
     }
+
+    /// A time as a running clock shows it, in the menu bar: `0:42` and `42:05` under an
+    /// hour, `1:05:42` from an hour on, so the seconds tick where totals count minutes.
+    /// Whole seconds are counted down, and no time, or less, reads `0:00`.
+    public static func clock(_ time: TimeInterval) -> String {
+        // Capped far past any real time, so a corrupt start centuries away cannot trap.
+        let seconds = Int(min(max(0, time), 1e15).rounded(.down))
+        let hours = seconds / 3_600
+        let minutes = seconds / 60 % 60
+        let rest = seconds % 60
+        let tail = (rest < 10 ? ":0" : ":") + String(rest)
+        guard hours > 0 else { return String(minutes) + tail }
+        return String(hours) + (minutes < 10 ? ":0" : ":") + String(minutes) + tail
+    }
 }

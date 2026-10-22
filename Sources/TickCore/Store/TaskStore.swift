@@ -101,6 +101,14 @@ public final class TaskStore {
         didSet { session?.studyBreak = studyBreak }
     }
 
+    /// The last instant this Mac's timer was seen running its session, written at most once
+    /// a minute by ``noteTimerSeen()`` and through to ``session``. Not observed: nothing on
+    /// screen shows it, and the menu bar notes it as its clock ticks.
+    @ObservationIgnored
+    public internal(set) var timerSeen: TimerSeen? {
+        didSet { session?.timerSeen = timerSeen }
+    }
+
     /// The last reading of the wall clock beside the clock that is never set, which
     /// ``followClockSetting()`` compares the next reading with to tell the time that really
     /// passed from the Mac's clock being set.
@@ -278,6 +286,7 @@ public final class TaskStore {
         self.tasks = tasks
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
         self.studyBreak = session?.studyBreak
+        self.timerSeen = session?.timerSeen
         self.clockReading = (clock.now, clock.uptime)
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
@@ -312,6 +321,7 @@ public final class TaskStore {
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
         // Before the roll, which moves `lastSeenAt` on to now.
         settleClockSetBackWhileAway()
+        noteTimerSeen()
         rollDayForwardIfNeeded()
         applyHeldIncoming()
     }

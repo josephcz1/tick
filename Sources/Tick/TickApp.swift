@@ -124,9 +124,16 @@ final class AppEnvironment {
     /// Re-creates the main window scene. Handed over by the root view, because
     /// `openWindow` is only reachable from inside a scene.
     ///
-    /// Closing the window normally quits Tick, so this is a safety net for the one case
-    /// where the app outlives its window: a quit that was held open by a failed save.
+    /// Closing the window leaves Tick running, its study timer in the menu bar, so this is
+    /// how Quick Capture and a click on the Dock icon bring the window back.
     var openMainWindow: (() -> Void)?
+
+    /// The study timer's item in the menu bar, from launch until quit. `nil` in tests,
+    /// which never put an item in the real menu bar.
+    private var statusItem: NSStatusItem?
+
+    /// What drives ``statusItem``'s label and menu.
+    private(set) var menuBarTimer: MenuBarTimer?
 
     init(
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
@@ -459,6 +466,13 @@ final class AppEnvironment {
     /// The window half lives here because it needs AppKit; the focus half is
     /// ``AppController/summonCapture()``, which runs the ordinary `Cmd-N` path.
     func summonQuickCapture() {
+        showMainWindow()
+        controller.summonCapture()
+    }
+
+    /// Bring Tick and its window forward: un-hiding, un-minimizing, or opening the window
+    /// again when it was closed, which leaves Tick running in the menu bar.
+    func showMainWindow() {
         let app = NSApplication.shared
         app.unhide(nil)
         app.activate(ignoringOtherApps: true)
@@ -469,10 +483,33 @@ final class AppEnvironment {
         } else if let openMainWindow {
             openMainWindow()
         } else {
-            TickLog.app.error("quick capture: no main window and no way to open one")
+            TickLog.app.error("no main window and no way to open one")
         }
+    }
 
-        controller.summonCapture()
+    // MARK: The menu bar timer
+
+    /// Put the study timer in the menu bar, for the life of the process. Idempotent.
+    ///
+    /// An `NSStatusItem` rather than SwiftUI's `MenuBarExtra`: a `MenuBarExtra` beside the
+    /// window's scene is documented as an app's primary scene, quitting the app when the
+    /// item is removed, and its label is a SwiftUI view whose colour and redraws Tick
+    /// cannot hold; the item's label here is plain AppKit, written once a second and
+    /// nowhere else, and its menu is plain values a test can read.
+    func showMenuBarTimer() {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "tick.studyTimer"
+        guard let button = item.button else {
+            TickLog.app.error("the menu bar gave the study timer no button")
+            NSStatusBar.system.removeStatusItem(item)
+            return
+        }
+        let timer = MenuBarTimer(store: store, controller: controller, flavor: flavor, button: button, scheduler: DelayScheduler())
+        item.menu = timer.menu
+        timer.start()
+        statusItem = item
+        menuBarTimer = timer
     }
 
     /// The main window, if it is on screen or in the Dock.
@@ -520,8 +557,9 @@ final class AppEnvironment {
 
 // MARK: - App delegate
 
-/// Exists for two reasons: termination has to wait for the write queue, and the global
-/// Quick Capture key has to be claimed at launch and released at quit.
+/// Exists for three reasons: termination has to wait for the write queue, the global
+/// Quick Capture key has to be claimed at launch and released at quit, and the study
+/// timer lives in the menu bar, so closing the window must leave Tick running.
 ///
 /// `applicationShouldTerminate` is the only hook that can hold the app open while an
 /// async flush finishes.
@@ -530,14 +568,24 @@ final class TickAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppEnvironment.shared.start()
         AppEnvironment.shared.registerQuickCaptureHotKey()
+        AppEnvironment.shared.showMenuBarTimer()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         AppEnvironment.shared.unregisterQuickCaptureHotKey()
     }
 
+    /// `false`: the study timer in the menu bar starts, pauses and stops with the window
+    /// closed, so closing it leaves Tick running, as a `Window` scene would otherwise quit.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    /// A click on the Dock icon with the window closed opens it again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows else { return true }
+        AppEnvironment.shared.showMainWindow()
+        return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

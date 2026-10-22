@@ -42,4 +42,42 @@ extension TaskStore {
     public func studyWeek(containing date: Date) -> StudyWeek {
         StudyWeek(of: sessions.values, containing: date, now: now, calendar: calendar)
     }
+
+    /// The classes Start offers: every page the sidebar lists, the ones timed most recently
+    /// first, so the class being worked through is always near the top.
+    ///
+    /// ``StudyClasses/recent`` holds up to `limit` pages with sessions, newest start first,
+    /// the other Mac's sessions included; ``StudyClasses/others`` the rest, in the sidebar's
+    /// order, so it never shuffles. A tag with sessions but no page is not offered.
+    public func studyClasses(recent limit: Int = 3) -> StudyClasses {
+        let pages = sidebarPages()
+        var latest: [String: Date] = [:]
+        for session in sessions.values {
+            guard let tag = session.pageTag else { continue }
+            latest[tag] = max(latest[tag] ?? session.startedAt, session.startedAt)
+        }
+        let recent = pages.filter { latest[$0.tag] != nil }
+            .sorted { lhs, rhs in
+                let (left, right) = (latest[lhs.tag] ?? .distantPast, latest[rhs.tag] ?? .distantPast)
+                return left == right ? lhs.tag < rhs.tag : left > right
+            }
+            .prefix(max(0, limit))
+        let recentTags = Set(recent.map(\.tag))
+        return StudyClasses(recent: Array(recent), others: pages.filter { !recentTags.contains($0.tag) })
+    }
+}
+
+/// The classes the timer's Start offers, as ``TaskStore/studyClasses(recent:)`` orders
+/// them: recent pages first, then all the others. No class is offered beside them.
+public struct StudyClasses: Hashable, Sendable {
+    /// The pages timed most recently, newest first.
+    public var recent: [SidebarPage]
+
+    /// Every other page, in the sidebar's order.
+    public var others: [SidebarPage]
+
+    public init(recent: [SidebarPage], others: [SidebarPage]) {
+        self.recent = recent
+        self.others = others
+    }
 }

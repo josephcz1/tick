@@ -390,4 +390,44 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertEqual(StudyTime.text(.nan), "0m")
         XCTAssertFalse(StudyTime.text(1e300).isEmpty, "a corrupt length cannot trap")
     }
+
+    /// The menu bar's running and break clocks count seconds, where totals count minutes.
+    func testARunningClockIsWrittenInMinutesAndSecondsThenHours() {
+        XCTAssertEqual(StudyTime.clock(42), "0:42")
+        XCTAssertEqual(StudyTime.clock(5 * 60 + 10), "5:10")
+        XCTAssertEqual(StudyTime.clock(42 * 60 + 5), "42:05")
+        XCTAssertEqual(StudyTime.clock(59 * 60 + 59.999), "59:59", "a second shows once it is over")
+        XCTAssertEqual(StudyTime.clock(3_600), "1:00:00")
+        XCTAssertEqual(StudyTime.clock(3_600 + 5 * 60 + 42), "1:05:42")
+        XCTAssertEqual(StudyTime.clock(10 * 3_600 + 59), "10:00:59")
+        XCTAssertEqual(StudyTime.clock(125 * 3_600), "125:00:00")
+        XCTAssertEqual(StudyTime.clock(0.99), "0:00")
+        XCTAssertEqual(StudyTime.clock(0), "0:00")
+        XCTAssertEqual(StudyTime.clock(-30), "0:00")
+        XCTAssertEqual(StudyTime.clock(.nan), "0:00")
+        XCTAssertFalse(StudyTime.clock(1e300).isEmpty, "a corrupt length cannot trap")
+    }
+
+    // MARK: - The classes Start offers
+
+    func testStartOffersRecentPagesFirstThenTheOthersInTheSidebarsOrder() {
+        let store = Fixtures.store()
+        for tag in ["history", "math", "art", "chem", "japan-trip"] {
+            XCTAssertNotNil(store.createPage(tag: tag, title: nil))
+        }
+        let timed: [(String, Double)] = [("chem", 1), ("math", 2), ("history", 3), ("art", 4), ("gone", 5), ("math", 0)]
+        for (tag, hoursAgo) in timed {
+            let start = Fixtures.now.addingTimeInterval(-hoursAgo * 3_600)
+            // One from the other Mac counts as recent as this Mac's own.
+            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: hoursAgo == 0 ? nil : start + 600,
+                                             createdAt: start, updatedAt: start, timedHere: tag != "art"))
+        }
+        store.upsertSession(StudySession(kind: .homework, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now))
+
+        let classes = store.studyClasses()
+        XCTAssertEqual(classes.recent.map(\.tag), ["math", "chem", "history"], "newest start first, three at most")
+        XCTAssertEqual(classes.others.map(\.displayName), ["Art", "Japan trip"], "the rest in the sidebar's order")
+        XCTAssertEqual(store.studyClasses(recent: 0).others.map(\.tag), store.sidebarPages().map(\.tag))
+        XCTAssertFalse((classes.recent + classes.others).contains { $0.tag == "gone" }, "a tag with no page is not offered")
+    }
 }

@@ -55,6 +55,7 @@ Its bundle id is `com.josephchen.tick.preview`, its name and executable are "Tic
 - Sync never starts and self-update never runs, so nothing reaches the `Tick Sync` folder or the other Mac.
 - Quick Capture is `Control-Option-Y`, and the File menu and the shortcut sheet show that chord, read from the flavor.
 - The window title says "Tick Preview".
+- The study timer's menu bar item calls itself "Tick Preview study timer" in its tooltip and to VoiceOver, and its menu begins with "Tick Preview" (see [The menu bar](#the-menu-bar)).
 
 `--seed` (with `--preview`) copies the real database into the preview's folder through SQLite's backup API on a read-only connection, then deletes every row of `sync_record`, `sync_outbox` and `sync_position` and every `sync_meta` key except `tagColors`.
 It copies the `tick.tagColors` default from the real Tick's domain, and refuses to replace an existing preview database without `--fresh`.
@@ -607,11 +608,43 @@ Should a crash leave a break beside a session running here, the running session 
 
 The timer never pauses or stops by itself: not on sleep, idle, a new day, or after any time at all.
 Its sessions keep the time that really passed when the Mac's clock is set.
-`TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
+`TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action, before the menu bar shows the time, and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
+`CLOCK_MONOTONIC` keeps the wall clock's corrected rate, so the clock being kept in time never reads as it being set.
 When the two disagree by 2 seconds or more, the clock was set, and the running session's start and the break's start move by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
 The move is no undo step, and reaches the other Mac like any change of a start; sessions already ended stay where they were recorded.
 So a clock set back past a running session's start no longer has its end come before its start: Stop keeps it with the time that passed.
 A clock set back past a running session's start while Tick was not running gives itself away at launch, as a start after now; how long the session ran while Tick was away cannot be known, so it keeps the time it had run when Tick was last seen running and counts on from the launch.
+Tick was last seen at the later of `lastSeenAt`, which a quit writes, and the timer's own sighting of that session, which the menu bar writes once a minute while it runs (`tick.timerSeen`, through `SessionState`), so a crash keeps the time to within a minute.
+`lastSeenAt` itself is not written while the timer runs, since it is also the day roll's record of the last roll, and writing it would have the roll after a long sleep count no days away.
+
+### The menu bar
+
+The timer lives in the menu bar as well as the window, so it starts, pauses and stops with Tick's window closed.
+Closing the window therefore leaves Tick running, in the Dock and the menu bar, and a click on the Dock icon or Quick Capture opens the window again; Tick quits only when asked to.
+`NSSupportsAutomaticTermination` is off, so macOS never quits a Tick with no window open as idle.
+
+The item is an `NSStatusItem`, driven by `MenuBarTimer`, not SwiftUI's `MenuBarExtra`, which is documented as an app's primary scene that quits the app when its item is removed, and whose label Tick could not hold to a colour or to its own redraws.
+Its label (`MenuBarLabel`) is:
+
+- idle, a quiet clock symbol, a template the menu bar draws in its own colour;
+- running, `● 0:42`, the dot in the accent colour, then the running session's length;
+- on a break, `Break 5:10`, the break's length.
+
+A clock counts whole seconds, `0:42` and `42:05` under an hour and `1:05:42` from an hour on (`StudyTime.clock`), in the menu bar's font with monospaced digits, so it never jiggles as it ticks.
+
+The label ticks from a clock of its own, scheduled just past the next whole second while a session or a break runs, and not at all while idle.
+A tick writes only the item's button, nothing the window observes, so the window never redraws for it.
+Before every reading it lets the store follow a clock that was set, so it never shows a time the follow has yet to put right, whether the tick or the clock-change notification comes first.
+It hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
+
+Its menu is built afresh each time it opens and offers exactly the actions the timer's state allows:
+
+- while running, the session's class (its page's name, or `No class`) and kind, such as `World History · Study`, then Pause and Stop;
+- on a break, the break's class and kind, then Resume and Stop;
+- always, Start Study and Start Homework, each listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`).
+
+Every choice runs the timer's own intent, as the window would, each one undo step, and nothing in the menu acts while Tick cannot take input, as while its saved sessions load.
+The preview's item is told apart by its name: its tooltip and VoiceOver call it `Tick Preview study timer`, and its menu begins with `Tick Preview`, while Tick's are `Tick study timer`.
 
 ### Study time
 
@@ -676,7 +709,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer in the menu bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
   Nothing else is ever coloured.
 
 Completing a task does not make it disappear.

@@ -48,6 +48,24 @@ enum StudyFixtures {
         return (store, undo)
     }
 
+    /// Sessions the other Mac timed while this one did, which the plan allows and counts:
+    /// on Wednesday a Calculus session inside Organic Chemistry's Homework and a Spanish one
+    /// across both, three at once; on Thursday an Organic Chemistry one overlapping the
+    /// session running here. Added to `store` as if they had synced in.
+    @discardableResult
+    static func addOverlaps(to store: TaskStore) -> [StudySession] {
+        let overlaps = [
+            (AppFixtures.date(2026, 9, 23, 18, 20), 40.0, "calc", StudySession.Kind.study),
+            (AppFixtures.date(2026, 9, 23, 18, 45), 75.0, "spanish", StudySession.Kind.study),
+            (AppFixtures.date(2026, 9, 24, 20, 50), 30.0, "chem", StudySession.Kind.study),
+        ].map { start, minutes, tag, kind in
+            StudySession(pageTag: tag, kind: kind, startedAt: start, endedAt: start + minutes * 60,
+                         createdAt: start, updatedAt: start, timedHere: false)
+        }
+        for session in overlaps { store.upsertSession(session) }
+        return overlaps
+    }
+
     /// Every session of the month, ended: this week's by hand, and the four weeks before it
     /// on a pattern that varies by day, with Saturdays off and a class whose page is gone.
     static func month() -> [StudySession] {

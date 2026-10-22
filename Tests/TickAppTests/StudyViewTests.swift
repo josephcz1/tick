@@ -127,6 +127,25 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.title), ["read chapter 5 #history"])
     }
 
+    /// The Study view holds no rows, so a drag has nothing to pick up there and the drop
+    /// rule offers it no place, and `Cmd-Up` moves nothing; a search shown in its place is
+    /// a filtered list, where no drag begins in any list.
+    func testTheStudyViewOffersNoDragAndTakesNoDrop() throws {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.study))
+        XCTAssertTrue(store.groupedTasks().isEmpty, "no group to drag in or drop into")
+        let task = try XCTUnwrap(store.tasks.first { $0.title == "call mom" })
+        XCTAssertNil(store.group(of: task))
+        let rule = store.dropRule(for: task.id, into: store.groupedTasks().map(\.group))
+        for group in [ListGroup.section(.today), .inbox, .page("history")] {
+            XCTAssertNil(rule.landing(at: 0, in: group))
+        }
+        let before = store.tasks
+        store.moveWithinSection(task.id, by: 1)
+        XCTAssertEqual(store.tasks, before, "Cmd-Down moves nothing")
+    }
+
     // MARK: - Every total matches the day maths
 
     /// Today, this week, this month and all time are each the sum of their days, every
@@ -181,7 +200,7 @@ final class StudyViewTests: XCTestCase {
         let store = fixture()
         let controller = makeController(store)
         XCTAssertEqual(controller.studyRange, .week, "This Week by default")
-        XCTAssertEqual(AppController.StudyRange.allCases.map(\.title), ["This Week", "This Month", "All Time"])
+        XCTAssertEqual(AppController.StudyRange.allCases.map(\.title), ["Week", "Month", "All Time"])
         let week = store.studyTimeByKind(in: controller.studyRange.period(at: store.now))
         XCTAssertEqual(StudyTime.text(week.homework), "5h 25m")
         XCTAssertEqual(StudyTime.text(week.study), "6h")
@@ -381,6 +400,205 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 560, y: 100, width: 40, height: 20), in: bounds).x,
                        440, "slid along to stay whole")
         XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 0, y: 100, width: 40, height: 20), in: bounds).x, 0)
+    }
+
+    // MARK: - Sessions that share an hour
+
+    /// Two Macs timing at once: blocks that share an hour sit side by side in their day's
+    /// column, a cluster splitting it evenly, each whole and never under another, and a
+    /// point in each finds it, so every one can be hovered and clicked; the session inside
+    /// another is drawn too, and the running block takes a lane beside the other Mac's.
+    func testOverlappingBlocksSitSideBySideAndEachCanBePicked() throws {
+        let store = fixture()
+        let overlaps = StudyFixtures.addOverlaps(to: store)
+        let week = store.studyWeek(containing: store.now)
+        let blocks = week.placedBlocks
+        for width: CGFloat in [Theme.windowMinWidth, 1_180] {
+            let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: width)
+            for placed in blocks {
+                let frame = layout.frame(of: placed.block, day: placed.day)
+                let column = layout.column(placed.day)
+                XCTAssertGreaterThanOrEqual(frame.minX, column.minX + StudyWeekLayout.blockInsetX - 0.001)
+                XCTAssertLessThanOrEqual(frame.maxX, column.maxX - StudyWeekLayout.blockInsetX + 0.001)
+                XCTAssertGreaterThan(frame.width, 0)
+                for other in blocks where other.id != placed.id && other.day == placed.day {
+                    XCTAssertFalse(frame.intersects(layout.frame(of: other.block, day: other.day)),
+                                   "\(placed.session.pageTag ?? "none") is never under \(other.session.pageTag ?? "none")")
+                }
+                XCTAssertEqual(StudyWeekGraphic.block(at: CGPoint(x: frame.midX, y: frame.midY), in: blocks, layout: layout)?.id,
+                               placed.id, "every block can be hovered and clicked")
+            }
+
+            // Wednesday: Organic Chemistry's Homework, Calculus inside it and Spanish across both.
+            let wednesday = blocks.filter { $0.day == 2 && $0.block.startHour >= 18 && $0.block.startHour < 19 }
+            XCTAssertEqual(wednesday.map { "\($0.session.pageTag ?? ""): \($0.block.lane) of \($0.block.lanes)" },
+                           ["chem: 0 of 3", "calc: 1 of 3", "spanish: 2 of 3"])
+            let room = layout.column(2).width - 2 * StudyWeekLayout.blockInsetX - 2 * StudyWeekLayout.laneGap
+            for placed in wednesday {
+                XCTAssertEqual(layout.frame(of: placed.block, day: 2).width, room / 3, accuracy: 0.001, "the column split evenly")
+            }
+            let inside = try XCTUnwrap(wednesday.first { $0.session.id == overlaps[0].id })
+            XCTAssertEqual(layout.frame(of: inside.block, day: 2).height,
+                           layout.y(hour: 19) - layout.y(hour: 18 + 20.0 / 60), accuracy: 0.001, "the session inside is drawn whole")
+            let alone = try XCTUnwrap(blocks.first { $0.day == 2 && $0.block.startHour == 20.25 })
+            XCTAssertEqual(layout.frame(of: alone.block, day: 2).width, layout.column(2).width - 2 * StudyWeekLayout.blockInsetX,
+                           accuracy: 0.001, "a block overlapping none keeps the whole column")
+
+            // Thursday: the session running here beside the other Mac's.
+            let running = try XCTUnwrap(blocks.first { $0.session.isRunning })
+            let beside = try XCTUnwrap(blocks.first { $0.session.id == overlaps[2].id })
+            XCTAssertEqual([beside.block.lane, running.block.lane], [0, 1])
+            XCTAssertEqual(running.block.lanes, 2)
+            XCTAssertLessThan(layout.frame(of: beside.block, day: 3).maxX, layout.frame(of: running.block, day: 3).minX)
+        }
+    }
+
+    /// The hovered block's callout never covers the hour labels: over Monday's column it
+    /// reaches away from the axis, and it is kept inside the columns.
+    func testTheCalloutNeverCoversTheHourLabels() throws {
+        let store = fixture()
+        let week = store.studyWeek(containing: store.now)
+        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: Theme.windowMinWidth)
+        let size = CGSize(width: 170, height: 36)
+        for placed in week.placedBlocks {
+            let anchor = layout.frame(of: placed.block, day: placed.day)
+            let origin = StudyCalloutPlacement.origin(of: size, anchor: anchor, in: layout.calloutArea)
+            XCTAssertGreaterThanOrEqual(origin.x, layout.columnsMinX, "clear of the hour labels")
+            XCTAssertLessThanOrEqual(origin.x + size.width, layout.width + 0.001)
+        }
+        let monday = try XCTUnwrap(week.placedBlocks.first { $0.day == 0 })
+        let anchor = layout.frame(of: monday.block, day: 0)
+        XCTAssertLessThan(anchor.midX - size.width / 2, layout.columnsMinX, "centred, it would have reached over the axis")
+        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: anchor, in: layout.calloutArea).x, layout.columnsMinX)
+    }
+
+    // MARK: - The keyboard and VoiceOver
+
+    /// With the list's keyboard, `Left` and `Right` step the Study view's days, never past
+    /// today, and with Shift its weeks while the graphic is open; elsewhere, in the capture
+    /// field or with the graphic closed, the keys go through untouched. Study ▸ Show Week
+    /// opens the graphic, and none of it acts outside the Study view.
+    func testTheArrowsStepTheStudyViewsDaysAndWeeks() {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.today))
+        controller.perform(.clearCaptureAndBrowse)
+        XCTAssertEqual(store.focus, .browsing)
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "Today has no days to step")
+        XCTAssertFalse(controller.canPerform(.toggleStudyWeek))
+
+        controller.perform(.show(.study))
+        controller.perform(.clearCaptureAndBrowse)
+        XCTAssertFalse(controller.handle(KeyChord(.rightArrow)), "nothing after today")
+        XCTAssertTrue(controller.handle(KeyChord(.leftArrow)))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
+        XCTAssertTrue(controller.handle(KeyChord(.leftArrow)))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22))
+        XCTAssertTrue(controller.handle(KeyChord(.rightArrow)))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
+
+        XCTAssertFalse(controller.isStudyWeekOpen)
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow, .shift)), "the weeks step only while the graphic shows")
+        XCTAssertTrue(controller.canPerform(.toggleStudyWeek))
+        controller.perform(.toggleStudyWeek)
+        XCTAssertTrue(controller.isStudyWeekOpen)
+        XCTAssertFalse(controller.handle(KeyChord(.rightArrow, .shift)), "nothing after this week")
+        XCTAssertTrue(controller.handle(KeyChord(.leftArrow, .shift)))
+        XCTAssertTrue(controller.canStepStudyWeekForward)
+        XCTAssertEqual(StudyPeriod.week(containing: controller.shownStudyWeek).interval(in: calendar)?.start, AppFixtures.date(2026, 9, 14))
+        XCTAssertTrue(controller.handle(KeyChord(.rightArrow, .shift)))
+        XCTAssertFalse(controller.canStepStudyWeekForward)
+
+        controller.perform(.focusCapture)
+        let day = controller.studyDay
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "the capture field's caret takes the arrows")
+        XCTAssertEqual(controller.studyDay, day)
+    }
+
+    /// VoiceOver opens and closes the week graphic from its header, as a click does, and
+    /// hears whether it is open.
+    func testVoiceOverTogglesTheWeekFromItsHeader() async throws {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.study))
+        let (host, window) = mountForVoiceOver(controller)
+        defer { unmountForVoiceOver(window) }
+        await settle(host)
+
+        func header() throws -> AnyObject {
+            try XCTUnwrap(accessibilityElements(under: host).first { $0.accessibilityLabel?()?.hasPrefix("This Week, ") == true },
+                          "the week's header, its name and dates, is one element")
+        }
+        XCTAssertFalse(controller.isStudyWeekOpen)
+        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Collapsed")
+        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
+        await settle(host)
+        XCTAssertTrue(controller.isStudyWeekOpen, "pressed, it opened")
+        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Expanded")
+        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
+        await settle(host)
+        XCTAssertFalse(controller.isStudyWeekOpen, "and closed again")
+    }
+
+    /// What VoiceOver hears of the running session's row keeps up with the minute, as the
+    /// header totals do, rather than the length it had when the row was drawn.
+    func testARunningRowsSpokenLengthKeepsUpWithTheMinute() async throws {
+        let store = fixture()
+        let clock = SteppingClock(now: store.now, calendar: calendar)
+        store.clock = clock
+        let scheduler = TickScheduler()
+        let controller = makeController(store, scheduler: scheduler)
+        controller.perform(.show(.study))
+        controller.studyTicker.start()
+        let (host, window) = mountForVoiceOver(controller)
+        defer { unmountForVoiceOver(window) }
+        await settle(host)
+
+        func spoken() -> [String] {
+            accessibilityElements(under: host)
+                .filter { $0.accessibilityIdentifier?() == "study-session" }
+                .compactMap { $0.accessibilityLabel?() ?? nil }
+                .filter { $0.hasPrefix("World History, Study, 9:00") }
+        }
+        XCTAssertEqual(spoken(), ["World History, Study, 9:00\u{202F}PM, 40 minutes"])
+        for _ in 0..<60 {
+            let delay = try XCTUnwrap(scheduler.delays.last)
+            clock.advance(by: Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
+            scheduler.runPending()
+            await settle(host)
+        }
+        XCTAssertEqual(spoken(), ["World History, Study, 9:00\u{202F}PM, 41 minutes"], "a minute on, it says so")
+    }
+
+    /// The Study view in a window, with its accessibility elements built as they are for
+    /// VoiceOver: SwiftUI builds them only for an assistive app, which turns on the app's
+    /// enhanced user interface, so the test does the same until it unmounts.
+    private func mountForVoiceOver(_ controller: AppController) -> (NSView, NSWindow) {
+        NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 600, height: 1_000))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 1_000), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        return (host, window)
+    }
+
+    private func unmountForVoiceOver(_ window: NSWindow) {
+        window.close()
+        NSApplication.shared.setValue(false, forKey: "accessibilityEnhancedUserInterface")
+    }
+
+    /// Every accessibility element under `root`, as VoiceOver walks them. SwiftUI's own
+    /// elements are plain objects answering the accessibility methods, so each is asked
+    /// through `AnyObject`.
+    private func accessibilityElements(under root: NSView) -> [AnyObject] {
+        var found: [AnyObject] = []
+        var stack: [AnyObject] = [root]
+        while let element = stack.popLast() {
+            found.append(element)
+            stack.append(contentsOf: (element.accessibilityChildren?() ?? nil)?.map { $0 as AnyObject } ?? [])
+        }
+        return found
     }
 
     /// The graphic's open or closed state is remembered on this Mac, and starts closed.

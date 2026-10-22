@@ -264,6 +264,11 @@ final class AppController {
         case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
         case .stopTimer: return store.studyTimer != .idle
+        // The Study view's arrows and fold, only while it is on screen, as its own
+        // controls are; neither arrow steps past today or this week.
+        case .stepStudyDay(let delta): return isStudyViewShown && (delta < 0 || canStepStudyDayForward)
+        case .stepStudyWeek(let delta): return isStudyViewShown && isStudyWeekOpen && (delta < 0 || canStepStudyWeekForward)
+        case .toggleStudyWeek: return isStudyViewShown
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -456,6 +461,15 @@ final class AppController {
         case .toggleTimer:
             touch()
             toggleTimer()
+
+        case .stepStudyDay(let delta):
+            stepStudyDay(by: delta)
+
+        case .stepStudyWeek(let delta):
+            stepStudyWeek(by: delta)
+
+        case .toggleStudyWeek:
+            toggleStudyWeek()
 
         case .stopTimer:
             touch()
@@ -730,8 +744,8 @@ final class AppController {
         /// The name the period picker shows.
         var title: String {
             switch self {
-            case .week: "This Week"
-            case .month: "This Month"
+            case .week: "Week"
+            case .month: "Month"
             case .allTime: "All Time"
             }
         }
@@ -751,6 +765,12 @@ final class AppController {
     /// else: a break or an idle timer changes no total, so nothing redraws for them.
     var studyClock: Void {
         if store.runningSession != nil { _ = studyTicker.minute }
+    }
+
+    /// `true` while the Study view is on screen: its destination, with no search showing
+    /// tasks in its place.
+    var isStudyViewShown: Bool {
+        store.destination == .study && !store.isSearching
     }
 
     /// An instant in the day the Study view lists: today, or the earlier day chosen. A day
@@ -1524,6 +1544,12 @@ struct TickCommands: Commands {
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
             item("Stop Timer", .stopTimer)
+            Divider()
+            item(controller.isStudyWeekOpen ? "Hide Week" : "Show Week", .toggleStudyWeek)
+            item(MenuTitle.with("Earlier Day", key: "Left"), .stepStudyDay(delta: -1))
+            item(MenuTitle.with("Later Day", key: "Right"), .stepStudyDay(delta: 1))
+            item(MenuTitle.with("Earlier Week", key: "Shift-Left"), .stepStudyWeek(delta: -1))
+            item(MenuTitle.with("Later Week", key: "Shift-Right"), .stepStudyWeek(delta: 1))
         }
 
         // Tick ships no help book, so the default "Tick Help" item would only report

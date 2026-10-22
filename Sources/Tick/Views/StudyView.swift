@@ -126,6 +126,26 @@ private struct StudySectionHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            heading
+            Spacer(minLength: Theme.carryTrailingGap)
+            trailing()
+        }
+        .padding(.leading, Theme.rowLeadingPadding)
+        .padding(.trailing, Theme.rowTrailingPadding)
+        .frame(height: Theme.sectionHeaderContentHeight)
+        .padding(.top, Theme.sectionHeaderTopPadding)
+        .padding(.bottom, Theme.sectionHeaderBottomPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { if isOpen != nil { toggle() } }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The chevron, the title and the detail: for VoiceOver one element, which opens and
+    /// closes what the header folds as a click on it does.
+    @ViewBuilder
+    private var heading: some View {
+        let words = HStack(spacing: 0) {
             Group {
                 if let isOpen {
                     Image(systemName: "chevron.right")
@@ -150,19 +170,17 @@ private struct StudySectionHeader<Trailing: View>: View {
                     .lineLimit(1)
                     .padding(.leading, Theme.carryTrailingGap)
             }
-            Spacer(minLength: Theme.carryTrailingGap)
-            trailing()
         }
-        .padding(.leading, Theme.rowLeadingPadding)
-        .padding(.trailing, Theme.rowTrailingPadding)
-        .frame(height: Theme.sectionHeaderContentHeight)
-        .padding(.top, Theme.sectionHeaderTopPadding)
-        .padding(.bottom, Theme.sectionHeaderBottomPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture { if isOpen != nil { toggle() } }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(isOpen != nil ? .isButton : [])
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, detail].compactMap { $0 }.joined(separator: ", "))
+        if let isOpen {
+            words
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { toggle() }
+        } else {
+            words
+        }
     }
 }
 
@@ -236,7 +254,7 @@ private struct StudyStepperButton: View {
                 }
             }
             .frame(height: Theme.studyStepperSize)
-            .foregroundStyle(isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.quaternary))
+            .foregroundStyle(isEnabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
             .background(
                 RoundedRectangle(cornerRadius: Theme.studyStepperRadius, style: .continuous)
                     .fill(Color.primary.opacity(isHovering && isEnabled ? Theme.keyCapFillOpacity : 0))
@@ -506,7 +524,8 @@ private struct StudyWeekSection: View {
 /// its class's colour, Homework hatched, the running one growing with the clock.
 ///
 /// The grid and the ended blocks are one drawing that redraws only when they change;
-/// this view re-reads the week with the beat, so the running block grows and the axis
+/// this view re-reads the week once a minute of this Mac's running session
+/// (``AppController/studyClock``), so the running block grows each minute and the axis
 /// stretches with it.
 struct StudyWeekGraphic: View {
     let controller: AppController
@@ -550,7 +569,7 @@ struct StudyWeekGraphic: View {
                         }
                     }
                     if let hovered, let block = blocks.first(where: { $0.id == hovered }) {
-                        StudyCalloutPlacement(anchor: layout.frame(of: block.block, day: block.day)) {
+                        StudyCalloutPlacement(anchor: layout.frame(of: block.block, day: block.day), area: layout.calloutArea) {
                             StudyCallout(
                                 title: StudyText.title(classes[block.session.pageTag ?? ""] ?? .of(nil, pages: pages, in: store), block.session.kind),
                                 line: StudyText.line(block.session, in: week.days[block.day].interval, now: store.now, calendar: store.calendar))
@@ -589,10 +608,13 @@ struct StudyWeekGraphic: View {
         }
     }
 
-    /// The block under `point`, the topmost when two touch: a click or a hover a hair
-    /// outside a short block still finds it.
+    /// The block under `point`: the one drawn there, the topmost should a short block's
+    /// least height reach over the next, else one a hair above or below, so a click or a
+    /// hover just outside a short block still finds it. Blocks that share an hour sit in
+    /// lanes side by side, so each has a place only it is drawn at.
     static func block(at point: CGPoint, in blocks: [StudyWeekBlock], layout: StudyWeekLayout) -> StudyWeekBlock? {
-        blocks.last { layout.frame(of: $0.block, day: $0.day).insetBy(dx: 0, dy: -2).contains(point) }
+        blocks.last { layout.frame(of: $0.block, day: $0.day).contains(point) }
+            ?? blocks.last { layout.frame(of: $0.block, day: $0.day).insetBy(dx: 0, dy: -2).contains(point) }
     }
 }
 
@@ -771,8 +793,9 @@ private struct StudyDaySection: View {
 
 /// One session: its class's dot, its class and kind, and its start time and length,
 /// `2:10 PM · 45m`. While this Mac times it, its length is the running clock in the
-/// accent colour, the timer's mark, and redraws with the beat alone.
-private struct StudySessionRow: View {
+/// accent colour, the timer's mark, and redraws with the beat alone, while the row
+/// itself redraws once a minute, so what VoiceOver hears of its length keeps up.
+struct StudySessionRow: View {
     let controller: AppController
     let session: StudySession
     let studyClass: StudyClass
@@ -780,6 +803,7 @@ private struct StudySessionRow: View {
     let isPicked: Bool
 
     var body: some View {
+        let _ = session.isRunning ? controller.studyClock : ()
         let store = controller.store
         Button {
             controller.selectStudySession(session.id, on: day.start)

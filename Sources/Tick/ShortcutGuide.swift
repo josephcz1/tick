@@ -44,7 +44,7 @@ enum ShortcutGroup: String, CaseIterable, Identifiable, Sendable {
     case movingAround = "Moving around"
     case dates = "Dates"
     case editing = "Editing"
-    case studyTimer = "Study timer"
+    case studyTimer = "Study"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -147,6 +147,12 @@ enum ShortcutGuide {
     private static let studyTimer: [ShortcutEntry] = [
         entry(.studyTimer, "Start, pause or resume",
               bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
+        entry(.studyTimer, "Earlier or later day",
+              bind(KeyChord(.leftArrow), .stepStudyDay(delta: -1)),
+              bind(KeyChord(.rightArrow), .stepStudyDay(delta: 1))),
+        entry(.studyTimer, "Earlier or later week",
+              bind(KeyChord(.leftArrow, .shift), .stepStudyWeek(delta: -1)),
+              bind(KeyChord(.rightArrow, .shift), .stepStudyWeek(delta: 1))),
     ]
 
     // MARK: Builders

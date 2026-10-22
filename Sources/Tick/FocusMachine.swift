@@ -305,6 +305,18 @@ enum AppAction: Hashable, Sendable {
     /// Study ▸ Stop Timer: end the running session, or the break. Not bound to a key.
     case stopTimer
 
+    /// `Left` / `Right` in the Study view, or Study ▸ Earlier Day and Later Day: the day
+    /// list's arrows. Never past today.
+    case stepStudyDay(delta: Int)
+
+    /// `Shift-Left` / `Shift-Right` in the Study view while its week graphic is open, or
+    /// Study ▸ Earlier Week and Later Week: the graphic's arrows. Never past this week.
+    case stepStudyWeek(delta: Int)
+
+    /// Study ▸ Show Week or Hide Week: open or close the Study view's week graphic, as a
+    /// click on its header does. Not bound to a key.
+    case toggleStudyWeek
+
     /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
     ///
     /// A single printable key, so it is browsing-only like every single-letter command:
@@ -330,6 +342,7 @@ enum AppAction: Hashable, Sendable {
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone, .toggleTimer, .stopTimer,
+             .stepStudyDay, .stepStudyWeek, .toggleStudyWeek,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }
@@ -463,6 +476,10 @@ enum KeyRouter {
         switch chord.key {
         case .upArrow: return .moveSelection(delta: -1)
         case .downArrow: return .moveSelection(delta: 1)
+        // The Study view's days, and with Shift its weeks; elsewhere nothing, and
+        // `AppController.canPerform` lets the key through.
+        case .leftArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: -1) : .stepStudyDay(delta: -1)
+        case .rightArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: 1) : .stepStudyDay(delta: 1)
         case .space: return .toggleComplete
         case .return: return .beginInlineEdit
         case .escape: return .clearFilter

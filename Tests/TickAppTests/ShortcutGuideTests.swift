@@ -54,7 +54,7 @@ final class ShortcutGuideTests: XCTestCase {
     }
 
     func testTheGroupsAreTheFiveInOrderAndNoneIsEmpty() {
-        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing", "Study timer"])
+        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing", "Study"])
         for group in ShortcutGroup.allCases {
             XCTAssertFalse(ShortcutGuide.entries(in: group).isEmpty, group.title)
         }

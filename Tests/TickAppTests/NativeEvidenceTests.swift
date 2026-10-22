@@ -1403,8 +1403,9 @@ final class NativeEvidenceTests: XCTestCase {
     /// The Study view over a month of varied study, with a session running: at the
     /// narrowest window and a wide one, the week graphic closed and open, a hovered block's
     /// callout, a block clicked to pick its session in the day list, last week's fitted
-    /// axis, an empty week, the period picker's month and all time, a Study view with no
-    /// study at all, and the sidebar's Study row from Today. Light and dark.
+    /// axis, an empty week, the period picker's month and all time, the sidebar's Study row
+    /// from Today, sessions from both Macs sharing an hour side by side, and a Study view
+    /// with no study at all. Light and dark.
     func testTheStudyView() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -1560,6 +1561,34 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.show(.today))
         let sidebar = try await frames("11-sidebar-study-row-from-today")
         XCTAssertTrue(sidebar.contains(StudyTime.text(totals.today)), "the Study row counts today's time: \(sidebar)")
+
+        // Sessions from both Macs that share an hour sit side by side: three at once on
+        // Wednesday evening, and the session running here beside the other Mac's on
+        // Thursday. The axis and the columns are those measured above.
+        let overlaps = StudyFixtures.addOverlaps(to: store)
+        controller.perform(.show(.study))
+        controller.perform(.clearCaptureAndBrowse)
+        controller.toggleStudyWeek()
+        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
+        width = 1_180
+        height = 940
+        let shared = store.studyWeek(containing: store.now)
+        XCTAssertEqual(shared.hours, hours, "the overlaps fit the axis measured above")
+        let inside = try XCTUnwrap(shared.placedBlocks.first { $0.session.id == overlaps[0].id })
+        XCTAssertEqual(inside.block.lanes, 3)
+        // At the width the columns were measured at, drawn, before the pointer comes in.
+        window.setContentSize(NSSize(width: width, height: height))
+        host.rootView = surface(dark: false)
+        await settle(host)
+        try await hover(at: point(of: inside))
+        let overlapping = try await frames("13-wide-overlapping-sessions")
+        XCTAssertTrue(overlapping.contains("6:20") && overlapping.contains("40m"),
+                      "the session inside another is hovered by its own lane: \(overlapping)")
+        try await unhover()
+        width = Theme.windowMinWidth(sidebar: true)
+        height = 1_000
+        _ = try await frames("14-narrowest-overlapping-sessions")
+        controller.toggleStudyWeek()
 
         // A Study view with no study at all, as on the first day.
         let (fresh, freshUndo) = AppFixtures.store()

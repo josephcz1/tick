@@ -329,6 +329,77 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertEqual(StudyTime.sessions(of: [justStarted], on: date(2026, 9, 21), now: now, calendar: calendar), [], "only on its own day")
     }
 
+    // MARK: - Sessions that share an hour
+
+    /// Each block of Wednesday 23 September's column as `tag: lane of lanes`, earliest
+    /// first, for sessions on both Macs.
+    private func lanes(of sessions: [StudySession], now: Date? = nil) -> [String] {
+        StudyWeek(of: sessions, containing: date(2026, 9, 23), now: now ?? date(2026, 9, 26), calendar: calendar)
+            .days[2].blocks.map { "\($0.session.pageTag ?? "none"): \($0.lane) of \($0.lanes)" }
+    }
+
+    /// Sessions apart, or one ending as the next begins, as a Pause and a Resume leave
+    /// them, each take the whole column.
+    func testSessionsThatDoNotOverlapEachTakeTheWholeColumn() {
+        XCTAssertEqual(lanes(of: [
+            session("history", from: date(2026, 9, 23, 18), to: date(2026, 9, 23, 19)),
+            session("calc", from: date(2026, 9, 23, 19), to: date(2026, 9, 23, 20)),
+            session("chem", from: date(2026, 9, 23, 21), to: date(2026, 9, 23, 22)),
+        ]), ["history: 0 of 1", "calc: 0 of 1", "chem: 0 of 1"])
+    }
+
+    /// Two Macs timing at once: the two sessions split the column, and a later session
+    /// overlapping neither has it whole again.
+    func testTwoOverlappingSessionsSitSideBySide() {
+        XCTAssertEqual(lanes(of: [
+            session("history", from: date(2026, 9, 23, 18), to: date(2026, 9, 23, 19, 30)),
+            session("calc", from: date(2026, 9, 23, 18, 30), to: date(2026, 9, 23, 20)),
+            session("chem", from: date(2026, 9, 23, 21), to: date(2026, 9, 23, 22)),
+        ]), ["history: 0 of 2", "calc: 1 of 2", "chem: 0 of 1"])
+    }
+
+    /// A session inside another takes a lane of its own rather than hiding under it.
+    func testASessionInsideAnotherTakesALaneOfItsOwn() {
+        XCTAssertEqual(lanes(of: [
+            session("calc", from: date(2026, 9, 23, 19), to: date(2026, 9, 23, 20)),
+            session("history", from: date(2026, 9, 23, 18), to: date(2026, 9, 23, 21)),
+        ]), ["history: 0 of 2", "calc: 1 of 2"])
+    }
+
+    /// Three at once take three lanes; three in a chain, the first ended before the third
+    /// began, share two, the third taking the first's lane, all of them one cluster.
+    func testThreeOverlappingSessionsTakeThreeLanesAndAChainTakesTwo() {
+        XCTAssertEqual(lanes(of: [
+            session("history", from: date(2026, 9, 23, 18), to: date(2026, 9, 23, 20)),
+            session("calc", from: date(2026, 9, 23, 18, 30), to: date(2026, 9, 23, 19, 30)),
+            session("chem", from: date(2026, 9, 23, 19), to: date(2026, 9, 23, 21)),
+        ]), ["history: 0 of 3", "calc: 1 of 3", "chem: 2 of 3"])
+        XCTAssertEqual(lanes(of: [
+            session("history", from: date(2026, 9, 23, 18), to: date(2026, 9, 23, 19)),
+            session("calc", from: date(2026, 9, 23, 18, 30), to: date(2026, 9, 23, 20)),
+            session("chem", from: date(2026, 9, 23, 19, 15), to: date(2026, 9, 23, 21)),
+        ]), ["history: 0 of 2", "calc: 1 of 2", "chem: 0 of 2"])
+    }
+
+    /// The running block takes a lane beside the other Mac's session it overlaps, and as it
+    /// grows into a session that began after it, that one moves beside it; a block of no
+    /// length yet, a session started this very second, sits beside one that began at the
+    /// same instant rather than on it, and after one that ended then.
+    func testTheRunningBlockTakesALane() {
+        let running = session("history", from: date(2026, 9, 23, 21), to: nil)
+        let otherMac = session("chem", from: date(2026, 9, 23, 20, 50), to: date(2026, 9, 23, 21, 20))
+        XCTAssertEqual(lanes(of: [running, otherMac], now: date(2026, 9, 23, 21, 40)), ["chem: 0 of 2", "history: 1 of 2"])
+        let later = session("calc", from: date(2026, 9, 23, 21, 30), to: date(2026, 9, 23, 22))
+        XCTAssertEqual(lanes(of: [running, later], now: date(2026, 9, 23, 21, 20)), ["history: 0 of 1", "calc: 0 of 1"])
+        XCTAssertEqual(lanes(of: [running, later], now: date(2026, 9, 23, 21, 40)), ["history: 0 of 2", "calc: 1 of 2"])
+
+        let nine = date(2026, 9, 23, 21)
+        let sameStart = session("calc", from: nine, to: date(2026, 9, 23, 22))
+        XCTAssertEqual(lanes(of: [running, sameStart], now: nine).sorted(), ["calc: 1 of 2", "history: 0 of 2"].sorted())
+        let endedAtNine = session("calc", from: date(2026, 9, 23, 20), to: nine)
+        XCTAssertEqual(lanes(of: [running, endedAtNine], now: nine), ["calc: 0 of 1", "history: 0 of 1"])
+    }
+
     func testAnEmptyWeekHasNoHours() {
         let week = StudyWeek(of: [session(from: date(2026, 9, 14, 9), to: date(2026, 9, 14, 10))],
                              containing: date(2026, 9, 22), now: Fixtures.now, calendar: calendar)

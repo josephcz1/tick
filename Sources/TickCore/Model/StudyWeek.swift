@@ -35,6 +35,16 @@ public struct StudyWeek: Hashable, Sendable {
         /// ending before it starts.
         public var startHour: Double
         public var endHour: Double
+
+        /// Where the block sits among the blocks of its day it overlaps, as a calendar lays
+        /// out events at the same time side by side: lane `lane`, from 0 at the leading
+        /// edge, of the `lanes` its cluster of overlapping blocks splits the column into.
+        /// A block that overlaps none is lane 0 of 1, the whole column.
+        ///
+        /// Two Macs timing at once is allowed and both count, so two sessions can share an
+        /// hour; drawn over each other, one inside another would be hidden.
+        public var lane = 0
+        public var lanes = 1
     }
 
     /// Monday to Sunday.
@@ -75,9 +85,14 @@ public struct StudyWeek: Hashable, Sendable {
         }
 
         days = zip(intervals, blocksByDay).map { day, blocks in
-            Day(interval: day, blocks: blocks.sorted { a, b in
+            var sorted = blocks.sorted { a, b in
                 a.start != b.start ? a.start < b.start : a.session.id.uuidString < b.session.id.uuidString
-            })
+            }
+            for (index, lane) in Self.lanes(of: sorted.map { ($0.start, $0.end) }).enumerated() {
+                sorted[index].lane = lane.lane
+                sorted[index].lanes = lane.lanes
+            }
+            return Day(interval: day, blocks: sorted)
         }
         let all = blocksByDay.joined()
         if let earliest = all.map(\.startHour).min(), let latest = all.map(\.endHour).max() {
@@ -87,6 +102,39 @@ public struct StudyWeek: Hashable, Sendable {
         } else {
             hours = nil
         }
+    }
+
+    /// The lanes of one day's blocks, given earliest start first: each block takes the
+    /// first lane whose last block ended by its start, and every block of a cluster, a run
+    /// of blocks each overlapping one before it, shares the cluster's number of lanes.
+    ///
+    /// Two blocks overlap when each starts before the other ends; a block that ends as
+    /// another starts does not. Two that start at the same instant always do, so a session
+    /// started this very second, a block of no length yet, never sits on another.
+    public static func lanes(of blocks: [(start: Date, end: Date)]) -> [(lane: Int, lanes: Int)] {
+        var result = Array(repeating: (lane: 0, lanes: 1), count: blocks.count)
+        // The last block in each lane of the cluster being laid out.
+        var lastInLane: [(start: Date, end: Date)] = []
+        var clusterStart = 0
+        var clusterEnd = Date.distantPast
+        var latestStart = Date.distantPast
+        func closeCluster(before index: Int) {
+            for member in clusterStart..<index { result[member].lanes = lastInLane.count }
+            lastInLane = []
+            clusterStart = index
+        }
+        for (index, block) in blocks.enumerated() {
+            if index > clusterStart, block.start >= clusterEnd, block.start != latestStart {
+                closeCluster(before: index)
+            }
+            let lane = lastInLane.firstIndex { $0.end <= block.start && $0.start < block.start } ?? lastInLane.count
+            if lane == lastInLane.count { lastInLane.append(block) } else { lastInLane[lane] = block }
+            result[index].lane = lane
+            clusterEnd = index == clusterStart ? block.end : max(clusterEnd, block.end)
+            latestStart = block.start
+        }
+        closeCluster(before: blocks.count)
+        return result
     }
 
     /// `date` as hours of the day on the clock: 0 at midnight, 24 at the end of `day`.

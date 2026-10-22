@@ -427,6 +427,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 The study timer: `Shift-Cmd-T` starts, pauses and resumes it from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
+The Study view: while the list holds the keyboard, `Left` and `Right` step its days and, while its week graphic is open, `Shift-Left` and `Shift-Right` its weeks; elsewhere the keys do nothing (see [The Study view](#the-study-view)).
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 `Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
@@ -482,7 +483,7 @@ It then runs the same `AppAction` as the key, so menu and key share one code pat
 
 Dates: `T` `M` `W` `N` `X` `D` and the nudge arrows above.
 
-Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates, Editing and Study timer.
+Shortcut sheet: `?` while browsing, or `Help ▸ Keyboard Shortcuts` from any focus, shows every shortcut above over the window, grouped as Adding, Moving around, Dates, Editing and Study.
 In the capture field or an inline edit `?` is typed as text.
 `Esc`, `?` again, or a click outside the card closes it.
 The Help menu item hands the keyboard to the list while the sheet is open, so `Esc` and `?` reach it: a capture draft is kept and an open inline edit is committed, as clicking away from it does.
@@ -683,7 +684,7 @@ Top to bottom it shows:
 - The totals: today, this week, this month and all time.
 - `Classes`: time by class, largest first, each its page's dot in its tag's colour, its name and its time; time with no class is `No class`, and time whose page is gone keeps its tag's name, both in grey.
   Under them, Homework against Study, one bar split in proportion, Homework hatched and Study solid, both grey, over a legend with both times.
-  A picker beside the header, `This Week`, `This Month` or `All Time`, starting on This Week, says what both cover.
+  A picker beside the header, `Week`, `Month` or `All Time`, starting on Week, says what both cover; it says `Week` rather than `This Week` so it never reads as the `This Week` section under it.
 - `This Week`: the week graphic, folded until opened and remembered open or closed on this Mac (`tick.studyWeekOpen`, through `SessionState`).
   Its header names the week (`This Week`, `Last Week` or `Week of 5 Oct`) with its days and total, and while open, arrows step to earlier weeks and back, never past this one, with `This Week` between them.
 - The sessions of one day, newest first, each with its class's dot, its class and kind, and its start time and length, `2:10 PM · 45m`; a session from the night before says so, `Tue 11:30 PM · 1h 10m`.
@@ -693,9 +694,11 @@ Top to bottom it shows:
 
 The week graphic draws Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, under an hour axis fitted to the week (see [Study time](#study-time)): every hour a hairline, labelled every hour, or every second when the axis is long.
 Each session is a rounded block in its day's column from its start to its end, in its class's tag colour, grey for no class; Homework is hatched in that colour over a faint fill of it, Study solid.
-The running block grows with the clock; a week with no study says so in one quiet line instead of a grid.
-Hovering a block shows a callout naming its class and kind and its start time and length; clicking one picks its session and shows its day in the list below, where its row is picked too, and both of a session's blocks across midnight are ringed.
+The running block grows each minute; a week with no study says so in one quiet line instead of a grid.
+Sessions that share an hour, as when both Macs time at once, sit side by side in their day's column as a calendar's events do: a cluster of overlapping sessions splits the column evenly, each taking the first lane free when it starts, and a session that overlaps none has the whole column, so no block ever hides another (`StudyWeek.lanes(of:)`).
+Hovering a block shows a callout naming its class and kind and its start time and length, above the block, or below it when there is no room, and always over the columns, so it never covers the hour labels; clicking one picks its session and shows its day in the list below, where its row is picked too, and both of a session's blocks across midnight are ringed.
 The Study view opens on today and this week with nothing picked.
+The Study menu steps its days and weeks too, Earlier Day and Later Day, Earlier Week and Later Week, and Show Week or Hide Week opens and closes the graphic; to VoiceOver the week's header is one button that opens and closes it, saying whether it is expanded.
 
 Only its live times redraw with the clock: the running session's clock once a second, and the totals, the classes and the bar, the headers' totals, the Study row's count and the running block once a minute, as the ticker's minute changes; the day list, the graphic's grid and every ended block never.
 Nothing redraws for a break, which changes no total.
@@ -740,11 +743,11 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   On the page's own break the play glyph's circle carries a 1.25 pt ring in secondary at 45 %, drawn inside it, so the header keeps its size.
 - Study view: on the list's background, its text starting where row titles do and its dots centred on the rows' checkboxes.
   The totals are four equal columns, each a 10.5 pt bold uppercase caption in secondary over an 18 pt semibold figure with tabular figures.
-  Headers are the list's section headers, with their controls at the trailing edge: a small segmented picker, or 18 pt arrows and a `Today` or `This Week` that tint primary at 7 % when hovered and go quiet when they cannot step.
+  Headers are the list's section headers, with their controls at the trailing edge: a small segmented picker, or 18 pt arrows and a `Today` or `This Week` that tint primary at 7 % when hovered and go tertiary when they cannot step.
   Class rows are 26 pt with an 8 pt dot, a 13 pt name and a 12 pt secondary time; session rows are 30 pt, the class in 13 pt, its kind and its time in secondary, a picked row drawn as the selection is.
   Homework against Study is an 8 pt bar with 3 pt corners and 2 pt between its parts, Study primary at 30 %, Homework 1.25 pt hatching 4 pt apart in primary at 30 % over primary at 7 %.
   The week graphic has a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
-  A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall; a Homework block is its colour at 22 % under hatching in its colour with a 1 pt edge; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
+  A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a Homework block is its colour at 22 % under hatching in its colour with a 1 pt edge; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.

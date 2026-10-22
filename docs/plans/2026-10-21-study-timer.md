@@ -58,7 +58,7 @@ Every check names its command or its judge.
 
 The gates, standards and hazards are those of [Today and Pages](2026-10-17-today-and-pages.md#project-gate-facts), unchanged, except:
 
-- Work on the branch `feat/study-timer`, cut from `feat/today-and-pages` at `8cec3b3` and rebased on 2026-10-22 onto its simpler tip, `22f397a`, committing once per slice.
+- Work on the branch `feat/study-timer`, cut from `feat/today-and-pages` at `8cec3b3`, rebased on 2026-10-22 onto its simpler tip, `22f397a`, and again that day onto its finished tip, `98cc11b`, committing once per slice.
   If Today and Pages changes again after Joseph's test, rebase onto it.
 - Joseph is using `Tick Preview.app` while this is built: never run `./Scripts/make-app.sh --preview` or `--seed`, never quit or relaunch `Tick Preview`, and never touch `~/Library/Application Support/Tick Preview` until he says he is done with it.
   `./Scripts/make-app.sh --no-install` is still the bundle gate.
@@ -84,12 +84,12 @@ A session shorter than 30 seconds is discarded when it ends, so a mis-click leav
 
 A day's study time is the sum, over sessions, of each session's overlap with that calendar day in the Mac's current timezone.
 Totals are computed from the sessions in memory on read, as the sidebar's counts are, and bounded by a performance test; sessions are never hidden from memory, since they are small.
-Time shows as `1h 25m`, or `25m` under an hour; the running session counts toward every total live.
+Time shows as `1h 25m`, or `25m` under an hour; the running session counts toward every total, which moves on each minute.
 
 ### The week graphic
 
 The Study view's `This Week` section is collapsed until Joseph opens it, and stays as he left it.
-It draws the week Monday to Sunday as seven columns over the hours of the day, with each session a rounded block from its start to its end in its page's tag colour (secondary grey for no class), Homework blocks hatched so the two kinds read apart, and the running session growing live.
+It draws the week Monday to Sunday as seven columns over the hours of the day, with each session a rounded block from its start to its end in its page's tag colour (secondary grey for no class), Homework blocks hatched so the two kinds read apart, and the running session growing each minute.
 The hour axis spans the earliest start to the latest end of the week, rounded out to whole hours, so a week of evening study is not squeezed into the bottom of a 24-hour column.
 Hovering a block names its class, kind, start time and length; clicking it selects that session in the list.
 Arrows step to earlier weeks.
@@ -290,8 +290,29 @@ Evidence: a day's session list and the edit sheet, light and dark.
   the sidebar's Study row is the one live time in the window outside a page, so `MenuBarTimerTests.testTheLabelTicksOnceASecondWithoutRedrawingTheWindow` now holds the window to redrawing exactly when that count's words change, as its first second shows `<1m` and as its first minute shows `1m`, where it held the window to never redrawing before;
   the graphic's grid and ended blocks are one `Canvas` behind an `Equatable` view, so a beat that only grows the running block, drawn by a second `Canvas`, never redraws them; `RedrawProbe`, `nil` in the app, counts the bodies the tests hold to that;
   the slice 3 review's minor points: a page header on its own break rings its play button, drawn inside its circle so the header keeps its height to the pixel (`testABreakIsRingedAndTheHeaderKeepsItsSize`); VoiceOver hears the running clock as the button's value and has a `Start Homework` action for Option-click; and the activity is let go on a Stop from a break, on the other Mac deleting the running session, and after a break recovered at launch is stopped (`MenuBarTimerTests`).
-  The slice 4 review found one drift, fixed: a new day did not redraw the graphic, the classes or the Study row's count while the timer was idle, since they read the clock, which no view observes, and not the day the window is on; every part that names a day is now handed the store's section date, or reads it, so the roll redraws them (`testANewDayRedrawsWhatNamesTheDay`).
+  The builder's own fresh-context reviewer of slice 4 found one drift, fixed: a new day did not redraw the graphic, the classes or the Study row's count while the timer was idle, since they read the clock, which no view observes, and not the day the window is on; every part that names a day is now handed the store's section date, or reads it, so the roll redraws them (`testANewDayRedrawsWhatNamesTheDay`).
   Its minor points: the Study view's formatters are cached by calendar as well as timezone and locale; a day or week picked before the clock was set back past it is today, or this week, again, with the forward arrow off (`testAPickedDayAfterTheClockIsSetBackIsTodayAgain`).
+
+- 2026-10-22, rebased onto the finished Today and Pages:
+  `feat/today-and-pages` gained four commits after `22f397a`, which part the rows where a dragged task will land and land every drop by one rule, `TaskStore.dropRule(for:into:)`, in place of `moveInToday(_:toIndex:)`, `moveInScheduled(_:toIndex:in:)` and `moveAcross`, and the branch now sits on its tip, `98cc11b`;
+  the rebase met no conflict, since no timer commit touched the drag or called the moves the rule replaced, and every timer commit still builds with its tests (`git rebase -x 'swift build --build-tests'`);
+  the Study view lists no task, so a drag has nothing to pick up there and the rule offers it no place (`testTheStudyViewOffersNoDragAndTakesNoDrop`), and a search shown in its place is a filtered list, where no drag begins;
+  `Tests/Fixtures/format3` still holds this build's bytes unchanged, and the format 2 fixtures, captured from `22f397a`, still stand, since those four commits changed neither the database nor the sync format.
+
+- 2026-10-22, slice 4 review, its points fixed:
+  sessions that share an hour, as when both Macs time at once, which the plan allows and counts, were drawn full width over each other, so one inside another was hidden and could be neither hovered nor clicked; now they sit side by side in their day's column as a calendar's events do, by `StudyWeek.lanes(of:)` in `TickCore`, pure and tested over two sessions, one inside another, three at once, a chain of three in two lanes and the running block: each block takes the first lane whose last block ended by its start, a cluster of blocks each overlapping one before it splits the column evenly, 3 pt apart, and a block that overlaps none keeps the whole column;
+  two blocks overlap when each starts before the other ends, so a Pause and a Resume, one session ending as the next begins, stay full width, and two starting at the same instant always do, so a session started this very second, a block of no length yet, never sits on another;
+  a point finds the block drawn under it before one a hair away, so every block in a lane is hovered and clicked by its own place (`testOverlappingBlocksSitSideBySideAndEachCanBePicked`);
+  the stepper's arrows and `Today` or `This Week` go tertiary rather than quaternary when they cannot step, legible in light and dark;
+  the keyboard reaches the Study view: while the list holds the keyboard and the Study view is on screen, `Left` and `Right` step its days and, while the graphic is open, `Shift-Left` and `Shift-Right` its weeks, never past today or this week, and elsewhere the keys go through untouched, as before; the Study menu gains Show Week or Hide Week, Earlier Day, Later Day, Earlier Week and Later Week, enabled only while the Study view shows, so Help's menu search reaches them too; the shortcut sheet's last group, now `Study`, lists the arrows; no letter is taken, and neither `Left` nor `Right` meant anything bare before, the dates' nudge being `Cmd-Left` and `Cmd-Right`;
+  to VoiceOver the week's header, its chevron, name and dates, is one button whose action opens and closes the graphic and whose value says `Expanded` or `Collapsed` (`testVoiceOverTogglesTheWeekFromItsHeader`, pressing it through the accessibility elements SwiftUI builds once the app's enhanced user interface is on, as an assistive app turns it on);
+  the graphic's doc comment and this plan said it grows live; it grows each minute, with every other time to the minute, and the plan says so;
+  the axis still grows by an hour as the running block passes into a new hour, which rescales the hours once the axis is over six hours long: rounding the axis end up past now while running, or keeping an hour of room below it, only moves that step to another minute, and fixing the scale would squeeze a short week or cut the running block, so the step is kept as the honest picture of a week that just grew;
+  the running session's row redraws once a minute, so what VoiceOver hears of its length keeps up with its clock (`testARunningRowsSpokenLengthKeepsUpWithTheMinute`), while the day list itself still never redraws for the clock;
+  the hovered block's callout is placed over the columns alone, so over Monday's column it reaches away from the axis rather than over the hour labels (`testTheCalloutNeverCoversTheHourLabels`);
+  the period picker says `Week`, `Month` and `All Time`, so it no longer reads `This Week` right above the `THIS WEEK` section.
+  Receipts: breaking each fix in turn failed its tests, the lanes never splitting (four core tests and the layout test), the frame ignoring the lane, the arrows not routed (with the shortcut sheet's own test), the arrows acting outside the Study view, the header with no VoiceOver action, the running row's label not refreshed, and the callout allowed over the axis.
+  The evidence gains a frame of the week with sessions from both Macs overlapping, three at once on Wednesday and the running block beside the other Mac's on Thursday, and a callout over Monday's column, light and dark.
 
 ## Learnings
 
@@ -309,3 +330,4 @@ Evidence: a day's session list and the edit sheet, light and dark.
 - Slice 4, times in tests: the system formats `2:10 PM` with a narrow no-break space (U+202F) before `PM`, so an expected string written with a plain space fails while looking identical in the failure message.
 - Slice 4, OCR and a multi-line message: `grep` of a failing test shows only the first line of a message that holds the recognised text, so a failure read that way looks like the screen held a single word; read the whole log line by line.
 - Slice 4, a redraw counted by layout passes: a view that reads the beat is re-evaluated, and its window laid out, even when the text it draws is unchanged, so a time to the minute must read something that changes once a minute rather than the beat.
+- Slice 4 review, VoiceOver in a test: SwiftUI builds no accessibility elements under a hosting view until an assistive app turns on the app's enhanced user interface, so a test sets `accessibilityEnhancedUserInterface` on `NSApp` by key, walks the elements through `AnyObject`, since SwiftUI's are plain objects answering the accessibility methods, and turns it off again; a header's own `This Week` button and the header both start `This Week`, so the header is found by its name and dates.

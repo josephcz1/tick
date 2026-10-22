@@ -157,6 +157,10 @@ struct StudyWeekLayout: Equatable {
 
     /// A block's inset from its column's edges, so neighbouring days never touch.
     static let blockInsetX: CGFloat = 2
+
+    /// The room between blocks side by side in one day, so a picked block's ring never
+    /// touches its neighbour.
+    static let laneGap: CGFloat = 3
     static let blockRadius: CGFloat = 3
 
     /// The shortest a block is drawn, so a session of a few minutes, or one started this
@@ -207,14 +211,25 @@ struct StudyWeekLayout: Equatable {
     }
 
     /// A block in day `index`'s column, from its start to its end, at least
-    /// ``blockMinHeight`` tall and never past the axis.
+    /// ``blockMinHeight`` tall and never past the axis; in its lane when it overlaps
+    /// another block of its day (``StudyWeek/Block/lane``), the lanes splitting the
+    /// column evenly, and across the whole column when it overlaps none.
     func frame(of block: StudyWeek.Block, day index: Int) -> CGRect {
         let top = y(hour: block.startHour)
         let bottom = max(y(hour: block.endHour), top + Self.blockMinHeight)
         let column = column(index)
         let clampedTop = min(top, column.maxY - Self.blockMinHeight)
-        return CGRect(x: column.minX + Self.blockInsetX, y: clampedTop,
-                      width: max(0, column.width - Self.blockInsetX * 2), height: min(bottom, column.maxY) - clampedTop)
+        let lanes = CGFloat(max(1, block.lanes))
+        let room = max(0, column.width - Self.blockInsetX * 2 - Self.laneGap * (lanes - 1))
+        let laneWidth = room / lanes
+        return CGRect(x: column.minX + Self.blockInsetX + CGFloat(block.lane) * (laneWidth + Self.laneGap), y: clampedTop,
+                      width: laneWidth, height: min(bottom, column.maxY) - clampedTop)
+    }
+
+    /// Where a hovered block's callout may go: over the columns and never over the hour
+    /// labels in the axis's gutter.
+    var calloutArea: CGRect {
+        CGRect(x: columnsMinX, y: 0, width: max(0, width - columnsMinX), height: height)
     }
 
     /// The hours that carry a label: every one while there is room, else every second or
@@ -243,10 +258,14 @@ extension StudyWeek {
 
 // MARK: - Placing a callout
 
-/// Places one view, a hovered block's callout, centred above an anchor and inside the
-/// bounds: below the anchor when there is no room above, and slid along to stay whole.
+/// Places one view, a hovered block's callout, centred above an anchor and inside an
+/// area: below the anchor when there is no room above, and slid along to stay whole, so
+/// over the first day's column it reaches away from the hour axis rather than over its
+/// labels.
 struct StudyCalloutPlacement: Layout {
     var anchor: CGRect
+    /// Where the callout may go, in the bounds' coordinates: ``StudyWeekLayout/calloutArea``.
+    var area: CGRect
     static let gap: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -256,7 +275,7 @@ struct StudyCalloutPlacement: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let callout = subviews.first else { return }
         let size = callout.sizeThatFits(.unspecified)
-        let origin = Self.origin(of: size, anchor: anchor, in: CGRect(origin: .zero, size: bounds.size))
+        let origin = Self.origin(of: size, anchor: anchor, in: area)
         callout.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: ProposedViewSize(size))
     }
 

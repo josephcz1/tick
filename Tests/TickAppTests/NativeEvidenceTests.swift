@@ -36,6 +36,20 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
+        // The capture field on its own line, with no hint under it, light and dark.
+        let empty = output.appendingPathComponent("00-capture-empty-light.png")
+        try snapshot(host, to: empty)
+        for hint in ["Return adds", "verbatim"] {
+            XCTAssertFalse(try recognizedText(empty).contains(hint), "no hint line: \(hint)")
+        }
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("00-capture-empty-dark.png"))
+        window.appearance = NSAppearance(named: .aqua)
+        host.rootView = EvidenceSurface(controller: controller)
+        await settle(host)
+
         func capture(_ text: String, verbatim: Bool = false) async throws {
             controller.perform(.focusCapture)
             await settle(host)
@@ -49,9 +63,22 @@ final class NativeEvidenceTests: XCTestCase {
             await settle(host)
             if text == "ship the deck friday 3pm" && !verbatim {
                 XCTAssertEqual(controller.capturePreview.resolved?.date, AppFixtures.date(2026, 9, 25, 15))
-                try snapshot(host, to: output.appendingPathComponent("01-capture-preview.png"))
+                let preview = output.appendingPathComponent("01-capture-preview.png")
+                try snapshot(host, to: preview)
+                let previewText = try recognizedText(preview)
+                XCTAssertTrue(previewText.contains("Fri"), "the chip names the day, inside the field: \(previewText)")
+                XCTAssertFalse(previewText.contains("verbatim"), previewText)
+                window.appearance = NSAppearance(named: .darkAqua)
+                host.rootView = EvidenceSurface(controller: controller, dark: true)
+                await settle(host)
+                try snapshot(host, to: output.appendingPathComponent("01-capture-preview-dark.png"))
+                window.appearance = NSAppearance(named: .aqua)
+                host.rootView = EvidenceSurface(controller: controller)
+                await settle(host)
             }
-            editor.doCommand(by: verbatim
+            // Fetched afresh: the dark frame above re-rendered the window, and a held field
+            // editor can go stale across that.
+            try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: verbatim
                 ? #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
                 : #selector(NSResponder.insertNewline(_:)))
             await settle(host)
@@ -339,34 +366,8 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        // Located on a host-only snapshot, so OCR coordinates match the host's bounds.
         func click(_ text: String) async throws {
-            let shot = output.appendingPathComponent("click-target.png")
-            try snapshot(host, to: shot)
-            defer { try? FileManager.default.removeItem(at: shot) }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            try VNImageRequestHandler(url: shot).perform([request])
-            // OCR may merge a header's words into one line, so box just the matched word.
-            let candidates = (request.results ?? []).compactMap { $0.topCandidates(1).first }
-            let match = try XCTUnwrap(candidates.lazy.compactMap { candidate in
-                candidate.string.range(of: text, options: .caseInsensitive).map { (candidate, $0) }
-            }.first, "\(text) must be visible to click; saw \(candidates.map(\.string))")
-            let box = try XCTUnwrap(try match.0.boundingBox(for: match.1)).boundingBox
-            let point = NSPoint(x: box.midX * host.bounds.width,
-                                y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
-            let location = host.convert(point, to: nil)
-            let hit = try XCTUnwrap(host.hitTest(point))
-            func event(_ type: NSEvent.EventType) throws -> NSEvent {
-                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            }
-            hit.mouseDown(with: try event(.leftMouseDown))
-            hit.mouseUp(with: try event(.leftMouseUp))
-            // Let the collapse animation finish before the window is captured.
-            try await _Concurrency.Task.sleep(for: .milliseconds(600))
-            await settle(host)
+            try await clickText(text, in: host, window: window, scratch: output)
         }
 
         let collapsed = output.appendingPathComponent("01-done-collapsed.png")
@@ -434,6 +435,85 @@ final class NativeEvidenceTests: XCTestCase {
         SQLite rows at the end: \(rows.joined(separator: ", ")).
         """
         try report.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Today and the Inbox each with a Done of their own: a task with a day ticked off
+    /// yesterday in Today's, an undated one in the Inbox's and never Today's, each header
+    /// with its Clear, light and dark; then a real click on the Inbox's Clear deletes only
+    /// the Inbox's history, and one Cmd-Z brings it back.
+    func testTodayAndTheInboxEachShowTheirOwnDone() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path).appendingPathComponent("today-and-inbox-done")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        var paid = AppFixtures.task("paid the phone bill", dueAt: AppFixtures.date(2026, 9, 21))
+        paid.completedAt = AppFixtures.date(2026, 9, 21, 9)
+        var looked = AppFixtures.task("looked up the bus times", sortKey: 1000)
+        looked.completedAt = AppFixtures.date(2026, 9, 21, 11)
+        let rows = [
+            paid, looked,
+            AppFixtures.task("email TA about regrade", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+            AppFixtures.task("call the bank", sortKey: 2000),
+        ]
+        let (store, undo) = AppFixtures.store(tasks: rows)
+        _ = undo
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        // Synthesised clicks only reach SwiftUI gestures in the key window.
+        window.makeKey()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        XCTAssertEqual(store.destination, .today)
+        try await clickText("Done", in: host, window: window, scratch: output)
+        let todayText = try await frames("01-today-done")
+        for text in ["TODAY", "email TA about regrade", "DONE", "Clear"] {
+            XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
+        }
+        XCTAssertEqual(store.groupedTasks().last?.tasks.map(\.id), [paid.id], "Today's Done: the task with a day")
+        XCTAssertFalse(todayText.contains("looked up the bus times"), "an undated task's history is not Today's")
+
+        // Done stays open: the list keeps one fold for Done, whichever list shows it.
+        controller.perform(.show(.inbox))
+        await settle(host)
+        let inboxText = try await frames("02-inbox-done")
+        for text in ["INBOX", "call the bank", "DONE", "Clear"] {
+            XCTAssertTrue(inboxText.contains(text), "\(text) is on screen: \(inboxText)")
+        }
+        XCTAssertEqual(store.groupedTasks().last?.tasks.map(\.id), [looked.id], "the Inbox's Done: the undated task")
+        XCTAssertFalse(inboxText.contains("paid the phone bill"), "a dated task's history is not the Inbox's")
+
+        try await clickText("Clear", in: host, window: window, scratch: output)
+        XCTAssertNil(store.task(id: looked.id), "the Inbox's Clear deleted its own history")
+        XCTAssertNotNil(store.task(id: paid.id), "and left Today's")
+        let cleared = output.appendingPathComponent("03-inbox-cleared.png")
+        try snapshot(host, to: cleared)
+        XCTAssertFalse(try recognizedText(cleared).contains("DONE"), "the Inbox has no Done left")
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        await settle(host)
+        XCTAssertEqual(store.task(id: looked.id), looked, "one Cmd-Z brings it back")
     }
 
     /// Clicks real checkboxes in a Today list and records the window while completed rows
@@ -1624,10 +1704,10 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// Today with a countdown row, a due-today row, a timed one, a missed row and a carried
-    /// row together; the date popover in Due mode, with `Tab` typed in its field and real
-    /// arrow, `Return` and `Esc` key presses after leaving it; Scheduled with a deadline's
-    /// day; light and dark.
-    func testDeadlineRowsThePopoversDueModeAndScheduled() async throws {
+    /// row together; the date popover on an undated task, one with a day, one with a
+    /// deadline and one with both, light and dark, then driven with real `Tab`, arrow,
+    /// `Return` and `Esc` key presses and its field; Scheduled with a deadline's day.
+    func testDeadlineRowsTheDatePopoverAndScheduled() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -1652,6 +1732,8 @@ final class NativeEvidenceTests: XCTestCase {
             deadline("grant application", AppFixtures.date(2026, 9, 28)),
             deadline("renew the lease", AppFixtures.date(2026, 11, 2)),
             AppFixtures.task("dentist", dueAt: AppFixtures.date(2026, 9, 28), sortKey: 1000),
+            AppFixtures.task("call mom", sortKey: 1000),
+            deadline("draft the slides", AppFixtures.date(2026, 10, 5), due: AppFixtures.date(2026, 9, 24), sortKey: 2000),
         ]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
@@ -1693,12 +1775,16 @@ final class NativeEvidenceTests: XCTestCase {
         }
         XCTAssertFalse(todayText.contains("grant application"), "six days out is Scheduled's")
 
-        // The popover in Due mode, on the essay, with Tab typed in its field.
+        // The popover on an undated task, one with a day, one with a deadline and one with
+        // both: the sentence on top says what each has.
         let essay = rows[0]
-        store.selectedTaskID = essay.id
-        controller.perform(.setDeadline)
-        XCTAssertEqual(controller.datePopoverMode, .deadline)
-        func popoverFrame(_ name: String, dark: Bool = false) async throws -> (NSHostingView<AnyView>, NSWindow, String) {
+        let milk = rows[5]
+        let callMom = rows[9]
+        let slides = rows[10]
+        func popoverFrame(_ name: String, on task: TickTask, dark: Bool = false) async throws -> (NSHostingView<AnyView>, NSWindow, String) {
+            controller.dismissDatePopover()
+            controller.requestDatePopover(for: task.id)
+            XCTAssertEqual(controller.datePopoverTaskID, task.id)
             let popoverHost = NSHostingView(rootView: AnyView(DatePopover(controller: controller)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)))
@@ -1709,88 +1795,130 @@ final class NativeEvidenceTests: XCTestCase {
             popoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             popoverWindow.orderFrontRegardless()
             await settle(popoverHost)
+            await settle(host)
+            XCTAssertEqual(controller.datePopoverTaskID, task.id, "still open on \(task.title) when drawn")
             let file = output.appendingPathComponent("\(name).png")
             try snapshot(popoverHost, to: file)
             return (popoverHost, popoverWindow, try recognizedText(file))
         }
-        let (popoverHost, popoverWindow, dueText) = try await popoverFrame("02-popover-due-light")
-        XCTAssertTrue(dueText.contains("No deadline"), dueText)
-        let (_, darkWindow, _) = try await popoverFrame("03-popover-due-dark", dark: true)
-        darkWindow.close()
-
-        let field = try XCTUnwrap(descendants(popoverHost).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "or type a date" })
-        XCTAssertTrue(popoverWindow.makeFirstResponder(field))
-        await settle(popoverHost)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText("mon", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await settle(popoverHost)
-        // The first keystroke hands the field the popover's keyboard, which starts a fresh
-        // editing session: keys go to the live field editor, as a user's would.
-        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertTab(_:)))
-        await settle(popoverHost)
-        XCTAssertEqual(controller.datePopoverMode, .doDay, "Tab flips Due to Do")
-        XCTAssertTrue(popoverWindow.firstResponder === field.currentEditor(), "and the keyboard stays in the field")
-        XCTAssertEqual(field.stringValue, "mon")
-        try snapshot(popoverHost, to: output.appendingPathComponent("04-popover-tabbed-to-do.png"))
-        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertBacktab(_:)))
-        XCTAssertEqual(controller.datePopoverMode, .deadline, "Shift-Tab flips it back")
-        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        await settle(popoverHost)
-        popoverWindow.close()
-        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "Return set the typed deadline")
-        XCTAssertNil(store.task(id: essay.id)?.dueAt)
-
-        // Out of the field and around the grid with real key presses: Down leaves the field
-        // for the month's first day, Down again moves a week, Return chooses it. The keys
-        // must reach the popover, not the field it left.
-        controller.perform(.setDeadline)
-        let (keysHost, keysWindow, _) = try await popoverFrame("06-popover-keys")
-        defer { keysWindow.close() }
-        let keysField = try XCTUnwrap(descendants(keysHost).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "or type a date" })
-        XCTAssertTrue(keysWindow.makeFirstResponder(keysField))
-        try XCTUnwrap(keysField.currentEditor() as? NSTextView).insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await settle(keysHost)
-        try XCTUnwrap(keysField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.moveDown(_:)))
-        await settle(keysHost)
-        func press(_ keyCode: UInt16, _ characters: String) throws {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: keysWindow.windowNumber, context: nil,
-                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
-            keysWindow.sendEvent(event)
+        let sentences: [(String, TickTask, String)] = [
+            ("02-popover-undated", callMom, "No date"),
+            ("03-popover-day", milk, "Do today"),
+            ("04-popover-deadline", essay, "Due Fri"),
+            ("05-popover-both", slides, "Do Thu"),
+        ]
+        for (name, task, sentence) in sentences {
+            for dark in [false, true] {
+                let (_, frameWindow, text) = try await popoverFrame("\(name)-\(dark ? "dark" : "light")", on: task, dark: dark)
+                frameWindow.close()
+                XCTAssertTrue(text.contains(sentence), "\(name): \(text)")
+                for word in ["Today", "Tomorrow", "This Weekend", "Next Week", "No date"] {
+                    XCTAssertTrue(text.contains(word), "\(name) shows \(word): \(text)")
+                }
+                if task.id == callMom.id { XCTAssertFalse(text.contains("Due"), "no Do | Due switch: \(text)") }
+            }
         }
-        try press(125, String(UnicodeScalar(NSDownArrowFunctionKey).map(Character.init) ?? " "))
-        await settle(keysHost)
-        try press(36, "\r")
-        await settle(keysHost)
-        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 8),
-                       "Down from the field, Down a week, Return: the 8th")
+        controller.dismissDatePopover()
+        XCTAssertEqual(DateColumn.sentence(day: slides.dueAt.map { ResolvedDate(date: $0, hasTime: false) },
+                                           deadline: slides.deadline, now: store.now, calendar: store.calendar),
+                       "Do Thu · due Oct 5")
+
+        // The field reads the words as capture does: `by mon` sets the deadline and leaves
+        // the day, `fri` sets the day and leaves the deadline.
+        func typeIntoField(_ host: NSHostingView<AnyView>, _ window: NSWindow, _ text: String) async throws -> NSTextField {
+            let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+                .first { $0.placeholderString == "or type a date" })
+            XCTAssertTrue(window.makeFirstResponder(field))
+            await settle(host)
+            try XCTUnwrap(field.currentEditor() as? NSTextView)
+                .insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            await settle(host)
+            return field
+        }
+        var (fieldHost, fieldWindow, _) = try await popoverFrame("06-popover-typed", on: slides)
+        var field = try await typeIntoField(fieldHost, fieldWindow, "by mon")
+        try snapshot(fieldHost, to: output.appendingPathComponent("06-popover-typed-by-mon.png"))
+        XCTAssertTrue(try recognizedText(output.appendingPathComponent("06-popover-typed-by-mon.png")).contains("Due Mon"))
+        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(fieldHost)
+        fieldWindow.close()
+        XCTAssertEqual(store.task(id: slides.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "by mon is a deadline")
+        XCTAssertEqual(store.task(id: slides.id)?.dueAt, slides.dueAt, "and leaves the day")
         XCTAssertNil(controller.datePopoverTaskID)
 
+        (fieldHost, fieldWindow, _) = try await popoverFrame("07-popover-typed", on: slides)
+        field = try await typeIntoField(fieldHost, fieldWindow, "fri")
+        try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(fieldHost)
+        fieldWindow.close()
+        XCTAssertEqual(store.task(id: slides.id)?.dueAt, AppFixtures.date(2026, 9, 25), "fri is the day")
+        XCTAssertEqual(store.task(id: slides.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "and leaves the deadline")
+
+        // Real key presses: `Tab` from the field jumps to the grid on the day to do it,
+        // `Right` moves a day and `Return` chooses it. The keys must reach the popover, not
+        // the field it left.
+        func press(_ window: NSWindow, _ keyCode: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+            window.sendEvent(event)
+        }
+        let right = String(UnicodeScalar(NSRightArrowFunctionKey).map(Character.init) ?? " ")
+        let (keysHost, keysWindow, _) = try await popoverFrame("08-popover-keys", on: milk)
+        defer { keysWindow.close() }
+        let keysField = try await typeIntoField(keysHost, keysWindow, "x")
+        try XCTUnwrap(keysField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertTab(_:)))
+        await settle(keysHost)
+        XCTAssertFalse(keysWindow.firstResponder === keysField.currentEditor(), "Tab left the field")
+        try press(keysWindow, 124, right)
+        await settle(keysHost)
+        try snapshot(keysHost, to: output.appendingPathComponent("08-popover-keys-on-the-23rd.png"))
+        try press(keysWindow, 36, "\r")
+        await settle(keysHost)
+        XCTAssertEqual(store.task(id: milk.id)?.dueAt, AppFixtures.date(2026, 9, 23),
+                       "Tab to the grid on today, Right a day, Return: the 23rd")
+        XCTAssertNil(controller.datePopoverTaskID)
+
+        // `Shift-Tab` from the field goes back to the presets, and `Return` chooses Today.
+        let (backHost, backWindow, _) = try await popoverFrame("09-popover-shift-tab", on: milk)
+        defer { backWindow.close() }
+        let backField = try await typeIntoField(backHost, backWindow, "x")
+        try XCTUnwrap(backField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        await settle(backHost)
+        try press(backWindow, 36, "\r")
+        await settle(backHost)
+        XCTAssertEqual(store.task(id: milk.id)?.dueAt, AppFixtures.date(2026, 9, 22), "Shift-Tab, Return: Today")
+
+        // A real `Tab` from the grid jumps to No date, and `Return` takes away the day and
+        // the deadline as one undo step.
+        let (noDateHost, noDateWindow, _) = try await popoverFrame("10-popover-no-date", on: slides)
+        defer { noDateWindow.close() }
+        try press(noDateWindow, 48, "\t")
+        await settle(noDateHost)
+        try snapshot(noDateHost, to: output.appendingPathComponent("10-popover-no-date-focused.png"))
+        try press(noDateWindow, 36, "\r")
+        await settle(noDateHost)
+        XCTAssertEqual(store.task(id: slides.id)?.isUndated, true, "No date takes away both")
+        store.undo()
+        XCTAssertEqual(store.task(id: slides.id)?.dueAt, AppFixtures.date(2026, 9, 25), "one undo step brings back the day")
+        XCTAssertEqual(store.task(id: slides.id)?.deadlineAt, AppFixtures.date(2026, 9, 28), "and the deadline")
+
         // `Esc` from the grid closes the popover and chooses nothing.
-        controller.perform(.setDeadline)
-        let (escHost, escWindow, _) = try await popoverFrame("07-popover-esc")
+        let (escHost, escWindow, _) = try await popoverFrame("11-popover-esc", on: essay)
         defer { escWindow.close() }
-        let escField = try XCTUnwrap(descendants(escHost).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "or type a date" })
-        XCTAssertTrue(escWindow.makeFirstResponder(escField))
-        try XCTUnwrap(escField.currentEditor() as? NSTextView).insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await settle(escHost)
+        let escField = try await typeIntoField(escHost, escWindow, "x")
         try XCTUnwrap(escField.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.moveDown(_:)))
         await settle(escHost)
-        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: escWindow.windowNumber, context: nil,
-            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-        escWindow.sendEvent(escape)
+        try press(escWindow, 53, "\u{1b}")
         await settle(escHost)
         XCTAssertNil(controller.datePopoverTaskID, "Esc from the grid closes the popover")
-        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, AppFixtures.date(2026, 9, 8))
+        XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, essay.deadlineAt)
+        XCTAssertNil(store.task(id: essay.id)?.dueAt)
 
         // Scheduled: the grant under Monday beside the dentist, and the lease in November; the
         // essay, now missed, is in Today.
         controller.perform(.show(.scheduled))
-        let scheduledText = try await frames("05-scheduled")
+        let scheduledText = try await frames("12-scheduled")
         for text in ["MON 28", "grant application", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
             XCTAssertTrue(scheduledText.contains(text), "\(text) is on screen: \(scheduledText)")
         }
@@ -2169,6 +2297,37 @@ final class NativeEvidenceTests: XCTestCase {
             return box
         }
         return boxes.max { $0.midY < $1.midY }
+    }
+
+    /// A real click on the first place `text` shows in `host`, found by OCR on a host-only
+    /// snapshot so its coordinates match the host's bounds, then a wait for any collapse
+    /// animation before the window is captured.
+    private func clickText(_ text: String, in host: NSView, window: NSWindow, scratch: URL) async throws {
+        let shot = scratch.appendingPathComponent("click-target.png")
+        try snapshot(host, to: shot)
+        defer { try? FileManager.default.removeItem(at: shot) }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        try VNImageRequestHandler(url: shot).perform([request])
+        // OCR may merge a header's words into one line, so box just the matched word.
+        let candidates = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+        let match = try XCTUnwrap(candidates.lazy.compactMap { candidate in
+            candidate.string.range(of: text, options: .caseInsensitive).map { (candidate, $0) }
+        }.first, "\(text) must be visible to click; saw \(candidates.map(\.string))")
+        let box = try XCTUnwrap(try match.0.boundingBox(for: match.1)).boundingBox
+        let point = NSPoint(x: box.midX * host.bounds.width,
+                            y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
+        let location = host.convert(point, to: nil)
+        let hit = try XCTUnwrap(host.hitTest(point))
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        hit.mouseDown(with: try event(.leftMouseDown))
+        hit.mouseUp(with: try event(.leftMouseUp))
+        try await _Concurrency.Task.sleep(for: .milliseconds(600))
+        await settle(host)
     }
 
     private func recognizedText(_ url: URL) throws -> String {

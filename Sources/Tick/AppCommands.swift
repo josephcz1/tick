@@ -53,15 +53,6 @@ final class AppController {
         didSet { holdRemoteChangesWhilePopoverIsOpen() }
     }
 
-    /// What the date popover sets: the day to do the task, or its deadline. `Tab` in the
-    /// popover switches.
-    enum DateMode: Hashable {
-        case doDay
-        case deadline
-    }
-
-    private(set) var datePopoverMode: DateMode = .doDay
-
     /// The row whose notes box is open, or `nil`.
     ///
     /// Opened by ``requestNotes(for:)`` and `Cmd-I`, closed by ``closeNotes()``, which
@@ -230,8 +221,8 @@ final class AppController {
         case .commitCapture:
             return !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .clearDeadline: return selectedTask?.deadlineAt != nil
-        // Today's Done is the only one Clear Done empties, so it is offered only there.
-        case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
+        // Today's and the Inbox's Done clear; a page's is its history.
+        case .clearDone: return store.hasClearableDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
         case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
@@ -377,10 +368,6 @@ final class AppController {
             guard let id = store.selectedTaskID else { return }
             openDatePopover(for: id)
 
-        case .setDeadline:
-            guard let id = store.selectedTaskID else { return }
-            openDatePopover(for: id, mode: .deadline)
-
         case .clearDeadline:
             guard let id = store.selectedTaskID else { return }
             touch()
@@ -435,19 +422,15 @@ final class AppController {
         return store.parser.parse(captureText, now: store.now)
     }
 
-    /// The date the row opening the popover currently holds, in the popover's mode.
-    var datePopoverValue: ResolvedDate? {
-        guard let id = datePopoverTaskID, let task = store.task(id: id) else { return nil }
-        switch datePopoverMode {
-        case .doDay: return task.dueAt.map { ResolvedDate(date: $0, hasTime: task.dueHasTime) }
-        case .deadline: return task.deadline
-        }
+    /// The task the date popover is open on, or `nil`.
+    var datePopoverTask: Task? {
+        datePopoverTaskID.flatMap { store.task(id: $0) }
     }
 
-    /// `Tab` in the date popover, or a click on its Do | Due switch.
-    func setDatePopoverMode(_ mode: DateMode) {
-        guard datePopoverTaskID != nil else { return }
-        datePopoverMode = mode
+    /// The day to do the task the popover is open on: what its grid fills.
+    var datePopoverDay: ResolvedDate? {
+        guard let task = datePopoverTask, let dueAt = task.dueAt else { return nil }
+        return ResolvedDate(date: dueAt, hasTime: task.dueHasTime)
     }
 
     /// Resolve one of the four presets against the store's clock, so the popover can
@@ -463,31 +446,43 @@ final class AppController {
         }
     }
 
-    /// Apply a date chosen in the popover to the row the popover belongs to: its day to do
-    /// it in Do mode, its deadline in Due mode.
-    func applyPopoverDate(_ resolved: ResolvedDate?) {
+    /// One of the popover's four presets: the day to do the task, all day.
+    func applyPopoverPreset(_ shortcut: DateShortcut) {
+        guard let date = resolvedDate(for: shortcut) else { return }
+        applyPopoverDay(ResolvedDate(date: date, hasTime: false))
+    }
+
+    /// The popover's field, read with the same parser as capture: what `Return` would
+    /// set, or `nil` when the words name no date.
+    func popoverPhrase(for text: String) -> DatePhrase? {
+        store.parser.parsePhrase(text, now: store.now)
+    }
+
+    /// A preset or a day in the popover's grid: the day to do the task. The deadline stays.
+    func applyPopoverDay(_ resolved: ResolvedDate) {
         guard acceptsInput, let id = datePopoverTaskID else { return }
         touch()
-        switch datePopoverMode {
-        case .doDay:
-            if let resolved {
-                store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
-            } else {
-                store.clearDate(id)
-            }
-        case .deadline:
-            store.setDeadline(id, to: resolved)
-        }
+        store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
         dismissDatePopover()
     }
 
-    /// `Return` in the popover's text field. A phrase that says `by`, `due` or `before`
-    /// sets the deadline whichever mode the popover is in; any other sets what the mode
-    /// says.
+    /// `Return` in the popover's text field, which reads the words as capture does: a
+    /// phrase that says `by`, `due` or `before` sets the deadline and leaves the day to do
+    /// it; any other sets the day and leaves the deadline.
     func applyPopoverPhrase(_ phrase: DatePhrase) {
-        guard acceptsInput, datePopoverTaskID != nil else { return }
-        if phrase.isDeadline { datePopoverMode = .deadline }
-        applyPopoverDate(phrase.date)
+        guard acceptsInput, let id = datePopoverTaskID else { return }
+        guard phrase.isDeadline else { return applyPopoverDay(phrase.date) }
+        touch()
+        store.setDeadline(id, to: phrase.date)
+        dismissDatePopover()
+    }
+
+    /// The popover's No Date: takes away the day and the deadline, as one undo step.
+    func clearPopoverDates() {
+        guard acceptsInput, let id = datePopoverTaskID else { return }
+        touch()
+        store.clearDayAndDeadline(id)
+        dismissDatePopover()
     }
 
     /// Close the date popover without choosing anything: `Esc`, a click outside, or
@@ -498,6 +493,13 @@ final class AppController {
     func dismissDatePopover() {
         endPopoverSignpost(abandoned: true)
         datePopoverTaskID = nil
+    }
+
+    /// Close the date popover if it is still open on `id`: SwiftUI's report that the
+    /// popover on that row was dismissed. See ``RowPopoverPresenter/close``.
+    func dismissDatePopover(on id: UUID) {
+        guard datePopoverTaskID == id else { return }
+        dismissDatePopover()
     }
 
     /// `true` between opening the popover and its first appearance, while the
@@ -526,6 +528,13 @@ final class AppController {
         closeNotes()
         dismissDatePopover()
         perform(.openNotes, onRow: id)
+    }
+
+    /// Close the notes box if it is still open on `id`: SwiftUI's report that the box on
+    /// that row was dismissed. See ``RowPopoverPresenter/close``.
+    func closeNotes(on id: UUID) {
+        guard notesTaskID == id else { return }
+        closeNotes()
     }
 
     /// Close the notes box and save what it holds as one `Edit Notes` undo step.
@@ -826,9 +835,8 @@ final class AppController {
         }
     }
 
-    private func openDatePopover(for id: UUID, mode: DateMode = .doDay) {
+    private func openDatePopover(for id: UUID) {
         endPopoverSignpost(abandoned: true)
-        datePopoverMode = mode
         let signpost = OSSignpostID(log: TickLog.signposts)
         popoverSignpost = signpost
         os_signpost(.begin, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
@@ -1206,7 +1214,6 @@ struct TickCommands: Commands {
             }
             Divider()
             item("Choose Date…  (D)", .openDatePopover)
-            item("Set Deadline…", .setDeadline)
             item("Clear Deadline", .clearDeadline)
             Divider()
             item("Later by a Day", .nudge(days: 1), key: .rightArrow)

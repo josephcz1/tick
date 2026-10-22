@@ -15,11 +15,15 @@ private enum PopoverFocus: Hashable {
 
 /// The date popover.
 ///
-/// A Do | Due switch on top, which `Tab` flips: Do sets the day to do the task, Due its
-/// deadline. Then four presets, each showing its **resolved** date so "next week" is
-/// never a guess; a text field running the same parser as the capture bar; a mini month
-/// grid with today outlined and the current value filled; and `No date` or
-/// `No deadline` at the bottom.
+/// A sentence on top says what the task has (`Do today`, `Due Fri`, `Do Mon · due Fri`,
+/// `No date`). Then four presets, each showing its **resolved** date so "next week" is
+/// never a guess, and each setting the day to do it; a text field that reads the same
+/// words as capture, so `friday` sets the day and `by friday` the deadline; a mini month
+/// grid with today outlined and the day to do it filled, which sets the day; and
+/// `No date`, which takes away the day and the deadline.
+///
+/// Arrow keys walk all of it, `Tab` and `Shift-Tab` jump between its four parts,
+/// `Return` chooses and `Esc` closes.
 ///
 /// The grid is 42 cells built once per displayed month rather than a lazy container, so
 /// the whole popover is laid out in one pass and opens inside its 60 ms budget.
@@ -40,7 +44,7 @@ struct DatePopover: View {
     init(controller: AppController) {
         self.controller = controller
         let calendar = controller.store.calendar
-        let anchor = controller.datePopoverValue?.date ?? controller.store.now
+        let anchor = controller.datePopoverDay?.date ?? controller.store.now
         let start = MonthGrid.start(ofMonthContaining: anchor, calendar: calendar)
         _monthStart = State(initialValue: start)
         _cells = State(initialValue: MonthGrid.cells(forMonthStarting: start, calendar: calendar))
@@ -49,11 +53,9 @@ struct DatePopover: View {
     private var store: TaskStore { controller.store }
     private var calendar: Calendar { store.calendar }
 
-    private var mode: AppController.DateMode { controller.datePopoverMode }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            modeSwitch
+            summary
             presets
             Divider()
             field
@@ -84,33 +86,19 @@ struct DatePopover: View {
         }
     }
 
-    // MARK: Do | Due
+    // MARK: What the task has
 
-    private var modeSwitch: some View {
-        Picker("Sets", selection: Binding(get: { mode }, set: { switchMode(to: $0) })) {
-            Text("Do").tag(AppController.DateMode.doDay)
-            Text("Due").tag(AppController.DateMode.deadline)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityIdentifier("date-popover-mode")
-    }
-
-    /// The other mode shows the other date, so the grid moves to it and the keyboard with it.
-    private func switchMode(to next: AppController.DateMode) {
-        controller.setDatePopoverMode(next)
-        if let value = controller.datePopoverValue {
-            monthStart = MonthGrid.start(ofMonthContaining: value.date, calendar: calendar)
-            cells = MonthGrid.cells(forMonthStarting: monthStart, calendar: calendar)
-        }
-        // Typing in the field, the keyboard stays there: `Return` commits what was typed.
-        guard focus != .field else { return }
-        focus = .preset(0)
-        focusCurrentValue()
-    }
-
-    private func toggleMode() {
-        switchMode(to: mode == .doDay ? .deadline : .doDay)
+    private var summary: some View {
+        let task = controller.datePopoverTask
+        let text = DateColumn.sentence(day: controller.datePopoverDay, deadline: task?.deadline,
+                                       now: store.now, calendar: calendar)
+        return Text(text)
+            .font(.system(size: Theme.popoverPresetFontSize, weight: .semibold))
+            .foregroundStyle(task?.isUndated ?? true ? .secondary : .primary)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+            .accessibilityIdentifier("date-popover-summary")
     }
 
     // MARK: Presets
@@ -153,8 +141,8 @@ struct DatePopover: View {
                     focus = delta < 0 ? .preset(Self.presetOrder.count - 1) : .grid(firstSelectableCell)
                     return true
                 },
-                onTab: {
-                    toggleMode()
+                onTab: { backward in
+                    tab(backward: backward)
                     return true
                 }
             )
@@ -169,9 +157,11 @@ struct DatePopover: View {
                     .strokeBorder(focus == .field ? Color.accentColor : .clear, lineWidth: 1)
             )
 
+            // What `Return` would set, in the words of the sentence on top.
             Text(phraseResult.map { result in
-                     let day = InputDateFormatting.resolved(result.date, now: store.now, calendar: calendar)
-                     return result.isDeadline || mode == .deadline ? "due \(day)" : day
+                     DateColumn.sentence(day: result.isDeadline ? nil : result.date,
+                                         deadline: result.isDeadline ? result.date : nil,
+                                         now: store.now, calendar: calendar)
                  }
                  ?? (phrase.isEmpty ? " " : "No date in that"))
                 .font(.system(size: Theme.popoverHeaderFontSize))
@@ -185,7 +175,7 @@ struct DatePopover: View {
 
     /// The same parser the capture bar runs, on the popover's own field.
     private var phraseResult: DatePhrase? {
-        store.parser.parsePhrase(phrase, now: store.now)
+        controller.popoverPhrase(for: phrase)
     }
 
     // MARK: Month grid
@@ -234,11 +224,11 @@ struct DatePopover: View {
         let date = cells[index]
         let inMonth = calendar.isDate(date, equalTo: monthStart, toGranularity: .month)
         let isToday = calendar.isDate(date, inSameDayAs: store.now)
-        let isValue = controller.datePopoverValue.map { calendar.isDate($0.date, inSameDayAs: date) } ?? false
+        let isValue = controller.datePopoverDay.map { calendar.isDate($0.date, inSameDayAs: date) } ?? false
         let isFocused = focus == .grid(index)
 
         return Button {
-            commit(ResolvedDate(date: calendar.startOfDay(for: date), hasTime: false))
+            commit(day: date)
         } label: {
             Text(MonthGrid.dayNumber(of: date, calendar: calendar))
                 .font(.system(size: Theme.popoverCellFontSize))
@@ -272,9 +262,10 @@ struct DatePopover: View {
 
     // MARK: No date
 
+    /// Takes away the day and the deadline: what the sentence on top then says.
     private var noDateRow: some View {
-        row(title: mode == .deadline ? "No deadline" : "No date", trailing: "", isFocused: focus == .noDate) {
-            commit(nil)
+        row(title: "No date", trailing: "", isFocused: focus == .noDate) {
+            controller.clearPopoverDates()
         }
     }
 
@@ -309,16 +300,14 @@ struct DatePopover: View {
 
     // MARK: Commit
 
+    /// A preset: the day to do it.
     private func commit(_ shortcut: DateShortcut) {
-        guard let date = controller.resolvedDate(for: shortcut) else {
-            commit(nil)
-            return
-        }
-        commit(ResolvedDate(date: date, hasTime: false))
+        controller.applyPopoverPreset(shortcut)
     }
 
-    private func commit(_ resolved: ResolvedDate?) {
-        controller.applyPopoverDate(resolved)
+    /// A day in the grid: the day to do it, all day.
+    private func commit(day: Date) {
+        controller.applyPopoverDay(ResolvedDate(date: calendar.startOfDay(for: day), hasTime: false))
     }
 
     private func commitPhrase() {
@@ -333,9 +322,14 @@ struct DatePopover: View {
         cells.firstIndex { calendar.isDate($0, equalTo: monthStart, toGranularity: .month) } ?? 0
     }
 
+    /// The grid's cell for the day to do it, when the displayed month shows it.
+    private var currentValueCell: Int? {
+        guard let value = controller.datePopoverDay else { return nil }
+        return cells.firstIndex { calendar.isDate($0, inSameDayAs: value.date) }
+    }
+
     private func focusCurrentValue() {
-        guard let value = controller.datePopoverValue else { return }
-        guard let index = cells.firstIndex(where: { calendar.isDate($0, inSameDayAs: value.date) }) else { return }
+        guard let index = currentValueCell else { return }
         focus = .grid(index)
     }
 
@@ -346,9 +340,8 @@ struct DatePopover: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        // `Tab` and `Shift-Tab` both flip Do and Due: there are only two.
         if press.key == .tab {
-            toggleMode()
+            tab(backward: press.modifiers.contains(.shift))
             return .handled
         }
         guard press.modifiers.isEmpty else { return .ignored }
@@ -359,11 +352,23 @@ struct DatePopover: View {
         case .leftArrow: move(-1, vertical: false)
         case .rightArrow: move(1, vertical: false)
         case .return: activate()
-        case .tab: toggleMode()
         case .escape: controller.dismissDatePopover()
         default: return .ignored
         }
         return .handled
+    }
+
+    /// `Tab` jumps to the next of the popover's four parts, `Shift-Tab` to the one before,
+    /// round in a loop: the presets, the field, the grid (on the day to do it, or the
+    /// month's first day), then No date.
+    private func tab(backward: Bool) {
+        let grid = PopoverFocus.grid(currentValueCell ?? firstSelectableCell)
+        switch focus {
+        case .preset: focus = backward ? .noDate : .field
+        case .field: focus = backward ? .preset(0) : grid
+        case .grid: focus = backward ? .field : .noDate
+        case .noDate: focus = backward ? grid : .preset(0)
+        }
     }
 
     private func move(_ delta: Int, vertical: Bool) {
@@ -405,9 +410,9 @@ struct DatePopover: View {
             commitPhrase()
         case .grid(let index):
             guard cells.indices.contains(index) else { return }
-            commit(ResolvedDate(date: calendar.startOfDay(for: cells[index]), hasTime: false))
+            commit(day: cells[index])
         case .noDate:
-            commit(nil)
+            controller.clearPopoverDates()
         }
     }
 }

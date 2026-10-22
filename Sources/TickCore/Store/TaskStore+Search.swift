@@ -4,7 +4,8 @@ import Foundation
 ///
 /// While the search holds text, the list shows the matches grouped by where they live:
 /// Today, the Inbox, Scheduled's groups, one group per page for what lives only in its
-/// pages (an undated task, or one ticked off on an earlier day), then Today's Done. No row
+/// pages (an undated task, or one ticked off on an earlier day), then Done, what was ticked
+/// off on an earlier day with no tag, whether Today's or the Inbox's. No row
 /// is on screen twice: a task Today shows is left out of Scheduled, and a task with
 /// several tags shows under its first. A step that matches is shown as the task it
 /// belongs to.
@@ -53,7 +54,8 @@ extension TaskStore {
         for task in listRows() where matched.contains(task.id) {
             let tag = tags(of: task).first
             if let completed = task.completedAt, completed < start {
-                // A page's history is its own; only untagged history is Today's Done.
+                // A page's history is its own; untagged history, Today's and the Inbox's,
+                // is the search's one Done.
                 if let tag { pages[tag, default: []].append(task) } else { done.append(task) }
             } else if task.scheduledDate == nil, todayGroup(of: task) == nil, let tag {
                 pages[tag, default: []].append(task)

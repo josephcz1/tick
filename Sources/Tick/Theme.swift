@@ -169,7 +169,9 @@ enum Theme {
     /// state is a quiet hairline that the accent ring replaces on focus.
     static let captureBorderOpacity: Double = 0.18
     static let captureChipFontSize: CGFloat = 11
-    static let captureHintFontSize: CGFloat = 10.5
+
+    /// Between the capture field and the search field under it, while a search is open.
+    static let captureStackSpacing: CGFloat = 5
 
     // MARK: - Date popover
 
@@ -236,7 +238,7 @@ enum Theme {
     static let shortcutSheetPadding: CGFloat = 16
     static let shortcutSheetCornerRadius: CGFloat = 10
     static let shortcutSheetTitleSize: CGFloat = 13
-    static let shortcutSheetHintSize: CGFloat = captureHintFontSize
+    static let shortcutSheetHintSize: CGFloat = 10.5
     static let shortcutSheetRowHeight: CGFloat = 20
     static let shortcutSheetDescriptionSize: CGFloat = 12
     static let shortcutSheetGroupTopPadding: CGFloat = 12
@@ -622,6 +624,38 @@ enum DateColumn {
                 : formatter(template: "dMMM", calendar: calendar).string(from: deadline.date)
             return "was due " + day
         }
+    }
+
+    /// What a task has, as the date popover says it on top: `Do today`, `Due Fri`,
+    /// `Do Mon · due Fri`, `Was due Sat`, or `No date`.
+    ///
+    /// Unlike the column it has room, so tomorrow is `tomorrow` rather than a weekday and a
+    /// time follows its day (`Do Fri at 3 PM`).
+    static func sentence(day: ResolvedDate?, deadline: ResolvedDate?, now: Date, calendar: Calendar) -> String {
+        var parts: [String] = []
+        if let day { parts.append("do " + sentenceDay(day, now: now, calendar: calendar)) }
+        if let deadline {
+            let missed = DeadlineState(deadline: deadline, now: now, calendar: calendar).isMissed
+            parts.append((missed ? "was due " : "due ") + sentenceDay(deadline, now: now, calendar: calendar))
+        }
+        guard let first = parts.first?.first else { return "No date" }
+        let text = parts.joined(separator: " · ")
+        return first.uppercased() + text.dropFirst()
+    }
+
+    /// `today`, `tomorrow`, `yesterday`, a weekday within six days either way, else a date;
+    /// then `at 3 PM` when it names a time.
+    private static func sentenceDay(_ resolved: ResolvedDate, now: Date, calendar: Calendar) -> String {
+        let days = dayDelta(from: now, to: resolved.date, calendar: calendar)
+        let day: String = switch days {
+        case 0: "today"
+        case 1: "tomorrow"
+        case -1: "yesterday"
+        case -6...6: weekday(resolved.date, calendar: calendar)
+        default: dayText(resolved.date, days: days, now: now, calendar: calendar, abbreviated: true)
+        }
+        guard resolved.hasTime else { return day }
+        return "\(day) at \(timeText(resolved.date, calendar: calendar))"
     }
 
     // MARK: - Internals

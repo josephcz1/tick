@@ -21,8 +21,14 @@ struct RowPopoverPresenter {
     /// the note icon for notes.
     let open: (UUID) -> Void
 
-    /// Close it. The date popover applies nothing; the notes box saves what was typed.
-    let close: () -> Void
+    /// Close it on that row, when it is still open there. The date popover applies
+    /// nothing; the notes box saves what was typed.
+    ///
+    /// SwiftUI reports a dismissal through a binding it built while the popover was open on
+    /// that row, and can do so after the popover has moved to another row, once the old
+    /// one has finished closing. Naming the row keeps that late report from closing the
+    /// popover just opened on the next.
+    let close: (UUID) -> Void
 
     /// The popover's body. Built lazily, so nothing is constructed while it is closed.
     let content: () -> AnyView
@@ -33,8 +39,8 @@ struct RowPopoverPresenter {
         Binding(
             get: { targetID == taskID },
             set: { presented in
-                guard !presented, targetID == taskID else { return }
-                close()
+                guard !presented else { return }
+                close(taskID)
             }
         )
     }

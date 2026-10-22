@@ -1,7 +1,7 @@
 import Foundation
 
-/// Set or clear a task's deadline: the date popover's Due mode, the row menu's Set
-/// Deadline and Clear Deadline, and a title edited to say `by friday`.
+/// Set or clear a task's deadline: `by friday` typed in the date popover's field or into
+/// a title, the popover's No Date, and Clear Deadline.
 ///
 /// A deadline is separate from the day to do the task: nothing here touches `dueAt`,
 /// `plannedFor` or the carry counter, and the day boundary never moves a deadline. Sync

@@ -589,6 +589,22 @@ public final class TaskStore {
         reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
     }
 
+    /// Take away both the day to do it and the deadline, as one undo step: the date
+    /// popover's No Date. Only what the task has is cleared and sent, and a task with
+    /// neither records nothing.
+    public func clearDayAndDeadline(_ id: UUID) {
+        guard let task = task(id: id), isListRow(task) else { return }
+        var commands: [any Command] = []
+        if task.dueAt != nil || task.plannedFor != nil {
+            commands.append(rescheduling(task, to: .chosen(nil, hasTime: false), undoName: "Clear Date"))
+        }
+        if task.deadline != nil {
+            commands.append(settingDeadline(task, to: nil, undoName: "Clear Date"))
+        }
+        guard !commands.isEmpty else { return }
+        perform(CompositeCommand(undoName: "Clear Date", commands))
+    }
+
     /// Move a task's due date by whole days, keeping its time of day.
     /// `Cmd-Right` / `Cmd-Left` pass ±1, `Cmd-Shift-Right` / `Cmd-Shift-Left` pass ±7.
     ///
@@ -606,11 +622,11 @@ public final class TaskStore {
         perform(CompositeCommand(undoName: "Delete Task", deleting(task)))
     }
 
-    /// Delete every row the Today view's Done shows, as one undo step: tasks with no tag
-    /// ticked off on an earlier day. A page's history stays, and rows the day boundary
-    /// already hid from memory are left alone.
+    /// Delete every row the Done on screen shows, Today's or the Inbox's, as one undo
+    /// step (``clearableDoneRows()``). The other list's Done and a page's history stay, and
+    /// rows the day boundary already hid from memory are left alone.
     public func clearDone() {
-        let done = todayDoneRows()
+        let done = clearableDoneRows()
         guard !done.isEmpty else { return }
         if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
             self.selectedTaskID = nil

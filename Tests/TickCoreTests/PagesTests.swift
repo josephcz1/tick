@@ -194,7 +194,7 @@ final class PagesTests: XCTestCase {
     func testTodaysDoneAndClearDoneLeaveAPagesHistoryAlone() {
         let yesterday = Fixtures.date(2026, 9, 21, 9)
         let store = store([
-            task("filed taxes", completed: yesterday),
+            task("filed taxes", due: Fixtures.date(2026, 9, 21), completed: yesterday),
             task("math pset #school", completed: yesterday),
         ])
         XCTAssertEqual(titles(store.todayDoneRows()), ["filed taxes"])

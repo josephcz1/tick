@@ -149,7 +149,8 @@ final class SyncOutboxTests: XCTestCase {
         // the rows are gone from memory but alive on disk and in sync, so the redo must
         // still delete them on disk and tell the other Mac.
         let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
-        let old = Fixtures.task(title: "finished long ago", completedAt: longAgo)
+        // Dated, so its history is Today's Done, which Clear Done clears from Today.
+        let old = Fixtures.task(title: "finished long ago", dueAt: Fixtures.date(2026, 9, 10), completedAt: longAgo)
         store.perform(AddTask(task: old))
         titles[old.id] = old.title
         _ = try await drain()
@@ -363,7 +364,7 @@ final class SyncOutboxTests: XCTestCase {
     func testClearDoneSendsADeleteForEachDoneRowAndItsUndoBringsThemAllBack() async throws {
         let yesterday = Fixtures.date(2026, 9, 21, 9, 0)
         for title in ["old one", "old two"] {
-            let row = Fixtures.task(title: title, completedAt: yesterday)
+            let row = Fixtures.task(title: title, dueAt: Fixtures.date(2026, 9, 21), completedAt: yesterday)
             store.perform(AddTask(task: row))
             titles[row.id] = title
         }

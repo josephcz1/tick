@@ -91,11 +91,11 @@ extension AppController {
                     key: .letter("i", .command)
                 ),
             ],
-            dates + [
-                RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),
-            ],
-            [RowMenuItem(title: "Set Deadline…", action: .setDeadline, symbol: "flag")]
-                + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")]),
+            dates
+                // The date popover's field sets a deadline (`by friday`); this takes one away
+                // and leaves the day, which No Date there would not.
+                + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")])
+                + [RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d"))],
             [
                 RowMenuItem(
                     title: "Delete",

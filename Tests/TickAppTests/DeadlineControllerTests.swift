@@ -3,8 +3,8 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// Deadlines through the controller: the date popover's Do | Due mode, Set Deadline and
-/// Clear Deadline, and a capture that names a deadline.
+/// Deadlines through the controller: Clear Deadline, and a capture that names a deadline.
+/// The date popover's own rules are in `DatePopoverControllerTests`.
 @MainActor
 final class DeadlineControllerTests: XCTestCase {
     private var undo: UndoManager?
@@ -24,50 +24,6 @@ final class DeadlineControllerTests: XCTestCase {
         controller.store.selectedTaskID = task.id
         controller.store.focus = .browsing
         return (controller, task)
-    }
-
-    func testSetDeadlineOpensThePopoverInDueModeAndChoosingSetsOnlyTheDeadline() {
-        let (controller, task) = selected("essay")
-        controller.perform(.setDeadline)
-        XCTAssertEqual(controller.datePopoverTaskID, task.id)
-        XCTAssertEqual(controller.datePopoverMode, .deadline)
-        XCTAssertNil(controller.datePopoverValue, "no deadline yet, whatever the day to do it")
-
-        controller.applyPopoverDate(friday)
-        XCTAssertNil(controller.datePopoverTaskID)
-        XCTAssertEqual(controller.store.task(id: task.id)?.deadline, friday)
-        XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, task.dueAt)
-    }
-
-    func testDueModesNoDeadlineClearsItAndDKeyOpensDoMode() {
-        var task = AppFixtures.task("essay", dueAt: AppFixtures.date(2026, 9, 24))
-        task.deadlineAt = friday.date
-        let controller = makeController(tasks: [task])
-        controller.store.selectedTaskID = task.id
-        controller.store.focus = .browsing
-
-        XCTAssertTrue(controller.handle(.letter("d")))
-        XCTAssertEqual(controller.datePopoverMode, .doDay)
-        XCTAssertEqual(controller.datePopoverValue?.date, task.dueAt)
-        controller.setDatePopoverMode(.deadline)
-        XCTAssertEqual(controller.datePopoverValue, friday, "Tab shows the other date")
-        controller.applyPopoverDate(nil)
-        XCTAssertNil(controller.store.task(id: task.id)?.deadlineAt, "No deadline")
-        XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, task.dueAt)
-    }
-
-    func testAByPhraseInDoModeSetsTheDeadlineAndAPlainOneInDueModeToo() {
-        let (controller, task) = selected("essay")
-        controller.perform(.openDatePopover)
-        controller.applyPopoverPhrase(DatePhrase(date: friday, isDeadline: true))
-        XCTAssertEqual(controller.store.task(id: task.id)?.deadline, friday, "by friday, typed in Do mode")
-        XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, task.dueAt)
-
-        let monday = ResolvedDate(date: AppFixtures.date(2026, 9, 28), hasTime: false)
-        controller.perform(.setDeadline)
-        controller.applyPopoverPhrase(DatePhrase(date: monday, isDeadline: false))
-        XCTAssertEqual(controller.store.task(id: task.id)?.deadline, monday, "a plain phrase sets what the mode says")
-        XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, task.dueAt)
     }
 
     func testClearDeadlineIsOfferedOnlyForARowWithOne() {

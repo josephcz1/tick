@@ -236,9 +236,9 @@ struct TaskListView: View {
             isCollapsible: block.isCollapsible,
             isCollapsed: block.isCollapsed,
             onToggleCollapse: { toggleCollapse(block) },
-            // Only Today's Done clears: a page's Done is its history, and a search's is
-            // only the matches.
-            onClear: block.section == .done && store.destination == .today && !isFiltering ? onClearDone : nil
+            // Today's and the Inbox's Done clear, each only its own rows: a page's Done is
+            // its history, and a search's is only the matches.
+            onClear: block.section == .done && store.offersClearDone ? onClearDone : nil
         )
     }
 

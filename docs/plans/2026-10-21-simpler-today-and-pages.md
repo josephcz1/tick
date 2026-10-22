@@ -161,5 +161,21 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   the View menu lists Today, Inbox and Scheduled with `Cmd-1` to `Cmd-3`; the numbered pages have no menu items, as before;
   while `Command` is held, Today, Inbox and Scheduled show `⌘1` to `⌘3` in place of their counts, as the numbered pages show theirs, so every key the sidebar answers to is on screen;
   resident memory was not measured again with the Inbox drawn, so the 67 MB in `docs/performance-contract.md` covers Today, Scheduled and a page only.
+- 2026-10-21, slice 3, decisions the plan left open:
+  the sentence on top reads `Was due Sat` for a missed deadline and names a time after its day (`Do Fri at 3 PM`), and is secondary text when the task has no date;
+  under the field a line says what `Return` would set in the sentence's words (`Do Fri`, `Due Fri`), where it said `due Fri` or `Fri` before;
+  `Tab` and `Shift-Tab`, which flipped Do and Due, now jump between the popover's four parts (the presets, the field, the grid, No date) in a loop, so every part is a key away; arrows, `Return` and `Esc` are as before;
+  the grid fills only the day to do it, and opens on its month, or on today's when the task has none, since a click there sets the day;
+  Set Deadline… goes from the row menu and the Date menu, since the popover's field reads `by friday` and Set Deadline… only opened the popover; Clear Deadline stays in both, hidden or disabled without a deadline, as the mouse path that takes away a deadline and leaves the day, and in the row menu it moves beside No Date;
+  `X` and the menus' No Date still take away only the day, as `docs/PLAN.md` says the date keys do; only the popover's No date takes both;
+  the capture chip moves inside the field at its trailing edge, so the bar is the field alone and nothing waits under it while it is empty;
+  an undated task with no tag ticked off on an earlier day is in the Inbox's Done only, a task with a day or a deadline and no tag in Today's only, and Clear Done (its header button and Task ▸ Clear Done) clears the Done on screen, Today's or the Inbox's, never the other's; a search keeps one Done for all untagged history;
+  Today's and the Inbox's Done share one fold, since the list keeps one per kind of group;
+  `Cmd` with a digit opens a page only for an ASCII digit, so `Cmd-٤` does nothing.
+- 2026-10-21, slice 3, a bug found by the evidence: SwiftUI reported the date popover on one row dismissed after it had opened on another, through the binding it built while the first was open, and that closed the popover just opened; the evidence frames of a deadline came out empty after the popover moved from a visible row to another.
+  A popover's dismissal now names its row, and the controller closes it only while it is still open on that row (`dismissDatePopover(on:)`, `closeNotes(on:)`), for the notes box as well.
 
 ## Learnings
+
+- Slice 3, popover bindings: a row's `isPresented` binding can be called with `false` after the popover has moved to another row, from the render that built it; a dismissal must name its row and be checked against the live state, never against a target captured when the binding was made.
+  A popover evidence frame that draws a second row right after the first catches it, since the main window's list presents the real popover on visible rows too; assert the controller still holds the row before taking the frame.

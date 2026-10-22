@@ -129,7 +129,7 @@ They are no longer lists of their own: Today, the Inbox and Scheduled below are 
 | Tomorrow | Due tomorrow. |
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
-| No date | `due_at IS NULL`. Rows still show a clickable dim dash in the date column. |
+| No date | `due_at IS NULL`; rows still show a clickable dim dash in the date column. |
 | Done | Completed on an earlier day. Collapsed, at the very bottom. See completed-history retention below. |
 
 There is no Overdue section.
@@ -178,7 +178,7 @@ The Today view shows what needs you today, classified against the store's sectio
 - Tasks ticked off today that would otherwise be there.
 - Never a step, and never an undated task with no deadline.
 
-Below them sits Done, collapsed, as before.
+Below them sits Done, collapsed: what was ticked off on an earlier day with a day or a deadline and no tag.
 Its header reads `TODAY` with the date and how many rows are left to do.
 
 Top to bottom, Today orders:
@@ -200,7 +200,7 @@ The midnight carry is `.local` and changes no `sort_key`, so both Macs order car
 
 The Inbox holds every open task with no day, no deadline and no tag: what was typed with no date words and no page.
 It is one group under an `INBOX` header that counts what is open, its rows by `sort_key`, so captures land at the bottom in the order they were added and a drag or `Cmd-Up` / `Cmd-Down` reorders them, never giving a date.
-Rows ticked off today sink below the open ones, and what was ticked off on an earlier day sits in a collapsed Done below, as in a page; Clear is offered only on Today's Done, which holds them as well.
+Rows ticked off today sink below the open ones, and what was ticked off on an earlier day sits in a collapsed Done below, as in a page, and in no other Done.
 It says `Nothing in the Inbox` when it has nothing.
 A task leaves it by getting a day (`T`, `M`, the date popover, an edit that names one), a deadline, or a tag, and comes back when `X` takes the day of a task with no tag and no deadline away.
 An undated task that carries a tag is never the Inbox's: it lives only in its pages, so a reading list never fills the Inbox.
@@ -247,8 +247,9 @@ There is no glyph: an arrow such as `↻` reads as "repeats", which a carried ta
 The counter resets to zero whenever the user makes a fresh decision, because every reschedule path assigns `planned_for = the new date`.
 
 Completed work is never automatically deleted.
-Today's Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row it shows from the database as one undo step.
-At the boundary, tasks completed on an earlier day move into the collapsed Done section: Today's for a task with no tag, its pages' for a tagged one.
+At the boundary, tasks completed on an earlier day move into a collapsed Done, and each into exactly one: Today's for a task with a day or a deadline and no tag, the Inbox's for one with neither and no tag, its pages' for a tagged one.
+Today's and the Inbox's Done headers carry a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row of the Done on screen from the database as one undo step, and nothing from the other's.
+A page's Done is its history and offers no Clear, nor does a search's, which holds only the matches.
 Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task is never hidden, so a page keeps its whole history, and a step is hidden exactly while its task is.
 Undo restores their visibility.
 For explicit deletion, see [Keyboard](#keyboard).
@@ -386,24 +387,28 @@ The two are separate: the date keys, nudges, `X` and every reschedule path above
 A task with only a deadline has no day of its own, so it is never carried and never gets a carry badge.
 A deadline enters Today three days ahead (see [The Today lens](#the-today-lens)) and stays once missed.
 An all-day deadline is missed once its day is over, a timed one once its time is, counted in calendar days as the carry rule counts (`DeadlineState`).
-Deadlines are set and cleared with the date popover's Due mode, the row menu's Set Deadline… and Clear Deadline, Date ▸ Set Deadline… and Clear Deadline, and by typing `by`, `due` or `before` (see [The parser](#the-parser)); each is one undo step and syncs only the deadline.
+A deadline is set by typing `by`, `due` or `before`, in the capture field, an inline edit or the date popover's field (see [The parser](#the-parser)).
+It is taken away by the date popover's No date, which takes the day away too, or by Clear Deadline in the row menu and the Date menu, which leaves the day; there is no Set Deadline item, since the popover's field reads `by friday`.
+Each is one undo step and sends only what changed.
 
 ### The date popover
 
-A Do | Due switch on top, which `Tab` flips: Do sets the day to do the task, Due its deadline.
-`D` and a click on the date cell open it in Do mode; Set Deadline… opens it in Due mode.
-Four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week.
-A text field running the full parser: a phrase that says `by`, `due` or `before` sets the deadline in either mode, and any other sets what the mode says.
-A mini month grid with today outlined and the current value filled, the current value being the mode's.
-`No date` at the bottom, or `No deadline` in Due mode.
-Arrow keys and Return drive all of it.
-It must open within 60 ms.
+On top, a sentence says what the task has: `Do today`, `Due Fri`, `Do Mon · due Fri`, `Was due Sat`, or `No date`.
+Then four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week; each sets the day to do the task.
+A text field reads the same words as capture: `friday` sets the day to do it and leaves the deadline, and `by friday`, `due friday` or `before friday` set the deadline and leave the day; under it a line says what `Return` would set, in the sentence's words (`Do Fri`, `Due Fri`).
+A mini month grid with today outlined and the day to do it filled; a click sets that day.
+`No date` at the bottom takes away both the day and the deadline.
+Each choice is one undo step, sends only what changed, and closes the popover.
+`D` and a click on the date cell open it with the keyboard on the day to do it in the grid when the task has one, else on Today.
+Arrow keys walk all of it, `Tab` jumps to its next part and `Shift-Tab` to the one before (the presets, the field, the grid, No date, round in a loop), `Return` chooses and `Esc` closes.
+It keeps its 268 pt width and its arrow on the row's date cell, and must open within 60 ms.
 
 ## Keyboard
 
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
+The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 Showing the list already on screen keeps the search.
@@ -412,7 +417,7 @@ Showing the list already on screen keeps the search.
 
 `Cmd-F` (Edit ▸ Search) opens the search field under the capture field and searches every task, whatever list is on screen: titles and notes, and the titles of steps, a step showing as the task it belongs to.
 A search that is exactly one tag, such as `#pset`, matches that tag and only that tag, so it does not also find `#psets`.
-While the search holds text, the list shows the matches grouped by where they live: Today, the Inbox, Scheduled's days and months (less what Today shows), one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag), then Today's Done, so no row is on screen twice; empty groups are left out, and no match says `No matching tasks`.
+While the search holds text, the list shows the matches grouped by where they live: Today, the Inbox, Scheduled's days and months (less what Today shows), one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag), then Done, what was ticked off on an earlier day with no tag, so no row is on screen twice; empty groups are left out, and no match says `No matching tasks`.
 Nothing folds while searching, no group offers to fold or to `Clear`, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
 The footer counts the open matches.
 `Return` hands the results the keyboard, the first one selected, and keeps the search; `Esc` clears the text, which shows the list again, and a second `Esc` closes the field.
@@ -433,14 +438,14 @@ A capture gets a date only when its words name one, in every list: one with no d
 `Option-Return` reads no words, so a verbatim capture has no date either.
 The new row is selected when the list on screen shows it; a capture that lands in another list leaves the selection where it was, so no key acts on a row out of sight.
 Inline edits without a date keep the existing schedule.
-The chip shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), and with neither the page its tag files it into (`School`) or else `Inbox`; inside a page, the page with any day or deadline (`School · Fri`).
+The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), and with neither the page its tag files it into (`School`) or else `Inbox`; inside a page, the page with any day or deadline (`School · Fri`).
 It is hidden when the field is empty.
 The placeholder says `Add to Inbox…` in the Inbox and `Add to School…` in a page, and `What needs doing?` in Today and Scheduled, where the words decide.
 To take a task's day away, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
-A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row that has none), Choose Date… (opens the date popover on that row), Set Deadline…, Clear Deadline (hidden on a row with no deadline), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete or Reopen, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with no day), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
 Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
 A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.
@@ -547,7 +552,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below.
   They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
-- Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
+- Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow.
+  The parse preview is a 5 pt rounded chip in accent at 9 %, inside the field at its trailing edge, so the capture bar is the field alone, 8 pt above and below it.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
   Its left side is empty while all is well.
   After a long absence it shows `Away N days · M carried` until the first interaction.

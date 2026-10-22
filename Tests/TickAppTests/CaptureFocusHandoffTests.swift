@@ -326,13 +326,13 @@ struct FocusHandoffSurface: View {
                 datePopover: RowPopoverPresenter(
                     targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
-                    close: { controller.dismissDatePopover() },
+                    close: { controller.dismissDatePopover(on: $0) },
                     content: { AnyView(DatePopover(controller: controller)) }
                 ),
                 notesPopover: RowPopoverPresenter(
                     targetID: controller.notesTaskID,
                     open: { controller.requestNotes(for: $0) },
-                    close: { controller.closeNotes() },
+                    close: { controller.closeNotes(on: $0) },
                     content: { AnyView(NotesPopover(controller: controller)) }
                 ),
                 onSelectTag: { controller.openPage($0) },

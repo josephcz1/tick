@@ -46,6 +46,77 @@ final class InboxTests: XCTestCase {
         }
     }
 
+    // MARK: - Done
+
+    /// A task ticked off on an earlier day shows in exactly one Done: Today's with a day or
+    /// a deadline and no tag, the Inbox's with neither and no tag, a page's with its tag.
+    func testATickedOffTaskShowsInExactlyOneDone() {
+        let yesterday = Fixtures.date(2026, 9, 21, 9)
+        let dated = task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)
+        let deadline = task("sent the form", deadline: Fixtures.date(2026, 9, 21), completed: yesterday)
+        let undated = task("looked up the bus times", completed: yesterday)
+        let tagged = task("read Dune #reading", completed: yesterday)
+        let store = store([dated, deadline, undated, tagged])
+
+        var shown: [UUID: [Destination]] = [:]
+        for destination in [Destination.today, .inbox, .scheduled, .page("reading")] {
+            store.destination = destination
+            let done = store.groupedTasks().first { $0.group == .section(.done) }?.tasks ?? []
+            for row in done { shown[row.id, default: []].append(destination) }
+            for row in [dated, deadline, undated, tagged] {
+                XCTAssertEqual(store.group(of: row) == .section(.done), done.contains { $0.id == row.id },
+                               "\(row.title) in \(destination): group(of:) agrees with the list")
+            }
+        }
+        XCTAssertEqual(shown[dated.id], [.today])
+        XCTAssertEqual(shown[deadline.id], [.today])
+        XCTAssertEqual(shown[undated.id], [.inbox], "an undated task's history is the Inbox's, not also Today's")
+        XCTAssertEqual(shown[tagged.id], [.page("reading")])
+        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [dated.id, deadline.id])
+    }
+
+    /// Clear Done clears the Done on screen, Today's or the Inbox's, and only its own rows,
+    /// as one undo step; elsewhere it clears nothing.
+    func testClearDoneClearsOnlyTheDoneOnScreen() {
+        let yesterday = Fixtures.date(2026, 9, 21, 9)
+        let dated = task("filed the report", due: Fixtures.date(2026, 9, 21), completed: yesterday)
+        let undated = task("looked up the bus times", completed: yesterday)
+        let undatedToo = task("sorted the mail", completed: Fixtures.date(2026, 9, 20, 9), sortKey: 1)
+        let tagged = task("read Dune #reading", completed: yesterday)
+        let store = store([dated, undated, undatedToo, tagged])
+        let all = Set([dated.id, undated.id, undatedToo.id, tagged.id])
+
+        for destination in [Destination.scheduled, .page("reading")] {
+            store.destination = destination
+            XCTAssertFalse(store.offersClearDone, "\(destination)")
+            XCTAssertFalse(store.hasClearableDoneRows, "\(destination)")
+            store.clearDone()
+            XCTAssertEqual(Set(store.tasks.map(\.id)), all, "\(destination) clears nothing")
+        }
+
+        store.destination = .inbox
+        XCTAssertTrue(store.offersClearDone)
+        XCTAssertTrue(store.hasClearableDoneRows)
+        store.clearDone()
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [dated.id, tagged.id], "the Inbox clears its own two")
+        XCTAssertFalse(store.hasClearableDoneRows)
+        store.undo()
+        XCTAssertEqual(Set(store.tasks.map(\.id)), all, "one undo step brings both back")
+
+        store.destination = .today
+        XCTAssertTrue(store.hasClearableDoneRows)
+        store.clearDone()
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [undated.id, undatedToo.id, tagged.id], "Today clears only its own")
+        store.undo()
+        XCTAssertEqual(Set(store.tasks.map(\.id)), all)
+
+        store.destination = .inbox
+        store.filterText = "bus"
+        XCTAssertFalse(store.offersClearDone, "a search's Done is only the matches")
+        store.clearDone()
+        XCTAssertEqual(Set(store.tasks.map(\.id)), all)
+    }
+
     // MARK: - Membership
 
     /// The Inbox holds every open task with no day, no deadline and no tag, by hand; what

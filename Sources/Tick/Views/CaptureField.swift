@@ -63,17 +63,19 @@ enum InputDateFormatting {
 
 // MARK: - The capture bar
 
-/// The capture bar: the field, the live parse chip and the permanent hint line.
+/// The capture bar: the field, with the live parse chip at its trailing edge, and the
+/// search field under it while a search is open.
 ///
 /// The parser runs on every keystroke and the chip shows the capture destination *before* the
-/// user commits, so a bad parse is visible rather than surprising.
+/// user commits, so a bad parse is visible rather than surprising. `Option-Return`, which
+/// adds the text exactly as typed, is listed in the shortcut sheet rather than under the
+/// field.
 struct CaptureBar: View {
     @Bindable var controller: AppController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Theme.captureStackSpacing) {
             field
-            hintRow
             if controller.isFilterActive { filterField }
         }
         .padding(.horizontal, Theme.capturePaddingX)
@@ -89,15 +91,19 @@ struct CaptureBar: View {
     }
 
     private var field: some View {
-        CaptureTextField(
-            text: $controller.captureText,
-            placeholder: placeholder,
-            isFirstResponder: isFocused,
-            fontSize: Theme.captureFontSize,
-            onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
-            onCancel: { controller.perform(.clearCaptureAndBrowse) },
-            onFocus: { controller.perform(.focusCapture) }
-        )
+        HStack(spacing: 6) {
+            CaptureTextField(
+                text: $controller.captureText,
+                placeholder: placeholder,
+                isFirstResponder: isFocused,
+                fontSize: Theme.captureFontSize,
+                onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
+                onCancel: { controller.perform(.clearCaptureAndBrowse) },
+                onFocus: { controller.perform(.focusCapture) }
+            )
+            chip
+        }
+        .animation(.snappy(duration: 0.12), value: chipText)
         .frame(height: Theme.captureFieldHeight)
         .padding(.horizontal, 8)
         .background(
@@ -124,31 +130,29 @@ struct CaptureBar: View {
         }
     }
 
-    // MARK: Chip and hint
+    // MARK: Chip
 
-    /// The hint line is permanent, because `Option-Return` is not discoverable otherwise.
-    private var hintRow: some View {
-        HStack(spacing: 6) {
-            if let chip = chipText {
-                Text(chip)
-                    .font(.system(size: Theme.captureChipFontSize, weight: .medium))
-                    .monospacedDigit()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
-                            .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
-                    )
-                    .foregroundStyle(Color.accentColor)
-                    .transition(.opacity)
-            }
-            Text("Return adds · Option-Return adds verbatim")
-                .font(.system(size: Theme.captureHintFontSize))
-                .foregroundStyle(.tertiary)
+    /// Where the text goes, at the field's trailing edge, so the bar is one line and
+    /// nothing sits under the field while it is empty. It keeps its own width; a long
+    /// title scrolls under the caret instead.
+    @ViewBuilder
+    private var chip: some View {
+        if let chip = chipText {
+            Text(chip)
+                .font(.system(size: Theme.captureChipFontSize, weight: .medium))
+                .monospacedDigit()
                 .lineLimit(1)
-            Spacer(minLength: 0)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                        .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
+                )
+                .foregroundStyle(Color.accentColor)
+                .fixedSize()
+                .transition(.opacity)
+                .accessibilityIdentifier("capture-chip")
         }
-        .animation(.snappy(duration: 0.12), value: chipText)
     }
 
     /// Where the current text will land, or `nil` while the field is empty.
@@ -272,9 +276,9 @@ struct CaptureTextField: NSViewRepresentable {
     /// field into the month grid. The default declines, so the capture bar is unaffected.
     var onVerticalMove: (Int) -> Bool = { _ in false }
 
-    /// `Tab` or `Shift-Tab`. Return `true` to take the key, as the date popover does to
-    /// switch between Do and Due. The default declines.
-    var onTab: () -> Bool = { false }
+    /// `Tab`, or `Shift-Tab` with `true`. Return `true` to take the key, as the date
+    /// popover does to jump to its next or previous part. The default declines.
+    var onTab: (_ backward: Bool) -> Bool = { _ in false }
 
     /// `Backspace` with nothing left to delete. Return `true` to take the key, as the
     /// notes box's checklist does to delete an empty step. The default declines.
@@ -404,8 +408,10 @@ struct CaptureTextField: NSViewRepresentable {
                 return parent.onVerticalMove(-1)
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onVerticalMove(1)
-            case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
-                return parent.onTab()
+            case #selector(NSResponder.insertTab(_:)):
+                return parent.onTab(false)
+            case #selector(NSResponder.insertBacktab(_:)):
+                return parent.onTab(true)
             default:
                 return false
             }

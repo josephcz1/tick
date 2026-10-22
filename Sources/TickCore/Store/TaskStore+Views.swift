@@ -139,7 +139,7 @@ extension TaskStore {
         switch destination {
         case .today:
             if todayGroup(of: task) != nil { return .section(.today) }
-            return section == .done ? .section(.done) : nil
+            return section == .done && isTodayHistory(task) ? .section(.done) : nil
         case .inbox:
             guard task.isUndated, tags(of: task).isEmpty else { return nil }
             return section == .done ? .section(.done) : .inbox
@@ -151,23 +151,51 @@ extension TaskStore {
         }
     }
 
-    /// The Today view's Done: tasks with no tag ticked off on an earlier day, in the order
-    /// they were. A task with a tag keeps its history in its pages' Done instead, so
+    /// The Today view's Done: tasks with a day or a deadline and no tag, ticked off on an
+    /// earlier day, in the order they were. Every ticked-off task shows in exactly one
+    /// Done: an undated one with no tag in the Inbox's, a tagged one in its pages', so
     /// Clear Done never deletes a page's history.
     ///
     /// Only Done, not every section: sorting all of them to keep one would cost more than
     /// the rest of the Today view's read.
     public func todayDoneRows() -> [Task] {
-        let start = sectionDate
-        return listRows()
-            .filter { ($0.completedAt.map { $0 < start } ?? false) && tags(of: $0).isEmpty }
-            .sorted(by: Sectioning.isOrderedBefore)
+        listRows().filter { isTodayHistory($0) }.sorted(by: Sectioning.isOrderedBefore)
     }
 
-    /// `true` when Today's Done has a row: what enables Clear Done, without sorting them.
-    public var hasTodayDoneRows: Bool {
+    /// `true` when `task` belongs in Today's Done: ticked off on an earlier day, with a day
+    /// or a deadline and no tag.
+    private func isTodayHistory(_ task: Task) -> Bool {
+        guard let completed = task.completedAt, completed < sectionDate else { return false }
+        return !task.isUndated && tags(of: task).isEmpty
+    }
+
+    /// The rows Clear Done deletes in the list on screen: Today's Done in Today, the Inbox's
+    /// in the Inbox, and none anywhere else, since a page's Done is its history and a
+    /// search's is only the matches.
+    public func clearableDoneRows() -> [Task] {
+        guard !isSearching else { return [] }
+        switch destination {
+        case .today: return todayDoneRows()
+        case .inbox: return inboxGroups().done
+        case .scheduled, .page: return []
+        }
+    }
+
+    /// `true` when the list on screen has a Done that Clear Done empties, whatever it holds:
+    /// what puts Clear on its header.
+    public var offersClearDone: Bool {
+        !isSearching && (destination == .today || destination == .inbox)
+    }
+
+    /// `true` when Clear Done has a row to delete in the list on screen: what enables it,
+    /// without sorting them.
+    public var hasClearableDoneRows: Bool {
+        guard offersClearDone else { return false }
         let start = sectionDate
-        return listRows().contains { ($0.completedAt.map { $0 < start } ?? false) && tags(of: $0).isEmpty }
+        return listRows().contains { task in
+            guard let completed = task.completedAt, completed < start, tags(of: task).isEmpty else { return false }
+            return destination == .inbox ? task.isUndated : !task.isUndated
+        }
     }
 
     /// A page on screen that no longer exists - its record and its last task gone, here or

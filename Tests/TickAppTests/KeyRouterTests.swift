@@ -43,6 +43,11 @@ final class KeyRouterTests: XCTestCase {
         XCTAssertNil(action(.letter("s", .command), .browsing), "Command-S alone is not the sidebar")
         XCTAssertNil(action(.letter("1", [.command, .option]), .browsing))
         XCTAssertNil(action(.letter("0", .command), .browsing), "there is no page 0")
+        // Only ASCII digits: another script's digit that reads as 4 to 9 opens no page.
+        for digit: Character in ["\u{0664}", "\u{FF14}", "\u{09EB}", "\u{096F}"] {
+            XCTAssertNotNil(digit.wholeNumberValue)
+            XCTAssertNil(action(.letter(digit, .command), .browsing), "\(digit)")
+        }
         XCTAssertNil(action(.letter("3", [.command, .shift]), .browsing))
     }
 

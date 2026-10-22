@@ -326,7 +326,7 @@ final class AppControllerTests: XCTestCase {
         XCTAssertTrue(controller.handle(.letter("d")))
         XCTAssertEqual(controller.datePopoverTaskID, task.id)
 
-        controller.applyPopoverDate(ResolvedDate(date: AppFixtures.date(2026, 12, 25, 9, 0), hasTime: true))
+        controller.applyPopoverDay(ResolvedDate(date: AppFixtures.date(2026, 12, 25, 9, 0), hasTime: true))
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 12, 25, 9, 0))
         XCTAssertEqual(store.task(id: task.id)?.dueHasTime, true)
         XCTAssertNil(controller.datePopoverTaskID)
@@ -403,35 +403,47 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.tasks.count, 2)
     }
 
-    func testClearDoneDeletesOnlyTheDoneSectionAsOneUndo() throws {
+    func testClearDoneDeletesOnlyTheDoneOnScreenAsOneUndo() throws {
         var doneA = AppFixtures.task("done a", dueAt: AppFixtures.date(2026, 9, 20))
         doneA.completedAt = AppFixtures.date(2026, 9, 20, 12)
+        var doneC = AppFixtures.task("done c", dueAt: AppFixtures.date(2026, 9, 21), sortKey: 2)
+        doneC.completedAt = AppFixtures.date(2026, 9, 21, 12)
+        // Undated: its history is the Inbox's Done, not Today's.
         var doneB = AppFixtures.task("done b", sortKey: 1)
         doneB.completedAt = AppFixtures.date(2026, 9, 21, 9)
         // Completed today: still dimmed in Today, not yet in Done, so it stays.
         var finishedToday = AppFixtures.task("finished today", dueAt: AppFixtures.date(2026, 9, 22))
         finishedToday.completedAt = AppFixtures.date(2026, 9, 22, 9)
         let open = AppFixtures.task("open", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1)
-        let controller = makeController(tasks: [doneA, doneB, finishedToday, open])
+        let controller = makeController(tasks: [doneA, doneB, doneC, finishedToday, open])
         let store = controller.store
-        store.selectedTaskID = doneB.id
+        store.selectedTaskID = doneA.id
         store.focus = .browsing
-        XCTAssertEqual(Set(store.tasks(in: .done).map(\.id)), [doneA.id, doneB.id])
+        XCTAssertEqual(Set(store.todayDoneRows().map(\.id)), [doneA.id, doneC.id])
         XCTAssertTrue(controller.canPerform(.clearDone))
 
         controller.perform(.clearDone)
 
-        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [doneB.id, finishedToday.id, open.id], "Today's Done only")
         XCTAssertNil(store.selectedTaskID, "the selection went with its row")
-        XCTAssertFalse(controller.canPerform(.clearDone), "nothing left to clear")
+        XCTAssertFalse(controller.canPerform(.clearDone), "nothing left to clear in Today")
+
+        controller.perform(.show(.inbox))
+        XCTAssertTrue(controller.canPerform(.clearDone), "the Inbox's Done clears as well")
+        controller.perform(.clearDone)
+        XCTAssertEqual(Set(store.tasks.map(\.id)), [finishedToday.id, open.id])
+        XCTAssertFalse(controller.canPerform(.clearDone))
 
         store.undo()
-        XCTAssertEqual(store.tasks.count, 4, "one Cmd-Z brings every cleared row back")
-        XCTAssertEqual(store.task(id: doneA.id), doneA)
+        XCTAssertEqual(store.task(id: doneB.id), doneB, "one Cmd-Z brings back the Inbox's")
+        XCTAssertNil(store.task(id: doneA.id), "and only the Inbox's")
+        store.undo()
+        XCTAssertEqual(store.task(id: doneA.id), doneA, "one Cmd-Z brings back both of Today's")
+        XCTAssertEqual(store.task(id: doneC.id), doneC)
     }
 
     func testClearDoneEndsAnInlineEditOnARowItDeletes() throws {
-        var done = AppFixtures.task("done")
+        var done = AppFixtures.task("done", dueAt: AppFixtures.date(2026, 9, 21))
         done.completedAt = AppFixtures.date(2026, 9, 21, 9)
         let controller = makeController(tasks: [done])
         controller.beginInlineEdit(for: done.id)
@@ -1002,7 +1014,6 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(menu.map { $0.map(\.title) }, [
             ["Complete", "Edit Title", "Notes…"],
             ["Today", "Tomorrow", "This Weekend", "Next Week", "No Date", "Choose Date…"],
-            ["Set Deadline…"],
             ["Delete"],
         ])
         // The day goes in the quiet subtitle, and only where it adds something.
@@ -1010,7 +1021,7 @@ final class AppControllerTests: XCTestCase {
             nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
         ])
         XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", nil, "⌘⌫",
+            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", "⌘⌫",
         ])
         // Every key the menu shows is the key the list answers to for that same action.
         for item in menu.flatMap({ $0 }) {
@@ -1025,7 +1036,6 @@ final class AppControllerTests: XCTestCase {
             [.toggleComplete, .beginInlineEdit, .openNotes],
             [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
              .schedule(.clear), .openDatePopover],
-            [.setDeadline],
             [.deleteSelection],
         ])
         XCTAssertEqual(menu.flatMap { $0 }.filter(\.isDestructive).map(\.action), [.deleteSelection])

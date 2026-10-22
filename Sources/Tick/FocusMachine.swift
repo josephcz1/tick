@@ -279,10 +279,7 @@ enum AppAction: Hashable, Sendable {
     /// `D`, or a click on the date cell.
     case openDatePopover
 
-    /// Date ▸ Set Deadline or the row menu: the date popover, in Due mode.
-    case setDeadline
-
-    /// Date ▸ Clear Deadline or the row menu.
+    /// Date ▸ Clear Deadline or the row menu: the one way to take away only a deadline.
     case clearDeadline
 
     /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
@@ -295,7 +292,8 @@ enum AppAction: Hashable, Sendable {
     /// The menu item that forces a day roll. Not bound to a key.
     case rollDayForward
 
-    /// The Done header's Clear button and its menu item: delete every Done row as one undo.
+    /// The Done header's Clear button and its menu item: delete every row of the Done on
+    /// screen, Today's or the Inbox's, as one undo step.
     case clearDone
 
     /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
@@ -315,7 +313,7 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge,
+        case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
              .toggleShortcutSheet:
             true
@@ -340,7 +338,7 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .setDeadline, .clearDeadline, .openNotes, .nudge,
+        case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:
@@ -410,7 +408,10 @@ enum KeyRouter {
             return .show(.inbox)
         case .character("3") where chord.modifiers == .command:
             return .show(.scheduled)
-        case .character(let digit) where chord.modifiers == .command && digit.wholeNumberValue.map(pageNumbers.contains) == true:
+        // ASCII digits only: `wholeNumberValue` also reads `٤` and `４` as 4, and no key
+        // the sidebar shows is either.
+        case .character(let digit) where chord.modifiers == .command && digit.isASCII
+            && digit.wholeNumberValue.map(pageNumbers.contains) == true:
             return digit.wholeNumberValue.map { .showPage(number: $0) }
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo

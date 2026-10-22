@@ -339,7 +339,7 @@ struct RandomHistory {
             guard let task = pickTask() else { return }
             func day(_ offset: Int) -> Date { store.calendar.date(byAdding: .day, value: offset, to: today) ?? today }
             let nextMonth = store.calendar.dateInterval(of: .month, for: day(40))?.start ?? today
-            let groups: [ListGroup] = [.section(.today), .day(day(1)), .day(day(3)), .month(nextMonth), .inbox]
+            let groups: [ListGroup] = [.section(.today), .day(day(1)), .day(day(3)), .month(nextMonth), .noDate]
             store.move(task.id, toIndex: Int.random(in: 0...3, using: &random), in: groups[Int.random(in: 0..<groups.count, using: &random)])
         case 10:
             guard let task = pickTask() else { return }

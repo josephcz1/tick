@@ -1113,10 +1113,8 @@ final class AppController {
         defer { os_signpost(.end, log: TickLog.signposts, name: "capture.commit", signpostID: signpost) }
 
         touch()
-        // Dates come only from the words, whatever list is on screen: text that names no
-        // day has none, and lands in the Inbox, or in its page when it carries a tag.
-        // `Option-Return` names none, since verbatim means "do not read the title".
-        let task = store.add(title: captureTitle(for: parse), dueAt: parse.dueAt, hasTime: parse.hasTime,
+        let day = captureDay(for: parse)
+        let task = store.add(title: captureTitle(for: parse), dueAt: day.date, hasTime: day.hasTime,
                              deadline: parse.deadline)
         captureText = ""
         // The new row is selected where the list shows it. A capture that lands in another
@@ -1127,6 +1125,16 @@ final class AppController {
         transition(.captureCommitted)
     }
 
+    /// The day a capture is saved with: the one its words name; with no date words at all,
+    /// today while Today is on screen, so it lands where it was typed, and none anywhere
+    /// else, so it lands under the Inbox's No date, or in its page. `Option-Return` reads no
+    /// words, so it names none.
+    func captureDay(for parse: DueDateParse) -> (date: Date?, hasTime: Bool) {
+        if let day = parse.dueAt { return (day, parse.hasTime) }
+        guard store.destination == .today, parse.deadline == nil else { return (nil, false) }
+        return (store.calendar.startOfDay(for: store.now), false)
+    }
+
     /// The title a capture is saved with: the parsed title, plus the page's tag when it is
     /// typed into a page and does not name it already, so it lands in the page on screen.
     func captureTitle(for parse: DueDateParse) -> String {
@@ -1135,12 +1143,15 @@ final class AppController {
     }
 
     /// What the capture chip says: where the text lands. Outside a page, the day its words
-    /// name (`Today`, `Fri`) or the deadline (`due Fri`), and with neither, the page its tag
-    /// files it into (`School`) or else `Inbox`. Inside a page, the page, with the day or
-    /// deadline when the text names one (`School · Fri`, `School · due Fri`).
+    /// name (`Today`, `Fri`) or the deadline (`due Fri`), `Today` for text with no date words
+    /// in Today, and with neither, the page its tag files it into (`School`) or else
+    /// `Inbox`. Inside a page, the page, with the day or deadline when the text names one
+    /// (`School · Fri`, `School · due Fri`).
     func captureChip(for parse: DueDateParse) -> CaptureChip {
+        let captured = captureDay(for: parse)
         let day = parse.deadline.map { "due " + InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
-            ?? parse.resolved.map { InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
+            ?? captured.date.map { InputDateFormatting.resolved(ResolvedDate(date: $0, hasTime: captured.hasTime), now: store.now,
+                                                                 calendar: store.calendar) }
         let tag = store.destination.pageTag ?? Tags.names(in: parse.title).first
         guard let tag else { return CaptureChip(place: day == nil ? "Inbox" : nil, day: day) }
         let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
@@ -1531,10 +1542,9 @@ struct TickCommands: Commands {
         }
 
         CommandGroup(before: .toolbar) {
-            item("Today", .show(.today), key: "1")
-            item("Inbox", .show(.inbox), key: "2")
-            item("Scheduled", .show(.scheduled), key: "3")
-            item("Study", .show(.study))
+            item("Inbox", .show(.inbox), key: "1")
+            item("Today", .show(.today), key: "2")
+            item("Study", .show(.study), key: "3")
             Divider()
             item(controller.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar, key: "s", modifiers: [.control, .command])
             Divider()

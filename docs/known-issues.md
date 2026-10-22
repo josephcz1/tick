@@ -5,7 +5,7 @@
 - Performance coverage and its measurement limits are tracked in [performance-contract.md](performance-contract.md).
 - Dark mode has not been checked against the visual spec by a human, though `NativeEvidenceTests` does capture a dark snapshot.
 - Drag-to-reorder, edge autoscroll, the date popover's placement, and the filtered state have not been exercised interactively.
-- Resident memory at 5,000 tasks is about 67 to 78 MB once Today, the Inbox, Scheduled and a page have all been drawn, varying by up to 6 MB from run to run, over the 60 MB budget and open for Joseph; almost all of it is SwiftUI drawing each list the first time, not pages keeping their history.
+- Resident memory at 5,000 tasks is about 59 to 68 MB once the Inbox, Today and a page have all been drawn, varying by up to 9 MB from run to run, at or over the 60 MB budget and open for Joseph; almost all of it is SwiftUI drawing each list the first time, not pages keeping their history.
   See [Resident memory](performance-contract.md#resident-memory).
 - The Today view, pages, subtasks and deadlines are covered by tests and by `NativeEvidenceTests` snapshots, but no one has used them by hand yet; that is `Tick Preview.app`'s job before they ship.
 
@@ -19,6 +19,16 @@ It is covered by tests, frame by frame in a mounted window, and by `NativeEviden
 - A page whose tasks are all ticked off stays in the sidebar, saying `Nothing left to do`, until Delete Page: tagged completed rows are never hidden from memory, so their tag keeps the page, as before.
 - Reduce Motion is read from SwiftUI's environment; the tests set it through the environment's underscored `_accessibilityReduceMotion`, since the public value is read-only, and no one has watched a tick with the system setting on.
 - SwiftUI asks the fading row's transition for its body on its render thread only in some windows: the evidence run's two windows do and crashed until it was `nonisolated`, while the regular tests' windows never do, so the regular suite holds the `nonisolated` at compile time rather than by drawing.
+
+## Two lists, open before it ships
+
+The sidebar's lists are now the Inbox, everything still to do by day, and Today, only what is for today; Scheduled is gone ([Two Lists and Quick Study](plans/2026-10-22-two-lists-and-quick-study.md), slice 2).
+It is covered by tests and `NativeEvidenceTests` snapshots, light and dark, but no one has used it by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
+
+- Tick now opens on the Inbox whatever list was on screen at the last quit, and `Cmd-1` is the Inbox, `Cmd-2` Today and `Cmd-3` Study, so fingers used to `Cmd-1` for Today will land in the Inbox.
+- A deadline joins Today only on its day; before that its row waits under the deadline's day in the Inbox with its countdown box from three days out, and Joseph should say whether that is warning enough.
+- Text with no date words typed into Today lands on today; typed anywhere else, the Study view included, it has no date and goes under the Inbox's No date.
+- A drag's start in the Inbox at 5,000 tasks costs about 3.4 sorts against a bound of 5, more than in Today because the Inbox shows every task; see [performance-contract.md](performance-contract.md).
 
 ## The study timer, open before it ships
 

@@ -34,8 +34,8 @@ The drop is aimed against the same list with the block taken out and no gap, tak
 
 **Where a row lands is the store's to say, once.**
 `TaskStore.dropRule(for:into:)` is the rule `TaskStore.move(_:toIndex:in:)` performs: for each group and each place, where a drop there lands the row, or nowhere.
-In Today a row planned for today stays below the deadlines and the carried rows, and a carried row among its own day's rows or today's; a month of Scheduled lands a row among the rows due its day.
-The list asks it once at drag start and offers only the places a drop puts the row at, so the gap is always where the row will be drawn; `ListLayoutTests.testEveryGapIsWhereTheRowIsDrawnOnceDropped` drops every row at every place it offers, in Today, Scheduled and the Inbox, and finds it drawn where its gap was.
+In Today a row planned for today stays below the deadlines and the carried rows, and a carried row among its own day's rows or today's; a month of the Inbox lands a row among the rows due its day, and No date takes a row's day and deadline away.
+The list asks it once at drag start and offers only the places a drop puts the row at, so the gap is always where the row will be drawn; `ListLayoutTests.testEveryGapIsWhereTheRowIsDrawnOnceDropped` drops every row at every place it offers, in Today and the Inbox, and finds it drawn where its gap was.
 
 **The rows themselves are frozen for the gesture too.**
 `sectionBlocks()` returns `drag.blocks` while a drag is running.
@@ -149,7 +149,7 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
   Measured with animations on, frame by frame, a row under a block with subtasks moved 0 pt over the first 300 ms.
   `DragGapTests.testPickingUpABlockMovesNoRowBelowIt` holds it within 1 pt in every update the list draws, read on every turn of the main queue with animations off, so a gap that opens even one update after the block closes up shows as a whole block's jump and fails it, on a busy machine as on an idle one.
 - On a drop the list after it is the list that was drawn under the block, so the store's move is drawn without animation and nothing moves; the lifted block glides the rest of the way onto its row, its shadow fading.
-  It glides to where the row is in the list as the store has it after the move, not to where the gap was: where the two differ, as when a day of Scheduled the drop emptied folds away or the store refused a row that took a deadline mid-drag, the rows animate with the gap's animation while the block glides to its row.
+  It glides to where the row is in the list as the store has it after the move, not to where the gap was: where the two differ, as when a day of the Inbox the drop emptied folds away or the store refused a row that took a deadline mid-drag, the rows animate with the gap's animation while the block glides to its row.
   While it glides, its row is drawn at no opacity, so the row never shows beside or under it; the block is that row as the list draws it, its hairline included and coming in as its shadow goes, so taking it away changes no pixel.
   A block whose row is deleted or leaves the list mid-glide is let go at once, so it cannot hide its row if Undo brings it back.
   The glide is an implicit animation of an `Animatable` progress, so a window drawn without animation lands it at once, and the block is taken away when the progress arrives rather than on a completion callback that might never come.

@@ -300,7 +300,9 @@ public final class TaskStore {
         self.lastBoundaryContext = context
         self.hydrationChanges = database == nil ? nil : [:]
         self.filterText = ""
-        self.destination = session?.destination ?? .today
+        // Tick always opens on the Inbox, the capture field holding the keyboard, whatever
+        // list was on screen at the last quit.
+        self.destination = .inbox
         self.focus = .capturing
         self.selectedTaskID = nil
         self.interactionDepth = 0
@@ -435,7 +437,7 @@ public final class TaskStore {
         tasks(in: section).count
     }
 
-    /// Open rows in the Today view: deadlines due soon or missed, rows carried from an
+    /// Open rows in the Today view: deadlines due today or missed, rows carried from an
     /// earlier day and rows planned for today. This is the number the Dock badge shows.
     ///
     /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
@@ -642,15 +644,22 @@ public final class TaskStore {
     /// a tag. Clear Deadline is the way to take away only a deadline.
     public func clearDayAndDeadline(_ id: UUID) {
         guard let task = task(id: id), isListRow(task) else { return }
-        var commands: [any Command] = []
-        if task.dueAt != nil || task.plannedFor != nil {
-            commands.append(rescheduling(task, to: .chosen(nil, hasTime: false), undoName: "Clear Date"))
-        }
-        if task.deadline != nil {
-            commands.append(settingDeadline(task, to: nil, undoName: "Clear Date"))
-        }
+        let commands = clearingDates(of: task, undoName: "Clear Date")
         guard !commands.isEmpty else { return }
         perform(CompositeCommand(undoName: "Clear Date", commands))
+    }
+
+    /// `task` losing its day and its deadline, only what it has: No Date's commands, which
+    /// a drop under the Inbox's No date performs as well.
+    func clearingDates(of task: Task, undoName: String) -> [any Command] {
+        var commands: [any Command] = []
+        if task.dueAt != nil || task.plannedFor != nil {
+            commands.append(rescheduling(task, to: .chosen(nil, hasTime: false), undoName: undoName))
+        }
+        if task.deadline != nil {
+            commands.append(settingDeadline(task, to: nil, undoName: undoName))
+        }
+        return commands
     }
 
     /// Move a task's due date by whole days, keeping its time of day.

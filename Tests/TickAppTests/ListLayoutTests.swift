@@ -52,11 +52,11 @@ final class ListLayoutTests: XCTestCase {
         blocks[group].entries[index].task.id
     }
 
-    // MARK: - Scheduled's groups
+    // MARK: - The Inbox's days and months
 
-    /// A drop under a day or a month of Scheduled names that group, so the store gives the
+    /// A drop under a day or a month of the Inbox names that group, so the store gives the
     /// row that group's date; a folded month takes the drop at its top.
-    func testDropsUnderScheduledsDaysAndMonthsNameTheirGroup() {
+    func testDropsUnderTheInboxsDaysAndMonthsNameTheirGroup() {
         let tomorrow = ListGroup.day(AppFixtures.date(2026, 9, 23))
         let october = ListGroup.month(AppFixtures.date(2026, 10, 1))
         let november = ListGroup.month(AppFixtures.date(2026, 11, 1))
@@ -334,7 +334,7 @@ final class ListLayoutTests: XCTestCase {
         var done = task("ticked off yesterday", due: AppFixtures.date(2026, 9, 21), sortKey: 0)
         done.completedAt = AppFixtures.date(2026, 9, 21, 9)
         let tasks = [
-            task("deadline thursday", due: nil, deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+            task("deadline today", due: nil, deadline: AppFixtures.date(2026, 9, 22), sortKey: 0),
             task("deadline missed", due: nil, deadline: AppFixtures.date(2026, 9, 20), sortKey: 0),
             task("friday 1", due: today, planned: friday, sortKey: 1),
             task("friday 2", due: today, planned: friday, sortKey: 2),
@@ -413,12 +413,12 @@ final class ListLayoutTests: XCTestCase {
                        "alone on its day, Monday's row has only its own place and today's: \(monday)")
     }
 
-    /// Every place a drag offers, in Today, Scheduled and the Inbox, for every row that
-    /// can be dragged: the gap it opens there is exactly where the row is drawn once it is
-    /// dropped there.
+    /// Every place a drag offers, in Today and in the Inbox, with Today's rows, the days,
+    /// the months and No date at once, for every row that can be dragged: the gap it opens
+    /// there is exactly where the row is drawn once it is dropped there.
     func testEveryGapIsWhereTheRowIsDrawnOnceDropped() throws {
         let tomorrow = AppFixtures.date(2026, 9, 23)
-        let scheduled = [task("tomorrow 1", due: tomorrow, sortKey: 1), task("tomorrow 2", due: tomorrow, sortKey: 2),
+        let days = [task("tomorrow 1", due: tomorrow, sortKey: 1), task("tomorrow 2", due: tomorrow, sortKey: 2),
                          task("friday", due: AppFixtures.date(2026, 9, 25), sortKey: 1),
                          task("october 1a", due: AppFixtures.date(2026, 10, 1), sortKey: 1),
                          task("october 1b", due: AppFixtures.date(2026, 10, 1), sortKey: 2),
@@ -428,15 +428,14 @@ final class ListLayoutTests: XCTestCase {
         let today = todayTasks()
         let lists: [(Destination, () -> TaskStore)] = [
             (.today, { self.todayStore(today) }),
-            (.scheduled, { AppFixtures.store(tasks: scheduled).store }),
-            (.inbox, { AppFixtures.store(tasks: inbox).store }),
+            (.inbox, { self.todayStore(today + days + inbox) }),
         ]
         var checked = 0
         for (destination, make) in lists {
             let shown = make()
             shown.destination = destination
             for entry in shown.groupedEntries().flatMap(\.entries) where !entry.task.isCompleted {
-                if destination == .today, shown.todayGroup(of: entry.task) == .deadline { continue }
+                if shown.todayGroup(of: entry.task) == .deadline { continue }
                 let dragged = entry.task.id
                 for plan in swept(dragged, in: shown).compactMap({ $0 }) {
                     let store = make()
@@ -448,7 +447,7 @@ final class ListLayoutTests: XCTestCase {
                         store.move(dragged, toIndex: plan.index, in: plan.group)
                     }
                     let after = blocks(of: store)
-                    // A day of Scheduled whose only row was dropped elsewhere has nothing left
+                    // A day of the Inbox whose only row was dropped elsewhere has nothing left
                     // to show and goes, header and all, which the list animates; nothing else
                     // may differ from the list drawn under the block.
                     let gone = before.filter { block in !after.contains { $0.group == block.group } }
@@ -477,7 +476,7 @@ final class ListLayoutTests: XCTestCase {
     /// times the lists' reads against a sort; in a debug build, the pessimistic case.
     func testADragStepAtFiveThousandRowsIsABinarySearch() {
         let rows = (0..<5_000).map { ListEntry(task: AppFixtures.task("row \($0)", sortKey: Double($0)), steps: []) }
-        let blocks = [SectionBlock(group: .inbox, entries: rows, isCollapsed: false, isCollapsible: false)]
+        let blocks = [SectionBlock(group: .noDate, entries: rows, isCollapsed: false, isCollapsible: false)]
         let places = closedUp(blocks, dragging: rows[2_500].task.id).dropPlaces()
         XCTAssertEqual(places.places.count, 5_000)
         let height = Theme.rowHeight * 5_000
@@ -515,16 +514,18 @@ final class ListLayoutTests: XCTestCase {
     /// What a drag's start costs at 5,000 tasks, in sorts of the same tasks: where the block
     /// is, the store's rule for where it lands, and every place it may land at, found once.
     /// Each move after that is a binary search among the places. In Today a carried row's
-    /// rule has two zones, its own day's rows and today's; in Scheduled a row has every day
-    /// and month to go to. The rule reads the list's rows once and the places walk them
-    /// once: about 1.1 sorts in Today and 3 in Scheduled, which shows 3,625 of the tasks;
-    /// bounded under 5. Asking the calendar about every row of a month, where the rule now
-    /// asks it about the day once, cost Scheduled 3.8. Timed only against the sort, as
-    /// `PerformanceBudgetTests` times the lists' reads, in a debug build.
+    /// rule has two zones, its own day's rows and today's; in the Inbox a row has every day
+    /// and month to go to, Today and No date. The rule reads the list's rows in one pass and
+    /// the places walk them once: about 1 sort in Today and 3.4 in the Inbox, which shows
+    /// every task, three times Today's rows here; bounded under 5. Asking the calendar about
+    /// every row of a month, where the rule now asks it about the day once, cost the days and
+    /// months 3.8, and so did reading the Inbox once for Today, again for the days and again
+    /// for No date. Timed only against the sort, as `PerformanceBudgetTests` times the
+    /// lists' reads, in a debug build.
     func testADragsStartAtFiveThousandTasksCostsAFewSorts() throws {
         let store = AppFixtures.store(tasks: fiveThousandTasks()).store
         // Carried from 17 September; and due on 24 September.
-        for (destination, title) in [(Destination.today, "task 640"), (.scheduled, "task 1510")] {
+        for (destination, title) in [(Destination.today, "task 640"), (.inbox, "task 1510")] {
             store.destination = destination
             let blocks = blocks(of: store)
             let taskID = try id(title, in: store)

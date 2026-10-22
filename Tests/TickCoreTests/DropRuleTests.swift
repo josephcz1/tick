@@ -36,7 +36,7 @@ final class DropRuleTests: XCTestCase {
         let friday = Fixtures.date(2026, 9, 18)
         let monday = Fixtures.date(2026, 9, 21)
         return [
-            task("deadline thursday", deadline: Fixtures.date(2026, 9, 24)),
+            task("deadline today", deadline: Fixtures.date(2026, 9, 22)),
             task("deadline missed", deadline: Fixtures.date(2026, 9, 20)),
             task("friday 1", due: today, planned: friday, sortKey: 1),
             task("friday 2", due: today, planned: friday, sortKey: 2),
@@ -49,9 +49,9 @@ final class DropRuleTests: XCTestCase {
         ]
     }
 
-    /// Scheduled: two days, the rest of September, and October with two rows due its first
+    /// The Inbox's days and months: two days, the rest of September, and October with two rows due its first
     /// and one later, and November with one row not on its first.
-    private var scheduledRows: [TickTask] {
+    private var dayRows: [TickTask] {
         [
             task("tomorrow 1", due: Fixtures.date(2026, 9, 23), sortKey: 1),
             task("tomorrow 2", due: Fixtures.date(2026, 9, 23), sortKey: 2),
@@ -65,8 +65,10 @@ final class DropRuleTests: XCTestCase {
         ]
     }
 
-    private var inboxRows: [TickTask] {
-        [task("inbox 1", sortKey: 1), task("inbox 2", sortKey: 2), task("inbox 3", sortKey: 3),
+    /// The Inbox's No date: three rows by hand, a tagged one among them, and one ticked
+    /// off.
+    private var noDateRows: [TickTask] {
+        [task("inbox 1", sortKey: 1), task("inbox 2 #reading", sortKey: 2), task("inbox 3", sortKey: 3),
          task("inbox done", completed: Fixtures.date(2026, 9, 22, 9))]
     }
 
@@ -81,8 +83,9 @@ final class DropRuleTests: XCTestCase {
     /// before its first and far past its last: it lands where the rule says, the place
     /// counted among the group's rows with it taken out, or nothing changes at all.
     func testEveryDropLandsWhereTheRuleSays() throws {
-        let lists: [(Destination, [TickTask])] = [(.today, todayRows), (.scheduled, scheduledRows),
-                                                   (.inbox, inboxRows), (.page("school"), pageRows)]
+        // The Inbox holds every kind at once: Today's, the days and months, and No date.
+        let lists: [(Destination, [TickTask])] = [(.today, todayRows), (.inbox, todayRows + dayRows + noDateRows),
+                                                   (.page("school"), pageRows)]
         var landed = 0
         var refused = 0
         for (destination, tasks) in lists {
@@ -184,20 +187,20 @@ final class DropRuleTests: XCTestCase {
     }
 
     func testDeadlinesAndTickedOffRowsHaveNoPlaceAtAll() throws {
-        for title in ["deadline thursday", "ticked off today", "ticked off yesterday"] {
+        for title in ["deadline today", "ticked off today", "ticked off yesterday"] {
             let landing = try places(of: title, in: todayRows)
             XCTAssertTrue(landing.values.allSatisfy { $0 == nil }, "\(title) is never dropped: \(landing)")
         }
     }
 
-    // MARK: - Scheduled
+    // MARK: - The Inbox's days and months
 
     /// October orders by day first. From tomorrow, a drop anywhere in October takes the
     /// first of the month and lands among the rows due that day; into November, whose rows
     /// fall later, it lands where the first of November sorts, its top.
     func testADropIntoAMonthLandsAmongTheRowsDueItsFirst() throws {
-        let tasks = scheduledRows
-        let store = store(tasks, showing: .scheduled)
+        let tasks = dayRows
+        let store = store(tasks, showing: .inbox)
         let dragged = try XCTUnwrap(store.tasks.first { $0.title == "tomorrow 1" })
         let october = ListGroup.month(Fixtures.date(2026, 10, 1))
         let november = ListGroup.month(Fixtures.date(2026, 11, 1))
@@ -211,18 +214,18 @@ final class DropRuleTests: XCTestCase {
     /// drop does nothing.
     func testADropWithinItsOwnMonthStaysOnItsDay() throws {
         let october = ListGroup.month(Fixtures.date(2026, 10, 1))
-        let alone = try places(of: "october 15", in: scheduledRows, showing: .scheduled, group: october)
+        let alone = try places(of: "october 15", in: dayRows, showing: .inbox, group: october)
         XCTAssertTrue(alone.values.allSatisfy { $0 == nil }, "alone on its day: \(alone)")
-        let first = try places(of: "october 1a", in: scheduledRows, showing: .scheduled, group: october)
+        let first = try places(of: "october 1a", in: dayRows, showing: .inbox, group: october)
         XCTAssertEqual(first[0], 0)
         XCTAssertEqual(first[1], 1)
         XCTAssertEqual(first[2], 1, "not past the rows due its day")
     }
 
-    // MARK: - The Inbox and a page
+    // MARK: - No date and a page
 
-    func testTheInboxAndAPageTakeEveryPlaceAmongTheirOpenRows() throws {
-        let inbox = try places(of: "inbox 3", in: inboxRows, showing: .inbox, group: .inbox)
+    func testNoDateAndAPageTakeEveryPlaceAmongTheirOpenRows() throws {
+        let inbox = try places(of: "inbox 3", in: noDateRows, showing: .inbox, group: .noDate)
         XCTAssertEqual(inbox[0], 0)
         XCTAssertEqual(inbox[2], 2)
         XCTAssertEqual(inbox.count, 3, "the ticked-off row is no place")

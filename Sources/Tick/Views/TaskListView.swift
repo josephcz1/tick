@@ -6,7 +6,7 @@ import TickCore
 /// them, and drag-to-reorder.
 ///
 /// The headers are whatever ``TaskStore/groupedEntries()`` says for the list the window
-/// shows: Today, the Inbox, Scheduled's days and months, or a page. Each task is drawn as
+/// shows: the Inbox's Today, days, months and No date, Today, or a page. Each task is drawn as
 /// one block with its open subtasks under it, so a subtask is on screen exactly when its
 /// task is and moves with it, a drag included. The add row a task's `+` opens sits at the
 /// end of its block, a subtask row's height like the rows above it.
@@ -110,9 +110,8 @@ struct TaskListView: View {
                             rows(of: block)
                         }
                     }
-                    // Today and the Inbox are always there to say they are empty.
-                    // Scheduled has no header when it has nothing, so a list with nothing
-                    // to show says so here.
+                    // Today and a page are always there to say they are empty. The Inbox
+                    // leaves out its empty groups, so with nothing to show it says so here.
                     if blocks.isEmpty {
                         emptyPlaceholder
                             .padding(.top, Theme.sectionHeaderTopPadding)
@@ -461,7 +460,6 @@ struct TaskListView: View {
         switch store.destination {
         case .today: return "Nothing due today"
         case .inbox: return "Nothing in the Inbox"
-        case .scheduled: return "Nothing scheduled"
         // The Study view shows the list only for a search, which says so above.
         case .study: return "No matching tasks"
         // A page whose tasks are all ticked off has had something in it.
@@ -670,10 +668,10 @@ struct TaskListView: View {
         // of being subtly wrong.
         guard !isFiltering else { return }
         if drag == nil {
-            // Due-soon deadlines are ordered by their deadline, not by hand, so there is
+            // Today's deadline rows are ordered by their deadline, not by hand, so there is
             // nowhere to drag one to.
             guard let task = store.task(id: taskID), !task.isCompleted else { return }
-            if store.destination == .today, store.todayGroup(of: task) == .deadline { return }
+            if store.destination.pageTag == nil, store.todayGroup(of: task) == .deadline { return }
         }
 
         var state: DragState

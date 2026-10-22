@@ -589,11 +589,16 @@ enum Theme {
 /// and dropping it is what keeps `3:00 PM` inside 76 pt.
 @MainActor
 enum DateColumn {
+    /// How many days before its deadline a row with a day speaks of the deadline instead,
+    /// with the days left in a box. A row's own look: Today shows a deadline only on its
+    /// day (``Lens/deadlineLeadDays``), and the Inbox shows it coming this way.
+    static let deadlineCountdownDays = 3
+
     /// What sits immediately left of the date column, if anything.
     enum Badge: Equatable {
         /// Days the task has been put off, warming from yellow to red.
         case carry(Int)
-        /// Whole days left before a deadline within ``Lens/deadlineLeadDays``: an accent
+        /// Whole days left before a deadline within ``deadlineCountdownDays``: an accent
         /// outline with accent text.
         case countdown(Int)
         /// Whole days since a missed deadline: past-due red fill.
@@ -628,7 +633,7 @@ enum DateColumn {
     private static func showsDeadline(_ task: TickCore.Task, state: DeadlineState?) -> Bool {
         guard let state else { return false }
         guard task.dueAt != nil else { return true }
-        if case .ahead(let days) = state { return days <= Lens.deadlineLeadDays }
+        if case .ahead(let days) = state { return days <= deadlineCountdownDays }
         return true
     }
 
@@ -644,7 +649,7 @@ enum DateColumn {
     private static func badge(for task: TickCore.Task, state: DeadlineState?, carriedDays: Int) -> Badge? {
         if let state {
             switch state {
-            case .ahead(let days): return days <= Lens.deadlineLeadDays ? .countdown(days) : nil
+            case .ahead(let days): return days <= deadlineCountdownDays ? .countdown(days) : nil
             case .dueToday: return nil
             case .missed(let days): return days > 0 ? .missed(days) : nil
             }
@@ -721,8 +726,8 @@ enum DateColumn {
 
     /// A group's header: its title, and the date beside it when the title does not say it.
     ///
-    /// Scheduled's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
-    /// read `October`, with the year when it is not this one.
+    /// The Inbox's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
+    /// read `October`, with the year when it is not this one; No date reads `No date`.
     static func header(for group: ListGroup, now: Date, calendar: Calendar) -> (title: String, date: String?) {
         switch group {
         case .section(let section):
@@ -736,7 +741,7 @@ enum DateColumn {
         case .month(let month):
             let sameYear = calendar.isDate(month, equalTo: now, toGranularity: .year)
             return (formatter(template: sameYear ? "LLLL" : "LLLLyyyy", calendar: calendar).string(from: month), nil)
-        case .inbox, .page:
+        case .noDate, .page:
             return (group.title, nil)
         }
     }

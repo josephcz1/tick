@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TickCore
 
-/// The sidebar: Today and the Inbox with their open counts, Scheduled, Study with today's
-/// study time, then every page, a New Page row, and the sync status line at the bottom.
+/// The sidebar: the Inbox and Today with their open counts, Study with today's study
+/// time, then every page, a New Page row, and the sync status line at the bottom.
 ///
 /// It takes the keyboard only for the name field New Page and Rename open: lists are
 /// reached with the mouse and `Cmd-1` through `Cmd-9`, so the list keeps every key the
@@ -19,9 +19,8 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: Theme.sidebarRowSpacing) {
-                    row(.today, title: "Today", symbol: "sun.max", key: 1, count: store.openTodayCount)
-                    row(.inbox, title: "Inbox", symbol: "tray", key: 2, count: store.openInboxCount)
-                    row(.scheduled, title: "Scheduled", symbol: "calendar", key: 3, count: nil)
+                    row(.inbox, title: "Inbox", symbol: "tray", key: 1, count: store.openInboxCount)
+                    row(.today, title: "Today", symbol: "star", key: 2, count: store.openTodayCount)
                     StudySidebarRow(controller: controller)
                     pages
                 }
@@ -168,10 +167,10 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: Today, Inbox and Scheduled
+    // MARK: The Inbox and Today
 
-    /// While Command is held the row shows its key, `⌘1` to `⌘3`, in place of its count,
-    /// as the numbered pages do.
+    /// While Command is held the row shows its key, `⌘1` or `⌘2`, in place of its count,
+    /// as Study and the numbered pages do.
     private func row(_ destination: Destination, title: String, symbol: String, key: Int, count: Int?) -> some View {
         SidebarRow(
             isSelected: store.destination == destination,
@@ -189,10 +188,9 @@ struct SidebarView: View {
     }
 }
 
-/// The Study row: today's study time as its count, nothing at zero, and no `Cmd` digit,
-/// so the pages keep `Cmd-4` to `Cmd-9`. Its count is a live time, so the row redraws
-/// with the study timer's beat while this Mac's session runs, and the rest of the sidebar
-/// never does.
+/// The Study row: today's study time as its count, nothing at zero, and `⌘3` in its place
+/// while Command is held. Its count is a live time, so the row redraws with the study
+/// timer's beat while this Mac's session runs, and the rest of the sidebar never does.
 struct StudySidebarRow: View {
     let controller: AppController
 
@@ -213,8 +211,8 @@ struct StudySidebarRow: View {
                     .frame(width: Theme.sidebarIconSize)
             },
             title: "Study",
-            // While Command is held the numbered rows show their keys; Study has none.
-            count: controller.isCommandHeld ? nil : Self.count(store.studyTime(in: .day(containing: store.now)))
+            // While Command is held the numbered rows show their keys.
+            count: controller.isCommandHeld ? "⌘3" : Self.count(store.studyTime(in: .day(containing: store.now)))
         )
         .accessibilityIdentifier("sidebar-study")
     }

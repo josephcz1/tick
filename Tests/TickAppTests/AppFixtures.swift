@@ -44,13 +44,16 @@ enum AppFixtures {
         return date
     }
 
-    /// A store on the pinned clock, with a strongly held undo manager so `Cmd-Z` is real.
+    /// A store on the pinned clock, with a strongly held undo manager so `Cmd-Z` is real,
+    /// showing Today: the list most of these tests were written against, where a store
+    /// opens on the Inbox.
     ///
     /// `TaskStore.undoManager` is `weak`, so the manager is returned alongside the store
     /// and the caller must keep it alive for the length of the test.
     @MainActor
     static func store(tasks: [TickTask] = []) -> (store: TaskStore, undo: UndoManager) {
         let store = TaskStore(clock: clock, tasks: tasks)
+        store.destination = .today
         let undo = UndoManager()
         // Tests drive undo directly rather than through a run loop, so each command gets
         // its own group and one `undo()` reverses exactly one command.

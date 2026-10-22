@@ -2,8 +2,8 @@ import Foundation
 
 /// Where a row sits in the Today view, top to bottom.
 public enum TodayGroup: Int, Comparable, Hashable, Sendable {
-    /// A deadline within ``Lens/deadlineLeadDays`` days, or missed: floated to the top,
-    /// by deadline, and never dragged.
+    /// A deadline due today, or missed: floated to the top, by deadline, and never
+    /// dragged.
     case deadline
     /// Planned for an earlier day and not done: by the day it was planned for, then by
     /// hand.
@@ -21,8 +21,9 @@ public enum TodayGroup: Int, Comparable, Hashable, Sendable {
 /// ``TaskStore/openTodayCount`` does, so the Today view and the Dock badge agree while a
 /// day roll is deferred.
 public enum Lens {
-    /// How many days before its deadline a task enters Today.
-    public static let deadlineLeadDays = 3
+    /// How many days before its deadline a task enters Today: none, so a deadline shows in
+    /// Today on its day, or once missed. The Inbox shows it coming, under its day.
+    public static let deadlineLeadDays = 0
 
     /// The day boundaries the lens compares against, resolved once per pass: classifying
     /// a task is then a few `Date` comparisons, never `Calendar` work.

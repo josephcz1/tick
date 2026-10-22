@@ -2,8 +2,9 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// The Inbox: every open task with no day, no deadline and no tag, by hand; where an
-/// undated capture goes; and how the three lists and a page share the same tasks.
+/// The Inbox: every open task in one list ordered by day, Today's rows first as the Today
+/// view shows them, then a group per day of the week ahead, one per month after that, and
+/// No date; where a drop under each group puts a row; and what Tick opens on.
 ///
 /// Pinned to Tuesday 22 September 2026, 10:00 in Los Angeles.
 @MainActor
@@ -15,6 +16,7 @@ final class InboxTests: XCTestCase {
         let store = Fixtures.store(tasks: tasks)
         undo.groupsByEvent = false
         store.undoManager = undo
+        store.lastSeenAt = Fixtures.now
         store.destination = .inbox
         return store
     }
@@ -31,173 +33,235 @@ final class InboxTests: XCTestCase {
 
     private func titles(_ rows: [TickTask]) -> [String] { rows.map(\.title) }
 
+    private func name(_ group: ListGroup) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Fixtures.calendar
+        formatter.timeZone = Fixtures.timeZone
+        formatter.dateFormat = "MMM d"
+        switch group {
+        case .section(let section): return section.rawValue
+        case .day(let day): return formatter.string(from: day)
+        case .month(let month): return "month " + formatter.string(from: month)
+        case .noDate: return "no date"
+        case .page(let tag): return "page \(tag)"
+        }
+    }
+
     private func layout(_ store: TaskStore) -> [String] {
-        store.groupedTasks().map { group, rows in
-            let name: String
-            switch group {
-            case .inbox: name = "inbox"
-            case .section(let section): name = section.rawValue
-            case .day: name = "day"
-            case .month: name = "month"
-            case .page(let tag): name = "page \(tag)"
-            }
-            return "\(name): \(titles(rows).joined(separator: ", "))"
-        }
+        store.groupedTasks().map { "\(name($0.group)): \(titles($0.tasks).joined(separator: ", "))" }
     }
 
-    // MARK: - Membership
-
-    /// The Inbox holds every open task with no day, no deadline and no tag, by hand; what
-    /// was ticked off, today or earlier, is not in it. A dated task, a deadline, a tag and
-    /// a step are not its.
-    func testTheInboxHoldsEveryTaskWithNoDateAndNoTag() {
-        let parent = task("history essay", due: today)
-        let store = store([
+    /// One of every kind of task: Today's three kinds, a day ahead with a deadline missed,
+    /// the days of the week, a deadline with no day, the months, the year after, an
+    /// undated task with a tag and without, an orphan step, a task's steps, and ticked-off
+    /// rows of each, which no group holds.
+    private func world() -> (store: TaskStore, tasks: [TickTask]) {
+        let essay = task("history essay #school", due: today, sortKey: 3)
+        let tasks = [
+            task("missed deadline", deadline: Fixtures.date(2026, 9, 18)),
+            task("deadline today", deadline: today),
+            task("renew passport", due: today, planned: Fixtures.date(2026, 9, 19), sortKey: 1),
+            task("call mom", due: today, sortKey: 1),
+            essay,
+            task("draft", parent: essay.id),
+            task("monday, deadline yesterday", due: Fixtures.date(2026, 9, 28), deadline: Fixtures.date(2026, 9, 21)),
+            task("laundry", due: Fixtures.date(2026, 9, 23), sortKey: 2),
+            task("pay rent #home", due: Fixtures.date(2026, 9, 23), sortKey: 1),
+            task("deadline thursday", deadline: Fixtures.date(2026, 9, 24)),
+            task("dentist at three", due: Fixtures.date(2026, 9, 25, 15)),
+            task("a week out", due: Fixtures.date(2026, 9, 29)),
+            task("eight days out", due: Fixtures.date(2026, 9, 30)),
+            task("taxes", due: Fixtures.date(2026, 10, 15)),
+            task("new year", due: Fixtures.date(2027, 1, 5)),
             task("call the bank", sortKey: 2),
-            task("buy a card", sortKey: 1),
-            task("bus times, ticked off today", completed: Fixtures.date(2026, 9, 22, 9), sortKey: 0),
-            task("old thought, ticked off yesterday", completed: Fixtures.date(2026, 9, 21, 9)),
-            task("today", due: today),
-            task("tomorrow", due: Fixtures.date(2026, 9, 23)),
-            task("deadline next month", deadline: Fixtures.date(2026, 10, 20)),
-            task("missed deadline", deadline: Fixtures.date(2026, 9, 1)),
-            task("read Dune #reading"),
-            parent,
-            task("draft, a step", parent: parent.id),
+            task("read Dune #reading", sortKey: 1),
             task("loose step, its task gone", sortKey: 3, parent: UUID()),
+            task("ticked off today", due: today, completed: Fixtures.date(2026, 9, 22, 9)),
+            task("ticked off tomorrow's", due: Fixtures.date(2026, 9, 23), completed: Fixtures.date(2026, 9, 22, 9)),
+            task("ticked off, undated", completed: Fixtures.date(2026, 9, 21, 9)),
+        ]
+        return (store(tasks), tasks)
+    }
+
+    // MARK: - One list
+
+    func testTheInboxShowsEveryOpenTaskByDay() {
+        let (store, _) = world()
+        XCTAssertEqual(layout(store), [
+            "today: missed deadline, monday, deadline yesterday, deadline today, renew passport, call mom, history essay #school",
+            "Sep 23: pay rent #home, laundry",
+            "Sep 24: deadline thursday",
+            "Sep 25: dentist at three",
+            "Sep 29: a week out",
+            "month Sep 1: eight days out",
+            "month Oct 1: taxes",
+            "month Jan 1: new year",
+            "no date: read Dune #reading, call the bank, loose step, its task gone",
         ])
-        XCTAssertEqual(layout(store), ["inbox: buy a card, call the bank, loose step, its task gone"])
-        XCTAssertEqual(store.openInboxCount, 3, "the sidebar counts what is open")
-        XCTAssertEqual(store.openCountOnScreen, 3)
-        XCTAssertEqual(store.group(of: store.tasks[0]), .inbox)
-        XCTAssertNil(store.group(of: store.tasks[4]), "a dated task is not the Inbox's")
+        XCTAssertEqual(store.groupedEntries().first?.entries.last?.steps.map(\.title), ["draft"], "a step shows under its task")
+        XCTAssertEqual(store.openInboxCount, 17, "the sidebar counts every open task")
+        XCTAssertEqual(store.openCountOnScreen, 17)
     }
 
-    /// An undated, untagged task is in the Inbox and not in Today; an undated tagged one is
-    /// only in its page: not in Today, the Inbox or Scheduled.
-    func testAnUndatedTaskIsTheInboxsOrOnlyItsPagesNeverTodays() {
-        let loose = task("call the bank")
-        let tagged = task("read Dune #reading")
-        let store = store([loose, tagged])
-        for destination in [Destination.today, .inbox, .scheduled, .page("reading")] {
-            store.destination = destination
-            let shown = Set(store.groupedTasks().flatMap(\.tasks).map(\.id))
-            XCTAssertEqual(shown.contains(loose.id), destination == .inbox, "\(destination)")
-            XCTAssertEqual(shown.contains(tagged.id), destination == .page("reading"), "\(destination)")
+    /// Every open task that is not a subtask is in exactly one of the Inbox's groups, the
+    /// one ``TaskStore/group(of:)`` names; no subtask and no ticked-off task is in any.
+    func testEveryOpenTaskIsInExactlyOneGroup() {
+        let (store, tasks) = world()
+        let groups = store.groupedTasks()
+        for task in tasks {
+            let holding = groups.filter { $0.tasks.contains { $0.id == task.id } }.map(\.group)
+            if task.isCompleted || store.isSubtask(task) {
+                XCTAssertEqual(holding, [], task.title)
+                XCTAssertNil(store.group(of: task), task.title)
+            } else {
+                XCTAssertEqual(holding.count, 1, "\(task.title) is in \(holding)")
+                XCTAssertEqual(holding.first, store.group(of: task), task.title)
+            }
         }
-        XCTAssertNil(store.todayGroup(of: loose))
-        XCTAssertEqual(store.openTodayCount, 0, "neither is counted on the badge")
+        // Over the days of a month too, as the week moves on and dates fall into Today.
+        for days in 1...40 {
+            store.clock = Fixtures.clock.advanced(byDays: days)
+            store.rollDayForwardIfNeeded()
+            let shown = store.groupedTasks().flatMap(\.tasks).map(\.id)
+            XCTAssertEqual(shown.count, Set(shown).count, "day \(days): no row twice")
+            XCTAssertEqual(Set(shown), Set(store.listRows().filter { !$0.isCompleted }.map(\.id)), "day \(days): every open row")
+        }
     }
 
-    /// A capture's words name its date and nothing else does: a capture that names none
-    /// has no day and no deadline, so it goes to the Inbox, or to its page with a tag.
-    func testACaptureThatNamesNoDateGoesToTheInboxOrItsPage() throws {
-        let store = store()
+    /// The Inbox's Today group is the Today view, row for row and in its order, and there is
+    /// none when Today is empty.
+    func testTheInboxsTodayGroupIsTheTodayView() {
+        let (store, _) = world()
         store.destination = .today
-        let thought = store.add(store.parser.parse("call mom", now: store.now))
-        let dune = store.add(store.parser.parse("read Dune #reading", now: store.now))
-        let dated = store.add(store.parser.parse("call mom today", now: store.now))
-        let due = store.add(store.parser.parse("essay before thursday", now: store.now))
-        XCTAssertNil(thought.dueAt)
-        XCTAssertNil(thought.deadlineAt)
-        XCTAssertNil(dune.dueAt)
-        XCTAssertEqual(dated.dueAt, today)
-        XCTAssertNil(due.dueAt)
-        XCTAssertEqual(due.deadlineAt, Fixtures.date(2026, 9, 23), "before Thursday is due Wednesday")
-        XCTAssertEqual(titles(store.todayRows()), ["essay", "call mom"], "the deadline in range, then today's")
+        let todayView = store.groupedTasks()
         store.destination = .inbox
-        XCTAssertEqual(store.orderedTaskIDs(), [thought.id])
-        store.destination = .page("reading")
-        XCTAssertEqual(store.orderedTaskIDs(), [dune.id])
+        XCTAssertEqual(store.groupedTasks().first?.group, .section(.today))
+        XCTAssertEqual(store.groupedTasks().first?.tasks, todayView.first?.tasks)
+        XCTAssertEqual(store.groupedTasks().first?.tasks, store.todayRows())
+
+        let quiet = self.store([task("call the bank"), task("laundry", due: Fixtures.date(2026, 9, 23))])
+        XCTAssertEqual(quiet.groupedTasks().map(\.group).first, .day(Fixtures.date(2026, 9, 23)), "no Today group when Today is empty")
     }
 
-    /// Captures land at the bottom of the Inbox, in the order they were added.
-    func testCapturesLandInTheOrderTheyWereAdded() {
-        let store = store([task("first, already here", sortKey: 5_000)])
-        var clock = Fixtures.clock
-        for title in ["second", "third", "fourth"] {
-            clock = clock.advanced(by: 60)
-            store.clock = clock
-            store.add(title: title)
-        }
-        XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["first, already here", "second", "third", "fourth"])
+    /// A task with a deadline and no day is under its deadline's day in the Inbox, and in
+    /// Today only on that day, and from then on once missed.
+    func testADeadlineOnlyTaskIsUnderItsDayAndInTodayOnlyOnItsDayOrOnceMissed() throws {
+        let thursday = task("lab report", deadline: Fixtures.date(2026, 9, 24))
+        let store = store([thursday])
+        func group() throws -> ListGroup? { store.group(of: try XCTUnwrap(store.task(id: thursday.id))) }
+
+        XCTAssertEqual(try group(), .day(Fixtures.date(2026, 9, 24)), "Tuesday: under Thursday")
+        XCTAssertNil(store.todayGroup(of: thursday), "and not in Today two days early")
+        store.clock = Fixtures.clock.advanced(byDays: 1)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(try group(), .day(Fixtures.date(2026, 9, 24)), "Wednesday: still under Thursday, tomorrow")
+        XCTAssertEqual(store.openTodayCount, 0, "nor counted on the badge the day before")
+        store.clock = Fixtures.clock.advanced(byDays: 2)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(try group(), .section(.today), "Thursday: in Today")
+        XCTAssertEqual(store.todayGroup(of: try XCTUnwrap(store.task(id: thursday.id))), .deadline)
+        store.clock = Fixtures.clock.advanced(byDays: 5)
+        store.rollDayForwardIfNeeded()
+        XCTAssertEqual(try group(), .section(.today), "once missed, in Today")
+        XCTAssertEqual(store.openTodayCount, 1)
     }
 
-    /// A drag or a `Cmd` arrow in the Inbox only reorders, never gives a date, and a row
-    /// that is not the Inbox's does not move there.
-    func testTheInboxReordersByHandAndNeverGivesADate() {
-        let a = task("a", sortKey: 1)
-        let b = task("b", sortKey: 2)
-        let c = task("c", sortKey: 3)
-        let dated = task("tomorrow", due: Fixtures.date(2026, 9, 23))
-        let store = store([a, b, c, dated])
-        store.move(c.id, toIndex: 0, in: .inbox)
-        XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["c", "a", "b"])
-        store.moveWithinSection(a.id, by: 1)
-        XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["c", "b", "a"])
-        store.moveWithinSection(c.id, by: -1)
-        XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["c", "b", "a"], "nothing above the first row")
-        XCTAssertTrue(store.tasks.filter { $0.title != "tomorrow" }.allSatisfy { $0.dueAt == nil }, "a reorder never dates")
-        store.move(dated.id, toIndex: 0, in: .inbox)
-        XCTAssertEqual(store.task(id: dated.id), dated, "a dated row is not the Inbox's to place")
+    // MARK: - Dropping
+
+    /// A drop under No date takes the row's day and deadline away, as No Date does, and
+    /// places it there, as one undo step.
+    func testADropUnderNoDateClearsTheDayAndTheDeadlineAsOneUndoStep() throws {
+        let essay = task("essay", due: Fixtures.date(2026, 9, 23), deadline: Fixtures.date(2026, 10, 2), sortKey: 5)
+        let store = store([essay, task("call the bank", sortKey: 1), task("read Dune #reading", sortKey: 2)])
+        store.move(essay.id, toIndex: 1, in: .noDate)
+        let after = try XCTUnwrap(store.task(id: essay.id))
+        XCTAssertNil(after.dueAt)
+        XCTAssertNil(after.plannedFor)
+        XCTAssertNil(after.deadlineAt)
+        XCTAssertEqual(layout(store), ["no date: call the bank, essay, read Dune #reading"], "where it was dropped")
+        XCTAssertEqual(undo.undoActionName, "Move Task")
         store.undo()
-        XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["c", "a", "b"], "one undo per move")
+        XCTAssertEqual(store.task(id: essay.id), essay, "one undo step")
+        XCTAssertFalse(store.canUndo)
     }
 
-    /// No Date (`X`) on a dated task takes its day and its deadline away: with no tag it goes
-    /// to the Inbox, with a tag only to its page.
-    func testNoDateMovesATaskToTheInboxOrItsPage() {
-        let loose = task("call the bank", due: Fixtures.date(2026, 9, 23))
-        let tagged = task("read Dune #reading", due: Fixtures.date(2026, 9, 23))
-        let due = task("essay", due: Fixtures.date(2026, 9, 23), deadline: Fixtures.date(2026, 10, 2), sortKey: 1)
-        let store = store([loose, tagged, due])
-        XCTAssertEqual(store.openInboxCount, 0)
-        for id in [loose.id, tagged.id, due.id] { store.clearDayAndDeadline(id) }
-        XCTAssertEqual(store.orderedTaskIDs(), [loose.id, due.id], "a deadline goes with the day")
-        store.destination = .scheduled
-        XCTAssertEqual(store.orderedTaskIDs(), [])
-        store.destination = .page("reading")
-        XCTAssertEqual(store.orderedTaskIDs(), [tagged.id])
+    /// A row dropped under Today from another group takes today, as a carried row dropped
+    /// among today's does, landing among today's rows below the deadlines and carried ones.
+    func testADropUnderTodayGivesTheRowToday() throws {
+        let laundry = task("laundry", due: Fixtures.date(2026, 9, 23))
+        let thought = task("call the bank")
+        let store = store([task("missed", deadline: Fixtures.date(2026, 9, 18)), task("call mom", due: today, sortKey: 1),
+                           laundry, thought])
+        store.move(laundry.id, toIndex: 0, in: .section(.today))
+        XCTAssertEqual(store.task(id: laundry.id)?.dueAt, today)
+        XCTAssertEqual(titles(store.todayRows()), ["missed", "laundry", "call mom"], "held below the deadline")
+        store.move(thought.id, toIndex: 9, in: .section(.today))
+        XCTAssertEqual(store.task(id: thought.id)?.dueAt, today, "an undated row too")
+        XCTAssertEqual(titles(store.todayRows()).last, "call the bank")
+    }
+
+    /// No date reorders by hand, and captures land at its bottom in the order they were
+    /// added.
+    func testNoDateIsOrderedByHandAndCapturesLandAtItsBottom() {
+        let a = task("a", sortKey: 1)
+        let b = task("b #reading", sortKey: 2)
+        let c = task("c", sortKey: 3)
+        let store = store([a, b, c])
+        store.move(c.id, toIndex: 0, in: .noDate)
+        XCTAssertEqual(layout(store), ["no date: c, a, b #reading"])
+        store.moveWithinSection(a.id, by: 1)
+        XCTAssertEqual(layout(store), ["no date: c, b #reading, a"])
+        store.moveWithinSection(c.id, by: -1)
+        XCTAssertEqual(layout(store), ["no date: c, b #reading, a"], "nothing above the first row")
+        XCTAssertTrue(store.tasks.allSatisfy { $0.dueAt == nil }, "a reorder never dates")
+
+        let fresh = self.store([task("first, already here", sortKey: 5_000)])
+        var clock = Fixtures.clock
+        for title in ["second", "third"] {
+            clock = clock.advanced(by: 60)
+            fresh.clock = clock
+            fresh.add(title: title)
+        }
+        XCTAssertEqual(layout(fresh), ["no date: first, already here, second, third"])
     }
 
     // MARK: - The carry badge
 
-    /// A task with a day that is not done carries to the next day with its badge, as
-    /// before; a task with no day never carries and has none.
+    /// A task with a day that is not done carries into Today with its badge, as before; a
+    /// task with no day never carries and stays under No date.
     func testTheCarryBadgeIsUnchangedForATaskWithADay() {
         let planned = task("renew passport", due: Fixtures.date(2026, 9, 19))
         let undated = task("call the bank")
         let store = store([planned, undated])
-        store.clock = FixedClock(now: Fixtures.date(2026, 9, 22, 10), calendar: Fixtures.calendar)
+        store.lastSeenAt = Fixtures.date(2026, 9, 19, 10)
         store.rollDayForwardIfNeeded()
         let carried = store.tasks.first { $0.id == planned.id }
         XCTAssertEqual(carried?.dueAt, today, "carried into today")
         XCTAssertEqual(carried.map(store.carriedDays(for:)), 3, "with three days on its badge")
         XCTAssertEqual(carried.flatMap(store.todayGroup(of:)), .carried)
         XCTAssertNil(store.task(id: undated.id)?.dueAt, "an undated task is never carried")
-        XCTAssertEqual(store.task(id: undated.id).map(store.carriedDays(for:)), 0)
-        XCTAssertEqual(store.orderedTaskIDs(), [undated.id], "and stays in the Inbox")
+        XCTAssertEqual(layout(store), ["today: renew passport", "no date: call the bank"])
     }
 
-    // MARK: - Remembering the list
+    // MARK: - Opening
 
-    /// The list on screen is remembered as `inbox` or `scheduled`; a preview build of this
-    /// branch remembered Scheduled as `upcoming`, which still restores to Scheduled.
-    func testTheRememberedListRestoresAndUpcomingMeansScheduled() throws {
+    /// Tick opens on the Inbox with the capture field holding the keyboard, whatever list was
+    /// remembered at the last quit; an earlier build's `scheduled` and `upcoming` read as the
+    /// Inbox.
+    func testLaunchShowsTheInboxWithTheCaptureFieldFocusedWhateverWasRemembered() throws {
+        XCTAssertEqual(Destination(rawValue: "scheduled"), .inbox)
+        XCTAssertEqual(Destination(rawValue: "upcoming"), .inbox)
         XCTAssertEqual(Destination(rawValue: "inbox"), .inbox)
-        XCTAssertEqual(Destination(rawValue: "scheduled"), .scheduled)
-        XCTAssertEqual(Destination(rawValue: "upcoming"), .scheduled)
-        XCTAssertEqual(Destination.inbox.rawValue, "inbox")
-        XCTAssertEqual(Destination.scheduled.rawValue, "scheduled")
+        XCTAssertEqual(Destination(rawValue: "today"), .today)
 
         let suite = "tick.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set("upcoming", forKey: "tick.destination")
-        let session = UserDefaultsSessionState(defaults: defaults)
-        XCTAssertEqual(session.destination, .scheduled)
-        XCTAssertEqual(TaskStore(clock: Fixtures.clock, session: session).destination, .scheduled)
-        session.destination = .inbox
-        XCTAssertEqual(defaults.string(forKey: "tick.destination"), "inbox")
+        for remembered in ["today", "study", "page:school", "scheduled", "upcoming", "inbox"] {
+            defaults.set(remembered, forKey: "tick.destination")
+            let store = TaskStore(clock: Fixtures.clock, session: UserDefaultsSessionState(defaults: defaults))
+            XCTAssertEqual(store.destination, .inbox, "remembered \(remembered)")
+            XCTAssertEqual(store.focus, .capturing, "remembered \(remembered)")
+        }
     }
 }

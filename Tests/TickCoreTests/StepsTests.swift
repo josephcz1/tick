@@ -64,8 +64,9 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(store.sidebarPages().first?.openCount, 1)
         store.destination = .page("school")
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.id), [essay.id])
-        store.destination = .scheduled
-        XCTAssertTrue(store.groupedTasks().isEmpty, "an undated step is not the Inbox's")
+        store.destination = .inbox
+        XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.id), [essay.id], "an undated step is no row of the Inbox's")
+        XCTAssertEqual(store.openInboxCount, 1)
         XCTAssertEqual(store.steps(of: essay.id).count, 4)
     }
 
@@ -130,7 +131,7 @@ final class StepsTests: XCTestCase {
         step.parentID = UUID()
         let store = store([step])
         store.destination = .inbox
-        XCTAssertEqual(store.groupedTasks().map(\.group), [.inbox])
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.noDate])
         XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["draft the intro"])
         XCTAssertTrue(store.isListRow(step))
     }
@@ -161,8 +162,8 @@ final class StepsTests: XCTestCase {
         try await store.load()
         XCTAssertEqual(Set(titles(store.tasks)), ["history essay #school", "outline"],
                        "the old untagged task is hidden and its step with it, never shown as an orphan")
-        store.destination = .scheduled
-        XCTAssertTrue(store.groupedTasks().isEmpty)
+        store.destination = .inbox
+        XCTAssertTrue(store.groupedTasks().isEmpty, "neither is open")
         XCTAssertEqual(try database.loadAll().count, 4)
     }
 
@@ -200,10 +201,10 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(shown(store), ["history essay #school", "  outline", "  find sources", "  draft", "  edit", "call mom"])
         XCTAssertEqual(walked(store), shown(store))
         store.destination = .inbox
-        XCTAssertEqual(shown(store), ["plan the trip", "  flights"], "the essay is not here, so neither are its subtasks")
+        XCTAssertEqual(shown(store), ["history essay #school", "  outline", "  find sources", "  draft", "  edit", "call mom",
+                                      "dentist", "  forms", "plan the trip", "  flights", "reading list #school"],
+                       "every task, each with its subtasks under it")
         XCTAssertEqual(walked(store), shown(store))
-        store.destination = .scheduled
-        XCTAssertEqual(shown(store), ["dentist", "  forms"])
         store.destination = .page("school")
         XCTAssertEqual(shown(store), ["history essay #school", "  outline", "  find sources", "  draft", "  edit", "reading list #school"])
         XCTAssertEqual(walked(store), shown(store))

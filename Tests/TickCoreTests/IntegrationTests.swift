@@ -132,7 +132,7 @@ final class IntegrationTests: XCTestCase {
         let deck = store.add(store.parser.parse("ship the deck friday 3pm", now: store.now))
         store.add(store.parser.parse("water the plants tonight", now: store.now))
         store.add(store.parser.parse("call mom tomorrow", now: store.now))
-        store.destination = .scheduled
+        store.destination = .inbox
 
         store.filterText = "deck"
         XCTAssertEqual(store.orderedTaskIDs(), [deck.id])

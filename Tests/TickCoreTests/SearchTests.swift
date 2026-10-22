@@ -38,7 +38,7 @@ final class SearchTests: XCTestCase {
             let name: String
             switch group {
             case .section(let section): name = section.rawValue
-            case .inbox: name = "inbox"
+            case .noDate: name = "no date"
             case .day: name = "day"
             case .month: name = "month"
             case .page(let tag): name = "page \(tag)"
@@ -52,30 +52,28 @@ final class SearchTests: XCTestCase {
         store.filterText = "essay"
         let expected = [
             "today: essay outline",
-            "inbox: inbox essay",
             "day: history essay #school",
             "month: next month",
-            "page japan-trip: essay on Kyoto #japan-trip #reading",
-            "page reading: essays by Montaigne #reading",
+            "no date: essays by Montaigne #reading, essay on Kyoto #japan-trip #reading, inbox essay",
         ]
         XCTAssertEqual(layout(store), expected, "and not the old essay, which was ticked off")
 
         // Whatever list is on screen.
-        for destination in [Destination.inbox, .scheduled, .page("school")] {
+        for destination in [Destination.inbox, .study, .page("school")] {
             store.destination = destination
             XCTAssertEqual(layout(store), expected, "from \(destination)")
         }
         XCTAssertFalse(store.groupedTasks().flatMap(\.tasks).map(\.title).contains("call mom"))
     }
 
-    /// A task Today shows for its deadline is also in Scheduled under its day; a search
-    /// shows it once, under Today.
-    func testATaskInTodayAndScheduledShowsOnceUnderToday() {
+    /// A task with a day ahead and a deadline today is Today's, in the Inbox under Today
+    /// and not also under its day; a search shows it once, under Today.
+    func testATaskWithADayAheadAndADeadlineTodayShowsOnceUnderToday() {
         var essay = task("essay draft", due: Fixtures.date(2026, 9, 28))
-        essay.deadlineAt = Fixtures.date(2026, 9, 24)
+        essay.deadlineAt = Fixtures.date(2026, 9, 22)
         let store = Fixtures.store(tasks: [essay])
-        store.destination = .scheduled
-        XCTAssertEqual(store.groupedTasks().map(\.group), [.day(Fixtures.date(2026, 9, 28))], "Scheduled shows it under its day")
+        store.destination = .inbox
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.section(.today)], "the Inbox shows it under Today alone")
         store.filterText = "essay"
         XCTAssertEqual(layout(store), ["today: essay draft"])
     }

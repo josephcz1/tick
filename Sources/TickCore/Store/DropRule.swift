@@ -18,9 +18,9 @@ public struct DropPlan: Hashable, Sendable {
 ///
 /// Not every place is one a row can take. In Today a row planned for today stays among
 /// those, below the deadlines and the carried rows; a carried row stays among the rows
-/// carried from its own day, or joins today's, rescheduled. A month of Scheduled orders its
-/// rows by day first, so a row lands among the rows due its day. A drop at a place the row
-/// cannot take lands at the nearest one it can, or does nothing.
+/// carried from its own day, or joins today's, rescheduled. A month of the Inbox orders
+/// its rows by day first, so a row lands among the rows due its day. A drop at a place the
+/// row cannot take lands at the nearest one it can, or does nothing.
 ///
 /// Built once from the store (``TaskStore/dropRule(for:into:)``), so a list can ask it about
 /// every place a drag passes without walking the tasks again.
@@ -58,6 +58,9 @@ public struct DropRule: Sendable {
         /// The row takes `day`, all-day, and lands at `place`, where its day sorts, its
         /// order by hand unchanged.
         case byDay(place: Int, day: Date)
+        /// The row loses its day and its deadline, as No Date takes them, and is placed
+        /// among `peers`, the group's rows, at the place dropped at.
+        case clearing(peers: [Task])
     }
 
     /// What a drop does, once resolved: what ``TaskStore/move(_:toIndex:in:)`` performs.
@@ -66,6 +69,8 @@ public struct DropRule: Sendable {
         case reorder(peers: [Task], position: Int, day: Date?)
         /// Takes `day`, all-day, and nothing else.
         case takeDay(Date)
+        /// Loses its day and its deadline, then is placed at `position` among `peers`.
+        case clearDates(peers: [Task], position: Int)
     }
 
     /// Where a drop at `index` among `group`'s rows lands, or `nil` when it does nothing:
@@ -90,6 +95,9 @@ public struct DropRule: Sendable {
             return (DropPlan(group: target.landsIn, index: place), .reorder(peers: peers, position: place - first, day: day))
         case .byDay(let place, let day):
             return (DropPlan(group: target.landsIn, index: place), .takeDay(day))
+        case .clearing(let peers):
+            let place = min(max(proposed, 0), peers.count)
+            return (DropPlan(group: target.landsIn, index: place), .clearDates(peers: peers, position: place))
         }
     }
 }
@@ -102,10 +110,10 @@ extension TaskStore {
     /// opened its gap.
     ///
     /// Within its own group a drop only reorders and never touches the date. Under another
-    /// of Scheduled's groups it also takes that group's drop date (``dropDate(for:)``) as
-    /// one undo step, and so does a carried row dropped among today's in Today. No drop
-    /// takes a date away, so a row never leaves the list it was dragged in. A ticked-off
-    /// row is in no list, so moving one does nothing.
+    /// of the Inbox's days or months it also takes that group's drop date
+    /// (``dropDate(for:)``), under Today today's, as a carried row dropped among today's
+    /// does, and under No date it loses its day and its deadline: each as one undo step
+    /// with the move. A ticked-off row is in no list, so moving one does nothing.
     public func move(_ id: UUID, toIndex index: Int, in group: ListGroup) {
         guard let task = task(id: id), let resolved = dropRule(for: id, into: [group]).resolve(index, in: group) else { return }
         perform(command(dropping: task, resolved.outcome))
@@ -115,21 +123,29 @@ extension TaskStore {
     /// place, and what it does there. One walk of the tasks however many groups are asked
     /// about, so a list builds it once when a drag begins.
     ///
-    /// - Today: due-soon and missed deadlines are ordered by deadline and never move. A row
-    ///   planned for today lands among those, held below the deadlines and the carried
+    /// - Today: due-today and missed deadlines are ordered by deadline and never move. A
+    ///   row planned for today lands among those, held below the deadlines and the carried
     ///   rows. A carried row dropped among the carried rows lands among the rows carried
     ///   from its own day, which are ordered by that day first, and does nothing when it is
-    ///   alone on its day; dropped among today's, it is rescheduled to today, as `T` does.
-    /// - The Inbox and a page: among their open rows, by hand.
-    /// - Scheduled: within its own day, by hand; within its own month, among the rows due
-    ///   its day, and nothing when it is alone on its day. Into another group it takes that
-    ///   group's drop date and lands among the rows due that day, or where that day sorts
-    ///   when none are.
-    /// - Any group the row cannot reach: nowhere.
+    ///   alone on its day; dropped among today's, it is rescheduled to today, as `T` does,
+    ///   and so is a row of the Inbox's other groups dropped under Today.
+    /// - The Inbox's days and months: within its own day, by hand; within its own month,
+    ///   among the rows due its day, and nothing when it is alone on its day. Into another
+    ///   day or month it takes that group's drop date and lands among the rows due that
+    ///   day, or where that day sorts when none are.
+    /// - The Inbox's No date: among its rows, by hand, a row from another group losing its
+    ///   day and its deadline first.
+    /// - A page: among its open rows, by hand.
+    /// - Any group the row cannot reach: nowhere. A deadline row of Today's leaves it for
+    ///   no other group of the Inbox, as it is never dragged.
     public func dropRule(for id: UUID, into groups: [ListGroup]) -> DropRule {
         guard let task = task(id: id), !task.isCompleted, isListRow(task) else { return DropRule(taskID: id, targets: [:]) }
-        var today: [TodayGroup: [Task]]?
-        var scheduled: [ListGroup: [Task]]?
+        let isTodaysDeadline = todayGroup(of: task) == .deadline
+        // The Inbox's groups after Today come from one pass, which sorts Today's rows too;
+        // the Today view asks only the lens.
+        let pass = groups.contains { $0 == .noDate || isDayOrMonth($0) } ? inboxPass() : nil
+        let after = Dictionary(pass?.after ?? [], uniquingKeysWith: { first, _ in first })
+        var today = pass?.today
         var targets: [ListGroup: DropRule.Target] = [:]
         for group in groups where targets[group] == nil {
             switch group {
@@ -137,12 +153,14 @@ extension TaskStore {
                 let rows = today ?? todayGroups()
                 today = rows
                 targets[group] = todayTarget(for: task, among: rows)
-            case .inbox, .page:
+            case .page:
                 targets[group] = byHandTarget(for: task, in: group)
+            case .noDate:
+                guard !isTodaysDeadline else { continue }
+                targets[group] = noDateTarget(for: task, rows: after[.noDate] ?? [])
             case .day, .month:
-                let rows = scheduled ?? openScheduledRows()
-                scheduled = rows
-                targets[group] = scheduledTarget(for: task, in: group, rows: rows)
+                guard !isTodaysDeadline else { continue }
+                targets[group] = dayTarget(for: task, in: group, rows: after)
             case .section:
                 continue
             }
@@ -160,6 +178,9 @@ extension TaskStore {
             return CompositeCommand(undoName: move.undoName, [reschedule(task, to: day), move])
         case .takeDay(let day):
             return reschedule(task, to: day)
+        case .clearDates(let peers, let position):
+            let move = reorder(task, among: peers, at: position)
+            return CompositeCommand(undoName: move.undoName, clearingDates(of: task, undoName: move.undoName) + [move])
         }
     }
 
@@ -198,12 +219,25 @@ extension TaskStore {
                 .init(end: deadlines + carried.count, rule: own),
                 .init(end: nil, rule: .among(first: deadlines + carried.count, peers: planned, day: sectionDate)),
             ])
-        case .deadline, nil:
+        case .deadline:
             return nil
+        case nil:
+            // From another of the Inbox's groups: rescheduled to today, among today's.
+            return DropRule.Target(landsIn: .section(.today), zones: [
+                .init(end: nil, rule: .among(first: deadlines + carried.count, peers: planned, day: sectionDate)),
+            ])
         }
     }
 
-    /// The Inbox's or a page's: its own open rows reorder by hand.
+    /// The Inbox's No date: its rows reorder by hand, and a row from another group loses
+    /// its day and its deadline as it joins them.
+    private func noDateTarget(for task: Task, rows: [Task]) -> DropRule.Target {
+        let peers = rows.filter { $0.id != task.id }
+        let rule: DropRule.Rule = rows.count == peers.count ? .clearing(peers: peers) : .among(first: 0, peers: peers, day: nil)
+        return DropRule.Target(landsIn: .noDate, zones: [.init(end: nil, rule: rule)])
+    }
+
+    /// A page's: its own open rows reorder by hand.
     private func byHandTarget(for task: Task, in group: ListGroup) -> DropRule.Target? {
         let rows = openRowsByHand(of: group)
         guard rows.contains(where: { $0.id == task.id }) else { return nil }
@@ -211,8 +245,8 @@ extension TaskStore {
         return DropRule.Target(landsIn: group, zones: [.init(end: nil, rule: .among(first: 0, peers: peers, day: nil))])
     }
 
-    private func scheduledTarget(for task: Task, in group: ListGroup, rows: [ListGroup: [Task]]) -> DropRule.Target? {
-        if group == scheduledGroup(of: task) {
+    private func dayTarget(for task: Task, in group: ListGroup, rows: [ListGroup: [Task]]) -> DropRule.Target? {
+        if group == inboxGroup(of: task) {
             let peers = (rows[group] ?? []).filter { $0.id != task.id }
             let rule = isMonth(group) ? sameDayRule(for: task, among: peers, day: nil) : .among(first: 0, peers: peers, day: nil)
             return DropRule.Target(landsIn: group, zones: [.init(end: nil, rule: rule)])
@@ -222,7 +256,7 @@ extension TaskStore {
         moved.dueAt = date
         moved.dueHasTime = false
         moved.plannedFor = date
-        let landsIn = scheduledGroup(of: moved) ?? group
+        let landsIn = inboxGroup(of: moved) ?? group
         let peers = (rows[landsIn] ?? []).filter { $0.id != task.id }
         let rule = isMonth(landsIn) ? sameDayRule(for: moved, among: peers, day: date) : .among(first: 0, peers: peers, day: date)
         return DropRule.Target(landsIn: landsIn, zones: [.init(end: nil, rule: rule)])
@@ -232,11 +266,11 @@ extension TaskStore {
     /// first. Alone on its day there is nothing to order it against: in its own month
     /// (`day` `nil`) a drop does nothing, and into another it lands where its day sorts.
     private func sameDayRule(for task: Task, among peers: [Task], day: Date?) -> DropRule.Rule {
-        let onItsDay = onDay(of: task.scheduledDate)
-        let sameDay = peers.indices.filter { onItsDay(peers[$0].scheduledDate) }
+        let onItsDay = onDay(of: task.inboxDate)
+        let sameDay = peers.indices.filter { onItsDay(peers[$0].inboxDate) }
         guard let first = sameDay.first, let last = sameDay.last else {
             guard let day else { return .refused }
-            return .byDay(place: peers.prefix { ($0.scheduledDate ?? .distantPast) < day }.count, day: day)
+            return .byDay(place: peers.prefix { ($0.inboxDate ?? .distantPast) < day }.count, day: day)
         }
         return .among(first: first, peers: Array(peers[first...last]), day: day)
     }
@@ -250,13 +284,4 @@ extension TaskStore {
         return { other in other.map { day.start <= $0 && $0 < day.end } ?? false }
     }
 
-    /// Every one of Scheduled's groups with its open rows, in the order it shows them, not
-    /// filtered: one pass for every group a drop is asked about.
-    private func openScheduledRows() -> [ListGroup: [Task]] {
-        var rows: [ListGroup: [Task]] = [:]
-        for (group, tasks) in scheduledGroups(query: .everything) {
-            rows[group] = tasks
-        }
-        return rows
-    }
 }

@@ -53,9 +53,9 @@ final class TodayLensTests: XCTestCase {
         ])
 
         XCTAssertEqual(Set(titles(store.todayRows())), [
-            "planned today", "carried from Saturday", "deadline in three days", "missed deadline",
+            "planned today", "carried from Saturday", "missed deadline",
             "deadline today, planned next week", "history essay", "orphan step, parent gone",
-        ], "nothing ticked off, today or earlier")
+        ], "nothing ticked off, today or earlier, and no deadline days ahead")
         XCTAssertEqual(store.groupedTasks().map(\.group), [.section(.today)], "and no group below Today")
     }
 
@@ -88,14 +88,14 @@ final class TodayLensTests: XCTestCase {
             task("carried from Monday, key 9", due: today, planned: Fixtures.date(2026, 9, 21), sortKey: 9),
             task("carried from Friday, key 50", due: today, planned: Fixtures.date(2026, 9, 18, 15), sortKey: 50),
             task("carried from Friday, key 5", due: today, planned: Fixtures.date(2026, 9, 18, 9), sortKey: 5),
-            task("deadline Thursday", deadline: Fixtures.date(2026, 9, 24)),
-            task("deadline Wednesday, made later", deadline: Fixtures.date(2026, 9, 23), created: Fixtures.now.addingTimeInterval(60)),
-            task("deadline Wednesday", deadline: Fixtures.date(2026, 9, 23)),
+            task("deadline today", deadline: Fixtures.date(2026, 9, 22)),
+            task("missed Sunday, made later", deadline: Fixtures.date(2026, 9, 20), created: Fixtures.now.addingTimeInterval(60)),
+            task("missed Sunday", deadline: Fixtures.date(2026, 9, 20)),
             task("ticked off second", due: today, completed: Fixtures.date(2026, 9, 22, 9), sortKey: 0),
             task("ticked off first", due: today, completed: Fixtures.date(2026, 9, 22, 8), sortKey: 100),
         ])
         XCTAssertEqual(titles(store.todayRows()), [
-            "deadline Wednesday", "deadline Wednesday, made later", "deadline Thursday",
+            "missed Sunday", "missed Sunday, made later", "deadline today",
             "carried from Friday, key 5", "carried from Friday, key 50", "carried from Monday, key 9",
             "planned a", "planned b",
         ], "and nothing ticked off")
@@ -104,7 +104,7 @@ final class TodayLensTests: XCTestCase {
     // MARK: - Moving rows
 
     private func dragStore() -> (TaskStore, deadline: TickTask, friday: [TickTask], monday: TickTask, planned: [TickTask]) {
-        let deadline = task("deadline", deadline: Fixtures.date(2026, 9, 24))
+        let deadline = task("deadline", deadline: Fixtures.date(2026, 9, 22))
         let friday = [
             task("friday 1", due: today, planned: Fixtures.date(2026, 9, 18), sortKey: 1),
             task("friday 2", due: today, planned: Fixtures.date(2026, 9, 18), sortKey: 2),
@@ -214,20 +214,20 @@ final class TodayLensTests: XCTestCase {
         let store = store([
             task("planned", due: today),
             task("carried", due: today, planned: Fixtures.date(2026, 9, 20)),
-            task("due soon", deadline: Fixtures.date(2026, 9, 23)),
+            task("deadline tomorrow", deadline: Fixtures.date(2026, 9, 23)),
             task("ticked", due: today, completed: Fixtures.date(2026, 9, 22, 8)),
             task("tomorrow", due: Fixtures.date(2026, 9, 23)),
             parent,
             task("a step", due: today, parent: parent.id),
         ])
-        XCTAssertEqual(store.openTodayCount, 4)
-        XCTAssertEqual(store.openCountOnScreen, 4, "the footer counts the list on screen")
+        XCTAssertEqual(store.openTodayCount, 3, "a deadline tomorrow is not Today's yet")
+        XCTAssertEqual(store.openCountOnScreen, 3, "the footer counts the list on screen")
         store.filterText = "nothing matches this"
-        XCTAssertEqual(store.openTodayCount, 4)
+        XCTAssertEqual(store.openTodayCount, 3)
         XCTAssertEqual(store.openCountOnScreen, 0, "a search's footer counts its results")
         store.filterText = ""
-        store.destination = .scheduled
-        XCTAssertEqual(store.openCountOnScreen, 2, "tomorrow's, and the one due tomorrow")
+        store.destination = .inbox
+        XCTAssertEqual(store.openCountOnScreen, 5, "the Inbox counts every open task")
     }
 
     // MARK: - The sidebar
@@ -252,7 +252,7 @@ final class TodayLensTests: XCTestCase {
     }
 
     func testTheListOnScreenRoundTripsThroughItsStoredForm() {
-        for destination in [Destination.today, .scheduled, .page("japan-trip")] {
+        for destination in [Destination.inbox, .today, .study, .page("japan-trip")] {
             XCTAssertEqual(Destination(rawValue: destination.rawValue), destination)
         }
         XCTAssertNil(Destination(rawValue: "page:Not A Tag"))

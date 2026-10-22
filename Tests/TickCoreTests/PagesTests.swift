@@ -222,7 +222,7 @@ final class PagesTests: XCTestCase {
         ])
         store.filterText = "fil"
         let groups = store.groupedTasks()
-        XCTAssertEqual(groups.map(\.group), [.page("school")])
+        XCTAssertEqual(groups.map(\.group), [.noDate], "grouped as the Inbox groups it")
         XCTAssertEqual(titles(groups[0].tasks), ["file the reading #school"])
     }
 }

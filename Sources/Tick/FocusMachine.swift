@@ -230,8 +230,8 @@ enum AppAction: Hashable, Sendable {
     /// only one tag.
     case clearFilter
 
-    /// `Cmd-1` Today, `Cmd-2` Inbox, `Cmd-3` Scheduled, or a click in the sidebar: show
-    /// that list.
+    /// `Cmd-1` Inbox, `Cmd-2` Today, `Cmd-3` Study, or a click in the sidebar: show that
+    /// list.
     case show(Destination)
 
     /// `Control-Command-S` or View ▸ Show/Hide Sidebar.
@@ -437,11 +437,11 @@ enum KeyRouter {
             return .beginFilter
         // The sidebar's first three rows, from any focus, then its numbered pages.
         case .character("1") where chord.modifiers == .command:
-            return .show(.today)
-        case .character("2") where chord.modifiers == .command:
             return .show(.inbox)
+        case .character("2") where chord.modifiers == .command:
+            return .show(.today)
         case .character("3") where chord.modifiers == .command:
-            return .show(.scheduled)
+            return .show(.study)
         // ASCII digits only: `wholeNumberValue` also reads `٤` and `４` as 4, and no key
         // the sidebar shows is either.
         case .character(let digit) where chord.modifiers == .command && digit.isASCII
@@ -513,7 +513,7 @@ enum KeyRouter {
     static let shortcutSheetKey: Character = "?"
 
     /// The `Cmd` digits that open the sidebar's numbered pages: the first six pages with a
-    /// record of their own, after Today, Inbox and Scheduled take `Cmd-1` to `Cmd-3`.
+    /// record of their own, after the Inbox, Today and Study take `Cmd-1` to `Cmd-3`.
     static let pageNumbers = 4...9
 
     /// The table while the shortcut sheet is open, whatever the focus.

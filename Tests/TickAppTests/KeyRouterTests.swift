@@ -26,14 +26,14 @@ final class KeyRouterTests: XCTestCase {
         }
     }
 
-    /// `Cmd-1` and `Cmd-2` were the Day and Tag groupings; `Cmd-1` to `Cmd-3` are Today,
-    /// the Inbox and Scheduled now, `Cmd-4` through `Cmd-9` the numbered pages, and
+    /// `Cmd-1` and `Cmd-2` were the Day and Tag groupings; `Cmd-1` to `Cmd-3` are the
+    /// Inbox, Today and Study now, `Cmd-4` through `Cmd-9` the numbered pages, and
     /// `Control-Command-S` shows or hides the sidebar, from any focus.
     func testTheViewAndSidebarKeysWorkInEveryState() {
         for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
-            XCTAssertEqual(action(.letter("1", .command), mode), .show(.today), "\(mode)")
-            XCTAssertEqual(action(.letter("2", .command), mode), .show(.inbox), "\(mode)")
-            XCTAssertEqual(action(.letter("3", .command), mode), .show(.scheduled), "\(mode)")
+            XCTAssertEqual(action(.letter("1", .command), mode), .show(.inbox), "\(mode)")
+            XCTAssertEqual(action(.letter("2", .command), mode), .show(.today), "\(mode)")
+            XCTAssertEqual(action(.letter("3", .command), mode), .show(.study), "\(mode)")
             XCTAssertEqual(action(.letter("s", [.control, .command]), mode), .toggleSidebar, "\(mode)")
             for digit in "456789" {
                 XCTAssertEqual(action(.letter(digit, .command), mode), .showPage(number: digit.wholeNumberValue!), "\(digit) in \(mode)")

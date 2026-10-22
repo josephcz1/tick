@@ -151,9 +151,8 @@ final class PerformanceBudgetTests: XCTestCase {
     }
 
     /// The Today view's read and its open count: every task classified by the lens, the
-    /// rows it shows sorted into their groups, the carried rows bucketed by the day they
-    /// were planned for, and Done. About 1.6 sorts; bounded under 3, as the day layout is.
-    /// Building Done from every section's sorted rows cost about 2.4.
+    /// rows it shows sorted into their groups, and the carried rows bucketed by the day they
+    /// were planned for. About 1 sort; bounded under 3, as the day layout is.
     func testTheTodayLensAtFiveThousandTasksFitsInAFrame() {
         let store = Fixtures.store(tasks: lensSeeds())
         store.destination = .today
@@ -164,26 +163,26 @@ final class PerformanceBudgetTests: XCTestCase {
             rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
             open = store.openTodayCount
         }
-        XCTAssertEqual(rows, 2_840, "eleven days carried or planned for today, and the ninety later deadlines in range")
+        XCTAssertEqual(rows, 2_795, "eleven days carried or planned for today, and the forty-five later rows whose deadline was missed")
         XCTAssertEqual(open, rows)
         XCTAssertLessThan(cost.sorts, 3, "the Today view's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// Scheduled's read: the tasks dated after today, by day and by month. About 1.2
-    /// sorts; bounded under 3.
-    func testScheduledsGroupingAtFiveThousandTasksFitsInAFrame() {
+    /// The Inbox's read over dated tasks: Today's rows by the lens, the rest by day and by
+    /// month, in one walk and a sort of each group. About 1.2 sorts; bounded under 3.
+    func testTheInboxsDaysAtFiveThousandTasksFitInAFrame() {
         let store = Fixtures.store(tasks: lensSeeds())
-        store.destination = .scheduled
+        store.destination = .inbox
         _ = store.groupedTasks()
         var rows = 0
         let cost = costInSorts(of: store) { rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count } }
-        XCTAssertEqual(rows, 9 * 250, "the nine days after today, whatever Today shows for a deadline")
-        XCTAssertLessThan(cost.sorts, 3, "Scheduled's read took \(cost.elapsed), \(cost.sorts) sorts")
+        XCTAssertEqual(rows, 5_000, "every task, each once")
+        XCTAssertLessThan(cost.sorts, 3, "the Inbox's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// The Inbox's read and its sidebar count: every open task with no date and no tag,
-    /// nearly half the list here, sorted once; a tenth of the undated ones are ticked off,
-    /// which no list shows.
+    /// The Inbox's read and its sidebar count over a list half undated: every open task,
+    /// the undated ones under No date; a tenth of the undated ones are ticked off, which no
+    /// list shows.
     /// About 0.6 sorts; bounded under 3, as the other lists are.
     func testTheInboxAtFiveThousandTasksFitsInAFrame() {
         let seeds: [TickTask] = (0..<5_000).map { index in
@@ -204,8 +203,8 @@ final class PerformanceBudgetTests: XCTestCase {
             rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
             open = store.openInboxCount
         }
-        XCTAssertEqual(rows, 2_250)
-        XCTAssertEqual(open, 2_250)
+        XCTAssertEqual(rows, 4_750)
+        XCTAssertEqual(open, 4_750)
         XCTAssertLessThan(cost.sorts, 3, "the Inbox's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 

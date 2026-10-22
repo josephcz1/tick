@@ -292,7 +292,7 @@ final class DragGapTests: XCTestCase {
                        "no landed copy of the block lingers over the list")
     }
 
-    /// Scheduled: a task carried from tomorrow into Friday opens its gap among Friday's
+    /// The Inbox: a task carried from tomorrow into Friday opens its gap among Friday's
     /// rows, Friday's header moving up with the rows that close over its place, and is
     /// dropped there with Friday's date.
     func testADragIntoAnotherDayOpensItsGapThereAndTakesThatDay() async throws {
@@ -302,7 +302,7 @@ final class DragGapTests: XCTestCase {
                      AppFixtures.task("book taxi", dueAt: tomorrow, sortKey: SortKey.gap),
                      AppFixtures.task("call grandma", dueAt: friday, sortKey: 0),
                      AppFixtures.task("water the plants", dueAt: friday, sortKey: SortKey.gap)]
-        try await mount(tasks, showing: .scheduled)
+        try await mount(tasks, showing: .inbox)
         let (pack, book, grandma, water) = (tasks[0], tasks[1], tasks[2], tasks[3])
         XCTAssertEqual(controller.store.groupedEntries().map(\.entries.count), [2, 2], "two days, two tasks each")
 
@@ -478,7 +478,7 @@ final class DragGapTests: XCTestCase {
     /// rows never move, and let go over them it lands at the top of today's, nothing moving.
     func testARowPlannedForTodayCarriedOverTheCarriedRowsKeepsItsGapBelowThem() async throws {
         let friday = AppFixtures.date(2026, 9, 18)
-        let tasks = [task("hand in the essay", deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+        let tasks = [task("hand in the essay", deadline: AppFixtures.date(2026, 9, 22), sortKey: 0),
                      task("call the bank", planned: friday, sortKey: 1), task("renew passport", planned: friday, sortKey: 2),
                      task("pay rent", sortKey: 1), task("water the plants", sortKey: 2), task("buy milk", sortKey: 3)]
         try await mount(tasks)

@@ -66,9 +66,9 @@ public struct Task: Identifiable, Hashable, Sendable {
         deadlineAt.map { ResolvedDate(date: $0, hasTime: deadlineHasTime) }
     }
 
-    /// The date Scheduled files the task under: the day to do it, else its deadline. A
+    /// The date the Inbox files the task under: the day to do it, else its deadline. A
     /// task with only a deadline sits under the deadline's day.
-    public var scheduledDate: Date? {
+    public var inboxDate: Date? {
         dueAt ?? deadlineAt
     }
 

@@ -101,7 +101,7 @@ final class StudyTimerWindowTests: XCTestCase {
     /// Outside a page the timer starts with no class; the capital the key types with Shift
     /// held does the same.
     func testOutsideAPageTheShortcutStartsWithNoClass() throws {
-        for destination in [Destination.today, .inbox, .scheduled] {
+        for destination in [Destination.today, .inbox] {
             let store = makeStore()
             let controller = makeController(store)
             controller.perform(.show(destination))

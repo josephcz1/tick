@@ -123,6 +123,7 @@ final class AppControllerTests: XCTestCase {
 
     func testOptionReturnAddsTheTextVerbatimWithNoParsing() {
         let controller = makeController()
+        controller.store.destination = .inbox
         controller.store.focus = .capturing
         controller.captureText = "call mom tomorrow at 6"
 
@@ -135,37 +136,46 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.focus, .capturing)
     }
 
-    /// Dates come only from the words, in every list: an undated capture typed with Today
-    /// or Scheduled on screen gets no date and lands in the Inbox, not in Today, and is
-    /// not selected out of sight; one with a tag lands only in its page.
-    func testACaptureWithNoDateGetsNoDateInEveryList() throws {
-        for destination in [Destination.today, .inbox, .scheduled] {
-            let controller = makeController()
-            let store = controller.store
+    /// A capture that names no date lands where it was typed: on today from Today, with no
+    /// date from the Inbox, and with the page's tag and no date from a page; selected there.
+    /// Words that name a day or a deadline decide wherever it was typed, and `Option-Return`,
+    /// which reads no words, lands on today from Today too.
+    func testADatelessCaptureLandsByTheListOnScreen() throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let controller = makeController(tasks: [AppFixtures.task("essay #school")])
+        let store = controller.store
+        func capture(_ text: String, in destination: Destination, verbatim: Bool = false) throws -> TickTask {
             store.destination = destination
             store.focus = .capturing
-            controller.captureText = "read chapter 5"
-
-            XCTAssertTrue(controller.handle(KeyChord(.return)))
-
-            let task = try XCTUnwrap(store.tasks.first)
-            XCTAssertEqual(task.title, "read chapter 5")
-            XCTAssertNil(task.dueAt, "\(destination)")
-            XCTAssertNil(task.plannedFor, "\(destination)")
-            XCTAssertNil(task.deadlineAt, "\(destination)")
-            XCTAssertNil(store.todayGroup(of: task), "not in Today, from \(destination)")
-            XCTAssertEqual(store.openInboxCount, 1, "in the Inbox, from \(destination)")
-            XCTAssertEqual(store.selectedTaskID, destination == .inbox ? task.id : nil,
-                           "selected only where the list shows it, from \(destination)")
-
-            controller.captureText = "read Dune #reading"
-            XCTAssertTrue(controller.handle(KeyChord(.return)))
-            let dune = try XCTUnwrap(store.tasks.first { $0.title == "read Dune #reading" })
-            XCTAssertNil(dune.dueAt)
-            XCTAssertEqual(store.openInboxCount, 1, "a tagged capture is not the Inbox's, from \(destination)")
-            store.destination = .page("reading")
-            XCTAssertEqual(store.orderedTaskIDs(), [dune.id], "it is only in its page")
+            controller.captureText = text
+            controller.perform(.commitCapture(verbatim: verbatim))
+            let task = try XCTUnwrap(store.tasks.last)
+            XCTAssertEqual(store.selectedTaskID == task.id, store.group(of: task) != nil,
+                           "\(text) is selected only where the list on screen shows it")
+            return task
         }
+
+        let fromToday = try capture("read chapter 5", in: .today)
+        XCTAssertEqual(fromToday.dueAt, today, "from Today, on today")
+        XCTAssertEqual(fromToday.plannedFor, today)
+        XCTAssertFalse(fromToday.dueHasTime)
+        XCTAssertEqual(store.todayGroup(of: fromToday), .planned)
+        let verbatim = try capture("ship it friday", in: .today, verbatim: true)
+        XCTAssertEqual(verbatim.dueAt, today, "verbatim reads no words, so it is Today's")
+        let byFriday = try capture("essay by friday", in: .today)
+        XCTAssertNil(byFriday.dueAt, "a deadline is date words: no day")
+        XCTAssertEqual(byFriday.deadlineAt, AppFixtures.date(2026, 9, 25))
+
+        let fromInbox = try capture("call the bank", in: .inbox)
+        XCTAssertNil(fromInbox.dueAt, "from the Inbox, no date")
+        XCTAssertNil(fromInbox.deadlineAt)
+        XCTAssertEqual(store.group(of: fromInbox), .noDate)
+        XCTAssertEqual(try capture("call mom friday", in: .inbox).dueAt, AppFixtures.date(2026, 9, 25), "words decide")
+
+        let fromPage = try capture("read the syllabus", in: .page("school"))
+        XCTAssertEqual(fromPage.title, "read the syllabus #school", "from a page, its tag")
+        XCTAssertNil(fromPage.dueAt, "and no date")
+        XCTAssertEqual(try capture("lab friday", in: .page("school")).dueAt, AppFixtures.date(2026, 9, 25))
     }
 
     /// The chip says where a capture goes before `Return`: the day or deadline its words
@@ -177,7 +187,11 @@ final class AppControllerTests: XCTestCase {
             controller.captureText = text
             return controller.captureChipText(for: controller.capturePreview)
         }
-        for destination in [Destination.today, .inbox, .scheduled] {
+        store.destination = .today
+        XCTAssertEqual(chip("call mom"), "Today", "a capture with no date words lands on today from Today")
+        XCTAssertEqual(chip("read the syllabus #school"), "Today")
+        XCTAssertEqual(chip("essay by friday"), "due Fri")
+        for destination in [Destination.inbox, .study] {
             store.destination = destination
             XCTAssertEqual(chip("call mom"), "Inbox", "\(destination)")
             XCTAssertEqual(chip("call mom today"), "Today", "\(destination)")
@@ -300,8 +314,8 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 23))
         XCTAssertNil(store.selectedTaskID, "tomorrow it has left Today, and the selection with it")
 
-        // Scheduled shows it wherever the nudges take it.
-        controller.perform(.show(.scheduled))
+        // The Inbox shows it wherever the nudges take it.
+        controller.perform(.show(.inbox))
         store.selectedTaskID = task.id
         XCTAssertTrue(controller.handle(KeyChord(.rightArrow, [.command, .shift])))
         XCTAssertEqual(store.task(id: task.id)?.dueAt, AppFixtures.date(2026, 9, 30))
@@ -357,7 +371,7 @@ final class AppControllerTests: XCTestCase {
             AppFixtures.task("next month", dueAt: AppFixtures.date(2026, 11, 20), sortKey: 0),
         ])
         let store = controller.store
-        store.destination = .scheduled
+        store.destination = .inbox
         store.focus = .browsing
         let order = store.orderedTaskIDs()
         XCTAssertEqual(order.count, 3)
@@ -493,7 +507,7 @@ final class AppControllerTests: XCTestCase {
             AppFixtures.task("only tomorrow row", dueAt: AppFixtures.date(2026, 9, 23)),
         ])
         let store = controller.store
-        store.destination = .scheduled
+        store.destination = .inbox
         guard let task = store.tasks.first else { return XCTFail("missing fixture task") }
         store.selectedTaskID = task.id
         store.focus = .browsing
@@ -629,7 +643,9 @@ final class AppControllerTests: XCTestCase {
         let later = AppFixtures.task("history essay", dueAt: AppFixtures.date(2026, 10, 9))
         let controller = makeController(tasks: [today, later])
         let store = controller.store
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.page("nothing")))
+        controller.perform(.show(.inbox))
+        store.destination = .study
         controller.perform(.beginFilter)
         store.filterText = "essay"
 
@@ -637,7 +653,7 @@ final class AppControllerTests: XCTestCase {
 
         XCTAssertEqual(store.focus, .browsing)
         XCTAssertTrue(controller.isFilterActive)
-        XCTAssertEqual(store.orderedTaskIDs(), [today.id, later.id], "Today's match is found from Scheduled")
+        XCTAssertEqual(store.orderedTaskIDs(), [today.id, later.id], "both are found from the Study view")
         XCTAssertEqual(store.selectedTaskID, today.id)
         XCTAssertTrue(controller.handle(KeyChord(.downArrow)))
         XCTAssertEqual(store.selectedTaskID, later.id)
@@ -1244,9 +1260,9 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.task(id: noted.id)?.notes, "canvas link")
     }
 
-    // MARK: - Today, Inbox, Scheduled and the sidebar
+    // MARK: - The Inbox, Today and the sidebar
 
-    func testCommandOneTwoAndThreeShowTodayTheInboxAndScheduledFromAnyFocus() {
+    func testCommandOneTwoAndThreeShowTheInboxTodayAndStudyFromAnyFocus() {
         let today = AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 22))
         let tomorrow = AppFixtures.task("math pset", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1)
         let undated = AppFixtures.task("call the bank", sortKey: 2)
@@ -1256,22 +1272,28 @@ final class AppControllerTests: XCTestCase {
         store.selectedTaskID = today.id
         XCTAssertEqual(store.orderedTaskIDs(), [today.id])
 
-        XCTAssertTrue(controller.handle(.letter("2", .command)))
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
         XCTAssertEqual(store.destination, .inbox)
-        XCTAssertEqual(store.orderedTaskIDs(), [undated.id])
-        XCTAssertEqual(store.selectedTaskID, undated.id, "the selection moves onto the list on screen")
+        XCTAssertEqual(store.orderedTaskIDs(), [today.id, tomorrow.id, undated.id], "every task")
+        XCTAssertEqual(store.selectedTaskID, today.id, "the selection stays on a row the Inbox shows")
 
         XCTAssertTrue(controller.handle(.letter("3", .command)))
-        XCTAssertEqual(store.destination, .scheduled)
-        XCTAssertEqual(store.orderedTaskIDs(), [tomorrow.id])
-        XCTAssertEqual(store.selectedTaskID, tomorrow.id)
+        XCTAssertEqual(store.destination, .study)
+        XCTAssertEqual(store.orderedTaskIDs(), [])
+
+        XCTAssertTrue(controller.handle(.letter("2", .command)))
+        XCTAssertEqual(store.destination, .today)
+        XCTAssertEqual(store.orderedTaskIDs(), [today.id])
 
         // Mid-capture too: Command-digits type nothing in a text field, and the draft stays.
         store.focus = .capturing
         controller.captureText = "half"
         XCTAssertTrue(controller.handle(.letter("1", .command)))
-        XCTAssertEqual(store.destination, .today)
+        XCTAssertEqual(store.destination, .inbox)
         XCTAssertEqual(store.focus, .capturing)
+        XCTAssertEqual(controller.captureText, "half")
+        XCTAssertTrue(controller.handle(.letter("3", .command)))
+        XCTAssertEqual(store.destination, .study)
         XCTAssertEqual(controller.captureText, "half")
     }
 
@@ -1281,14 +1303,14 @@ final class AppControllerTests: XCTestCase {
         let store = controller.store
         controller.perform(.beginFilter)
         store.filterText = "mom"
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.inbox))
         XCTAssertEqual(store.filterText, "")
         XCTAssertFalse(controller.isFilterActive)
 
         controller.perform(.show(.today))
         controller.beginInlineEdit(for: task.id)
         controller.inlineEditText = "call mom back"
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.inbox))
         XCTAssertEqual(store.task(id: task.id)?.title, "call mom back")
         XCTAssertEqual(store.focus, .browsing)
     }
@@ -1321,19 +1343,24 @@ final class AppControllerTests: XCTestCase {
         XCTAssertFalse(session.isSidebarHidden)
     }
 
-    func testTheListOnScreenIsRememberedBetweenLaunches() {
+    /// The list on screen is written to the session as it changes, and Tick opens on the
+    /// Inbox with the capture field holding the keyboard whatever was written there.
+    func testTickOpensOnTheInboxWhateverListWasOnScreen() {
         let session = RememberedSession()
         let store = TaskStore(clock: AppFixtures.clock, session: session)
-        AppController(store: store).perform(.show(.scheduled))
-        XCTAssertEqual(session.destination, .scheduled)
-        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: session).destination, .scheduled)
+        XCTAssertEqual(store.destination, .inbox)
+        AppController(store: store).perform(.show(.study))
+        XCTAssertEqual(session.destination, .study)
+        let relaunched = TaskStore(clock: AppFixtures.clock, session: session)
+        XCTAssertEqual(relaunched.destination, .inbox)
+        XCTAssertEqual(relaunched.focus, .capturing)
     }
 
     /// Quick Capture shows the Inbox, where a thought with no date lands, never a page
     /// chosen days ago that would file it under its tag.
     func testQuickCaptureShowsTheInbox() throws {
         let controller = makeController(tasks: [AppFixtures.task("math pset #school", dueAt: AppFixtures.date(2026, 9, 25))])
-        for destination in [Destination.page("school"), .today, .scheduled] {
+        for destination in [Destination.page("school"), .today, .study] {
             controller.perform(.show(destination))
             controller.captureText = "a thought"
 
@@ -1347,7 +1374,7 @@ final class AppControllerTests: XCTestCase {
         controller.perform(.commitCapture(verbatim: false))
         let thought = try XCTUnwrap(controller.store.tasks.first { $0.title == "a thought" })
         XCTAssertNil(thought.dueAt)
-        XCTAssertEqual(controller.store.orderedTaskIDs(), [thought.id], "it is on screen, in the Inbox")
+        XCTAssertEqual(controller.store.orderedTaskIDs().last, thought.id, "it is on screen, at the Inbox's bottom")
         XCTAssertEqual(controller.store.selectedTaskID, thought.id)
     }
 

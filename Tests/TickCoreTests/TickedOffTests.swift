@@ -61,7 +61,7 @@ final class TickedOffTests: XCTestCase {
         return (store, essay, steps)
     }
 
-    private static let destinations: [Destination] = [.today, .inbox, .scheduled, .page("school"), .page("home"),
+    private static let destinations: [Destination] = [.today, .inbox, .page("school"), .page("home"),
                                                       .page("reading"), .study]
     private static let searches = ["", "e", "#school", "#reading", "ticked", "essay"]
 
@@ -182,7 +182,7 @@ final class TickedOffTests: XCTestCase {
     /// middle of its task's, come back exactly where they were with one `Cmd-Z`.
     func testUndoingATickPutsTheRowBackAtItsPlace() throws {
         let cases: [(Destination, String)] = [(.today, "pay rent #home"), (.inbox, "sort the mail"),
-                                              (.scheduled, "groceries"), (.page("reading"), "read Piranesi #reading"),
+                                              (.inbox, "groceries"), (.page("reading"), "read Piranesi #reading"),
                                               (.page("school"), "essay #school"), (.today, "draft")]
         for (destination, title) in cases {
             let (store, _, _) = world()
@@ -246,16 +246,18 @@ final class TickedOffTests: XCTestCase {
     /// row that takes its place, the next one below, else the last one above, so `Space`
     /// never reaches a row no longer shown. A change that keeps the row leaves it be.
     func testTheSelectionMovesOffARowThatAnyChangeTakesOffTheScreen() throws {
-        let (store, _, _) = world()
-        store.destination = .inbox
-        let card = try XCTUnwrap(store.tasks.first { $0.title == "buy a card" })
-        let mail = try XCTUnwrap(store.tasks.first { $0.title == "sort the mail" })
-        let print = try XCTUnwrap(store.tasks.first { $0.title == "frame the print" })
+        let card = task("buy a card", due: today, sortKey: 1)
+        let mail = task("sort the mail", due: today, sortKey: 2)
+        let print = task("frame the print", due: today, sortKey: 3)
+        let store = Fixtures.store(tasks: [card, mail, print])
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        store.destination = .today
         XCTAssertEqual(store.orderedTaskIDs(), [card.id, mail.id, print.id])
 
         // Made a minute later, so it is placed after the others whatever their ids.
         store.clock = Fixtures.clock.advanced(by: 60)
-        let added = store.add(title: "post the letter")
+        let added = store.add(title: "post the letter", dueAt: today)
         XCTAssertEqual(store.orderedTaskIDs().last, added.id)
         store.selectedTaskID = added.id
         store.undo()
@@ -271,7 +273,7 @@ final class TickedOffTests: XCTestCase {
 
         store.selectedTaskID = card.id
         store.reschedule(card.id, to: tomorrow, hasTime: false)
-        XCTAssertEqual(store.selectedTaskID, print.id, "a row given a day leaves the Inbox, and the selection with it")
+        XCTAssertEqual(store.selectedTaskID, print.id, "a row given another day leaves Today, and the selection with it")
 
         store.editTitle(print.id, to: "frame the poster", reparse: false)
         XCTAssertEqual(store.selectedTaskID, print.id, "a change that keeps the row keeps the selection")

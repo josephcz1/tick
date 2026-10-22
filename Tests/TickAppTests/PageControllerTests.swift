@@ -178,7 +178,7 @@ final class PageControllerTests: XCTestCase {
         XCTAssertFalse(controller.handle(.letter("6", .command)))
         XCTAssertEqual(store.destination, .page("reading"))
         XCTAssertTrue(controller.handle(.letter("3", .command)))
-        XCTAssertEqual(store.destination, .scheduled, "Cmd-3 is Scheduled, never a page")
+        XCTAssertEqual(store.destination, .study, "Cmd-3 is Study, never a page")
 
         // Six pages at most have a number: Cmd-4 to Cmd-9.
         for tag in ["p1", "p2", "p3", "p4", "p5"] { store.createPage(tag: tag, title: nil) }
@@ -236,7 +236,7 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(chip("titration by friday 3pm").place, "Introduction to Organic Chemistry Lab")
         XCTAssertEqual(chip("titration by friday 3pm").day?.replacingOccurrences(of: "\u{202F}", with: " "), "due Fri, 3:00 PM")
         XCTAssertEqual(chip("titration").day, nil)
-        controller.perform(.show(.today))
+        controller.perform(.show(.inbox))
         XCTAssertEqual(chip("call mom"), CaptureChip(place: "Inbox", day: nil))
         XCTAssertEqual(chip("call mom friday"), CaptureChip(place: nil, day: "Fri"))
         XCTAssertEqual(chip("titration #chem"), CaptureChip(place: "Introduction to Organic Chemistry Lab", day: nil))

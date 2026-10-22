@@ -2,20 +2,20 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// Scheduled: exactly the tasks dated after today, a group per day for a week and a group
-/// per month after that; the date a drop or a `Cmd` arrow gives a row; and where a
-/// reschedule puts it.
+/// The Inbox's days and months: the tasks dated after today that Today does not show, a
+/// group per day for a week and a group per month after that; the date a drop or a `Cmd`
+/// arrow gives a row; and where a reschedule puts it.
 ///
 /// Pinned to Tuesday 22 September 2026, 10:00 in Los Angeles unless a test says otherwise.
 @MainActor
-final class ScheduledTests: XCTestCase {
+final class InboxDaysTests: XCTestCase {
     private let undo = UndoManager()
 
     private func store(_ tasks: [TickTask], now: Date = Fixtures.now) -> TaskStore {
         let store = Fixtures.store(tasks: tasks, clock: FixedClock(now: now, calendar: Fixtures.calendar))
         undo.groupsByEvent = false
         store.undoManager = undo
-        store.destination = .scheduled
+        store.destination = .inbox
         return store
     }
 
@@ -27,8 +27,11 @@ final class ScheduledTests: XCTestCase {
         return task
     }
 
+    /// The Inbox's days and months as they show: its Today and No date are
+    /// ``InboxTests``'s.
     private func layout(_ store: TaskStore) -> [String] {
-        store.groupedTasks().map { group, rows in "\(name(group)): \(rows.map(\.title).joined(separator: ", "))" }
+        store.groupedTasks().filter { store.isDayOrMonth($0.group) }
+            .map { group, rows in "\(name(group)): \(rows.map(\.title).joined(separator: ", "))" }
     }
 
     private func name(_ group: ListGroup) -> String {
@@ -40,7 +43,7 @@ final class ScheduledTests: XCTestCase {
         case .day(let day): return "day \(formatter.string(from: day))"
         case .month(let month): return "month \(formatter.string(from: month))"
         case .section(let section): return section.rawValue
-        case .inbox: return "inbox"
+        case .noDate: return "no date"
         case .page(let tag): return "page \(tag)"
         }
     }
@@ -73,11 +76,11 @@ final class ScheduledTests: XCTestCase {
         ])
     }
 
-    /// Scheduled holds exactly the tasks with a day after today, or with no day and a
-    /// deadline after today: a task Today shows for a deadline close by is here too, under
-    /// its day, while a task planned for today or carried, one with no date, and a missed
-    /// deadline are not, whatever deadline they have.
-    func testScheduledHoldsExactlyTheTasksDatedAfterToday() {
+    /// The days and months hold exactly the tasks with a day after today, or with no day
+    /// and a deadline after today, that Today does not show: a deadline ahead is under its
+    /// day, not in Today, while a task planned for today or carried, one with no date, and
+    /// a missed deadline are not here, whatever deadline they have.
+    func testTheDaysAndMonthsHoldExactlyTheTasksDatedAfterTodayThatTodayDoesNotShow() {
         var carried = task("carried", due: Fixtures.date(2026, 9, 22))
         carried.plannedFor = Fixtures.date(2026, 9, 19)
         let store = store([
@@ -99,14 +102,14 @@ final class ScheduledTests: XCTestCase {
             "day 2026-09-28: next monday, deadline thursday",
             "month 2026-10-01: deadline next month",
         ])
-        XCTAssertEqual(Set(store.todayRows().map(\.title)).intersection(["deadline thursday", "next monday, deadline thursday"]),
-                       ["deadline thursday", "next monday, deadline thursday"], "Today shows them as well, for their deadline")
+        XCTAssertTrue(Set(store.todayRows().map(\.title)).isDisjoint(with: ["deadline thursday", "next monday, deadline thursday"]),
+                      "Today shows a deadline only on its day")
         for task in store.tasks {
-            let scheduled = store.scheduledGroup(of: task) != nil
+            let underADay = store.inboxGroup(of: task).map(store.isDayOrMonth) ?? false
             let datedAfterToday = (task.dueAt ?? task.deadlineAt).map { $0 >= Fixtures.date(2026, 9, 23) } ?? false
-            XCTAssertEqual(scheduled, datedAfterToday && task.completedAt == nil, task.title)
+            XCTAssertEqual(underADay, datedAfterToday && task.completedAt == nil && store.todayGroup(of: task) == nil, task.title)
         }
-        XCTAssertEqual(store.openCountOnScreen, 4)
+        XCTAssertEqual(store.openCountOnScreen, 10, "the Inbox counts every open task")
     }
 
     func testTheWeekAndTheMonthsCrossTheYearEnd() {
@@ -143,15 +146,15 @@ final class ScheduledTests: XCTestCase {
         XCTAssertFalse(october.isCollapsible(rowCount: 15))
         XCTAssertTrue(october.isCollapsible(rowCount: 16), "a month folds past fifteen rows, as Later did")
         XCTAssertFalse(ListGroup.day(Fixtures.date(2026, 9, 23)).isCollapsible(rowCount: 100), "a day never folds")
-        XCTAssertFalse(ListGroup.inbox.isCollapsible(rowCount: 100), "the Inbox never folds")
+        XCTAssertFalse(ListGroup.noDate.isCollapsible(rowCount: 100), "No date never folds")
     }
 
-    /// Scheduled has nothing to show for undated tasks, so it says so rather than drawing a
-    /// header.
-    func testScheduledWithOnlyUndatedTasksIsEmpty() {
+    /// Undated tasks are no day's: they are all under No date, and no day or month shows.
+    func testUndatedTasksMakeNoDayOrMonth() {
         let store = store([task("read Dune #reading"), task("call the bank")])
         XCTAssertEqual(layout(store), [])
-        XCTAssertEqual(store.openCountOnScreen, 0)
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.noDate])
+        XCTAssertEqual(store.openCountOnScreen, 2)
     }
 
     // MARK: - Drop dates
@@ -162,7 +165,7 @@ final class ScheduledTests: XCTestCase {
         XCTAssertEqual(store.dropDate(for: .month(Fixtures.date(2026, 11, 1))), Fixtures.date(2026, 11, 1))
         XCTAssertEqual(store.dropDate(for: .month(Fixtures.date(2026, 9, 1))), Fixtures.date(2026, 9, 30),
                        "this month's group holds the days past the week, so a drop lands on the first of them")
-        for group in [ListGroup.section(.today), .inbox, .page("school")] {
+        for group in [ListGroup.section(.today), .noDate, .page("school")] {
             XCTAssertNil(store.dropDate(for: group), "\(group) gives no date")
         }
     }
@@ -185,13 +188,13 @@ final class ScheduledTests: XCTestCase {
         XCTAssertEqual(store.task(id: moved.id)?.dueAt, Fixtures.date(2026, 11, 1))
     }
 
-    /// No drop takes a row's date away, so nothing dragged in Scheduled vanishes from it:
-    /// a drop on a group that gives no date changes nothing and records nothing.
-    func testADropNeverTakesARowsDateAway() throws {
+    /// A drop under a page the row is not in changes nothing and records nothing: the Inbox
+    /// shows no page's group, and a page's drops reorder its own rows only.
+    func testADropUnderAPageItIsNotInChangesNothing() throws {
         let moved = task("thursday", due: Fixtures.date(2026, 9, 25), sortKey: 1)
         let store = store([moved])
         let canUndo = undo.canUndo
-        for group in [ListGroup.inbox, .section(.today), .page("school")] {
+        for group in [ListGroup.page("school")] {
             store.move(moved.id, toIndex: 0, in: group)
             XCTAssertEqual(store.task(id: moved.id), moved, "\(group)")
         }
@@ -216,7 +219,7 @@ final class ScheduledTests: XCTestCase {
         let store = store([tomorrow, weekOut, october])
 
         store.moveWithinSection(tomorrow.id, by: -1)
-        XCTAssertEqual(store.task(id: tomorrow.id)?.dueAt, Fixtures.date(2026, 9, 23), "nothing above tomorrow in Scheduled")
+        XCTAssertEqual(store.task(id: tomorrow.id)?.dueAt, Fixtures.date(2026, 9, 23), "nothing above tomorrow among the days")
         store.moveWithinSection(tomorrow.id, by: 1)
         XCTAssertEqual(store.task(id: tomorrow.id)?.dueAt, Fixtures.date(2026, 9, 24), "into the next day, empty or not")
 
@@ -289,8 +292,8 @@ final class ScheduledTests: XCTestCase {
         XCTAssertEqual(sent, .number((macs.a.store.task(id: thursday.id)?.sortKey ?? 0) + SortKey.gap))
         try await macs.sync()
         XCTAssertEqual(macs.b.store.task(id: moved.id)?.sortKey, macs.a.store.task(id: moved.id)?.sortKey)
-        macs.a.store.destination = .scheduled
-        macs.b.store.destination = .scheduled
+        macs.a.store.destination = .inbox
+        macs.b.store.destination = .inbox
         XCTAssertEqual(macs.a.store.groupedTasks().map { $0.tasks.map(\.id) }, macs.b.store.groupedTasks().map { $0.tasks.map(\.id) })
     }
 }

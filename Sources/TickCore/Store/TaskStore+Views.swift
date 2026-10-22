@@ -58,7 +58,7 @@ extension TaskStore {
         return Lens.ordered(rows, calendar: sectionCalendar)
     }
 
-    /// The Today view's rows top to bottom, not filtered: due-soon and missed deadlines,
+    /// The Today view's rows top to bottom, not filtered: deadlines due today or missed,
     /// rows carried from earlier days, then rows planned for today.
     public func todayRows() -> [Task] {
         let groups = todayGroups()
@@ -72,20 +72,10 @@ extension TaskStore {
 
     // MARK: - The Inbox
 
-    /// The Inbox's rows, not filtered: its open tasks by hand, so new captures land at the
-    /// bottom in the order they were added.
-    func inboxRows() -> [Task] {
-        listRows().filter { !$0.isCompleted && isInboxTask($0) }.sorted(by: Sectioning.isOrderedBefore)
-    }
-
-    /// How many open tasks the Inbox holds: what the sidebar counts beside it.
+    /// How many open tasks the Inbox holds, every one that is not a subtask: what the
+    /// sidebar counts beside it.
     public var openInboxCount: Int {
-        listRows().lazy.filter { !$0.isCompleted && self.isInboxTask($0) }.count
-    }
-
-    /// `true` when `task` is the Inbox's: no day, no deadline and no tag.
-    private func isInboxTask(_ task: Task) -> Bool {
-        task.isUndated && tags(of: task).isEmpty
+        listRows().lazy.filter { !$0.isCompleted }.count
     }
 
     /// The open tasks carrying `tag`, by hand: a page's rows, not filtered.
@@ -99,22 +89,21 @@ extension TaskStore {
     /// ``destination``, narrowed by ``filterText``. No group holds a ticked-off task: a
     /// tick takes a row out of every list at once, and only `Cmd-Z` brings it back.
     ///
+    /// - The Inbox: every open task, Today's, then a group per day through seven days out,
+    ///   one per month after that, and No date (``inboxGroups(including:)``). Empty groups
+    ///   are left out.
     /// - Today: one group.
-    /// - The Inbox: one group.
-    /// - Scheduled: a group per day through seven days out, then a group per month. Empty
-    ///   groups are left out.
     /// - A page: its tasks.
     /// - The Study view: no group, since it shows study time rather than tasks.
     ///
-    /// While a search holds text it replaces all of these with the matches from every list:
-    /// see ``searchGroups(_:)``.
+    /// While a search holds text it replaces all of these with the matches from every list,
+    /// grouped as the Inbox groups them: see ``searchGroups(_:)``.
     public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
         let query = filterQuery
         if case .everything = query {} else { return searchGroups(query) }
         switch destination {
+        case .inbox: return inboxGroups()
         case .today: return [(.section(.today), todayRows())]
-        case .inbox: return [(.inbox, inboxRows())]
-        case .scheduled: return scheduledGroups(query: query)
         case .study: return []
         case .page(let tag): return [(.page(tag), pageRows(tag))]
         }
@@ -128,9 +117,7 @@ extension TaskStore {
         case .today:
             return todayGroup(of: task) != nil ? .section(.today) : nil
         case .inbox:
-            return isInboxTask(task) ? .inbox : nil
-        case .scheduled:
-            return scheduledGroup(of: task)
+            return inboxGroup(of: task)
         case .study:
             return nil
         case .page(let tag):
@@ -156,8 +143,6 @@ extension TaskStore {
             return openTodayCount
         case .inbox:
             return openInboxCount
-        case .scheduled:
-            return scheduledGroups(query: .everything).reduce(0) { $0 + $1.tasks.count }
         case .study:
             return 0
         case .page(let tag):
@@ -187,29 +172,29 @@ extension TaskStore {
     // MARK: - Moving rows
 
     /// `Cmd-Up` / `Cmd-Down`: move a row one step within its group in the list on screen,
-    /// re-dating it when it crosses into the group next to it in Scheduled. Only open rows
-    /// move. A subtask moves one place among its task's subtasks instead, ticked off or
-    /// not, since they keep their places.
+    /// re-dating it when it crosses into the day or month next to it in the Inbox. Only
+    /// open rows move. A subtask moves past the subtask on screen above or below it
+    /// instead.
     public func moveWithinSection(_ id: UUID, by delta: Int) {
         guard delta != 0, let task = task(id: id) else { return }
         if isSubtask(task) { return moveStep(id, by: delta) }
         guard !task.isCompleted else { return }
         switch destination {
+        case .inbox: moveInInbox(id, by: delta)
         case .today: moveInToday(id, by: delta)
-        case .scheduled: moveInScheduled(id, by: delta)
         case .study: return
-        case .inbox, .page:
-            let group: ListGroup = destination.pageTag.map(ListGroup.page) ?? .inbox
-            let rows = openRowsByHand(of: group)
+        case .page(let tag):
+            let rows = pageRows(tag)
             guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + delta) else { return }
             perform(reorder(task, among: rows.filter { $0.id != id }, at: index + delta))
         }
     }
 
-    /// The open rows of the Inbox or of a page, in the order it shows them, not filtered.
+    /// The open rows of the Inbox's No date or of a page, in the order it shows them, not
+    /// filtered: the groups ordered by hand alone.
     func openRowsByHand(of group: ListGroup) -> [Task] {
         switch group {
-        case .inbox: return inboxRows()
+        case .noDate: return noDateRows()
         case .page(let tag): return pageRows(tag)
         default: return []
         }

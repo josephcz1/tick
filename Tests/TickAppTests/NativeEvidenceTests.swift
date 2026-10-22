@@ -50,11 +50,12 @@ final class NativeEvidenceTests: XCTestCase {
         host.rootView = EvidenceSurface(controller: controller)
         await settle(host)
 
+        XCTAssertEqual(store.destination, .inbox, "Tick opens on the Inbox")
         func capture(_ text: String, verbatim: Bool = false) async throws {
             controller.perform(.focusCapture)
             await settle(host)
             let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
-                .first { $0.placeholderString == "What needs doing?" })
+                .first { $0.placeholderString == "Add a task…" })
             XCTAssertTrue(window.makeFirstResponder(field))
             let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
             editor.selectAll(nil)
@@ -95,7 +96,7 @@ final class NativeEvidenceTests: XCTestCase {
         try await capture("call mom tomorrow at 6")
         try await capture("ship the deck friday 3pm", verbatim: true)
         XCTAssertEqual(store.tasks.count, 9)
-        // No date phrase, or no parsing at all, means no date: the Inbox's, not Today's.
+        // No date phrase, or no parsing at all, typed into the Inbox means no date: No date's, not Today's.
         for title in ["read chapter 5", "buy 2 tickets", "pay invoice 5", "ship the deck friday 3pm"] {
             let task = try XCTUnwrap(store.tasks.first { $0.title == title })
             XCTAssertNil(task.dueAt)
@@ -131,7 +132,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.beginFilter)
         store.filterText = "deck"
         await settle(host)
-        // The search finds both decks, the Inbox's verbatim one and Friday's in Scheduled.
+        // The search finds both decks, the verbatim one under No date and Friday's under its day.
         XCTAssertEqual(store.orderedTaskIDs().count, 2)
         try snapshot(host, to: output.appendingPathComponent("04-filter.png"))
         controller.perform(.clearFilter)
@@ -190,13 +191,14 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertFalse(remounted.contains("Sep 23"))
     }
 
-    /// Exercises the native capture field and the actual SwiftUI row context menu,
-    /// with an isolated database and screenshots before and after the destructive action.
-    func testTodayCaptureAndContextMenuDelete() async throws {
+    /// Exercises the native capture field in the Inbox, where Tick opens, and in Today, and
+    /// the actual SwiftUI row context menu, with an isolated database and screenshots before
+    /// and after the destructive action.
+    func testCaptureByListAndContextMenuDelete() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path).appendingPathComponent("today-and-delete")
+        let output = URL(fileURLWithPath: path).appendingPathComponent("capture-and-delete")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let databaseURL = output.appendingPathComponent("tasks.sqlite")
         let database = try TaskDatabase.open(at: databaseURL)
@@ -219,8 +221,9 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         controller.perform(.focusCapture)
         await settle(host)
+        XCTAssertEqual(store.destination, .inbox, "Tick opens on the Inbox")
         let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "What needs doing?" })
+            .first { $0.placeholderString == "Add a task…" })
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
         editor.insertText("read chapter 5", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settle(host)
@@ -231,10 +234,10 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         let first = try XCTUnwrap(store.tasks.first)
         XCTAssertEqual(first.title, "read chapter 5")
-        XCTAssertNil(first.dueAt, "no date words, no date, even typed with Today on screen")
+        XCTAssertNil(first.dueAt, "no date words in the Inbox, no date")
         XCTAssertNil(first.plannedFor)
-        XCTAssertNil(store.todayGroup(of: first))
-        XCTAssertNil(store.selectedTaskID, "a capture that lands in another list is not selected out of sight")
+        XCTAssertEqual(store.group(of: first), .noDate)
+        XCTAssertEqual(store.selectedTaskID, first.id, "selected where it landed, on screen")
         // A minute later, as a person types the next one.
         store.clock = AppFixtures.clock.advanced(by: 60)
         let nextEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
@@ -244,23 +247,44 @@ final class NativeEvidenceTests: XCTestCase {
         let verbatim = try XCTUnwrap(store.tasks.first { $0.id != first.id })
         XCTAssertEqual(verbatim.title, "call mom tomorrow at 6")
         XCTAssertNil(verbatim.dueAt, "verbatim reads no date")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-captured-today-is-empty.png"))
+        XCTAssertEqual(store.orderedTaskIDs(), [first.id, verbatim.id], "under No date, in the order they were added")
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-captured-inbox.png"))
         try await store.flush()
         XCTAssertEqual(try database.loadAll().count, 2)
 
-        // Both wait in the Inbox; T is the explicit route to Today.
-        XCTAssertTrue(controller.handle(.letter("2", .command)))
-        await settle(host)
-        XCTAssertEqual(store.destination, .inbox)
-        XCTAssertEqual(store.orderedTaskIDs(), [first.id, verbatim.id], "in the order they were added")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-captured-inbox.png"))
+        // T takes one to Today, at the top of the Inbox.
         controller.perform(.clearCaptureAndBrowse)
         store.selectedTaskID = verbatim.id
         XCTAssertTrue(controller.handle(KeyChord(.character("t"))))
         await settle(host)
         XCTAssertEqual(store.task(id: verbatim.id)?.dueAt, AppFixtures.date(2026, 9, 22))
-        XCTAssertEqual(store.orderedTaskIDs(), [first.id], "T took it to Today")
+        XCTAssertEqual(store.orderedTaskIDs(), [verbatim.id, first.id], "T took it to the Inbox's Today")
         try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-explicit-today.png"))
+
+        // Typed into Today, words with no date land on today.
+        XCTAssertTrue(controller.handle(.letter("2", .command)))
+        await settle(host)
+        XCTAssertEqual(store.destination, .today)
+        controller.perform(.focusCapture)
+        await settle(host)
+        XCTAssertEqual(field.placeholderString, "What needs doing?")
+        let todayEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        todayEditor.insertText("water the plants", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(host)
+        let todayPreview = output.appendingPathComponent("04-today-preview.png")
+        try ContextMenuEvidenceDriver.snapshot(window, to: todayPreview)
+        XCTAssertTrue(try recognizedText(todayPreview).contains("Today"), "The chip says Today before Return")
+        todayEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(host)
+        let plants = try XCTUnwrap(store.tasks.first { $0.title == "water the plants" })
+        XCTAssertEqual(plants.dueAt, AppFixtures.date(2026, 9, 22))
+        XCTAssertFalse(plants.dueHasTime)
+        XCTAssertEqual(store.orderedTaskIDs(), [verbatim.id, plants.id], "on today, below the row T sent there")
+        XCTAssertEqual(store.selectedTaskID, plants.id)
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("05-captured-today.png"))
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        await settle(host)
+        XCTAssertEqual(store.destination, .inbox)
 
         controller.perform(.focusCapture)
         await settle(host)
@@ -268,7 +292,7 @@ final class NativeEvidenceTests: XCTestCase {
         draftEditor.insertText("half typed", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settle(host)
         // Locate the visible row by OCR instead of assuming a fixed section height.
-        let before = output.appendingPathComponent("04-before-delete.png")
+        let before = output.appendingPathComponent("06-before-delete.png")
         try snapshot(host, to: before)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -282,7 +306,7 @@ final class NativeEvidenceTests: XCTestCase {
             context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         let hit = try XCTUnwrap(host.hitTest(point))
         let menuDriver = ContextMenuEvidenceDriver(window: window,
-            screenshot: output.appendingPathComponent("05-delete-context-menu.png"))
+            screenshot: output.appendingPathComponent("07-delete-context-menu.png"))
         NotificationCenter.default.addObserver(menuDriver,
             selector: #selector(ContextMenuEvidenceDriver.menuOpened(_:)),
             name: NSMenu.didBeginTrackingNotification, object: nil)
@@ -298,22 +322,23 @@ final class NativeEvidenceTests: XCTestCase {
         try await store.flush()
         let reopened = try TaskDatabase.open(at: databaseURL)
         XCTAssertNil(try reopened.loadAll().first { $0.id == first.id }, "Delete must remove the SQLite row")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("06-deleted-draft-preserved.png"))
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("08-deleted-draft-preserved.png"))
         XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
         await settle(host)
         XCTAssertEqual(store.task(id: first.id), first, "One undo restores the complete row")
         try await store.flush()
         XCTAssertEqual(try reopened.loadAll().first { $0.id == first.id }, first)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("07-undo-restored.png"))
+        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("09-undo-restored.png"))
         store.selectedTaskID = first.id
         XCTAssertTrue(controller.handle(KeyChord(.delete, .command)))
         try await store.flush()
         XCTAssertNil(try reopened.loadAll().first { $0.id == first.id })
         try await queue.shutdown()
         let report = """
-        Return: read chapter 5 → no date, the Inbox, typed with Today on screen.
-        Option-Return: call mom tomorrow at 6 → literal title, no date, the Inbox.
-        T: moved the verbatim capture to Today.
+        Return in the Inbox: read chapter 5 → no date, under No date, selected.
+        Option-Return in the Inbox: call mom tomorrow at 6 → literal title, no date, under No date.
+        T: moved the verbatim capture to the Inbox's Today.
+        Return in Today: water the plants → today, all-day, selected.
         Native row context menu Delete: removed read chapter 5 from the UI and reopened SQLite database.
         Capture draft after Delete: half typed; focus returned to browsing.
         One Cmd-Z: restored the complete task in the UI and SQLite.
@@ -598,7 +623,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertFalse(pageText.contains("email Dieter"), pageText)
         XCTAssertFalse(pageText.contains("#pset"), "a page's rows leave its own tag out: \(pageText)")
 
-        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        XCTAssertTrue(controller.handle(.letter("2", .command)))
         await settle(host)
         XCTAssertEqual(store.orderedTaskIDs().count, 4, "Today's four rows")
         try snapshot(host, to: output.appendingPathComponent("04-today-again.png"))
@@ -606,7 +631,7 @@ final class NativeEvidenceTests: XCTestCase {
 
     /// The Today view with rows carried from earlier days and rows planned for today, and
     /// two ticked off that it does not show, at the minimum window size with the sidebar
-    /// shown and hidden, light and dark; then a real click on Scheduled in the sidebar.
+    /// shown and hidden, light and dark; then a real click on the Inbox in the sidebar.
     func testTodayViewWithTheSidebarShownAndHidden() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -669,7 +694,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let shown = try await frames("01-today-sidebar", sidebar: true)
-        for text in ["Today", "Inbox", "Scheduled", "Pages", "Japan trip", "Reading", "School", "New Page", "renew passport",
+        for text in ["Today", "Inbox", "Study", "Pages", "Japan trip", "Reading", "School", "New Page", "renew passport",
                      "math pset 5"] {
             XCTAssertTrue(shown.contains(text), "\(text) is on screen: \(shown)")
         }
@@ -681,18 +706,20 @@ final class NativeEvidenceTests: XCTestCase {
             XCTAssertFalse(shown.contains(text), "\(text) is not on screen: \(shown)")
         }
 
+        XCTAssertFalse(shown.contains("Scheduled"), "there is no Scheduled: \(shown)")
+
         let hidden = try await frames("02-today-no-sidebar", sidebar: false)
-        XCTAssertFalse(hidden.contains("Scheduled"), hidden)
+        XCTAssertFalse(hidden.contains("Inbox"), hidden)
         XCTAssertTrue(hidden.contains("renew passport"), hidden)
 
-        // A real click on Scheduled in the sidebar.
+        // A real click on the Inbox in the sidebar.
         window.setContentSize(NSSize(width: shownWidth, height: Theme.windowMinHeight))
         host.rootView = EvidenceSurface(controller: controller, sidebar: true)
         await settle(host)
         let probe = output.appendingPathComponent("probe.png")
         try snapshot(host, to: probe)
         defer { try? FileManager.default.removeItem(at: probe) }
-        let found = try XCTUnwrap(try textBox("Scheduled", in: probe), "Scheduled is on screen")
+        let found = try XCTUnwrap(try textBox("Inbox", in: probe), "the Inbox is on screen")
         let point = NSPoint(x: found.midX * host.bounds.width, y: (host.isFlipped ? 1 - found.midY : found.midY) * host.bounds.height)
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(point, to: nil), modifierFlags: [],
@@ -705,17 +732,17 @@ final class NativeEvidenceTests: XCTestCase {
         target.mouseUp(with: try event(.leftMouseUp))
         try await _Concurrency.Task.sleep(for: .milliseconds(400))
         await settle(host)
-        XCTAssertEqual(store.destination, .scheduled)
-        let scheduled = try await frames("03-scheduled", sidebar: true)
-        XCTAssertTrue(scheduled.contains("laundry"), scheduled)
-        XCTAssertFalse(scheduled.contains("book flights"), "an undated task with a tag lives in its page: \(scheduled)")
-        XCTAssertFalse(scheduled.contains("math pset 5"), scheduled)
+        XCTAssertEqual(store.destination, .inbox)
+        let inbox = try await frames("03-inbox", sidebar: true)
+        XCTAssertTrue(inbox.contains("laundry"), inbox)
+        XCTAssertTrue(inbox.contains("book flights"), "an undated task with a tag is under No date: \(inbox)")
+        XCTAssertTrue(inbox.contains("math pset 5"), "today's rows head the Inbox: \(inbox)")
     }
 
-    /// A search from Scheduled whose matches live in Today, the Inbox, Scheduled and a page,
+    /// A search from the Study view, its matches grouped as the Inbox groups them: Today, a day, a month and No date,
     /// a task with a matching subtask shown with it under it, and a ticked-off match left
     /// out, light and dark.
-    func testSearchResultsSpanTodayInboxScheduledAndAPage() async throws {
+    func testSearchResultsAreGroupedAsTheInboxGroupsThem() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -738,7 +765,7 @@ final class NativeEvidenceTests: XCTestCase {
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         let controller = AppController(store: store)
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.study))
         controller.perform(.beginFilter)
         store.filterText = "essay"
         controller.focusSearchResults()
@@ -757,7 +784,7 @@ final class NativeEvidenceTests: XCTestCase {
         let light = output.appendingPathComponent("01-search-light.png")
         try snapshot(host, to: light)
         let text = try recognizedText(light)
-        for expected in ["TODAY", "INBOX", "FRI 25", "NOVEMBER", "READING", "essay outline", "essay ideas", "history essay",
+        for expected in ["TODAY", "FRI 25", "NOVEMBER", "NO DATE", "essay outline", "essay ideas", "history essay",
                          "essays by Montaigne", "college essay"] {
             XCTAssertTrue(text.contains(expected), "\(expected) is on screen: \(text)")
         }
@@ -771,37 +798,43 @@ final class NativeEvidenceTests: XCTestCase {
         try snapshot(host, to: output.appendingPathComponent("02-search-dark.png"))
     }
 
-    /// Scheduled with several days of the week and months after it, light and dark, at the
-    /// minimum window size with the sidebar shown.
-    func testScheduledDaysAndMonths() async throws {
+    /// The Inbox with every kind of group: Today, Tomorrow, a later day of the week, a month,
+    /// another month, and No date, tagged and untagged rows, a subtask under its task, a
+    /// deadline-only row under its deadline's day, and a ticked-off row left out; light and
+    /// dark, at the minimum window size with the sidebar shown, which lists the Inbox, Today
+    /// and Study in that order.
+    func testTheInboxShowsEveryKindOfGroup() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("scheduled")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("inbox")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         var ticked = AppFixtures.task("pick up the dry cleaning", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 9000)
         ticked.completedAt = AppFixtures.date(2026, 9, 22, 9)
+        var lab = AppFixtures.task("lab report #school")
+        lab.deadlineAt = AppFixtures.date(2026, 9, 24)
         let rows = [
-            AppFixtures.task("today's", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
+            AppFixtures.task("email TA about regrade #school", dueAt: AppFixtures.date(2026, 9, 22), sortKey: 1000),
             AppFixtures.task("laundry", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 1000),
             AppFixtures.task("math pset 6 #school", dueAt: AppFixtures.date(2026, 9, 23), sortKey: 2000),
+            lab,
             AppFixtures.task("dentist", dueAt: AppFixtures.date(2026, 9, 25, 15), hasTime: true, sortKey: 1000),
             ticked,
-            AppFixtures.task("renew passport #japan-trip", dueAt: AppFixtures.date(2026, 9, 28), sortKey: 1000),
             AppFixtures.task("rent", dueAt: AppFixtures.date(2026, 10, 1), sortKey: 1000),
             AppFixtures.task("taxes", dueAt: AppFixtures.date(2026, 10, 15), sortKey: 1000),
-            AppFixtures.task("book flights home", dueAt: AppFixtures.date(2026, 12, 12), sortKey: 1000),
-            AppFixtures.task("call the bank"),
-            AppFixtures.task("read Dune #reading"),
+            AppFixtures.task("book flights home #japan-trip", dueAt: AppFixtures.date(2026, 12, 12), sortKey: 1000),
+            AppFixtures.task("call the bank", sortKey: 1000),
+            AppFixtures.task("read Dune #reading", sortKey: 2000),
         ]
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
-        store.destination = .scheduled
+        store.addStep(to: rows[2].id, title: "problems 1 to 4")
+        store.destination = .inbox
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: 820, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: 820),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -810,32 +843,56 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        let light = output.appendingPathComponent("01-scheduled-light.png")
+        let light = output.appendingPathComponent("01-inbox-light.png")
         try snapshot(host, to: light)
         let text = try recognizedText(light)
-        for header in ["TOMORROW", "FRI 25", "MON 28", "OCTOBER", "DECEMBER"] {
-            XCTAssertTrue(text.contains(header), "\(header) heads a group: \(text)")
+        for expected in ["TODAY", "TOMORROW", "THU 24", "FRI 25", "OCTOBER", "DECEMBER", "NO DATE", "email TA about regrade",
+                         "laundry", "math pset 6", "problems 1 to 4", "lab report", "due Thu", "dentist", "rent", "taxes",
+                         "book flights home", "call the bank", "read Dune", "#school", "#reading", "Add a task"] {
+            XCTAssertTrue(text.contains(expected), "\(expected) is on screen: \(text)")
         }
-        XCTAssertFalse(text.contains("today's"), "Today's rows are Today's: \(text)")
-        XCTAssertFalse(text.contains("call the bank"), "an undated task is the Inbox's: \(text)")
-        XCTAssertFalse(text.contains("read Dune"), "an undated task with a tag lives in its page: \(text)")
         XCTAssertFalse(text.contains("dry cleaning"), "a ticked-off task is not shown: \(text)")
+        XCTAssertFalse(text.contains("Scheduled"), "there is no Scheduled: \(text)")
+        // The sidebar's order, top to bottom: the Inbox, Today, Study.
+        let inboxRow = try XCTUnwrap(try textBox("Inbox", in: light))
+        let todayRow = try XCTUnwrap(try textBox("Today", in: light))
+        let studyRow = try XCTUnwrap(try textBox("Study", in: light))
+        XCTAssertGreaterThan(inboxRow.midY, todayRow.midY, "the Inbox is above Today")
+        XCTAssertGreaterThan(todayRow.midY, studyRow.midY, "Today is above Study")
+        XCTAssertEqual(store.groupedTasks().map(\.group).count, 7, "Today, two days of the week, Friday, two months and No date")
         window.appearance = NSAppearance(named: .darkAqua)
-        host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, height: 820, sidebar: true)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("02-scheduled-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("02-inbox-dark.png"))
+
+        // Today: only what is due today.
+        window.appearance = NSAppearance(named: .aqua)
+        controller.perform(.show(.today))
+        host.rootView = EvidenceSurface(controller: controller, height: 820, sidebar: true)
+        await settle(host)
+        let today = output.appendingPathComponent("03-today-light.png")
+        try snapshot(host, to: today)
+        let todayText = try recognizedText(today)
+        XCTAssertTrue(todayText.contains("email TA about regrade"), todayText)
+        for later in ["laundry", "lab report", "call the bank"] {
+            XCTAssertFalse(todayText.contains(later), "\(later) is not Today's: \(todayText)")
+        }
+        window.appearance = NSAppearance(named: .darkAqua)
+        host.rootView = EvidenceSurface(controller: controller, dark: true, height: 820, sidebar: true)
+        await settle(host)
+        try snapshot(host, to: output.appendingPathComponent("04-today-dark.png"))
     }
 
-    /// The same tasks in Today, the Inbox and Scheduled, light and dark, with the sidebar
-    /// counting Today's and the Inbox's open rows: an undated untagged task is the Inbox's
-    /// and not Today's, an undated tagged one only its page's, a deadline close by in Today
-    /// and under its day in Scheduled, and a carried row keeps its badge. Then the Inbox
-    /// empty, as it says so, and `Cmd-1` to `Cmd-3` moving between the three.
-    func testTodayInboxAndScheduledWithTheSameTasks() async throws {
+    /// The same tasks in Today and the Inbox, light and dark, with the sidebar counting
+    /// Today's and the Inbox's open rows: an undated task is under the Inbox's No date and
+    /// not Today's, tagged or not, a deadline days away under its day and not yet in Today,
+    /// and a carried row keeps its badge. Then the Inbox empty, as it says so, and `Cmd-1`
+    /// to `Cmd-3` moving between the Inbox, Today and Study.
+    func testTodayAndTheInboxWithTheSameTasks() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("today-inbox-scheduled")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("today-and-inbox")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let today = AppFixtures.date(2026, 9, 22)
         var carried = AppFixtures.task("renew passport", dueAt: today, sortKey: 1000)
@@ -862,8 +919,10 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
-        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+        // Tall enough for every group of the Inbox at once.
+        let height: CGFloat = 860
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -875,57 +934,47 @@ final class NativeEvidenceTests: XCTestCase {
         func frames(_ name: String) async throws -> String {
             let light = output.appendingPathComponent("\(name)-light.png")
             window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
             await settle(host)
             try snapshot(host, to: light)
             window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, sidebar: true)
             await settle(host)
             try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
             window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
             await settle(host)
             return try recognizedText(light)
         }
 
-        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        XCTAssertTrue(controller.handle(.letter("2", .command)))
         XCTAssertEqual(store.destination, .today)
         let todayText = try await frames("01-today")
-        for text in ["Today", "Inbox", "Scheduled", "renew passport", "email TA about regrade", "history essay"] {
+        for text in ["Today", "Inbox", "Study", "renew passport", "email TA about regrade"] {
             XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
         }
-        for text in ["call the bank", "read Dune", "laundry"] {
+        for text in ["call the bank", "read Dune", "laundry", "history essay", "Scheduled"] {
             XCTAssertFalse(todayText.contains(text), "\(text) is not Today's: \(todayText)")
         }
-        XCTAssertEqual(store.openTodayCount, 3)
-        XCTAssertEqual(store.openInboxCount, 2)
+        XCTAssertEqual(store.openTodayCount, 2, "a deadline two days away is not Today's yet")
+        XCTAssertEqual(store.openInboxCount, 9)
         XCTAssertEqual(store.carriedDays(for: carried), 3, "the carry badge is unchanged")
 
-        XCTAssertTrue(controller.handle(.letter("2", .command)))
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
         XCTAssertEqual(store.destination, .inbox)
         let inboxText = try await frames("02-inbox")
-        for text in ["INBOX", "call the bank", "buy a birthday card"] {
+        for text in ["TODAY", "renew passport", "TOMORROW", "laundry", "THU 24", "history essay", "FRI 25", "dentist",
+                     "OCTOBER", "taxes", "NO DATE", "call the bank", "buy a birthday card", "read Dune"] {
             XCTAssertTrue(inboxText.contains(text), "\(text) is on screen: \(inboxText)")
         }
-        for text in ["renew passport", "history essay", "read Dune", "laundry"] {
-            XCTAssertFalse(inboxText.contains(text), "\(text) is not the Inbox's: \(inboxText)")
-        }
-        XCTAssertEqual(store.orderedTaskIDs(), [rows[3].id, rows[4].id], "by hand, and nothing ticked off")
         XCTAssertFalse(inboxText.contains("bus times"), "a ticked-off task is not shown: \(inboxText)")
 
         XCTAssertTrue(controller.handle(.letter("3", .command)))
-        XCTAssertEqual(store.destination, .scheduled)
-        let scheduledText = try await frames("03-scheduled")
-        for text in ["TOMORROW", "laundry", "THU 24", "history essay", "FRI 25", "dentist", "OCTOBER", "taxes"] {
-            XCTAssertTrue(scheduledText.contains(text), "\(text) is on screen: \(scheduledText)")
-        }
-        for text in ["renew passport", "call the bank", "read Dune"] {
-            XCTAssertFalse(scheduledText.contains(text), "\(text) is not Scheduled's: \(scheduledText)")
-        }
+        XCTAssertEqual(store.destination, .study)
 
-        // The Inbox emptied, saying so under its header.
-        XCTAssertTrue(controller.handle(.letter("2", .command)))
-        for id in [rows[3].id, rows[4].id] { store.delete(id) }
+        // The Inbox emptied, saying so.
+        XCTAssertTrue(controller.handle(.letter("1", .command)))
+        for task in store.tasks { store.delete(task.id) }
         let emptyText = try await frames("04-inbox-empty")
         XCTAssertTrue(emptyText.contains("Nothing in the Inbox"), emptyText)
     }
@@ -1823,9 +1872,10 @@ final class NativeEvidenceTests: XCTestCase {
         window = shown
         defer { shown.close() }
         await settle(host)
-        var peak = try mark("Today drawn")
-        let page: Destination = count > 0 ? .page("page3") : .today
-        for destination in [Destination.inbox, .scheduled, page, .today, .inbox, .scheduled, page, .today] {
+        XCTAssertEqual(store.destination, .inbox, "Tick opens on the Inbox")
+        var peak = try mark("the Inbox drawn at launch")
+        let page: Destination = count > 0 ? .page("page3") : .inbox
+        for destination in [Destination.today, page, .inbox, .today, page, .inbox] {
             controller.perform(.show(destination))
             await settle(host)
             peak = max(peak, try mark("\(destination) drawn"))
@@ -1844,7 +1894,7 @@ final class NativeEvidenceTests: XCTestCase {
         Case: \(name). Tasks on disk: \(count). Tasks in memory: \(store.tasks.count).
         Physical footprint (task_vm_info.phys_footprint, what Activity Monitor shows as Memory) of the test process.
         Before anything, with AppKit up: \(megabytes(baseline)).
-        Peak with Today, the Inbox, Scheduled, a page and a search drawn: \(megabytes(peak)).
+        Peak with the Inbox, Today, a page and a search drawn: \(megabytes(peak)).
         Above the baseline: \(megabytes(peak > baseline ? peak - baseline : 0)).
         By phase: \(phases.joined(separator: "; ")).
         """
@@ -2176,7 +2226,7 @@ final class NativeEvidenceTests: XCTestCase {
             return task
         }
         let friday = AppFixtures.date(2026, 9, 18)
-        let rows = [task("hand in the essay", deadline: AppFixtures.date(2026, 9, 24), sortKey: 0),
+        let rows = [task("hand in the essay", deadline: today, sortKey: 0),
                     task("call the bank", planned: friday, sortKey: 1), task("renew passport", planned: friday, sortKey: 2),
                     task("book the dentist", planned: AppFixtures.date(2026, 9, 21), sortKey: 1),
                     task("pay rent", sortKey: 1), task("water the plants", sortKey: 2), task("buy milk", sortKey: 3)]
@@ -2638,11 +2688,12 @@ final class NativeEvidenceTests: XCTestCase {
             .contains("Keyboard Shortcuts"))
     }
 
-    /// Today with a countdown row, a due-today row, a timed one, a missed row and a carried
-    /// row together; the date popover on an undated task, one with a day, one with a
-    /// deadline and one with both, light and dark, then driven with real `Tab`, arrow,
-    /// `Return` and `Esc` key presses and its field; Scheduled with a deadline's day.
-    func testDeadlineRowsTheDatePopoverAndScheduled() async throws {
+    /// Today with a due-today row, a timed one, a missed row and a carried row together, and
+    /// the Inbox with a countdown row under its deadline's day; the date popover on an
+    /// undated task, one with a day, one with a deadline and one with both, light and dark,
+    /// then driven with real `Tab`, arrow, `Return` and `Esc` key presses and its field; the
+    /// Inbox with a deadline's day and month.
+    func testDeadlineRowsTheDatePopoverAndTheInbox() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
@@ -2673,6 +2724,7 @@ final class NativeEvidenceTests: XCTestCase {
         let (store, undo) = AppFixtures.store(tasks: rows)
         _ = undo
         store.focus = .browsing
+        store.destination = .today
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
@@ -2703,12 +2755,21 @@ final class NativeEvidenceTests: XCTestCase {
 
         let todayText = try await frames("01-today")
         XCTAssertEqual(store.todayRows().map(\.title).prefix(4),
-                       ["pay the parking ticket", "lab report #school", "submit the form", "history essay #school"],
-                       "the block: missed, then by deadline")
-        for text in ["was due Sat", "due today", "due 5", "due Fri", "call the landlord", "buy milk"] {
+                       ["pay the parking ticket", "lab report #school", "submit the form", "call the landlord"],
+                       "the block: missed, then by deadline, then the carried row")
+        for text in ["was due Sat", "due today", "due 5", "call the landlord", "buy milk"] {
             XCTAssertTrue(todayText.contains(text), "\(text) is on screen: \(todayText)")
         }
-        XCTAssertFalse(todayText.contains("grant application"), "six days out is Scheduled's")
+        XCTAssertFalse(todayText.contains("history essay"), "three days out is under its day in the Inbox")
+        XCTAssertFalse(todayText.contains("grant application"), "six days out is under its day in the Inbox")
+
+        // The essay waits under Friday in the Inbox, its countdown in the badge's place.
+        controller.perform(.show(.inbox))
+        let aheadText = try await frames("01-inbox-ahead")
+        for text in ["TODAY", "FRI 25", "history essay", "due Fri"] {
+            XCTAssertTrue(aheadText.contains(text), "\(text) is on screen: \(aheadText)")
+        }
+        controller.perform(.show(.today))
 
         // The popover on an undated task, one with a day, one with a deadline and one with
         // both: the sentence on top says what each has.
@@ -2850,12 +2911,12 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(store.task(id: essay.id)?.deadlineAt, essay.deadlineAt)
         XCTAssertNil(store.task(id: essay.id)?.dueAt)
 
-        // Scheduled: the grant under Monday beside the dentist, and the lease in November; the
-        // essay, now missed, is in Today.
-        controller.perform(.show(.scheduled))
-        let scheduledText = try await frames("12-scheduled")
+        // The Inbox: the grant under Monday beside the dentist, and the lease in November; the
+        // essay, now missed, under Today.
+        controller.perform(.show(.inbox))
+        let inboxText = try await frames("12-inbox")
         for text in ["MON 28", "grant application", "dentist", "NOVEMBER", "renew the lease", "due Nov 2"] {
-            XCTAssertTrue(scheduledText.contains(text), "\(text) is on screen: \(scheduledText)")
+            XCTAssertTrue(inboxText.contains(text), "\(text) is on screen: \(inboxText)")
         }
     }
 
@@ -2927,7 +2988,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.focusCapture)
         await settle(host)
         let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "What needs doing?" })
+            .first { $0.placeholderString == "Add a task…" })
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
         editor.insertText("stretch this weekend", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settle(host)
@@ -2964,14 +3025,14 @@ final class NativeEvidenceTests: XCTestCase {
         // Scheduling is unchanged: This Weekend still lands next Saturday, and the list's
         // date column names it the same way.
         controller.perform(.schedule(.thisWeekend), onRow: task.id)
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.inbox))
         await settle(host)
         XCTAssertEqual(store.task(id: task.id)?.dueAt, nextSaturday)
         try await store.flush()
         XCTAssertEqual(try database.loadAll().first { $0.id == task.id }?.dueAt, nextSaturday)
-        let scheduled = output.appendingPathComponent("05-scheduled.png")
-        try snapshot(host, to: scheduled)
-        let listText = try recognizedText(scheduled)
+        let inboxShot = output.appendingPathComponent("05-inbox.png")
+        try snapshot(host, to: inboxShot)
+        let listText = try recognizedText(inboxShot)
         XCTAssertTrue(listText.contains(weekOut), "list: \(listText)")
         try await queue.shutdown()
         try """
@@ -3053,10 +3114,15 @@ final class NativeEvidenceTests: XCTestCase {
                          placeholder: "Add to \(name)…", expect: ["due Fri", "3:00"])
         try await frames("02-page-undated", typing: "bring goggles and the lab notebook to every session",
                          placeholder: "Add to \(name)…", expect: ["Introduction"])
+        controller.perform(.show(.inbox))
+        await settle(host)
+        try await frames("03-inbox-tag", typing: "read the safety sheet for the first lab #chem",
+                         placeholder: "Add a task…", expect: ["Introduction"])
+        // Typed into Today it lands on today, and the chip says so, as a day it names would.
         controller.perform(.show(.today))
         await settle(host)
-        try await frames("03-today-tag", typing: "read the safety sheet for the first lab #chem",
-                         placeholder: "What needs doing?", expect: ["Introduction"])
+        try await frames("04-today-tag", typing: "read the safety sheet for the first lab #chem",
+                         placeholder: "What needs doing?", expect: ["Today"])
         XCTAssertEqual(store.tasks.count, 1, "nothing was added")
         try report.joined(separator: "\n\n").write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
@@ -3144,11 +3210,12 @@ final class NativeEvidenceTests: XCTestCase {
         // Window A: type into the real capture field and press Return.
         a.environment.controller.perform(.focusCapture)
         await settle(hostA)
+        XCTAssertEqual(a.environment.store.destination, .inbox, "Tick opens on the Inbox")
         let field = try XCTUnwrap(descendants(hostA).compactMap { $0 as? NSTextField }
-            .first { $0.placeholderString == "What needs doing?" })
+            .first { $0.placeholderString == "Add a task…" })
         XCTAssertTrue(windowA.makeFirstResponder(field))
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        // It names today, so it lands in Today, on screen in both windows.
+        // It names today, so it lands under the Inbox's Today, on screen in both windows.
         editor.insertText("buy oat milk today #errands", replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settle(hostA)

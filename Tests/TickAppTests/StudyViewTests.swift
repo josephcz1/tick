@@ -61,8 +61,8 @@ final class StudyViewTests: XCTestCase {
         XCTAssertTrue(controller.canPerform(.show(.study)))
         controller.perform(.show(.study))
         XCTAssertEqual(store.destination, .study)
-        XCTAssertEqual(remembered.destination, .study, "remembered like the other lists")
-        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: remembered).destination, .study, "and shown at the next launch")
+        XCTAssertEqual(remembered.destination, .study, "written like the other lists")
+        XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: remembered).destination, .inbox, "and Tick opens on the Inbox")
 
         // Leaving and coming back opens on today and this week, with nothing picked.
         controller.stepStudyDay(by: -3)
@@ -75,9 +75,9 @@ final class StudyViewTests: XCTestCase {
         XCTAssertNil(controller.selectedSessionID)
     }
 
-    /// The row counts today's study time, `1h 25m`, and nothing at zero, and no `Cmd`
-    /// digit opens it, so the pages keep `Cmd-4` to `Cmd-9`.
-    func testTheStudyRowCountsTodayAndTakesNoCommandDigit() {
+    /// The row counts today's study time, `1h 25m`, and nothing at zero, and `Cmd-3` opens
+    /// it, the one digit it takes, so the pages keep `Cmd-4` to `Cmd-9`.
+    func testTheStudyRowCountsTodayAndTakesCommandThree() {
         XCTAssertNil(StudySidebarRow.count(0), "nothing at zero")
         XCTAssertEqual(StudySidebarRow.count(85 * 60), "1h 25m")
         XCTAssertEqual(StudySidebarRow.count(40), "<1m")
@@ -87,7 +87,7 @@ final class StudyViewTests: XCTestCase {
         for digit in 1...9 {
             for mode in [FocusMode.browsing, .capturing] {
                 let action = KeyRouter.action(for: .letter(Character(String(digit)), .command), in: mode, hasSelection: false)
-                XCTAssertNotEqual(action, .show(.study), "Cmd-\(digit)")
+                XCTAssertEqual(action == .show(.study), digit == 3, "Cmd-\(digit)")
             }
         }
         let controller = makeController(store)
@@ -103,7 +103,7 @@ final class StudyViewTests: XCTestCase {
     func testTheStudyViewListsNoTaskAndCaptureAndSearchStillWork() throws {
         let store = fixture()
         let controller = makeController(store)
-        controller.perform(.show(.scheduled))
+        controller.perform(.show(.inbox))
         store.selectedTaskID = store.orderedTaskIDs().first
         XCTAssertNotNil(store.selectedTaskID)
         controller.perform(.show(.study))
@@ -137,7 +137,7 @@ final class StudyViewTests: XCTestCase {
         let task = try XCTUnwrap(store.tasks.first { $0.title == "call mom" })
         XCTAssertNil(store.group(of: task))
         let rule = store.dropRule(for: task.id, into: store.groupedTasks().map(\.group))
-        for group in [ListGroup.section(.today), .inbox, .page("history")] {
+        for group in [ListGroup.section(.today), .noDate, .page("history")] {
             XCTAssertNil(rule.landing(at: 0, in: group))
         }
         let before = store.tasks

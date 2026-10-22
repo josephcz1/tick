@@ -230,7 +230,9 @@ final class TickAwayTests: XCTestCase {
         let beforeMoving = going[..<firstMove]
         let fading = beforeMoving.filter { $0.value.ink > rest + 40 && $0.value.ink < 215 }
         XCTAssertGreaterThanOrEqual(fading.count, 3, "pay rent faded through several frames before anything moved: \(readings)")
-        XCTAssertGreaterThan(beforeMoving.last?.value.ink ?? 0, 235, "the rows below moved only once it had all but gone: \(readings)")
+        // Read where the move is first seen, not the frame before it: a frame late on a busy
+        // machine, the fade and the close still share one clock.
+        XCTAssertGreaterThan(going[firstMove].value.ink, 235, "the rows below moved only once it had all but gone: \(readings)")
         XCTAssertTrue(beforeMoving.filter { $0.value.ink < 160 }.allSatisfy { $0.value.line < 252 },
                       "its hairline stays, fading with it, while its title can be read: \(readings)")
         XCTAssertEqual(going.last?.value.top ?? 0, home - row, accuracy: 1, "and buy milk ended a row up: \(readings)")

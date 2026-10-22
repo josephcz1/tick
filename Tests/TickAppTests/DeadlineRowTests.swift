@@ -90,7 +90,7 @@ final class DeadlineRowTests: XCTestCase {
         XCTAssertEqual(text(far), "due Oct 30")
     }
 
-    func testADeadlineDueTodaySpeaksLouderThanOneAheadAndADeadlineIsNeverSomedaysDash() {
+    func testADeadlineDueTodaySpeaksLouderThanOneAheadAndADeadlineIsNeverTheUndatedDash() {
         func emphasis(_ task: TickTask) -> DateColumn.Emphasis { DateColumn.emphasis(of: task, now: now, calendar: calendar) }
         XCTAssertEqual(emphasis(row(deadline: allDay(9, 22))), .primary)
         XCTAssertEqual(emphasis(row(deadline: timed(9, 22, 15))), .primary)

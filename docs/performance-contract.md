@@ -20,7 +20,7 @@ No budget has a recorded XCTest baseline. Historical manual observations in [ren
 | Popover open | 60 ms | `NativeEvidenceTests.testStepsInTodayOnAPageAndInTheNotesBox` (notes box, opt-in) | `popover.open`, `notes.open` | The date popover's interval closes in `AppController.didPresentDatePopover()` from view appearance, with no asserting test; the notes box's closes in `AppController.didPresentNotes()`, and the evidence opens it on a task with eight steps, the most its checklist shows before it scrolls, and asserts under 60 ms (about 30 ms in a debug build); neither is a painted-frame assertion. |
 | Midnight transition, 500 carried tasks | 220 ms | `PerformanceBudgetTests.testTheMidnightTransitionAtFiveHundredCarriedTasksIsWithinBudget` | `boundary.roll` | Tests assert apply and undo model work; `boundary.roll` instruments command apply only, not undo or animation. |
 | Drag frame time, 1,000 tasks | 8 ms | - | - | Neither an asserting test nor a signpost is implemented. Needs pointer/frame measurement. |
-| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `testTheTodayLensAtFiveThousandTasksFitsInAFrame`, `testUpcomingsGroupingAtFiveThousandTasksFitsInAFrame`, `testTheSidebarsPagesAtFiveThousandTasksFitInAFrame` (partial) | - | Tests bound the model read relative to a sort of the same rows, not 120 fps (8.3 ms/frame): the day sections, the Today view with its open count, Upcoming, and the sidebar's pages; no scroll signpost is implemented. |
+| Scroll through 5,000 tasks | 120 fps | `PerformanceBudgetTests.testTheWholeListReadAtFiveThousandTasksFitsInAFrame`, `testTheTodayLensAtFiveThousandTasksFitsInAFrame`, `testTheInboxAtFiveThousandTasksFitsInAFrame`, `testScheduledsGroupingAtFiveThousandTasksFitsInAFrame`, `testTheSidebarsPagesAtFiveThousandTasksFitInAFrame` (partial) | - | Tests bound the model read relative to a sort of the same rows, not 120 fps (8.3 ms/frame): the day sections, the Today view with its open count, the Inbox with its count, Scheduled, and the sidebar's pages; no scroll signpost is implemented. |
 | Resident memory, 5,000 tasks | 60 MB | `NativeEvidenceTests.testResidentMemory*` (opt-in, measures; asserts only that the list draws what is on screen) | - | Measured in the test process, not the app: 67 MB peak with every list drawn, over budget, almost all of it SwiftUI drawing each list the first time; keeping a page's history costs about 1 to 2 MB (see [Resident memory](#resident-memory)), and a manual observation of the app before the sidebar was 35 MB. |
 | Idle CPU, window open and focused | 0.0 % | - | - | Neither an asserting test nor a signpost is implemented. Historical manual observation: 0.0 %. |
 | Importing 1,000 changes from the other Mac into 5,000 tasks (sync plan, check 10) | one change to `tasks`, a few sorts | `PerformanceBudgetTests.testImportingAThousandRemoteChangesIntoFiveThousandTasksIsOneChangeAndAFewSorts` | - | Counts the changes the list observes (exactly one) and bounds the cost relative to a sort of the same rows: about 5.7, held under 9. Sync's file work is checked off the main thread by `SyncSafetyTests.testFileWorkIsOffTheMainActor`. |
@@ -38,13 +38,15 @@ What it asserts is the shape - one pass over the array, not one pass per section
 The day sections' read costs about 1.2 sorts and is held under 3.
 The Today view's read with its open count costs about 1.6 and is held under 3: the lens classifies every task with a few date comparisons, and only the rows it shows are sorted, the carried ones bucketed by the day they were planned for with one `Calendar` call per distinct day.
 Building its Done group from every section's sorted rows instead cost about 2.4.
-Upcoming's read costs about 1.2 and is held under 3.
+Scheduled's read costs about 1.2 and is held under 3.
+The Inbox's read with its sidebar count, over 2,500 undated tasks among the 5,000, is held under 3 as well: one walk, then a sort of only the rows it shows.
 The sidebar's pages cost about half a sort and are held under 2; their tags come from the store's tag index, read once per change, as the old tag bar's did.
 
 ## Resident memory
 
 Pages keep every task ticked off in them, so a year and a half of use can hold all 5,000 tasks in memory where the seven-day rule used to hold about a thousand.
-Measured on 2026-10-17 by `NativeEvidenceTests.testResidentMemory*`, which open a real database of 5,000 tasks, as the app does at launch, and draw the production window, sidebar shown, over Today, Upcoming, a page and a search matching every task.
+Measured on 2026-10-17 by `NativeEvidenceTests.testResidentMemory*`, which open a real database of 5,000 tasks, as the app does at launch, and draw the production window, sidebar shown, over Today, Upcoming (now Scheduled), a page and a search matching every task.
+The Inbox, added after, was not drawn in these runs.
 Each case runs twice in fresh processes: the first writes its database, the second measures, so writing 5,000 rows never inflates the reading.
 The figure is `task_vm_info.phys_footprint`, what Activity Monitor shows as Memory, of the whole test process.
 
@@ -61,7 +63,7 @@ What this says:
 - Holding a page's whole history costs about 1 to 2 MB of store at 5,000 tasks, within run-to-run noise of the peak.
 - The list stays lazy: about 330 views exist whatever the list's length.
 - Each list costs SwiftUI about 14 MB the first time it is drawn, and the footprint keeps its high-water mark: switching back and forth adds about 1 MB a round and then levels off.
-- So the 60 MB budget is exceeded by about 7 MB once Today, Upcoming and a page have all been drawn, with or without page history.
+- So the 60 MB budget is exceeded by about 7 MB once Today, Scheduled and a page have all been drawn, with or without page history.
   That is the cost of the sidebar's several lists, not of pages keeping their history.
 
 The app's own footprint has not been measured on this branch: it can only be read from the app, and no build is installed before Joseph's verdict.

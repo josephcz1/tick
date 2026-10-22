@@ -16,7 +16,7 @@ final class DayWindowTests: XCTestCase {
            Sectioning.dayDelta(from: completedAt, to: now, calendar: calendar) > 0 {
             return .done
         }
-        guard let dueAt = task.dueAt else { return .someday }
+        guard let dueAt = task.dueAt else { return .undated }
 
         switch Sectioning.dayDelta(from: now, to: dueAt, calendar: calendar) {
         case ..<1: return .today
@@ -124,7 +124,7 @@ final class DayWindowTests: XCTestCase {
         for (dueAt, expected) in cases {
             XCTAssertEqual(window.section(for: Fixtures.task(dueAt: dueAt)), expected, "\(dueAt)")
         }
-        XCTAssertEqual(window.section(for: Fixtures.task(dueAt: nil)), .someday)
+        XCTAssertEqual(window.section(for: Fixtures.task(dueAt: nil)), .undated)
     }
 
     /// A task completed today keeps its date section, dimmed and struck through, until

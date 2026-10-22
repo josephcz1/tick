@@ -82,7 +82,7 @@ final class MoveWithinSectionTests: XCTestCase {
 
     // MARK: - A real edge
 
-    /// Upcoming starts at tomorrow, so the Today view has nothing below it to step into.
+    /// Scheduled starts at tomorrow, so the Today view has nothing below it to step into.
     func testMovingDownFromTheRealLastRowOfTodayStaysInToday() {
         let (store, ids) = todayStore()
 
@@ -92,10 +92,10 @@ final class MoveWithinSectionTests: XCTestCase {
         XCTAssertEqual(order(store), ["one", "two", "three", "four"])
     }
 
-    func testMovingDownFromTheRealLastRowOfAnUpcomingSectionCrossesIntoTheNext() {
+    func testMovingDownFromTheRealLastRowOfAScheduledDayCrossesIntoTheNext() {
         let store = Fixtures.store()
         let tomorrow = store.add(title: "tomorrow's last", dueAt: Fixtures.date(2026, 9, 23))
-        store.destination = .upcoming
+        store.destination = .scheduled
 
         store.moveWithinSection(tomorrow.id, by: 1)
 

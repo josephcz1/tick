@@ -148,7 +148,7 @@ final class StepsControllerTests: XCTestCase {
 
     func testSpaceElsewhereTicksTheTaskItself() {
         let (controller, essay, steps) = essay()
-        controller.perform(.show(.upcoming))
+        controller.perform(.show(.scheduled))
         controller.perform(.show(.today))
         controller.store.filterText = "essay"
         controller.store.selectedTaskID = essay.id

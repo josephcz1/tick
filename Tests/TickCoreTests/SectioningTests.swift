@@ -115,11 +115,11 @@ final class SectioningTests: XCTestCase {
         XCTAssertEqual(section(Fixtures.task(dueAt: Fixtures.date(2026, 11, 9)), now: sunday), .later)
     }
 
-    // MARK: - Someday and Done
+    // MARK: - Undated and Done
 
-    func testNoDateIsSomeday() {
-        XCTAssertEqual(section(Fixtures.task(dueAt: nil)), .someday)
-        XCTAssertTrue(Fixtures.task(dueAt: nil).isSomeday)
+    func testNoDateIsUndated() {
+        XCTAssertEqual(section(Fixtures.task(dueAt: nil)), .undated)
+        XCTAssertTrue(Fixtures.task(dueAt: nil).isUndated)
     }
 
     func testCompletedOnAnEarlierDayIsDoneWhateverItsDate() {
@@ -143,12 +143,12 @@ final class SectioningTests: XCTestCase {
         // next day boundary.
         let today = Fixtures.task(dueAt: Fixtures.date(2026, 9, 22), completedAt: Fixtures.date(2026, 9, 22, 9, 0))
         let tomorrow = Fixtures.task(dueAt: Fixtures.date(2026, 9, 23), completedAt: Fixtures.date(2026, 9, 22, 9, 0))
-        let someday = Fixtures.task(dueAt: nil, completedAt: Fixtures.date(2026, 9, 22, 9, 0))
+        let undated = Fixtures.task(dueAt: nil, completedAt: Fixtures.date(2026, 9, 22, 9, 0))
         let later = Fixtures.task(dueAt: Fixtures.date(2026, 10, 30), completedAt: Fixtures.date(2026, 9, 22, 9, 59))
 
         XCTAssertEqual(section(today), .today)
         XCTAssertEqual(section(tomorrow), .tomorrow)
-        XCTAssertEqual(section(someday), .someday)
+        XCTAssertEqual(section(undated), .undated)
         XCTAssertEqual(section(later), .later)
     }
 
@@ -169,12 +169,12 @@ final class SectioningTests: XCTestCase {
         let a = Fixtures.task(title: "a", dueAt: Fixtures.date(2026, 9, 22), sortKey: 3072)
         let b = Fixtures.task(title: "b", dueAt: Fixtures.date(2026, 9, 22, 8, 0), dueHasTime: true, sortKey: 1024)
         let c = Fixtures.task(title: "c", dueAt: Fixtures.date(2026, 9, 22), sortKey: 2048)
-        let someday = Fixtures.task(title: "d", dueAt: nil, sortKey: 0)
+        let undated = Fixtures.task(title: "d", dueAt: nil, sortKey: 0)
 
-        let grouped = Sectioning.group([a, b, c, someday], now: now, calendar: calendar)
+        let grouped = Sectioning.group([a, b, c, undated], now: now, calendar: calendar)
 
         XCTAssertEqual(grouped[.today]?.map(\.title), ["b", "c", "a"])
-        XCTAssertEqual(grouped[.someday]?.map(\.title), ["d"])
+        XCTAssertEqual(grouped[.undated]?.map(\.title), ["d"])
         XCTAssertNil(grouped[.tomorrow])
         XCTAssertNil(grouped[.next7])
         XCTAssertNil(grouped[.later])
@@ -230,7 +230,7 @@ final class SectioningTests: XCTestCase {
         XCTAssertEqual(Sectioning.headerDate(for: .tomorrow, now: now, calendar: calendar), Fixtures.date(2026, 9, 23))
         XCTAssertNil(Sectioning.headerDate(for: .next7, now: now, calendar: calendar))
         XCTAssertNil(Sectioning.headerDate(for: .later, now: now, calendar: calendar))
-        XCTAssertNil(Sectioning.headerDate(for: .someday, now: now, calendar: calendar))
+        XCTAssertNil(Sectioning.headerDate(for: .undated, now: now, calendar: calendar))
         XCTAssertNil(Sectioning.headerDate(for: .done, now: now, calendar: calendar))
     }
 

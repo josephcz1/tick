@@ -9,17 +9,23 @@ public enum Destination: Hashable, Sendable {
     /// deadlines within ``Lens/deadlineLeadDays`` days or missed, and the Done section.
     case today
 
-    /// Tomorrow onward, and Someday.
-    case upcoming
+    /// Every open task with no day, no deadline and no tag, by hand, with what was ticked
+    /// off below it.
+    case inbox
+
+    /// Every task with a day after today, or with no day and a deadline after today: by day
+    /// for a week, then by month.
+    case scheduled
 
     /// One page: every task carrying its tag. The tag, lowercased.
     case page(String)
 
-    /// The form ``SessionState`` stores: `today`, `upcoming` or `page:<tag>`.
+    /// The form ``SessionState`` stores: `today`, `inbox`, `scheduled` or `page:<tag>`.
     public var rawValue: String {
         switch self {
         case .today: "today"
-        case .upcoming: "upcoming"
+        case .inbox: "inbox"
+        case .scheduled: "scheduled"
         case .page(let tag): "page:\(tag)"
         }
     }
@@ -27,7 +33,10 @@ public enum Destination: Hashable, Sendable {
     public init?(rawValue: String) {
         switch rawValue {
         case "today": self = .today
-        case "upcoming": self = .upcoming
+        case "inbox": self = .inbox
+        // A preview build of this branch called Scheduled `upcoming` and may have
+        // remembered it.
+        case "scheduled", "upcoming": self = .scheduled
         default:
             guard rawValue.hasPrefix("page:") else { return nil }
             let tag = String(rawValue.dropFirst("page:".count))
@@ -45,19 +54,22 @@ public enum Destination: Hashable, Sendable {
 
 /// One header in the list and the rows under it.
 ///
-/// Today is one group with Done below it. Upcoming has a group per day for a week, then
-/// one per month, then Someday. A page is one group of its own, with Done below it.
+/// Today is one group with Done below it, and so is the Inbox. Scheduled has a group per
+/// day for a week, then one per month. A page is one group of its own, with Done below it.
 public enum ListGroup: Hashable, Sendable, Identifiable {
     case section(Section)
-    /// One day of Upcoming, by its start.
+    /// The Inbox's own rows.
+    case inbox
+    /// One day of Scheduled, by its start.
     case day(Date)
-    /// One month of Upcoming, by the start of its first day.
+    /// One month of Scheduled, by the start of its first day.
     case month(Date)
     case page(String)
 
     public var id: String {
         switch self {
         case .section(let section): "section-\(section.id)"
+        case .inbox: "inbox"
         case .day(let start): "day-\(start.timeIntervalSince1970)"
         case .month(let start): "month-\(start.timeIntervalSince1970)"
         case .page(let tag): "page-\(tag)"
@@ -69,18 +81,19 @@ public enum ListGroup: Hashable, Sendable, Identifiable {
     public var title: String {
         switch self {
         case .section(let section): section.title
+        case .inbox: "Inbox"
         case .day, .month: ""
         case .page(let tag): Page.displayName(title: nil, tag: tag)
         }
     }
 
     /// Rows past which the group collapses to its header, or `nil` for never: Later's
-    /// rule, kept by each month of Upcoming.
+    /// rule, kept by each month of Scheduled.
     public var collapseThreshold: Int? {
         switch self {
         case .month: 15
         case .section(let section): section.collapseThreshold
-        case .day, .page: nil
+        case .inbox, .day, .page: nil
         }
     }
 

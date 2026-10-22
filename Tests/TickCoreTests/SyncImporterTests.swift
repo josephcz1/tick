@@ -74,10 +74,10 @@ final class SyncImporterTests: XCTestCase {
     func testTheListEachMacShowsStaysItsOwn() async throws {
         let macs = try await TwoMacs.make()
         let task = macs.a.store.add(title: "buy milk #errands")
-        macs.a.store.destination = .upcoming
+        macs.a.store.destination = .scheduled
         try await macs.sync()
 
-        XCTAssertEqual(macs.a.store.destination, .upcoming)
+        XCTAssertEqual(macs.a.store.destination, .scheduled)
         XCTAssertEqual(macs.b.store.destination, .today, "the list on screen is per Mac")
         XCTAssertNotNil(macs.b.store.task(id: task.id))
     }

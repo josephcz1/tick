@@ -24,7 +24,7 @@ public struct Task: Identifiable, Hashable, Sendable {
 
     /// `task.due_at` - the day (and optionally the time) the task is currently due.
     ///
-    /// `nil` means Someday. The day boundary rewrites this for carried tasks.
+    /// `nil` means it has no day to do it. The day boundary rewrites this for carried tasks.
     public var dueAt: Date?
 
     /// `task.due_has_time` - `false` for an all-day task, `true` for a timed one.
@@ -66,9 +66,9 @@ public struct Task: Identifiable, Hashable, Sendable {
         deadlineAt.map { ResolvedDate(date: $0, hasTime: deadlineHasTime) }
     }
 
-    /// The date Upcoming files the task under: the day to do it, else its deadline. A
-    /// task with only a deadline sits under the deadline's day until it enters Today.
-    public var upcomingDate: Date? {
+    /// The date Scheduled files the task under: the day to do it, else its deadline. A
+    /// task with only a deadline sits under the deadline's day.
+    public var scheduledDate: Date? {
         dueAt ?? deadlineAt
     }
 
@@ -109,8 +109,9 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// its section and does not hide it until the next day boundary.
     public var isCompleted: Bool { completedAt != nil }
 
-    /// `true` when ``dueAt`` is `nil`, i.e. the task belongs to Someday.
-    public var isSomeday: Bool { dueAt == nil }
+    /// `true` when the task has neither a day to do it nor a deadline: an untagged one
+    /// lives in the Inbox, a tagged one only in its pages.
+    public var isUndated: Bool { dueAt == nil && deadlineAt == nil }
 
     /// `true` when this is a step inside another task.
     public var isStep: Bool { parentID != nil }

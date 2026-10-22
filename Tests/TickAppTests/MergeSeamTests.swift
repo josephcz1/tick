@@ -68,7 +68,7 @@ final class MergeSeamTests: XCTestCase {
             XCTAssertEqual(byName["call mom"], .tomorrow)
             XCTAssertEqual(byName["renew passport"], .next7)
             XCTAssertEqual(byName["taxes"], .later)
-            XCTAssertEqual(byName["read chapter 5"], .someday)
+            XCTAssertEqual(byName["read chapter 5"], .undated)
         }
     }
 

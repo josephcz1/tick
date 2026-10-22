@@ -3,10 +3,11 @@ import Foundation
 /// `Cmd-F`: search every task, whatever list is on screen.
 ///
 /// While the search holds text, the list shows the matches grouped by where they live:
-/// Today, Upcoming's groups, one group per page for what lives only in its pages (an
-/// undated task, or one ticked off on an earlier day), then Today's Done. A task with
-/// several tags shows under its first, so no row is on screen twice. A step that matches
-/// is shown as the task it belongs to.
+/// Today, the Inbox, Scheduled's groups, one group per page for what lives only in its
+/// pages (an undated task, or one ticked off on an earlier day), then Today's Done. No row
+/// is on screen twice: a task Today shows is left out of Scheduled, and a task with
+/// several tags shows under its first. A step that matches is shown as the task it
+/// belongs to.
 extension TaskStore {
     /// `true` while a search narrows the list. See ``filterText``.
     public var isSearching: Bool { isNarrowed }
@@ -35,8 +36,12 @@ extension TaskStore {
         let today = todayRows().filter { matched.contains($0.id) }
         if !today.isEmpty { result.append((.section(.today), today)) }
 
-        for (group, rows) in upcomingGroups(query: .everything) {
-            let found = rows.filter { matched.contains($0.id) }
+        let inbox = inboxGroups().rows.filter { matched.contains($0.id) }
+        if !inbox.isEmpty { result.append((.inbox, inbox)) }
+
+        let inToday = Set(today.map(\.id))
+        for (group, rows) in scheduledGroups(query: .everything) {
+            let found = rows.filter { matched.contains($0.id) && !inToday.contains($0.id) }
             if !found.isEmpty { result.append((group, found)) }
         }
 
@@ -50,7 +55,7 @@ extension TaskStore {
             if let completed = task.completedAt, completed < start {
                 // A page's history is its own; only untagged history is Today's Done.
                 if let tag { pages[tag, default: []].append(task) } else { done.append(task) }
-            } else if task.upcomingDate == nil, todayGroup(of: task) == nil, let tag {
+            } else if task.scheduledDate == nil, todayGroup(of: task) == nil, let tag {
                 pages[tag, default: []].append(task)
             }
         }

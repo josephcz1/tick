@@ -5,7 +5,7 @@ import TickCore
 /// The list: floating section headers, 34 pt rows, and drag-to-reorder.
 ///
 /// The headers are whatever ``TaskStore/groupedTasks()`` says for the list the window
-/// shows: Today with Done below it, Upcoming's sections, or a page.
+/// shows: Today or the Inbox with Done below it, Scheduled's days and months, or a page.
 ///
 /// Deliberately `ScrollView` + `LazyVStack` rather than `List`. Every row is exactly
 /// ``Theme/rowHeight`` and every header exactly ``Theme/sectionHeaderHeight``, so the
@@ -88,8 +88,9 @@ struct TaskListView: View {
                             rows(of: block, stepSummaries: stepSummaries)
                         }
                     }
-                    // Today is always there to say it is empty. Upcoming has no header
-                    // when it has nothing, so a list with nothing to show says so here.
+                    // Today and the Inbox are always there to say they are empty.
+                    // Scheduled has no header when it has nothing, so a list with nothing
+                    // to show says so here.
                     if blocks.isEmpty {
                         emptyPlaceholder
                             .padding(.top, Theme.sectionHeaderTopPadding)
@@ -140,7 +141,8 @@ struct TaskListView: View {
         if block.isCollapsed {
             EmptyView()
         } else if block.rows.isEmpty {
-            // Today and a page's own list are always there, so only they can be empty.
+            // Today, the Inbox and a page's own list are always there, so only they can
+            // be empty.
             emptyPlaceholder
         } else {
             ForEach(Array(block.rows.enumerated()), id: \.element.id) { index, task in
@@ -253,7 +255,8 @@ struct TaskListView: View {
         if isFiltering { return "No matching tasks" }
         switch store.destination {
         case .today: return "Nothing due today"
-        case .upcoming: return "Nothing coming up"
+        case .inbox: return "Nothing in the Inbox"
+        case .scheduled: return "Nothing scheduled"
         // A page with only done tasks left has had something in it.
         case .page(let tag): return store.tasks(inPage: tag).isEmpty ? "Nothing here yet" : "Nothing left to do"
         }
@@ -537,7 +540,7 @@ struct TaskListView: View {
 
 // MARK: - Section block
 
-/// One rendered group - Today, a day, a month, Someday, a page or Done - with its rows and
+/// One rendered group - Today, the Inbox, a day, a month, a page or Done - with its rows and
 /// whether it is showing them.
 struct SectionBlock: Identifiable {
     let group: ListGroup

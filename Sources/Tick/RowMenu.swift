@@ -64,7 +64,7 @@ extension AppController {
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
         let dates = DateShortcut.allCases
-            // Clearing the date of a Someday row would do nothing.
+            // Clearing the date of a row with no day would do nothing.
             .filter { $0 != .clear || task.dueAt != nil }
             .map { shortcut in
                 RowMenuItem(

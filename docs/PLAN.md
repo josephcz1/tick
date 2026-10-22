@@ -5,9 +5,10 @@ Where this file and any other document disagree, this file wins.
 The reviewable design rationale lives in `.lavish/todo-mac-app-plan-20260922.html`, but no agent needs to read it.
 
 Tick is a native macOS todo list.
-One window with a sidebar: Today, Upcoming, then pages.
+One window with a sidebar: Today, Inbox, Scheduled, then pages.
 Today is a lens, not a box: it shows only what needs you today, wherever the task lives.
-You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a due date on it.
+You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a deadline on it.
+Dates come only from the words you type: a task whose words name no date has none, and waits in the Inbox, or in its page when it carries a tag.
 
 ## Non-goals
 
@@ -88,7 +89,7 @@ Every change to `tasks` or `page` is written in the same transaction as its sync
 `updated_at` is never synced: undo moves it backwards, so it stays each Mac's own.
 
 The schema and indexes are owned by [Migrations.swift](../Sources/TickCore/Store/Migrations.swift); storage encoding and connection pragmas are owned by [Database.swift](../Sources/TickCore/Store/Database.swift).
-Dates are stored as Unix seconds; `NULL` due dates mean Someday.
+Dates are stored as Unix seconds; a `NULL` due date means the task has no day to do it.
 
 The database file lives at `~/Library/Application Support/Tick/tasks.sqlite`.
 
@@ -120,6 +121,7 @@ Editing is disabled while saved tasks load and if storage cannot be opened or lo
 
 Sections are a pure function of a task's date and the current clock.
 Nothing about section membership is ever stored.
+They are no longer lists of their own: Today, the Inbox and Scheduled below are drawn from them and from a task's deadline and tags, and Done is the one that still shows as itself.
 
 | Section | Rule |
 |---|---|
@@ -127,7 +129,7 @@ Nothing about section membership is ever stored.
 | Tomorrow | Due tomorrow. |
 | Next 7 days | After tomorrow, through seven days from today. A rolling window, NOT the calendar week. |
 | Later | Any date beyond seven days out. Collapses to a single header past 15 rows. |
-| Someday | `due_at IS NULL`. Rows still show a clickable dim dash in the date column. |
+| No date | `due_at IS NULL`. Rows still show a clickable dim dash in the date column. |
 | Done | Completed on an earlier day. Collapsed, at the very bottom. See completed-history retention below. |
 
 There is no Overdue section.
@@ -136,13 +138,14 @@ This is the design, not an omission.
 Within a section, open tasks sort by `sort_key` only, and completed tasks follow them in the order they were completed.
 A new task gets a `sort_key` placing it chronologically among its peers, and after that any manual drag is authoritative forever.
 
-## Today, Upcoming and the sidebar
+## Today, Inbox, Scheduled and the sidebar
 
-The window has a sidebar on the left, 200 pt wide: Today with its open count, Upcoming, a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
+The window has a sidebar on the left, 200 pt wide: Today with its open count, Inbox (a tray) with its open count, Scheduled (a calendar), a "Pages" group listing every page alphabetically with its colour dot and open count, a "New Page" row, and the sync status line at the bottom.
 The selected list is remembered between launches in `UserDefaults`, and so is whether the sidebar is hidden.
 View ▸ Show/Hide Sidebar and `Control-Command-S` toggle it; with the sidebar hidden the window keeps its 420 x 640 minimum, and with it shown the minimum width grows by the sidebar's width, a narrower window growing to it.
 The sidebar takes the keyboard only for the name field New Page and Rename open.
-`Cmd-3` through `Cmd-9` open the first seven pages that have a record of their own, in sidebar order, so a new `#tag` never moves a shortcut; while `Command` is held each of them shows its key, `⌘3`, at its trailing edge in place of its count.
+`Cmd-1`, `Cmd-2` and `Cmd-3` show Today, the Inbox and Scheduled.
+`Cmd-4` through `Cmd-9` open the first six pages that have a record of their own, in sidebar order, so a new `#tag` never moves a shortcut; while `Command` is held each of them shows its key, `⌘4`, at its trailing edge in place of its count, and Today, the Inbox and Scheduled show `⌘1` to `⌘3` the same way.
 
 ### Pages
 
@@ -162,9 +165,9 @@ A new page gets its own colour straight away, by the same rule as a new tag.
 Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
 
-Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there rather than landing in Today; a dated one lands on its day as well.
-The placeholder says `Add to School…` and the chip names where the task goes: `School`, or `School · Fri`.
-Quick Capture always shows Today first.
+Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there, as it would anywhere; a dated one lands on its day as well.
+The placeholder says `Add to School…` and the chip names where the task goes: `School`, `School · Fri` or `School · due Fri`.
+Quick Capture shows the Inbox first (see [Keyboard](#keyboard)).
 
 ### The Today lens
 
@@ -193,18 +196,28 @@ A row planned for today dropped above today's rows lands at the top of its own g
 `Cmd-Up` / `Cmd-Down` step within the group; a carried row stepping down past its day's rows joins the top of today's, rescheduled; nothing steps up into the carried rows or out of Today.
 The midnight carry is `.local` and changes no `sort_key`, so both Macs order carried rows the same way.
 
-### Upcoming
+### The Inbox
 
-Upcoming has one header per day from tomorrow through seven days out (`Tomorrow` with its date, then `Mon 28` style), one header per month after that (`October`, with the year when it is not this one), then Someday; empty groups are left out, and it says `Nothing coming up` when it has nothing.
-It leaves out whatever Today shows.
-A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`; Someday's by `sort_key`; and rows ticked off today sink below the open ones.
+The Inbox holds every open task with no day, no deadline and no tag: what was typed with no date words and no page.
+It is one group under an `INBOX` header that counts what is open, its rows by `sort_key`, so captures land at the bottom in the order they were added and a drag or `Cmd-Up` / `Cmd-Down` reorders them, never giving a date.
+Rows ticked off today sink below the open ones, and what was ticked off on an earlier day sits in a collapsed Done below, as in a page; Clear is offered only on Today's Done, which holds them as well.
+It says `Nothing in the Inbox` when it has nothing.
+A task leaves it by getting a day (`T`, `M`, the date popover, an edit that names one), a deadline, or a tag, and comes back when `X` takes the day of a task with no tag and no deadline away.
+An undated task that carries a tag is never the Inbox's: it lives only in its pages, so a reading list never fills the Inbox.
+
+### Scheduled
+
+Scheduled holds exactly the tasks with a day after today, or with no day and a deadline after today, open or ticked off today.
+It has one header per day from tomorrow through seven days out (`Tomorrow` with its date, then `Mon 28` style), then one header per month (`October`, with the year when it is not this one); empty groups are left out, and it says `Nothing scheduled` when it has nothing.
+A task with a day sits under its day, whatever its deadline; a task with only a deadline sits under the deadline's day or month, whatever its tags.
+A task Today shows for a deadline close by is in Scheduled too, under its day, since Scheduled is everything ahead; a search shows it once, under Today.
+A day's rows are ordered by `sort_key`; a month's by the day they are due, then by `sort_key`; and rows ticked off today sink below the open ones.
 A month collapses to its header past 15 rows, as Later did.
-An undated task that carries a tag lives only in its pages, never in Someday, so a reading list never fills Someday; an undated task with no tag is Someday's.
-A task with only a deadline sits under the deadline's day or month until it enters Today, whatever its tags; a task with both sits under its day to do it.
 
-A row dropped under another group takes that group's date, all-day, as one undo step with the move: a day's day; a month's first day, or, for the month the week's days reach into, its first day past them, so the row stays in the group it was dropped on; no date under Someday.
+A row dropped under another group takes that group's date, all-day, as one undo step with the move: a day's day; a month's first day, or, for the month the week's days reach into, its first day past them, so the row stays in the group it was dropped on.
+No drop takes a date away, so nothing dragged in Scheduled vanishes from it.
 Within its own group a drop only reorders, and a month's rows reorder only among the rows due the same day.
-`Cmd-Up` / `Cmd-Down` step within the group, and past its edge into the next day or month, whether or not it has rows yet, with the same dates: stepping up lands below that group's rows, stepping down above them; nothing is above tomorrow or below Someday, and up from Someday is the last dated group on screen.
+`Cmd-Up` / `Cmd-Down` step within the group, and past its edge into the next day or month, whether or not it has rows yet, with the same dates: stepping up lands below that group's rows, stepping down above them; nothing is above tomorrow, and down from a month is always the next month.
 
 ## Carry-forward
 
@@ -283,9 +296,22 @@ It runs on every keystroke and must parse a 300-character worst case in under 4 
 
 Used in three places: the capture bar, the date popover's text field, and inline title editing.
 
+Dates come only from the words: input with no date phrase has no day and no deadline, wherever it is typed.
 A phrase introduced by `by`, `due` or `before` names a deadline and leaves the day to do it unset; any other phrase names the day to do it.
+`by` and `due` name the day the phrase says; `before` names the last day before it, so `before thursday` is due Wednesday and `before oct 15` is due 14 October.
+That day is never earlier than today, so `before today` and `before tomorrow` are both due today.
+A `before` phrase with a time keeps the time as the deadline's: `before 5pm` is due at 5 PM today, and `before friday 3pm` at 3 PM on Friday.
 A capture that names only a deadline has no day of its own, and the chip says `due Fri` (`School · due Fri` inside a page).
 An inline edit that names a deadline sets it and leaves the day to do it as it was.
+
+| Typed | Result, with `now` on Tuesday 22 September 2026 |
+|---|---|
+| `call mom` | no date: the Inbox |
+| `call mom today` | do today |
+| `call mom tomorrow`, `call mom thursday`, `call mom next week` | do Wed 23, Thu 24, Mon 28 September |
+| `essay by friday`, `essay due friday` | deadline Fri 25 September |
+| `essay by tomorrow` | deadline Wed 23 September |
+| `essay before thursday` | deadline Wed 23 September, the last day before Thursday |
 
 ```
 PHRASE   := PREP? ( RELDAY | WEEKDAY | MONTHDAY | OFFSET ) PREP? TIME?
@@ -343,13 +369,13 @@ Five paths, all funnelling into one `Reschedule` command so all five share one u
 1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` clear the date.
 2. `Cmd-Right` / `Cmd-Left` nudge one day, `Cmd-Shift-Right` / `Cmd-Shift-Left` nudge one week.
 3. `D` or a click on the date cell opens the date popover.
-4. Dragging a row under a different group's header applies that group's date (see [Upcoming](#upcoming)).
+4. Dragging a row under a different group's header applies that group's date (see [Scheduled](#scheduled)).
    Dropping within a group is a pure reorder and never touches the date.
 5. Editing a title inline re-runs the parser on commit.
 
 A reschedule into a day the task was not already planned for, by any path but a drag, gives it a `sort_key` one gap below the last open row planned for that day, so it lands at the bottom of the day's rows; a drag places it where it was dropped.
 The key is worked out on the Mac that made the change and sent with the dates, so the other Mac stores the same key.
-A reschedule to a day the task is already planned for, or to Someday, keeps its key, and a day coming round by itself (tomorrow becoming today, a carry) changes no key.
+A reschedule to a day the task is already planned for, or one that takes its day away, keeps its key, and a day coming round by itself (tomorrow becoming today, a carry) changes no key.
 
 The date cell is a real control at a fixed position on every row, including rows with no date, which show a dim dash (`Theme.dateEmptyGlyph`) that is just as clickable.
 
@@ -378,7 +404,7 @@ It must open within 60 ms.
 Task mutations use undoable commands; navigation and text editing are routed by the focus machine. The menu bar exposes task actions and standard text-editing commands.
 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
-Lists: `Cmd-1` shows Today and `Cmd-2` Upcoming, `Cmd-3` through `Cmd-9` the numbered pages, from any focus; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
+Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 Showing the list already on screen keeps the search.
 
@@ -386,15 +412,15 @@ Showing the list already on screen keeps the search.
 
 `Cmd-F` (Edit ▸ Search) opens the search field under the capture field and searches every task, whatever list is on screen: titles and notes, and the titles of steps, a step showing as the task it belongs to.
 A search that is exactly one tag, such as `#pset`, matches that tag and only that tag, so it does not also find `#psets`.
-While the search holds text, the list shows the matches grouped by where they live: Today, Upcoming's days, months and Someday, one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag, so no row is on screen twice), then Today's Done; empty groups are left out, and no match says `No matching tasks`.
+While the search holds text, the list shows the matches grouped by where they live: Today, the Inbox, Scheduled's days and months (less what Today shows), one group per page for what lives only in its pages, an undated task or one ticked off on an earlier day (under its first tag), then Today's Done, so no row is on screen twice; empty groups are left out, and no match says `No matching tasks`.
 Nothing folds while searching, no group offers to fold or to `Clear`, rows cannot be dragged and `Cmd-Up` / `Cmd-Down` do nothing, since the results are in no order of the user's.
 The footer counts the open matches.
 `Return` hands the results the keyboard, the first one selected, and keeps the search; `Esc` clears the text, which shows the list again, and a second `Esc` closes the field.
 The field's clear button clears the text, as the first `Esc` does.
 
 Quick Capture: `Control-Option-T` works from any app on the Mac.
-It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), shows Today, and focuses the capture field with any half-typed draft intact.
-A thought captured from another app lands in Today, never silently in a list chosen days ago.
+It activates Tick, brings the window front (un-hiding, un-minimizing, or re-opening it as needed), shows the Inbox, and focuses the capture field with any half-typed draft intact.
+A thought captured from another app with no date words lands in the Inbox, on screen, never silently in a page chosen days ago; one that names a day goes to that day, and the chip says so.
 An open inline edit is committed first, as `Return` would, because a global key must never discard typed work; an open date popover is dismissed without applying anything; an open notes box is closed and saved; a search is closed.
 An open shortcut sheet is closed and capture takes the keyboard, whatever the sheet was opened from; the sheet closes even while saved tasks are still loading, when nothing else in the summon can run.
 Pressing it again with capture already focused changes nothing.
@@ -403,7 +429,14 @@ If another app already owns the chord, registration fails quietly with a log lin
 File > Quick Capture shows the chord and runs the same summon; `AppController.summonCapture` owns the focus half.
 `Control-Option-Space` was rejected because macOS binds it by default to "Select next source in Input menu", so it would collide with the input-source switch for anyone with more than one input source.
 
-A capture without a parsed date lands in Today, all-day, with `plannedFor` set to today and zero carried days. `Option-Return` uses this destination too: verbatim skips parsing the title, not scheduling. `AppController.captureDestination` owns this default; the parser still returns `nil` for non-matches, and inline edits without a date keep the existing schedule. The chip shows the destination before `Return`, including `Today` for nonempty undated text; it is hidden when the field is empty. To move a task to Someday, select its row and press `X`.
+A capture gets a date only when its words name one, in every list: one with no date words has no day and no deadline, and lands in the Inbox, or in its page when it carries a tag or is typed into a page.
+`Option-Return` reads no words, so a verbatim capture has no date either.
+The new row is selected when the list on screen shows it; a capture that lands in another list leaves the selection where it was, so no key acts on a row out of sight.
+Inline edits without a date keep the existing schedule.
+The chip shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), and with neither the page its tag files it into (`School`) or else `Inbox`; inside a page, the page with any day or deadline (`School · Fri`).
+It is hidden when the field is empty.
+The placeholder says `Add to Inbox…` in the Inbox and `Add to School…` in a page, and `What needs doing?` in Today and Scheduled, where the words decide.
+To take a task's day away, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers; `Space` toggles complete; `Return` edits inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.
 
@@ -489,7 +522,7 @@ The colour memory lives in `UserDefaults` beside `lastSeenAt`, not in the task t
 
 Clicking a row's tag label opens that tag's page (see [Pages](#pages)), ending a search.
 A click on a label commits an open inline edit and saves an open notes box first, as every row click does, and the list keeps the keyboard.
-Every tag is a page in the sidebar (see [Today, Upcoming and the sidebar](#today-upcoming-and-the-sidebar)).
+Every tag is a page in the sidebar (see [Today, Inbox, Scheduled and the sidebar](#today-inbox-scheduled-and-the-sidebar)).
 
 The date parser steps over tags at the end of the input, so `math pset tomorrow #school` is due tomorrow and titled `math pset #school`.
 A tag is never read as a date: `call mom #tomorrow` stays exactly that.

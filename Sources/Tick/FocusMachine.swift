@@ -229,14 +229,15 @@ enum AppAction: Hashable, Sendable {
     /// only one tag.
     case clearFilter
 
-    /// `Cmd-1` Today, `Cmd-2` Upcoming, or a click in the sidebar: show that list.
+    /// `Cmd-1` Today, `Cmd-2` Inbox, `Cmd-3` Scheduled, or a click in the sidebar: show
+    /// that list.
     case show(Destination)
 
     /// `Control-Command-S` or View ▸ Show/Hide Sidebar.
     case toggleSidebar
 
-    /// `Cmd-3` through `Cmd-9`: the page with that number in the sidebar, counting the
-    /// pages with a record of their own from 3.
+    /// `Cmd-4` through `Cmd-9`: the page with that number in the sidebar, counting the
+    /// pages with a record of their own from 4 (``KeyRouter/pageNumbers``).
     case showPage(number: Int)
 
     /// `Shift-Cmd-N`, File ▸ New Page or the sidebar's New Page row.
@@ -402,12 +403,14 @@ enum KeyRouter {
             return .focusCapture
         case .character("f"):
             return .beginFilter
-        // The sidebar's first two rows, from any focus.
+        // The sidebar's first three rows, from any focus, then its numbered pages.
         case .character("1") where chord.modifiers == .command:
             return .show(.today)
         case .character("2") where chord.modifiers == .command:
-            return .show(.upcoming)
-        case .character(let digit) where chord.modifiers == .command && ("3"..."9").contains(digit):
+            return .show(.inbox)
+        case .character("3") where chord.modifiers == .command:
+            return .show(.scheduled)
+        case .character(let digit) where chord.modifiers == .command && digit.wholeNumberValue.map(pageNumbers.contains) == true:
             return digit.wholeNumberValue.map { .showPage(number: $0) }
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
@@ -466,6 +469,10 @@ enum KeyRouter {
     /// The character that shows the shortcut sheet. Matched as the typed character, not a
     /// key position, so it follows the user's keyboard layout (`Shift-/` on US English).
     static let shortcutSheetKey: Character = "?"
+
+    /// The `Cmd` digits that open the sidebar's numbered pages: the first six pages with a
+    /// record of their own, after Today, Inbox and Scheduled take `Cmd-1` to `Cmd-3`.
+    static let pageNumbers = 4...9
 
     /// The table while the shortcut sheet is open, whatever the focus.
     ///

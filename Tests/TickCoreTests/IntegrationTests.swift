@@ -80,10 +80,10 @@ final class IntegrationTests: XCTestCase {
                 hasTime: true,
                 section: .today
             ),
-            Row(input: "read chapter 5", title: "read chapter 5", dueAt: nil, hasTime: false, section: .someday),
-            Row(input: "buy 2 tickets", title: "buy 2 tickets", dueAt: nil, hasTime: false, section: .someday),
-            Row(input: "section 3 review", title: "section 3 review", dueAt: nil, hasTime: false, section: .someday),
-            Row(input: "pay invoice 5", title: "pay invoice 5", dueAt: nil, hasTime: false, section: .someday),
+            Row(input: "read chapter 5", title: "read chapter 5", dueAt: nil, hasTime: false, section: .undated),
+            Row(input: "buy 2 tickets", title: "buy 2 tickets", dueAt: nil, hasTime: false, section: .undated),
+            Row(input: "section 3 review", title: "section 3 review", dueAt: nil, hasTime: false, section: .undated),
+            Row(input: "pay invoice 5", title: "pay invoice 5", dueAt: nil, hasTime: false, section: .undated),
         ]
 
         for row in rows {
@@ -110,7 +110,7 @@ final class IntegrationTests: XCTestCase {
 
         XCTAssertEqual(added.title, "ship the deck by friday 3pm")
         XCTAssertNil(added.dueAt)
-        XCTAssertEqual(store.section(of: added), .someday)
+        XCTAssertEqual(store.section(of: added), .undated)
     }
 
     func testANewTaskIsPlacedChronologicallyAmongItsPeers() {
@@ -132,7 +132,7 @@ final class IntegrationTests: XCTestCase {
         let deck = store.add(store.parser.parse("ship the deck friday 3pm", now: store.now))
         store.add(store.parser.parse("water the plants tonight", now: store.now))
         store.add(store.parser.parse("call mom tomorrow", now: store.now))
-        store.destination = .upcoming
+        store.destination = .scheduled
 
         store.filterText = "deck"
         XCTAssertEqual(store.orderedTaskIDs(), [deck.id])
@@ -204,7 +204,7 @@ final class IntegrationTests: XCTestCase {
         manager.groupsByEvent = false
         store.undoManager = manager
         let task = store.add(title: "ship the deck")
-        XCTAssertEqual(store.section(of: task), .someday)
+        XCTAssertEqual(store.section(of: task), .undated)
 
         store.editTitle(task.id, to: "ship the deck friday 3pm")
 
@@ -423,7 +423,7 @@ final class IntegrationTests: XCTestCase {
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: queue)
 
         let appointment = store.add(store.parser.parse("standup at 9:30", now: store.now))
-        let someday = store.add(store.parser.parse("read chapter 5", now: store.now))
+        let undated = store.add(store.parser.parse("read chapter 5", now: store.now))
         try await store.flush()
         try await queue.shutdown()
         try database.close()
@@ -442,7 +442,7 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(carried?.dueHasTime, false)
         XCTAssertEqual(fresh.carriedDays(for: try XCTUnwrap(carried)), 3)
         XCTAssertEqual(fresh.section(of: try XCTUnwrap(carried)), .today)
-        XCTAssertEqual(fresh.task(id: someday.id)?.dueAt, nil, "Someday is never carried")
+        XCTAssertEqual(fresh.task(id: undated.id)?.dueAt, nil, "a task with no day is never carried")
         XCTAssertNil(fresh.awaySummary, "with no record of a previous session no absence is invented")
         XCTAssertEqual(fresh.lastSeenAt, fresh.now)
     }

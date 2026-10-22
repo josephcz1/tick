@@ -114,10 +114,14 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
-    /// Inside a page, the placeholder says where a new task goes.
+    /// In the Inbox and inside a page, the placeholder says where a new task goes. Today
+    /// and Scheduled leave it to the words, and the chip says where they put it.
     private var placeholder: String {
-        guard case .page(let tag) = controller.store.destination else { return "What needs doing?" }
-        return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
+        switch controller.store.destination {
+        case .inbox: return "Add to Inbox…"
+        case .page(let tag): return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
+        case .today, .scheduled: return "What needs doing?"
+        }
     }
 
     // MARK: Chip and hint
@@ -149,7 +153,8 @@ struct CaptureBar: View {
 
     /// Where the current text will land, or `nil` while the field is empty.
     ///
-    /// Undated text lands in Today, so the chip says so rather than going blank.
+    /// Undated text lands in the Inbox or a page, so the chip says which rather than going
+    /// blank.
     private var chipText: String? {
         guard !controller.captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return controller.captureChipText(for: controller.capturePreview)

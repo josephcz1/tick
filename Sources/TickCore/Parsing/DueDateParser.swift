@@ -5,7 +5,8 @@ import Foundation
 ///
 /// The core trailing-phrase grammar and usage examples are in `docs/PLAN.md`. A phrase
 /// introduced by `by`, `due` or `before` names a deadline and leaves the day to do it
-/// alone; any other phrase names the day to do it.
+/// alone; any other phrase names the day to do it. `before` names the day before the one
+/// it says (see ``dayBefore(_:hasTime:now:)``).
 ///
 /// Three rules decide everything ambiguous:
 ///
@@ -86,7 +87,7 @@ public struct DueDateParser: Sendable {
             if let parse = titled(input, match) { return parse }
         }
         if let match = detect(in: input, from: trailingHalfIndex(of: input), anchoredToStart: false, now: now),
-           let parse = titled(input, withLeadingPreposition(match, in: input)) {
+           let parse = titled(input, withLeadingPreposition(match, in: input, now: now)) {
             return parse
         }
         return DueDateParse(title: fallbackTitle)
@@ -110,7 +111,8 @@ public struct DueDateParser: Sendable {
         let leading = words.first.flatMap { isPreposition($0) ? $0 : nil }
         let rest = leading.map { String(trimmed[$0.range.upperBound...]) } ?? trimmed
         if let match = detect(in: rest, from: rest.startIndex, anchoredToStart: true, now: now) {
-            return DatePhrase(date: ResolvedDate(date: match.date, hasTime: match.hasTime),
+            let date = leading?.word == "before" ? dayBefore(match.date, hasTime: match.hasTime, now: now) : match.date
+            return DatePhrase(date: ResolvedDate(date: date, hasTime: match.hasTime),
                               isDeadline: leading.map(isDeadlinePreposition) ?? false)
         }
         return nil
@@ -168,11 +170,26 @@ public struct DueDateParser: Sendable {
     }
 
     /// `PREP? DATE PREP? TIME?` or `PREP? TIME`, consuming every token from `start`. The
-    /// leading preposition decides whether it names a deadline.
+    /// leading preposition decides whether it names a deadline, and `before` moves it to
+    /// the day before.
     private func matchPhrase(_ tokens: [Token], from start: Int, now: Date, standalone: Bool = false) -> Phrase? {
         guard var phrase = matchUnkindedPhrase(tokens, from: start, now: now, standalone: standalone) else { return nil }
         phrase.isDeadline = start < tokens.count && isDeadlinePreposition(tokens[start])
+        if start < tokens.count, tokens[start].word == "before" {
+            phrase.date = dayBefore(phrase.date, hasTime: phrase.hasTime, now: now)
+        }
         return phrase
+    }
+
+    /// The deadline `before` names: the last day before the day it says, so
+    /// `before thursday` is due Wednesday and `before oct 15` is due 14 October. Never
+    /// earlier than today, so `before today` and `before tomorrow` are both due today
+    /// rather than missed already. A phrase with a time keeps it as the deadline's time,
+    /// since the time already says when: `before 5pm` is due at 5 PM today, and
+    /// `before friday 3pm` at 3 PM on Friday.
+    private func dayBefore(_ date: Date, hasTime: Bool, now: Date) -> Date {
+        guard !hasTime else { return date }
+        return max(calendar.startOfDay(for: now), adding(days: -1, to: calendar.startOfDay(for: date)))
     }
 
     private func matchUnkindedPhrase(_ tokens: [Token], from start: Int, now: Date, standalone: Bool) -> Phrase? {
@@ -658,13 +675,15 @@ public struct DueDateParser: Sendable {
     }
 
     /// A detector match with the preposition before it taken into the phrase, so
-    /// `pay rent by October 1, 2026` leaves `pay rent` and names a deadline.
-    private func withLeadingPreposition(_ match: Match, in input: String) -> Match {
+    /// `pay rent by October 1, 2026` leaves `pay rent` and names a deadline, and
+    /// `before October 1, 2026` names the day before.
+    private func withLeadingPreposition(_ match: Match, in input: String, now: Date) -> Match {
         let before = Tokenizer.tokens(in: String(input[..<match.range.lowerBound]))
         guard let last = before.last, isPreposition(last) else { return match }
         var widened = match
         widened.range = last.range.lowerBound..<match.range.upperBound
         widened.isDeadline = isDeadlinePreposition(last)
+        if last.word == "before" { widened.date = dayBefore(match.date, hasTime: match.hasTime, now: now) }
         return widened
     }
 

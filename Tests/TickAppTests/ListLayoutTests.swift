@@ -32,11 +32,11 @@ final class ListLayoutTests: XCTestCase {
         )
     }
 
-    // MARK: - Upcoming's groups
+    // MARK: - Scheduled's groups
 
-    /// A drop under a day or a month of Upcoming names that group, so the store gives the
+    /// A drop under a day or a month of Scheduled names that group, so the store gives the
     /// row that group's date; a folded month takes the drop at its top.
-    func testDropsUnderUpcomingsDaysAndMonthsNameTheirGroup() {
+    func testDropsUnderScheduledsDaysAndMonthsNameTheirGroup() {
         let tomorrow = ListGroup.day(AppFixtures.date(2026, 9, 23))
         let october = ListGroup.month(AppFixtures.date(2026, 10, 1))
         let november = ListGroup.month(AppFixtures.date(2026, 11, 1))
@@ -157,9 +157,10 @@ final class ListLayoutTests: XCTestCase {
     /// Past the end of the content the pointer still belongs to the last section, so a
     /// drag released below everything drops at the bottom rather than vanishing.
     func testBelowTheContentClampsToTheLastSection() {
-        let layout = ListLayout(blocks: [block(.today, 2), block(.someday, 2)])
+        let october = ListGroup.month(AppFixtures.date(2026, 10, 1))
+        let layout = ListLayout(blocks: [block(ListGroup.day(AppFixtures.date(2026, 9, 23)), 2), block(october, 2)])
         let plan = layout.dropPlan(pointerY: layout.contentHeight + 500, dragging: UUID())
-        XCTAssertEqual(plan?.group, .section(.someday))
+        XCTAssertEqual(plan?.group, october)
         XCTAssertEqual(plan?.index, 2)
     }
 

@@ -3,7 +3,7 @@ import XCTest
 @testable import TickCore
 
 /// Today is a lens: which tasks the Today view shows, in what order, how its rows move,
-/// what the badge counts, and what Upcoming and the sidebar show beside it.
+/// what the badge counts, and what the sidebar shows beside it.
 ///
 /// Pinned to Tuesday 22 September 2026, 10:00 in Los Angeles.
 @MainActor
@@ -228,25 +228,11 @@ final class TodayLensTests: XCTestCase {
         XCTAssertEqual(store.openTodayCount, 4)
         XCTAssertEqual(store.openCountOnScreen, 0, "a search's footer counts its results")
         store.filterText = ""
-        store.destination = .upcoming
-        XCTAssertEqual(store.openCountOnScreen, 1, "tomorrow's")
+        store.destination = .scheduled
+        XCTAssertEqual(store.openCountOnScreen, 2, "tomorrow's, and the one due tomorrow")
     }
 
-    // MARK: - Upcoming and the sidebar
-
-    func testUpcomingLeavesOutWhatTodayShows() {
-        let store = store([
-            task("today", due: today),
-            task("tomorrow", due: Fixtures.date(2026, 9, 23)),
-            task("next week, deadline Thursday", due: Fixtures.date(2026, 9, 28), deadline: Fixtures.date(2026, 9, 24)),
-            task("next month", due: Fixtures.date(2026, 10, 20)),
-            task("someday"),
-        ])
-        store.destination = .upcoming
-        XCTAssertEqual(store.groupedTasks().map(\.group),
-                       [.day(Fixtures.date(2026, 9, 23)), .month(Fixtures.date(2026, 10, 1)), .section(.someday)])
-        XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.title), ["tomorrow", "next month", "someday"])
-    }
+    // MARK: - The sidebar
 
     func testTheSidebarListsEveryTagAndEveryRecordAlphabeticallyWithOpenCounts() {
         let parent = task("essay #school", due: today)
@@ -268,7 +254,7 @@ final class TodayLensTests: XCTestCase {
     }
 
     func testTheListOnScreenRoundTripsThroughItsStoredForm() {
-        for destination in [Destination.today, .upcoming, .page("japan-trip")] {
+        for destination in [Destination.today, .scheduled, .page("japan-trip")] {
             XCTAssertEqual(Destination(rawValue: destination.rawValue), destination)
         }
         XCTAssertNil(Destination(rawValue: "page:Not A Tag"))

@@ -160,7 +160,7 @@ final class PageControllerTests: XCTestCase {
         XCTAssertFalse(controller.canPerform(.clearDone), "Today's Done is not on screen")
         controller.perform(.clearDone)
         XCTAssertEqual(controller.store.tasks.count, 2)
-        controller.perform(.show(.upcoming))
+        controller.perform(.show(.scheduled))
         XCTAssertFalse(controller.canPerform(.clearDone))
     }
 
@@ -177,7 +177,7 @@ final class PageControllerTests: XCTestCase {
 
     // MARK: - Numbered pages
 
-    func testCommandThreeToNineOpenThePagesWithARecordInSidebarOrder() {
+    func testCommandFourToNineOpenThePagesWithARecordInSidebarOrder() {
         let controller = makeController(tasks: [AppFixtures.task("water plants #home")])
         let store = controller.store
         store.createPage(tag: "reading", title: "Reading")
@@ -185,14 +185,24 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(controller.numberedPages, ["essay", "reading"], "a tag with no record has no number")
 
         XCTAssertTrue(controller.handle(.letter("4", .command)))
+        XCTAssertEqual(store.destination, .page("essay"), "Cmd-4 is the first page")
+        XCTAssertTrue(controller.handle(.letter("5", .command)))
         XCTAssertEqual(store.destination, .page("reading"))
-        XCTAssertFalse(controller.canPerform(.showPage(number: 5)), "there is no fifth")
-        XCTAssertFalse(controller.handle(.letter("5", .command)))
+        XCTAssertFalse(controller.canPerform(.showPage(number: 6)), "there is no third page")
+        XCTAssertFalse(controller.handle(.letter("6", .command)))
         XCTAssertEqual(store.destination, .page("reading"))
+        XCTAssertTrue(controller.handle(.letter("3", .command)))
+        XCTAssertEqual(store.destination, .scheduled, "Cmd-3 is Scheduled, never a page")
+
+        // Six pages at most have a number: Cmd-4 to Cmd-9.
+        for tag in ["p1", "p2", "p3", "p4", "p5"] { store.createPage(tag: tag, title: nil) }
+        XCTAssertEqual(controller.numberedPages, ["essay", "p1", "p2", "p3", "p4", "p5"])
+        XCTAssertTrue(controller.handle(.letter("9", .command)))
+        XCTAssertEqual(store.destination, .page("p5"))
 
         // A new tag sorting first moves no number.
         store.add(title: "aaa #aardvark", dueAt: nil, hasTime: false)
-        XCTAssertEqual(controller.numberedPages, ["essay", "reading"])
+        XCTAssertEqual(controller.numberedPages, ["essay", "p1", "p2", "p3", "p4", "p5"])
     }
 
     // MARK: - Capture inside a page
@@ -225,10 +235,10 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(added?.dueAt, AppFixtures.date(2026, 9, 25))
     }
 
-    func testQuickCaptureLeavesAPageForToday() {
+    func testQuickCaptureLeavesAPageForTheInbox() {
         let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
         controller.perform(.show(.page("school")))
         controller.summonCapture()
-        XCTAssertEqual(controller.store.destination, .today)
+        XCTAssertEqual(controller.store.destination, .inbox)
     }
 }

@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TickCore
 
-/// The sidebar: Today with its open count, Upcoming, then every page, a New Page row, and
-/// the sync status line at the bottom.
+/// The sidebar: Today and the Inbox with their open counts, Scheduled, then every page, a
+/// New Page row, and the sync status line at the bottom.
 ///
 /// It takes the keyboard only for the name field New Page and Rename open: lists are
 /// reached with the mouse and `Cmd-1` through `Cmd-9`, so the list keeps every key the
@@ -19,8 +19,9 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: Theme.sidebarRowSpacing) {
-                    row(.today, title: "Today", symbol: "sun.max", count: store.openTodayCount)
-                    row(.upcoming, title: "Upcoming", symbol: "calendar", count: nil)
+                    row(.today, title: "Today", symbol: "sun.max", key: 1, count: store.openTodayCount)
+                    row(.inbox, title: "Inbox", symbol: "tray", key: 2, count: store.openInboxCount)
+                    row(.scheduled, title: "Scheduled", symbol: "calendar", key: 3, count: nil)
                     pages
                 }
                 .padding(.horizontal, Theme.sidebarInsetX)
@@ -69,7 +70,7 @@ struct SidebarView: View {
             .padding(.top, Theme.sidebarGroupTopPadding)
             .padding(.bottom, Theme.sidebarGroupBottomPadding)
             .accessibilityAddTraits(.isHeader)
-        let numbers = Dictionary(uniqueKeysWithValues: controller.numberedPages.enumerated().map { ($1, $0 + 3) })
+        let numbers = Dictionary(uniqueKeysWithValues: controller.numberedPages.enumerated().map { ($1, $0 + KeyRouter.pageNumbers.lowerBound) })
         ForEach(listed) { page in
             if controller.pageNaming == .rename(page.tag) {
                 nameField(dot: page.tag)
@@ -166,9 +167,11 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: Today and Upcoming
+    // MARK: Today, Inbox and Scheduled
 
-    private func row(_ destination: Destination, title: String, symbol: String, count: Int?) -> some View {
+    /// While Command is held the row shows its key, `⌘1` to `⌘3`, in place of its count,
+    /// as the numbered pages do.
+    private func row(_ destination: Destination, title: String, symbol: String, key: Int, count: Int?) -> some View {
         SidebarRow(
             isSelected: store.destination == destination,
             isEnabled: controller.canPerform(.show(destination)) || store.destination == destination,
@@ -180,7 +183,7 @@ struct SidebarView: View {
                     .frame(width: Theme.sidebarIconSize)
             },
             title: title,
-            count: count.flatMap { $0 > 0 ? "\($0)" : nil }
+            count: controller.isCommandHeld ? "⌘\(key)" : count.flatMap { $0 > 0 ? "\($0)" : nil }
         )
     }
 }

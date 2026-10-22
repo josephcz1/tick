@@ -55,7 +55,7 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
     let description: String
     let bindings: [ShortcutBinding]
     /// `true` when the bindings run in order and the sheet draws only the first and the
-    /// last, `⌘3 to ⌘9`. Every one of them is still held to its action.
+    /// last, `⌘4 to ⌘9`. Every one of them is still held to its action.
     var isRange = false
 
     var id: String { "\(group.rawValue)|\(description)" }
@@ -99,12 +99,13 @@ enum ShortcutGuide {
         entry(.movingAround, "Move up or down in section",
               bind(KeyChord(.upArrow, .command), .moveWithinSection(delta: -1)),
               bind(KeyChord(.downArrow, .command), .moveWithinSection(delta: 1))),
-        entry(.movingAround, "Today or Upcoming",
+        entry(.movingAround, "Today, Inbox or Scheduled",
               bind(.letter("1", .command), .show(.today), in: ShortcutContext.allCases),
-              bind(.letter("2", .command), .show(.upcoming), in: ShortcutContext.allCases)),
+              bind(.letter("2", .command), .show(.inbox), in: ShortcutContext.allCases),
+              bind(.letter("3", .command), .show(.scheduled), in: ShortcutContext.allCases)),
         ShortcutEntry(
             group: .movingAround, description: "A numbered page",
-            bindings: (3...9).map { bind(.letter(Character("\($0)"), .command), .showPage(number: $0), in: ShortcutContext.allCases) },
+            bindings: KeyRouter.pageNumbers.map { bind(.letter(Character("\($0)"), .command), .showPage(number: $0), in: ShortcutContext.allCases) },
             isRange: true),
         entry(.movingAround, "Show or hide the sidebar",
               bind(.letter("s", [.control, .command]), .toggleSidebar, in: ShortcutContext.allCases)),

@@ -115,7 +115,7 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertTrue(controller.isFilterActive)
         XCTAssertEqual(store.filterText, "matching")
         XCTAssertEqual(store.focus, .capturing)
-        XCTAssertEqual(store.tasks(in: .someday), [task])
+        XCTAssertEqual(store.tasks(in: .undated), [task])
         controller.setFocus(.browsing)
         controller.perform(.beginFilter)
         XCTAssertTrue(controller.isFilterActive)

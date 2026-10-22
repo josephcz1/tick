@@ -69,14 +69,35 @@ extension TaskStore {
         todayGroups()[group] ?? []
     }
 
+    // MARK: - The Inbox
+
+    /// The Inbox's rows, not filtered: its open tasks by hand, so new captures land at the
+    /// bottom in the order they were added, then the ones ticked off today in the order
+    /// they were; and its Done, what was ticked off on an earlier day.
+    func inboxGroups() -> (rows: [Task], done: [Task]) {
+        let start = sectionDate
+        var rows: [Task] = []
+        var done: [Task] = []
+        for task in listRows() where task.isUndated && tags(of: task).isEmpty {
+            if let completed = task.completedAt, completed < start { done.append(task) } else { rows.append(task) }
+        }
+        return (rows.sorted(by: Sectioning.isOrderedBefore), done.sorted(by: Sectioning.isOrderedBefore))
+    }
+
+    /// How many open tasks the Inbox holds: what the sidebar counts beside it.
+    public var openInboxCount: Int {
+        listRows().lazy.filter { !$0.isCompleted && $0.isUndated && self.tags(of: $0).isEmpty }.count
+    }
+
     // MARK: - Views
 
     /// Every visible group with its rows, top to bottom: what the list renders for
     /// ``destination``, narrowed by ``filterText``.
     ///
     /// - Today: one group, then Done collapsed at the bottom.
-    /// - Upcoming: a group per day through seven days out, a group per month, then
-    ///   Someday, leaving out whatever Today shows. Empty groups are left out.
+    /// - The Inbox: one group, then Done.
+    /// - Scheduled: a group per day through seven days out, then a group per month. Empty
+    ///   groups are left out.
     /// - A page: its tasks, then Done.
     ///
     /// While a search holds text it replaces all of these with the matches from every list:
@@ -90,8 +111,13 @@ extension TaskStore {
             let done = todayDoneRows()
             if !done.isEmpty { result.append((.section(.done), done)) }
             return result
-        case .upcoming:
-            return upcomingGroups(query: query)
+        case .inbox:
+            let inbox = inboxGroups()
+            var result: [(group: ListGroup, tasks: [Task])] = [(.inbox, inbox.rows)]
+            if !inbox.done.isEmpty { result.append((.section(.done), inbox.done)) }
+            return result
+        case .scheduled:
+            return scheduledGroups(query: query)
         case .page(let tag):
             let dayWindow = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
             var open: [Task] = []
@@ -114,8 +140,11 @@ extension TaskStore {
         case .today:
             if todayGroup(of: task) != nil { return .section(.today) }
             return section == .done ? .section(.done) : nil
-        case .upcoming:
-            return upcomingGroup(of: task)
+        case .inbox:
+            guard task.isUndated, tags(of: task).isEmpty else { return nil }
+            return section == .done ? .section(.done) : .inbox
+        case .scheduled:
+            return scheduledGroup(of: task)
         case .page(let tag):
             guard tags(of: task).contains(tag) else { return nil }
             return section == .done ? .section(.done) : .page(tag)
@@ -157,8 +186,10 @@ extension TaskStore {
         switch destination {
         case .today:
             return openTodayCount
-        case .upcoming:
-            return upcomingGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
+        case .inbox:
+            return openInboxCount
+        case .scheduled:
+            return scheduledGroups(query: .everything).reduce(0) { $0 + $1.tasks.lazy.filter { !$0.isCompleted }.count }
         case .page(let tag):
             return listRows().lazy.filter { !$0.isCompleted && self.tags(of: $0).contains(tag) }.count
         }
@@ -188,36 +219,53 @@ extension TaskStore {
     /// Move a task to `index` among `group`'s open rows, counted after taking it out.
     ///
     /// Within its own group a drop only reorders and never touches the date. Under another
-    /// group it also takes that group's drop date (``dropDate(for:)``) as one undo step.
-    /// Completed rows are ordered by when they were completed, so moving one does nothing.
-    /// See ``moveInToday(_:toIndex:)`` for the Today view's own rules.
+    /// of Scheduled's groups it also takes that group's drop date (``dropDate(for:)``) as
+    /// one undo step. No drop takes a date away, so a row never leaves the list it was
+    /// dragged in. Completed rows are ordered by when they were completed, so moving one
+    /// does nothing. See ``moveInToday(_:toIndex:)`` for the Today view's own rules.
     public func move(_ id: UUID, toIndex index: Int, in group: ListGroup) {
         guard let task = task(id: id), !task.isCompleted else { return }
         switch group {
         case .section(.today):
             moveInToday(id, toIndex: index)
-        case .page(let tag):
-            guard tags(of: task).contains(tag) else { return }
-            let peers = groupedTasks().first { $0.group == group }?.tasks.filter { !$0.isCompleted && $0.id != id } ?? []
+        case .inbox, .page:
+            // Only the Inbox's own rows and the page's own tasks reorder here.
+            let rows = openRowsByHand(of: group)
+            guard rows.contains(where: { $0.id == id }) else { return }
+            let peers = rows.filter { $0.id != id }
             perform(reorder(task, among: peers, at: min(max(0, index), peers.count)))
-        case .day, .month, .section(.someday):
-            moveInUpcoming(id, toIndex: index, in: group)
+        case .day, .month:
+            moveInScheduled(id, toIndex: index, in: group)
         case .section:
             return
         }
     }
 
     /// `Cmd-Up` / `Cmd-Down`: move a row one step within its group in the list on screen,
-    /// re-dating it when it crosses into the group next to it. Only open rows move.
+    /// re-dating it when it crosses into the group next to it in Scheduled. Only open rows
+    /// move.
     public func moveWithinSection(_ id: UUID, by delta: Int) {
         guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
         switch destination {
         case .today: moveInToday(id, by: delta)
-        case .upcoming: moveInUpcoming(id, by: delta)
-        case .page(let tag):
-            let rows = groupedTasks().first { $0.group == .page(tag) }?.tasks.filter { !$0.isCompleted } ?? []
+        case .scheduled: moveInScheduled(id, by: delta)
+        case .inbox, .page:
+            let group: ListGroup = destination.pageTag.map(ListGroup.page) ?? .inbox
+            let rows = openRowsByHand(of: group)
             guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + delta) else { return }
             perform(reorder(task, among: rows.filter { $0.id != id }, at: index + delta))
+        }
+    }
+
+    /// The open rows of the Inbox or of a page, in the order it shows them, not filtered.
+    private func openRowsByHand(of group: ListGroup) -> [Task] {
+        switch group {
+        case .inbox:
+            return inboxGroups().rows.filter { !$0.isCompleted }
+        case .page(let tag):
+            return listRows().filter { !$0.isCompleted && tags(of: $0).contains(tag) }.sorted(by: Sectioning.isOrderedBefore)
+        default:
+            return []
         }
     }
 

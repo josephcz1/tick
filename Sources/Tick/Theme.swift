@@ -101,7 +101,7 @@ enum Theme {
     /// "Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace."
     ///
     /// The one deliberate piece of structure in an otherwise soft design: it sits at a
-    /// fixed x on every row, including Someday rows, which show a dim clickable dash.
+    /// fixed x on every row, including rows with no date, which show a dim clickable dash.
     static let dateColumnWidth: CGFloat = 76
     static let dateFontSize: CGFloat = 11.5
 
@@ -206,7 +206,7 @@ enum Theme {
     static let notesHeight: CGFloat = 150
     static let notesFontSize: CGFloat = rowTitleSize
     static let notesPadding: CGFloat = 10
-    /// The icon a row shows when it has notes. Quiet: tertiary grey, like a Someday dash.
+    /// The icon a row shows when it has notes. Quiet: tertiary grey, like an undated row's dash.
     static let notesIconSize: CGFloat = 10.5
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
@@ -513,7 +513,7 @@ enum DateColumn {
         case primary
         /// Secondary text: any other date.
         case secondary
-        /// Tertiary: Someday's dash, a row with neither a day nor a deadline.
+        /// Tertiary: the dash of a row with neither a day nor a deadline.
         case tertiary
     }
 
@@ -525,7 +525,7 @@ enum DateColumn {
     private static func emphasis(of task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Emphasis {
         if isPastDue(task, state: state, now: now, calendar: calendar) { return .pastDue }
         if state == .dueToday, !task.isCompleted { return .primary }
-        return task.isSomeday && task.deadlineAt == nil ? .tertiary : .secondary
+        return task.isUndated ? .tertiary : .secondary
     }
 
     /// `true` when the date is past-due red: a time already passed today, or a missed
@@ -575,7 +575,7 @@ enum DateColumn {
 
     /// A group's header: its title, and the date beside it when the title does not say it.
     ///
-    /// Upcoming's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
+    /// Scheduled's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
     /// read `October`, with the year when it is not this one.
     static func header(for group: ListGroup, now: Date, calendar: Calendar) -> (title: String, date: String?) {
         switch group {
@@ -590,7 +590,7 @@ enum DateColumn {
         case .month(let month):
             let sameYear = calendar.isDate(month, equalTo: now, toGranularity: .year)
             return (formatter(template: sameYear ? "LLLL" : "LLLLyyyy", calendar: calendar).string(from: month), nil)
-        case .page:
+        case .inbox, .page:
             return (group.title, nil)
         }
     }

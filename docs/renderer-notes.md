@@ -104,7 +104,7 @@ Every one of those needs a pointer or the keyboard, and the remaining numbers ab
 Current test and instrumentation coverage, including unmeasured budgets, is owned by [performance-contract.md](performance-contract.md).
 
 What *is* covered by tests, since the merge gave the app target one:
-`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the Someday dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).
+`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).
 Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately

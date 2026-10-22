@@ -29,7 +29,7 @@ public enum Sectioning {
     /// | ``Section/tomorrow`` | Due tomorrow. |
     /// | ``Section/next7`` | After tomorrow, through seven days from today. Rolling, not the calendar week. |
     /// | ``Section/later`` | Any date beyond seven days out. |
-    /// | ``Section/someday`` | `dueAt == nil`. |
+    /// | ``Section/undated`` | `dueAt == nil`. |
     /// | ``Section/done`` | Completed on an earlier day. |
     ///
     /// A task completed *today* stays in its date section, dimmed, struck through and
@@ -75,7 +75,7 @@ public enum Sectioning {
             // Completed on an *earlier* day. A task completed today stays in its date
             // section, below the open rows, until the next day boundary.
             if let completedAt = task.completedAt, completedAt < today { return .done }
-            guard let dueAt = task.dueAt else { return .someday }
+            guard let dueAt = task.dueAt else { return .undated }
 
             // Today, plus everything carried forward from any earlier day.
             // There is deliberately no Overdue section.
@@ -102,7 +102,7 @@ public enum Sectioning {
     /// The date shown next to the section header, or `nil` for headers that show none.
     ///
     /// Only the two single-day sections resolve to a date; ``Section/next7`` and
-    /// ``Section/later`` span a range, and ``Section/someday`` and ``Section/done``
+    /// ``Section/later`` span a range, and ``Section/undated`` and ``Section/done``
     /// have no date at all.
     public static func headerDate(for section: Section, now: Date, calendar: Calendar) -> Date? {
         let today = calendar.startOfDay(for: now)
@@ -111,7 +111,7 @@ public enum Sectioning {
             return today
         case .tomorrow:
             return calendar.date(byAdding: .day, value: 1, to: today)
-        case .next7, .later, .someday, .done:
+        case .next7, .later, .undated, .done:
             return nil
         }
     }

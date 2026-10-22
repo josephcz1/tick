@@ -169,16 +169,43 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 3, "the Today view's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
-    /// Upcoming's read: the day sections less what Today shows. About 1.2 sorts; bounded
-    /// under 3.
-    func testUpcomingsGroupingAtFiveThousandTasksFitsInAFrame() {
+    /// Scheduled's read: the tasks dated after today, by day and by month. About 1.2
+    /// sorts; bounded under 3.
+    func testScheduledsGroupingAtFiveThousandTasksFitsInAFrame() {
         let store = Fixtures.store(tasks: lensSeeds())
-        store.destination = .upcoming
+        store.destination = .scheduled
         _ = store.groupedTasks()
         var rows = 0
         let cost = costInSorts(of: store) { rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count } }
-        XCTAssertEqual(rows, 5_000 - 2_840)
-        XCTAssertLessThan(cost.sorts, 3, "Upcoming's read took \(cost.elapsed), \(cost.sorts) sorts")
+        XCTAssertEqual(rows, 9 * 250, "the nine days after today, whatever Today shows for a deadline")
+        XCTAssertLessThan(cost.sorts, 3, "Scheduled's read took \(cost.elapsed), \(cost.sorts) sorts")
+    }
+
+    /// The Inbox's read and its sidebar count: every task with no date and no tag, half the
+    /// list here, sorted once, with a tenth of them ticked off on an earlier day in Done.
+    /// About 0.6 sorts; bounded under 3, as the other lists are.
+    func testTheInboxAtFiveThousandTasksFitsInAFrame() {
+        let seeds: [TickTask] = (0..<5_000).map { index in
+            guard index % 2 == 0 else {
+                let due = Fixtures.date(2026, 9, 12 + index % 20)
+                return Fixtures.task(title: "task \(index) #course\(index % 20)", dueAt: due, plannedFor: due,
+                                     sortKey: Double(index) * SortKey.gap)
+            }
+            return Fixtures.task(title: "thought \(index)", completedAt: index % 20 == 0 ? Fixtures.date(2026, 9, 21) : nil,
+                                 sortKey: Double(5_000 - index) * SortKey.gap)
+        }
+        let store = Fixtures.store(tasks: seeds)
+        store.destination = .inbox
+        _ = store.groupedTasks()
+        var rows = 0
+        var open = 0
+        let cost = costInSorts(of: store) {
+            rows = store.groupedTasks().reduce(0) { $0 + $1.tasks.count }
+            open = store.openInboxCount
+        }
+        XCTAssertEqual(rows, 2_500)
+        XCTAssertEqual(open, 2_250)
+        XCTAssertLessThan(cost.sorts, 3, "the Inbox's read took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
     /// The sidebar's pages: every task's tags from the store's tag index, counted per tag.

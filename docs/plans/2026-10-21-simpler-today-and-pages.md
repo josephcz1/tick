@@ -142,5 +142,24 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   a ticked-off task that carries a tag is still never hidden after seven days, since a page's Done and Delete Page still need its whole history;
   the page evidence now also shows Rename's field and the renamed header, so New Page, Rename and Delete Page all have frames.
 - 2026-10-21, slice 1 review: the preview database an earlier build of this branch wrote holds page sync keys and outbox rows this build no longer reads, so Slice 6's reseed must replace it outright and the new build must never open it; the notes text view's `onMoveUpFromTop` is now always given, so Slice 4, which rewrites the notes box, makes it non-optional.
+- 2026-10-21, slice 2, decisions the plan left open:
+  `before` names the last day before the day it says for every form a day takes (a weekday, `this` or `next` with one, `tomorrow`, `next week`, the weekends, a month and day, a slash date, `in 3 days`, and a detector date with a year), so `before oct 1` is due 30 September, and never earlier than today, so `before today` and `before tomorrow` are both due today rather than missed at once;
+  a `before` phrase with a time keeps that time as the deadline (`before 5pm` is due at 5 PM today, `before friday 3pm` at 3 PM Friday, `before in 2 hours` two hours from now), since the time already says when;
+  the date popover's field reads `before` the same way;
+  Quick Capture shows the Inbox instead of Today, since a thought with no date words lands there and should land on screen, never in a page chosen days ago;
+  the chip says `Inbox` for undated text with no tag, the page's name for undated text with a tag (`School`), and the day or deadline as before otherwise, so it always names where the task goes;
+  the placeholder says `Add to Inbox…` in the Inbox and keeps `What needs doing?` in Today and Scheduled, where the words decide;
+  a capture that lands in a list other than the one on screen is not selected, so no key acts on a row out of sight;
+  the Inbox orders its open rows by `sort_key`, so captures land at the bottom in the order added and a drag or `Cmd-Up` / `Cmd-Down` reorders them, as a page's do;
+  its Done shows its tasks ticked off on an earlier day, which Today's Done still holds too, so Clear stays on Today's alone and clears them from both;
+  the Inbox has an `INBOX` header with its open count, as Today has, and says `Nothing in the Inbox` when empty; Scheduled says `Nothing scheduled`;
+  Scheduled holds exactly the tasks with a day after today, or with no day and a deadline after today, so a task Today shows for a deadline close by is under its day in Scheduled too, while a task planned for today with a deadline next week is Today's alone; a search shows a task in both once, under Today;
+  Scheduled keeps no count in the sidebar, as Upcoming had none;
+  with Someday gone, no drop gives a row no date, and `Cmd-Down` from a month always steps to the next month, so nothing dragged or stepped in Scheduled leaves it without intent;
+  `Destination` is stored as `inbox` and `scheduled`, and a remembered `upcoming`, which only a preview of this branch wrote, restores to Scheduled;
+  the six date buckets keep their sixth for a task with no day, renamed from `someday` to `undated` (`No Date`), and `Task.isSomeday` became `isUndated`, true with neither a day nor a deadline, which is what the dim dash means;
+  the View menu lists Today, Inbox and Scheduled with `Cmd-1` to `Cmd-3`; the numbered pages have no menu items, as before;
+  while `Command` is held, Today, Inbox and Scheduled show `⌘1` to `⌘3` in place of their counts, as the numbered pages show theirs, so every key the sidebar answers to is on screen;
+  resident memory was not measured again with the Inbox drawn, so the 67 MB in `docs/performance-contract.md` covers Today, Scheduled and a page only.
 
 ## Learnings

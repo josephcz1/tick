@@ -121,7 +121,7 @@ final class DueDateParserTests: XCTestCase {
             Row("water the plants TOMORROW", "water the plants", day(9, 23)),
             Row("water the plants tmr", "water the plants", day(9, 23)),
             Row("water the plants tmrw", "water the plants", day(9, 23)),
-            Row("water the plants before tomorrow", "water the plants", day(9, 23), deadline: true),
+            Row("water the plants before tomorrow", "water the plants", day(9, 22), deadline: true),
             Row("water the plants tonight", "water the plants", at(9, 22, 20), time: true),
             Row("water the plants Tonight", "water the plants", at(9, 22, 20), time: true),
             Row("drinks tonight at 9", "drinks", at(9, 22, 21), time: true),
@@ -379,7 +379,7 @@ final class DueDateParserTests: XCTestCase {
             Row("ship it on friday", "ship it", day(9, 25)),
             Row("ship it at friday", "ship it", day(9, 25)),
             Row("ship it due friday", "ship it", day(9, 25), deadline: true),
-            Row("ship it before friday", "ship it", day(9, 25), deadline: true),
+            Row("ship it before friday", "ship it", day(9, 24), deadline: true),
             Row("ship it @ friday", "ship it", day(9, 25)),
             Row("email bob @ 3pm", "email bob", at(9, 22, 15), time: true),
             Row("email bob @3pm", "email bob", at(9, 22, 15), time: true),
@@ -509,6 +509,86 @@ final class DueDateParserTests: XCTestCase {
         ])
         // A date buried further back than six tokens is left alone.
         check([Row(none: "friday 3pm is when alpha beta gamma delta epsilon zeta happens")])
+    }
+
+    // MARK: - What the words mean
+
+    /// The simpler plan's table, row by row: no date words means no date; `today`,
+    /// `tomorrow`, a weekday or `next week` name the day to do it; `by` and `due` name the
+    /// deadline; `before` names the day before as the deadline.
+    func testWhatTheWordsMean() {
+        check([
+            Row(none: "call mom"),
+            Row("call mom today", "call mom", day(9, 22)),
+            Row("call mom tomorrow", "call mom", day(9, 23)),
+            Row("call mom thursday", "call mom", day(9, 24)),
+            Row("call mom next week", "call mom", day(9, 28)),
+            Row("essay by friday", "essay", day(9, 25), deadline: true),
+            Row("essay due friday", "essay", day(9, 25), deadline: true),
+            Row("essay by tomorrow", "essay", day(9, 23), deadline: true),
+            Row("essay before thursday", "essay", day(9, 23), deadline: true),
+        ])
+        let none = parser.parse("call mom", now: Fixtures.now)
+        XCTAssertNil(none.dueAt)
+        XCTAssertNil(none.deadline, "no date words means no deadline either")
+    }
+
+    /// `before` names the last day before the one it says, for every form a day takes,
+    /// across month, year and daylight saving edges, never earlier than today; a phrase
+    /// with a time keeps that time as the deadline.
+    func testBeforeNamesTheDayBeforeForEveryFormOfDay() {
+        check([
+            Row("essay before thursday", "essay", day(9, 23), deadline: true),
+            Row("essay before thu", "essay", day(9, 23), deadline: true),
+            Row("essay before this thursday", "essay", day(9, 23), deadline: true),
+            Row("essay before next thursday", "essay", day(9, 30), deadline: true),
+            Row("essay before next week", "essay", day(9, 27), deadline: true),
+            Row("essay before this weekend", "essay", day(9, 25), deadline: true),
+            Row("essay before next weekend", "essay", day(10, 2), deadline: true),
+            Row("essay before oct 15", "essay", day(10, 14), deadline: true),
+            Row("essay before 15 oct", "essay", day(10, 14), deadline: true),
+            Row("essay before 15/10", "essay", day(10, 14), deadline: true),
+            Row("essay before oct 1", "essay", day(9, 30), deadline: true),
+            Row("essay before jan 1", "essay", day(12, 31), deadline: true),
+            Row("essay before in 3 days", "essay", day(9, 24), deadline: true),
+            Row("essay before in 2 weeks", "essay", day(10, 5), deadline: true),
+            // The day before today or tomorrow is no earlier than today.
+            Row("essay before tomorrow", "essay", day(9, 22), deadline: true),
+            Row("essay before today", "essay", day(9, 22), deadline: true),
+            // A time already says when: it is the deadline's time, on its own day.
+            Row("essay before 5pm", "essay", at(9, 22, 17), time: true, deadline: true),
+            Row("essay before noon", "essay", at(9, 22, 12), time: true, deadline: true),
+            Row("essay before tonight", "essay", at(9, 22, 20), time: true, deadline: true),
+            Row("essay before friday 3pm", "essay", at(9, 25, 15), time: true, deadline: true),
+            Row("essay before thursday morning", "essay", at(9, 24, 9), time: true, deadline: true),
+            Row("essay before in 2 hours", "essay", at(9, 22, 12), time: true, deadline: true),
+            // The detector's dates, with a year, too.
+            Row("essay before October 15, 2026", "essay", day(10, 14), deadline: true),
+            // Tags at the end are stepped over as for any phrase.
+            Row("essay before thursday #school", "essay #school", day(9, 23), deadline: true),
+        ])
+        // Spring forward: Sunday 8 March 2026 is 23 hours long, and the day before Monday
+        // is still that Sunday.
+        check([Row("essay before monday", "essay", day(3, 8), deadline: true)], now: Fixtures.date(2026, 3, 6, 10))
+        // Fall back: Sunday 1 November 2026 is 25 hours long.
+        check([Row("essay before monday", "essay", day(11, 1), deadline: true)], now: Fixtures.date(2026, 10, 30, 10))
+    }
+
+    /// The popover's field reads `before` the same way.
+    func testThePopoversFieldReadsBeforeAsTheDayBefore() {
+        let cases: [(String, Date, Bool, UInt)] = [
+            ("before thursday", day(9, 23), false, #line),
+            ("before oct 15", day(10, 14), false, #line),
+            ("before tomorrow", day(9, 22), false, #line),
+            ("before 5pm", at(9, 22, 17), true, #line),
+            ("before October 15, 2026", day(10, 14), false, #line),
+            ("by thursday", day(9, 24), false, #line),
+        ]
+        for (input, date, hasTime, line) in cases {
+            let phrase = parser.parsePhrase(input, now: Fixtures.now)
+            XCTAssertEqual(phrase?.date, ResolvedDate(date: date, hasTime: hasTime), input, line: line)
+            XCTAssertEqual(phrase?.isDeadline, true, input, line: line)
+        }
     }
 
     // MARK: - parsePhrase

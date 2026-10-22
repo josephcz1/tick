@@ -64,8 +64,8 @@ final class StepsTests: XCTestCase {
         XCTAssertEqual(store.sidebarPages().first?.openCount, 1)
         store.destination = .page("school")
         XCTAssertEqual(store.groupedTasks().flatMap(\.tasks).map(\.id), [essay.id])
-        store.destination = .upcoming
-        XCTAssertTrue(store.groupedTasks().isEmpty, "an undated step is not Someday's")
+        store.destination = .scheduled
+        XCTAssertTrue(store.groupedTasks().isEmpty, "an undated step is not the Inbox's")
         XCTAssertEqual(store.stepProgress(of: essay.id).total, 4)
     }
 
@@ -142,8 +142,8 @@ final class StepsTests: XCTestCase {
         var step = orphan
         step.parentID = UUID()
         let store = store([step])
-        store.destination = .upcoming
-        XCTAssertEqual(store.groupedTasks().map(\.group), [.section(.someday)])
+        store.destination = .inbox
+        XCTAssertEqual(store.groupedTasks().map(\.group), [.inbox])
         XCTAssertEqual(titles(store.groupedTasks().first?.tasks ?? []), ["draft the intro"])
         XCTAssertTrue(store.isListRow(step))
     }
@@ -174,7 +174,7 @@ final class StepsTests: XCTestCase {
         try await store.load()
         XCTAssertEqual(Set(titles(store.tasks)), ["history essay #school", "outline"],
                        "the old untagged task is hidden and its step with it, never shown as an orphan")
-        store.destination = .upcoming
+        store.destination = .scheduled
         XCTAssertTrue(store.groupedTasks().isEmpty)
         XCTAssertEqual(try database.loadAll().count, 4)
     }

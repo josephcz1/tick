@@ -233,7 +233,7 @@ final class AppController {
         // Today's Done is the only one Clear Done empties, so it is offered only there.
         case .clearDone: return store.destination == .today && !store.isSearching && store.hasTodayDoneRows
         case .show(.page(let tag)): return store.takenPageTags.contains(tag)
-        case .showPage(let number): return numberedPages.indices.contains(number - 3)
+        case .showPage(let number): return numberedPages.indices.contains(number - KeyRouter.pageNumbers.lowerBound)
         case .renamePage, .deletePage: return store.destination.pageTag != nil
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
@@ -325,7 +325,7 @@ final class AppController {
             isSidebarVisible.toggle()
 
         case .showPage(let number):
-            show(.page(numberedPages[number - 3]))
+            show(.page(numberedPages[number - KeyRouter.pageNumbers.lowerBound]))
 
         case .newPage:
             beginNaming(.new)
@@ -427,28 +427,12 @@ final class AppController {
     /// The live parse of whatever is in the capture field right now.
     ///
     /// Recomputed on every keystroke, which is the 4 ms budget in the performance
-    /// contract. The chip resolves this through ``captureDestination(for:)``.
+    /// contract. The chip says where it lands through ``captureChipText(for:)``.
     var capturePreview: DueDateParse {
         let signpost = OSSignpostID(log: TickLog.signposts)
         os_signpost(.begin, log: TickLog.signposts, name: "capture.parse", signpostID: signpost)
         defer { os_signpost(.end, log: TickLog.signposts, name: "capture.parse", signpostID: signpost) }
         return store.parser.parse(captureText, now: store.now)
-    }
-
-    /// Where a capture lands: the parsed date, or, when the text named none, today, or no
-    /// date at all inside a page or when it named only a deadline.
-    ///
-    /// A thought typed with no date into Today or Upcoming is something to do now, not
-    /// something to file away; Someday is still one `X` away on the new row. One typed into
-    /// a page belongs to the page and stays undated there. One with a deadline
-    /// (`by friday`) shows up as the deadline nears, so it needs no day of its own.
-    /// `Option-Return` takes this path too, since verbatim means "do not parse the title",
-    /// not "do not schedule it".
-    func captureDestination(for parse: DueDateParse) -> ResolvedDate? {
-        if let resolved = parse.resolved { return resolved }
-        if parse.deadline != nil { return nil }
-        if case .page = store.destination { return nil }
-        return ResolvedDate(date: store.calendar.startOfDay(for: store.now), hasTime: false)
     }
 
     /// The date the row opening the popover currently holds, in the popover's mode.
@@ -652,7 +636,7 @@ final class AppController {
 
     // MARK: Views and tags
 
-    /// Show one list: `Cmd-1`, `Cmd-2`, the View menu or a click in the sidebar.
+    /// Show one list: `Cmd-1` to `Cmd-9`, the View menu or a click in the sidebar.
     ///
     /// Whatever the window was in the middle of settles first, as a row click does: an
     /// open inline edit is committed and a popover closed, saving the notes box. A
@@ -676,10 +660,10 @@ final class AppController {
 
     // MARK: Pages
 
-    /// The pages `Cmd-3` through `Cmd-9` open, in order: the first seven pages in the
+    /// The pages `Cmd-4` through `Cmd-9` open, in order: the first six pages in the
     /// sidebar that have a record of their own, so a new `#tag` never moves a shortcut.
     var numberedPages: [String] {
-        Array(store.sidebarPages().filter(\.hasRecord).prefix(7).map(\.tag))
+        Array(store.sidebarPages().filter(\.hasRecord).prefix(KeyRouter.pageNumbers.count).map(\.tag))
     }
 
     /// Open the sidebar's name field for a new page or a rename, taking the keyboard.
@@ -902,11 +886,16 @@ final class AppController {
         defer { os_signpost(.end, log: TickLog.signposts, name: "capture.commit", signpostID: signpost) }
 
         touch()
-        let destination = captureDestination(for: parse)
-        let task = store.add(title: captureTitle(for: parse), dueAt: destination?.date, hasTime: destination?.hasTime ?? false,
+        // Dates come only from the words, whatever list is on screen: text that names no
+        // day has none, and lands in the Inbox, or in its page when it carries a tag.
+        // `Option-Return` names none, since verbatim means "do not read the title".
+        let task = store.add(title: captureTitle(for: parse), dueAt: parse.dueAt, hasTime: parse.hasTime,
                              deadline: parse.deadline)
         captureText = ""
-        store.selectedTaskID = task.id
+        // The new row is selected where the list shows it. A capture that lands in another
+        // list leaves the selection alone, so no key ever acts on a row that is not on
+        // screen; the chip said where it went, and the sidebar counts it there.
+        if store.group(of: task) != nil { store.selectedTaskID = task.id }
         // Return adds and keeps focus, so the next thought can go straight in.
         transition(.captureCommitted)
     }
@@ -918,16 +907,17 @@ final class AppController {
         return "\(parse.title) #\(tag)"
     }
 
-    /// What the capture chip says: where the text lands. The day for Today and Upcoming
-    /// (`Today`, `Fri`), or the deadline (`due Fri`); the page inside one (`School`), with
-    /// the day or deadline when the text names one (`School · Fri`, `School · due Fri`).
+    /// What the capture chip says: where the text lands. Outside a page, the day its words
+    /// name (`Today`, `Fri`) or the deadline (`due Fri`), and with neither, the page its tag
+    /// files it into (`School`) or else `Inbox`. Inside a page, the page, with the day or
+    /// deadline when the text names one (`School · Fri`, `School · due Fri`).
     func captureChipText(for parse: DueDateParse) -> String {
         let day = parse.deadline.map { "due " + InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
-            ?? captureDestination(for: parse).map {
-                InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar)
-            }
-        guard case .page(let tag) = store.destination else { return day ?? "" }
+            ?? parse.resolved.map { InputDateFormatting.resolved($0, now: store.now, calendar: store.calendar) }
+        let tag = store.destination.pageTag ?? Tags.names(in: parse.title).first
+        guard let tag else { return day ?? "Inbox" }
         let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
+        guard store.destination.pageTag != nil else { return day ?? name }
         return day.map { "\(name) · \($0)" } ?? name
     }
 
@@ -1004,9 +994,9 @@ final class AppController {
         cancelPageName()
         pageToDelete = nil
         if store.focus.editingTaskID != nil { perform(.commitInlineEdit) }
-        // A thought captured from another app lands in Today, never silently in a list
-        // chosen days ago, so Today is what the window shows.
-        if store.destination != .today { show(.today) }
+        // A thought captured from another app with no date lands in the Inbox, never
+        // silently in a page chosen days ago, so the Inbox is what the window shows.
+        if store.destination != .inbox { show(.inbox) }
         perform(.focusCapture)
     }
 
@@ -1184,7 +1174,8 @@ struct TickCommands: Commands {
 
         CommandGroup(before: .toolbar) {
             item("Today", .show(.today), key: "1")
-            item("Upcoming", .show(.upcoming), key: "2")
+            item("Inbox", .show(.inbox), key: "2")
+            item("Scheduled", .show(.scheduled), key: "3")
             Divider()
             item(controller.isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar, key: "s", modifiers: [.control, .command])
             Divider()

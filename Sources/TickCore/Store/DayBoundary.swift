@@ -103,7 +103,7 @@ public enum DayBoundary {
     ///
     /// An open task due before today is carried to today. A completed task was carried
     /// until the day it was completed, so one due before that day sits on that day.
-    /// Someday tasks are never carried.
+    /// A task with no day is never carried.
     public static func carryDay(of task: Task, now: Date, calendar: Calendar) -> Date? {
         carryDay(of: task, today: calendar.startOfDay(for: now), calendar: calendar)
     }

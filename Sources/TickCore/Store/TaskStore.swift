@@ -499,7 +499,7 @@ public final class TaskStore {
     //
     // Each builds a Command, applies it, registers undo and enqueues the writes.
 
-    /// Add a task from a parse without applying a capture destination default.
+    /// Add a task from a parse: the day and the deadline its words name, and nothing else.
     ///
     /// The new task's `plannedFor` is set to its `dueAt`, so it starts at zero carried days.
     /// Its `sortKey` places it chronologically among its section's peers.
@@ -509,8 +509,8 @@ public final class TaskStore {
         add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime, deadline: parse.deadline)
     }
 
-    /// Add a task from explicit values. Capture callers resolve their destination
-    /// in `AppController.captureDestination(for:)` before calling this overload.
+    /// Add a task from explicit values. Capture adds the page's tag on screen to the title
+    /// in `AppController.captureTitle(for:)` before calling this overload.
     @discardableResult
     public func add(
         title: String, dueAt: Date? = nil, hasTime: Bool = false, deadline: ResolvedDate? = nil, notes: String? = nil
@@ -558,7 +558,7 @@ public final class TaskStore {
     /// re-parse moved the date.
     ///
     /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
-    /// Passing `nil` clears the date (Someday) and is what ``clearDate(_:)`` calls.
+    /// Passing `nil` clears the day and is what ``clearDate(_:)`` calls.
     ///
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
@@ -583,7 +583,8 @@ public final class TaskStore {
         )
     }
 
-    /// Clear the date, sending the task to Someday. The `X` key.
+    /// Clear the day to do it. The `X` key. A task left with no deadline either goes to
+    /// the Inbox, or lives only in its pages when it carries a tag.
     public func clearDate(_ id: UUID) {
         reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
     }

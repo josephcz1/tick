@@ -11,7 +11,7 @@ import Foundation
 public struct Reschedule: Command {
     /// The three date columns that move together.
     public struct Schedule: Hashable, Sendable {
-        /// `nil` means Someday.
+        /// `nil` means no day to do it.
         public var dueAt: Date?
 
         /// `false` for an all-day task.

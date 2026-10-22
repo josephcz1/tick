@@ -34,7 +34,7 @@ final class OpenTodayCountTests: XCTestCase {
             Fixtures.task(title: "done yesterday", dueAt: Fixtures.date(2026, 9, 21), completedAt: Fixtures.date(2026, 9, 21, 12, 0)),
             Fixtures.task(title: "tomorrow", dueAt: tomorrow),
             Fixtures.task(title: "later", dueAt: Fixtures.date(2026, 10, 30)),
-            Fixtures.task(title: "someday"),
+            Fixtures.task(title: "undated"),
         ]
         let store = Fixtures.store(tasks: rows)
         XCTAssertEqual(store.openTodayCount, 4)
@@ -60,7 +60,7 @@ final class OpenTodayCountTests: XCTestCase {
         let (store, undo) = makeStore()
         store.add(title: "today", dueAt: today)
         store.add(title: "tomorrow", dueAt: tomorrow)
-        store.add(title: "someday")
+        store.add(title: "undated")
         XCTAssertEqual(store.openTodayCount, 1)
 
         undo.undo()

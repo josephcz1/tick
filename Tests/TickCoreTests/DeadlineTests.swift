@@ -40,10 +40,10 @@ final class DeadlineTests: XCTestCase {
         let cases: [(String, String, ResolvedDate)] = [
             ("essay by friday", "essay", allDay(2026, 9, 25)),
             ("essay due friday", "essay", allDay(2026, 9, 25)),
-            ("essay before friday", "essay", allDay(2026, 9, 25)),
+            ("essay before friday", "essay", allDay(2026, 9, 24)),
             ("essay by friday 3pm", "essay", timed(2026, 9, 25, 15)),
             ("essay due fri at 9am", "essay", timed(2026, 9, 25, 9)),
-            ("essay before oct 15", "essay", allDay(2026, 10, 15)),
+            ("essay before oct 15", "essay", allDay(2026, 10, 14)),
             ("submit by 5pm", "submit", timed(2026, 9, 22, 17)),
             ("submit due tomorrow", "submit", allDay(2026, 9, 23)),
             ("rent due in 2 weeks", "rent", allDay(2026, 10, 6)),
@@ -258,12 +258,12 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(store.todayDoneRows().map(\.id), [done.id])
     }
 
-    func testUpcomingFilesADeadlineOnlyRowUnderItsDeadlinesDay() {
+    func testScheduledFilesADeadlineOnlyRowUnderItsDeadlinesDay() {
         let saturday = task("essay #school", deadline: allDay(2026, 9, 26))
         let november = task("application", deadline: allDay(2026, 11, 2))
         let both = task("draft", due: Fixtures.date(2026, 9, 24), deadline: allDay(2026, 10, 20))
         let store = store([saturday, november, both])
-        store.destination = .upcoming
+        store.destination = .scheduled
         let groups = store.groupedTasks()
         XCTAssertEqual(groups.map(\.group), [
             .day(Fixtures.date(2026, 9, 24)), .day(Fixtures.date(2026, 9, 26)), .month(Fixtures.date(2026, 11, 1)),
@@ -282,11 +282,13 @@ final class DeadlineTests: XCTestCase {
         XCTAssertEqual(groups.last?.group, .page("school"), "the undated one lives in its page")
     }
 
-    func testDroppingADeadlineOnlyRowOnSomedayChangesNothing() {
+    /// No drop takes a date away: a deadline-only row dropped on the Inbox's group stays
+    /// where it was.
+    func testDroppingADeadlineOnlyRowOnTheInboxChangesNothing() {
         let essay = task("essay", deadline: allDay(2026, 9, 30))
         let store = store([essay])
-        store.destination = .upcoming
-        store.move(essay.id, toIndex: 0, in: .section(.someday))
+        store.destination = .scheduled
+        store.move(essay.id, toIndex: 0, in: .inbox)
         XCTAssertEqual(store.task(id: essay.id), essay)
         XCTAssertFalse(undo.canUndo, "and records nothing")
     }
@@ -304,7 +306,7 @@ final class DeadlineTests: XCTestCase {
         var second = task("reading", due: Fixtures.date(2026, 9, 26))
         second.sortKey = 1
         let store = store([first, second])
-        store.destination = .upcoming
+        store.destination = .scheduled
         store.move(first.id, toIndex: 1, in: .day(Fixtures.date(2026, 9, 26)))
         XCTAssertNil(store.task(id: first.id)?.dueAt, "a reorder within its own day is only a reorder")
         XCTAssertEqual(store.groupedTasks().first?.tasks.map(\.title), ["reading", "essay"])

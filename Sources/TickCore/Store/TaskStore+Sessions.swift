@@ -9,8 +9,11 @@ import Foundation
 extension TaskStore {
     /// The session this Mac's timer is running, or `nil`. It survives a quit, a crash and
     /// a relaunch, running from the same start, since it is a row like any other.
+    ///
+    /// Read from ``runningHereIDs``, not by walking every session, since the menu bar
+    /// reads it once a second. Should more than one run here, the newest is the one.
     public var runningSession: StudySession? {
-        sessions.values.filter { $0.timedHere && $0.isRunning }.max { $0.startedAt < $1.startedAt }
+        runningHereIDs.lazy.compactMap { self.sessions[$0] }.max { $0.startedAt < $1.startedAt }
     }
 
     /// Start a session now, in `page`'s class (a page's tag, or `nil` for none) as

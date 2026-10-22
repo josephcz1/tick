@@ -195,5 +195,9 @@ Evidence: a day's session list and the edit sheet, light and dark.
   receipt for 4(b): the c9ee402 build, in a temporary checkout, read all 41 lines, the snapshot and the `device.json` of `Tests/Fixtures/format3` as `unsupported("format version 3")`, and a format 2 Mac pulling them said "Update Tick on this Mac to sync." and read nothing;
   older tests that wrote the next format as a literal 3 now say `SyncWire.version + 1`, so the next format bump leaves them alone.
   Left for slice 5: a session left running with no Mac timing it, such as one whose delete the other Mac undid after this Mac had started another, runs on until it is deleted, and slice 5 decides whether an edit may end it.
+- 2026-10-21, slice 0 review: the running session is kept as an index of the sessions running here, which every change to a session keeps in step, rather than found by a scan of every session, since the menu bar reads it once a second and the Study view holds up to 5,000 sessions.
+  An overruled session edit, one a newer stamp already merged beats, has its own two-Mac test that the losing Mac shows the winner in memory and on disk.
+  Left for Slice 5, which must settle it: a session left running with no Mac timing it, because another Mac undid its delete or the database was rebuilt, and whether an edit may end such a session.
+  Left for Slice 1's clock tests, which must decide it: a session whose end comes before its start because the Mac's clock was set back is discarded today as shorter than 30 seconds.
 
 ## Learnings

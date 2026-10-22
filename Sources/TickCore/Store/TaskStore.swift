@@ -80,6 +80,18 @@ public final class TaskStore {
     /// sessions are small, and every total reads them all.
     public private(set) var sessions: [UUID: StudySession] = [:]
 
+    /// The ids of the sessions this Mac's timer is running: what ``runningSession`` reads,
+    /// so the menu bar's reading once a second never walks every session.
+    ///
+    /// The session primitives and the load are the only writers of ``sessions`` and keep
+    /// this in step, so every path that changes a session - an intent, an undo or a redo,
+    /// a load, a merge from the other Mac - moves it.
+    /// It holds one id at most in normal use, since starting a session ends the one
+    /// running here first.
+    /// Observed, so a view reading ``runningSession`` hears a session start or stop even
+    /// when none was running.
+    private(set) var runningHereIDs: Set<UUID> = []
+
     /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
     public private(set) var tagColors: TagColors
@@ -313,7 +325,7 @@ public final class TaskStore {
         }
         replaceAll(Array(merged.values))
         pages = mergedPages
-        sessions = mergedSessions
+        replaceAllSessions(mergedSessions)
         colorPageTags(Array(mergedPages.keys))
         hydrationChanges = nil
         leaveVanishedPage()
@@ -1206,12 +1218,33 @@ public final class TaskStore {
     /// Insert or replace a study session in memory.
     public func upsertSession(_ session: StudySession) {
         sessions[session.id] = session
+        noteRunningHere(session.id, session.timedHere && session.isRunning)
     }
 
     /// Remove a study session from memory, returning it.
     @discardableResult
     public func removeSession(id: UUID) -> StudySession? {
-        sessions.removeValue(forKey: id)
+        let removed = sessions.removeValue(forKey: id)
+        noteRunningHere(id, false)
+        return removed
+    }
+
+    /// Replace every study session in memory, as a load does.
+    private func replaceAllSessions(_ newSessions: [UUID: StudySession]) {
+        sessions = newSessions
+        runningHereIDs = Set(newSessions.values.lazy.filter { $0.timedHere && $0.isRunning }.map(\.id))
+    }
+
+    /// Keep ``runningHereIDs`` in step with one session, writing it only when the session
+    /// joins or leaves, so an edit to a running session does not tell observers the set
+    /// changed.
+    private func noteRunningHere(_ id: UUID, _ isRunningHere: Bool) {
+        guard runningHereIDs.contains(id) != isRunningHere else { return }
+        if isRunningHere {
+            runningHereIDs.insert(id)
+        } else {
+            runningHereIDs.remove(id)
+        }
     }
 
     func applySectionContext(_ context: Sectioning.DayContext) {

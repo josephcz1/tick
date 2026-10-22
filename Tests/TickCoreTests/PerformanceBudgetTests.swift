@@ -251,6 +251,43 @@ final class PerformanceBudgetTests: XCTestCase {
         XCTAssertLessThan(cost.sorts, 2, "the sidebar's pages took \(cost.elapsed), \(cost.sorts) sorts")
     }
 
+    // MARK: - The running session among 5,000 sessions
+
+    /// Done means 7 bounds the Study view at 5,000 sessions, and the menu bar reads the
+    /// running one once a second.
+    /// The read is a look in the store's index of the sessions running here, not a walk of
+    /// every session, which is what each read used to cost.
+    /// Ten reads cost about a thirtieth of one walk; held under one walk, where ten walks
+    /// would cost ten.
+    func testReadingTheRunningSessionAmongFiveThousandSessionsWalksNone() {
+        let store = Fixtures.store()
+        for index in 0..<4_997 {
+            let start = Fixtures.now.addingTimeInterval(Double(index - 5_000) * 3_600)
+            store.upsertSession(StudySession(kind: .study, startedAt: start, endedAt: start.addingTimeInterval(1_800),
+                                             createdAt: start, updatedAt: start, timedHere: index.isMultiple(of: 2)))
+        }
+        // Two running here, the newest the one, and a newer one the other Mac is timing.
+        let older = StudySession(kind: .study, startedAt: Fixtures.now.addingTimeInterval(-600), createdAt: Fixtures.now,
+                                 updatedAt: Fixtures.now, timedHere: true)
+        let newest = StudySession(kind: .homework, startedAt: Fixtures.now.addingTimeInterval(-300), createdAt: Fixtures.now,
+                                  updatedAt: Fixtures.now, timedHere: true)
+        let elsewhere = StudySession(kind: .study, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        for session in [older, newest, elsewhere] {
+            store.upsertSession(session)
+        }
+        XCTAssertEqual(store.sessions.count, 5_000)
+
+        var found: StudySession?
+        var reads = Duration.seconds(1_000)
+        var walk = Duration.seconds(1_000)
+        for _ in 0..<9 {
+            reads = min(reads, time { for _ in 0..<10 { found = store.runningSession } })
+            walk = min(walk, time { _ = store.sessions.values.filter { $0.timedHere && $0.isRunning }.max { $0.startedAt < $1.startedAt } })
+        }
+        XCTAssertEqual(found, newest)
+        XCTAssertLessThan(reads / walk, 1, "ten reads took \(reads), one walk of the sessions \(walk)")
+    }
+
     // MARK: - Importing a batch from the other Mac
 
     /// A thousand changes from the other Mac arriving at once into a 5,000-task list are

@@ -113,6 +113,28 @@ final class StudySessionTests: XCTestCase {
         XCTAssertEqual(store.sessions[theirs.id], theirs)
     }
 
+    /// The menu bar shows ``TaskStore/runningSession``, and must hear a session start when
+    /// none was running and hear it stop.
+    func testAViewReadingTheRunningSessionHearsItStartAndStop() async throws {
+        let (store, _) = try makeStore()
+        try await store.load()
+        XCTAssertTrue(heardChange(to: store) { _ = store.startSession(page: "history", kind: .study) }, "a start")
+        advance(store, by: 600)
+        XCTAssertTrue(heardChange(to: store) { store.endRunningSession() }, "an end")
+    }
+
+    /// Whether `work` changed something a read of `store.runningSession` depends on.
+    private func heardChange(to store: TaskStore, _ work: () -> Void) -> Bool {
+        let heard = Heard()
+        withObservationTracking {
+            _ = store.runningSession
+        } onChange: {
+            heard.value = true
+        }
+        work()
+        return heard.value
+    }
+
     // MARK: - A short session is discarded
 
     func testASessionShorterThanThirtySecondsIsDiscardedWhenItEnds() async throws {
@@ -287,4 +309,9 @@ final class StudySessionTests: XCTestCase {
                 """)
         })
     }
+}
+
+/// What an observation callback heard.
+private final class Heard: @unchecked Sendable {
+    var value = false
 }

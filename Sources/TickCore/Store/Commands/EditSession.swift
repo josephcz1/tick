@@ -61,6 +61,21 @@ public struct EditSession: Command {
             for field in fields {
                 field.assign(field.value(of: session), to: &current)
             }
+            // The other Mac may have moved the other end since, as when it moved the start
+            // of a session whose Stop is redone here: should the two no longer fit, the
+            // interval this command saw goes back whole, so no undo or redo ever ends a
+            // session before it starts.
+            if !fields.isDisjoint(with: SessionField.interval), current.hasConflictingTimes, !session.hasConflictingTimes {
+                for field in SessionField.interval {
+                    field.assign(field.value(of: session), to: &current)
+                }
+            }
+            // Undoing the Stop of a session the other Mac has since brought back running,
+            // after this Mac's timer moved on, gives it back to the timer once that is free,
+            // as a session brought back while the timer is free is taken back.
+            if session.timedHere, current.isRunning, !current.timedHere, store.runningHereIDs.subtracting([id]).isEmpty {
+                current.timedHere = true
+            }
             current.updatedAt = session.updatedAt
             store.upsertSession(current)
             return [.upsertSession(current, .user(fields))]

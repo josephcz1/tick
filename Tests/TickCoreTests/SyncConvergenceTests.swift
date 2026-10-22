@@ -8,12 +8,15 @@ import XCTest
 /// clearing deadlines, adding, editing, moving, ticking and deleting steps (and deleting
 /// tasks that have them) through their own rows' keys, starting, pausing, resuming and
 /// stopping the study timer, editing and deleting study sessions, undo, redo, clocks
-/// running on and rolling past midnight - with deliveries between them at random points,
-/// partial, late and repeated. After a final full delivery both Macs hold the same synced
-/// state, it equals the reference model of Joseph's rules over every op either Mac made,
-/// every row on screen and on disk is the carry rule applied to that state, every session
-/// on screen and on disk is that state's, no session in it ends before it starts, and
-/// neither Mac runs more than one session of its own.
+/// running on, rolling past midnight and being set, which the timer follows - with
+/// deliveries between them at random points, partial, late and repeated. After a final
+/// full delivery both Macs hold the same synced state, it equals the reference model of
+/// Joseph's rules over every op either Mac made, every row on screen and on disk is the
+/// carry rule applied to that state, every session on screen and on disk is that state's
+/// (but for the start of a session a Mac's timer runs, which a clock follow may have moved
+/// there and not sent yet), no session in it ends before it starts, and neither Mac runs
+/// more than one session of its own. Then both timers stop, which sends any such start,
+/// and after one more delivery every session is the merged state's to the second.
 ///
 /// Until slice 3a, deliveries cross in memory (``TwoMacs``); slice 3a runs the same
 /// histories through a shared folder.
@@ -40,27 +43,35 @@ final class SyncConvergenceTests: XCTestCase {
                 try await history.step(using: &random)
             }
             try await settle(macs)
-            try assertConverged(macs, seed: seed)
+            try assertConverged(macs, seed: seed, allowingUnsentStarts: true)
+            for mac in [macs.a, macs.b] { mac.store.stopTimer() }
+            try await macs.sync()
+            try await macs.sync()
+            try assertConverged(macs, seed: seed, allowingUnsentStarts: false)
         }
     }
 
     /// Both clocks to the same noon on the day after the later one, rolled, then every op
-    /// delivered both ways.
+    /// delivered both ways. Getting there is time passing, not the clock being set.
     private func settle(_ macs: TwoMacs) async throws {
         let later = max(macs.a.store.now, macs.b.store.now)
         let calendar = Fixtures.calendar
         let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: later)) ?? later
         let noon = calendar.date(byAdding: .hour, value: 12, to: nextDay) ?? nextDay
         for mac in [macs.a, macs.b] {
-            mac.store.clock = FixedClock(now: noon, calendar: calendar)
+            let setting = (mac.store.clock as? FixedClock)?.timeSetting ?? 0
+            mac.store.clock = FixedClock(now: noon, calendar: calendar, timeSetting: setting)
             mac.store.rollDayForwardIfNeeded()
         }
         try await macs.sync()
         try await macs.sync()
     }
 
-    private func assertConverged(_ macs: TwoMacs, seed: UInt64) throws {
-        let label = "seed \(seed)"
+    /// - Parameter allowingUnsentStarts: `true` while timers may still run: the session a
+    ///   Mac's timer runs may then show a start the clock follow moved there and has not
+    ///   sent yet, which its next start and end will carry.
+    private func assertConverged(_ macs: TwoMacs, seed: UInt64, allowingUnsentStarts: Bool) throws {
+        let label = "seed \(seed)\(allowingUnsentStarts ? "" : ", timers stopped")"
         XCTAssertEqual(macs.a.replica.state, macs.b.replica.state, "\(label): the Macs' synced states differ")
 
         let reference = ReferenceModel(macs.a.log + macs.b.log)
@@ -108,7 +119,14 @@ final class SyncConvergenceTests: XCTestCase {
         for mac in [macs.a, macs.b] {
             let running = mac.store.sessions.values.filter { $0.timedHere && $0.isRunning }
             XCTAssertLessThanOrEqual(running.count, 1, "\(label): \(mac.name) runs \(running.count) sessions of its own")
-            let shownSessions = mac.store.sessions.mapValues { ignoringLocalState($0) }
+            let shownSessions = mac.store.sessions.mapValues { session in
+                var shown = ignoringLocalState(session)
+                if allowingUnsentStarts, session.timedHere, session.isRunning,
+                   let merged = expectedSessions[session.id], merged.isRunning {
+                    shown.startedAt = merged.startedAt
+                }
+                return shown
+            }
             XCTAssertEqual(shownSessions, expectedSessions, "\(label): \(mac.name) shows other sessions")
             let sessionsOnDisk = try Dictionary(uniqueKeysWithValues: mac.database.loadSessions().map { ($0.id, $0) })
             XCTAssertEqual(sessionsOnDisk, mac.store.sessions, "\(label): \(mac.name)'s disk holds other sessions than it shows")
@@ -240,6 +258,29 @@ struct RandomHistory {
         other.store.editSession(theirs)
     }
 
+    /// Stop on `mac` racing an edit of the same session's start on `other`, which still
+    /// sees it running and moves its start up to an hour either way. When the edit is the
+    /// later, it brings the session back running, and `mac`'s timer takes it back only
+    /// while it runs nothing else. The session is one `mac`'s timer runs and `other` holds
+    /// running, or, when there is none, one `mac` starts now and hands `other` first.
+    private mutating func raceStopAgainstAStartEdit(of mac: SimulatedMac, against other: SimulatedMac,
+                                                    using random: inout StoreRandom) async throws {
+        func shared() -> StudySession? {
+            guard let mine = mac.store.runningSession, let theirs = other.store.sessions[mine.id], theirs.isRunning else { return nil }
+            return theirs
+        }
+        if shared() == nil {
+            guard mac.store.startTimer(page: nil, kind: .study) != nil else { return }
+            mac.advance(by: TimeInterval(Int.random(in: 1...90, using: &random)) * 60)
+            try await macs.deliver(from: mac, to: other)
+        }
+        guard var theirs = shared() else { return }
+        mac.store.stopTimer()
+        theirs.startedAt = theirs.startedAt.addingTimeInterval(TimeInterval(Int.random(in: -60...60, using: &random)) * 60)
+        trace.append("\(mac.name) stops \(theirs.id); \(other.name) moves its start to \(theirs.startedAt)")
+        other.store.editSession(theirs)
+    }
+
     mutating func step(using random: inout StoreRandom) async throws {
         let mac = Bool.random(using: &random) ? macs.a : macs.b
         let other = mac === macs.a ? macs.b : macs.a
@@ -267,7 +308,7 @@ struct RandomHistory {
             Bool.random(using: &random) ? .study : .homework
         }
 
-        let kind = Int.random(in: 0..<40, using: &random)
+        let kind = Int.random(in: 0..<42, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -399,6 +440,16 @@ struct RandomHistory {
             let end = store.now.addingTimeInterval(-TimeInterval(Int.random(in: 0...600, using: &random)) * 60)
             let start = end.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
             store.addSession(page: pickClass(), kind: pickKind(), start: start, end: end)
+        case 40:
+            // The Mac's clock is set, by seconds or by hours either way, and the timer
+            // follows it, as the app does when the system says the clock changed.
+            guard let clock = store.clock as? FixedClock else { return }
+            let sizes: [TimeInterval] = [2, 59, 600, 3_600, 3 * 3_600]
+            let size = sizes[Int.random(in: 0..<sizes.count, using: &random)]
+            store.clock = clock.settingTime(by: Bool.random(using: &random) ? size : -size)
+            store.rollDayForwardIfNeeded()
+        case 41:
+            try await raceStopAgainstAStartEdit(of: mac, against: other, using: &random)
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

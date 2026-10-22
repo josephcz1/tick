@@ -972,7 +972,8 @@ public final class TaskStore {
         let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
         // An edit that lost to a newer stamp already merged shows the winner instead,
         // saved after the edit it replaces.
-        let winners = settle(sync.overruled) + settlePages(sync.overruledPages) + settleSessions(sync.overruledSessions)
+        let winners = settle(sync.overruled) + settlePages(sync.overruledPages)
+            + settleSessions(sync.overruledSessions, newIntervals: sync.overruledIntervals)
         persist(changes + winners, sync: sync)
         if !sync.ops.isEmpty { didQueueSyncWork?() }
         // An undo or redo can delete a task the other Mac has since given steps.

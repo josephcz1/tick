@@ -38,6 +38,10 @@ struct SessionDraft: Equatable {
     var end: Date?
     /// `nil` for a session that had an end when the editor opened, and for time to add.
     let running: Running?
+    /// The start as the editor opened on it, `nil` for time to add: a start left as it was
+    /// is no change, so the running session keeps a start the clock follow moved while the
+    /// editor was open (``TaskStore/followClockSetting()``).
+    var openedStart: Date?
 
     var isAddingTime: Bool { target == .newTime }
 
@@ -47,7 +51,7 @@ struct SessionDraft: Equatable {
         let running: Running? = !session.isRunning ? nil
             : store.isRunningHere(session) ? .here : .elsewhere(timedByNoMac: store.isTimedByNoMac(session))
         return SessionDraft(target: .session(session.id), pageTag: session.pageTag, kind: session.kind,
-                            start: session.startedAt, end: session.endedAt, running: running)
+                            start: session.startedAt, end: session.endedAt, running: running, openedStart: session.startedAt)
     }
 
     /// The draft for adding time on the day holding `day`: the hour up to now on that day's
@@ -76,7 +80,7 @@ struct SessionDraft: Equatable {
             guard var session = store.sessions[id] else { return nil }
             session.pageTag = pageTag
             session.kind = kind
-            session.startedAt = start
+            if start != openedStart { session.startedAt = start }
             // A session this Mac is timing keeps whatever end it has now: none, or the one
             // Stop gave it while the editor was open.
             if running != .here { session.endedAt = end ?? session.endedAt }

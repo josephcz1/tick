@@ -8,11 +8,40 @@ import XCTest
 /// real Tick's timer is timing, and keeps every other row and column as it was.
 ///
 /// Never touches either Tick's own database or defaults: the source, the copy and both
-/// defaults domains are the test's own, removed by its teardown.
+/// defaults domains are the test's own, removed by its teardown, which runs however the
+/// test ends; a run killed before its teardown leaves its domains behind, and the next
+/// run removes them.
 @MainActor
 final class SeedPreviewTests: XCTestCase {
+    /// How long the script may take, compiling included, before the test gives up on it:
+    /// it takes a few seconds, so this is reached only by a script that hangs.
+    nonisolated private static let scriptTimeout: TimeInterval = 120
+
+    /// The start of every defaults domain these tests make.
+    nonisolated private static let domainPrefix = "tick-seed-preview-test."
+
     private var repository: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    nonisolated private static var preferences: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences", isDirectory: true)
+    }
+
+    /// Remove the defaults files an earlier run left behind, when it was killed before its
+    /// teardown ran: only these tests' own, and only ones too old to belong to a run still
+    /// going.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: Self.preferences, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let old = Date().addingTimeInterval(-10 * Self.scriptTimeout)
+        for file in files where file.lastPathComponent.hasPrefix(Self.domainPrefix) && file.pathExtension == "plist" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            guard modified < old else { continue }
+            UserDefaults.standard.removePersistentDomain(forName: file.deletingPathExtension().lastPathComponent)
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     private func temporaryFolder() throws -> URL {
@@ -22,33 +51,40 @@ final class SeedPreviewTests: XCTestCase {
         return folder
     }
 
-    /// A defaults domain of the test's own, removed with its file afterwards.
+    /// A defaults domain of the test's own, removed with its file afterwards, however the
+    /// test ends: the teardown is registered before anything can fail.
     private func defaultsDomain(_ name: String) -> String {
-        let domain = "tick-seed-preview-test.\(name).\(UUID().uuidString)"
+        let domain = "\(Self.domainPrefix)\(name).\(UUID().uuidString)"
         addTeardownBlock {
             UserDefaults.standard.removePersistentDomain(forName: domain)
-            let file = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Preferences/\(domain).plist")
-            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: Self.preferences.appendingPathComponent("\(domain).plist"))
         }
         return domain
     }
 
-    /// Runs the script from `source` into `destination`, and returns what it wrote to
-    /// standard error.
+    /// Runs the script from `source` into `destination`, as `make-app.sh` does, and returns
+    /// what it wrote to standard error. A script still running after ``scriptTimeout`` is
+    /// stopped and the test fails saying so, rather than hang the run.
     private func seed(_ source: URL, into destination: URL) throws -> String {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["swift", repository.appendingPathComponent("Scripts/seed-preview.swift").path,
-                             source.path, destination.path, defaultsDomain("source"), defaultsDomain("preview")]
-        let errors = Pipe()
-        process.standardError = errors
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0, said)
-        return said
+        let script = repository.appendingPathComponent("Scripts/seed-preview.swift").path
+        let arguments = ["swift", script, source.path, destination.path, defaultsDomain("source"), defaultsDomain("preview")]
+        let run = try ChildProcess.run(URL(fileURLWithPath: "/usr/bin/xcrun"), arguments, timeout: Self.scriptTimeout)
+        XCTAssertEqual(run.status, 0, run.errors)
+        return run.errors
+    }
+
+    /// The bound itself: a child that outlives it is stopped, and the run throws saying
+    /// how long it waited, what ran and what it had said, in about the bound's time.
+    func testAScriptThatHangsIsStoppedAndFailsSayingSo() throws {
+        let started = Date()
+        XCTAssertThrowsError(try ChildProcess.run(URL(fileURLWithPath: "/bin/sh"),
+                                                  ["-c", "echo still going >&2; exec sleep 60"], timeout: 1)) { error in
+            let message = String(describing: error)
+            XCTAssertTrue(message.contains("still running after 1 s, so it was stopped"), message)
+            XCTAssertTrue(message.contains("/bin/sh"), message)
+            XCTAssertTrue(message.contains("still going"), message)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20, "stopped, not waited out")
     }
 
     /// Every row of `table`, each column as text, ordered by its first column.
@@ -119,5 +155,68 @@ final class SeedPreviewTests: XCTestCase {
         XCTAssertEqual(try rows(Migrations.taskTableName, in: preview), try rows(Migrations.taskTableName, in: source))
         XCTAssertFalse(try DatabaseQueue(path: preview.path).read { try $0.tableExists("study_session") })
         XCTAssertEqual(try rows("sync_record", in: preview), [])
+    }
+}
+
+/// A child process run to its end, or stopped once it has run longer than its bound.
+private enum ChildProcess {
+    struct TimedOut: Error, CustomStringConvertible {
+        let command: String
+        let timeout: TimeInterval
+        let said: String
+
+        var description: String {
+            "\(command) was still running after \(Int(timeout)) s, so it was stopped. It had said: \(said)"
+        }
+    }
+
+    /// What a child wrote to a pipe, gathered on another thread so a full pipe never
+    /// blocks the child.
+    private final class Output: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        let finished = DispatchSemaphore(value: 0)
+
+        func append(_ more: Data) {
+            lock.withLock { data += more }
+        }
+
+        var text: String {
+            lock.withLock { String(decoding: data, as: UTF8.self) }
+        }
+    }
+
+    /// Run `executable` with `arguments`, its standard output discarded, and return its
+    /// exit status and what it wrote to standard error; or, when it is still running after
+    /// `timeout`, stop it (`SIGTERM`, then `SIGKILL` if it will not go) and throw.
+    static func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval) throws -> (status: Int32, errors: String) {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardError = pipe
+        process.standardOutput = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        let output = Output()
+        let reader = pipe.fileHandleForReading
+        try process.run()
+        Thread.detachNewThread {
+            while case let more = reader.availableData, !more.isEmpty { output.append(more) }
+            output.finished.signal()
+        }
+        guard exited.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            if exited.wait(timeout: .now() + 5) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 5)
+            }
+            // What it said so far; a grandchild still holding the pipe must not hang this.
+            _ = output.finished.wait(timeout: .now() + 1)
+            let command = ([executable.path] + arguments).joined(separator: " ")
+            throw TimedOut(command: command, timeout: timeout, said: output.text)
+        }
+        _ = output.finished.wait(timeout: .now() + 5)
+        return (process.terminationStatus, output.text)
     }
 }

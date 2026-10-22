@@ -39,6 +39,10 @@ public struct SyncWrite: Hashable, Sendable {
     /// Study sessions likewise.
     public var overruledSessions: Set<UUID> = []
 
+    /// Among ``overruledSessions``, those whose interval lost (``SessionField/interval``),
+    /// so the row takes the merged start and end, rather than only the other fields.
+    public var overruledIntervals: Set<UUID> = []
+
     public init(
         ops: [SyncEntry] = [],
         records: [UUID: SyncRecord] = [:],
@@ -75,6 +79,7 @@ public struct SyncWrite: Hashable, Sendable {
         overruled.formUnion(later.overruled)
         overruledPages.formUnion(later.overruledPages)
         overruledSessions.formUnion(later.overruledSessions)
+        overruledIntervals.formUnion(later.overruledIntervals)
     }
 }
 
@@ -159,6 +164,7 @@ public final class SyncReplica {
         var overruled: Set<UUID> = []
         var overruledPages: Set<String> = []
         var overruledSessions: Set<UUID> = []
+        var overruledIntervals: Set<UUID> = []
         func send(_ taskID: UUID, _ action: SyncOp.Action) {
             let op = SyncOp(taskID: taskID, action: action, stamp: clock.tick(now: now))
             // Folding an op in that changes nothing means a newer stamp already holds
@@ -183,7 +189,10 @@ public final class SyncReplica {
         }
         func send(session id: UUID, _ action: SessionOp.Action, stamp: SyncStamp? = nil) {
             let op = SessionOp(sessionID: id, action: action, stamp: stamp ?? clock.tick(now: now))
-            if !state.apply(op) { overruledSessions.insert(id) }
+            if !state.apply(op) {
+                overruledSessions.insert(id)
+                if case .set(let field, _) = action, SessionField.interval.contains(field) { overruledIntervals.insert(id) }
+            }
             ops.append(.session(op))
         }
         /// `fields` of `session`, its start and end always together under one stamp
@@ -293,13 +302,17 @@ public final class SyncReplica {
         write.overruled = overruled
         write.overruledPages = overruledPages
         write.overruledSessions = overruledSessions
+        write.overruledIntervals = overruledIntervals
         return write
     }
 
     /// Fold a batch from other Macs into ``state`` and move the clock past every stamp in
     /// it, so this Mac's next edit is later than everything it has seen. Returns the tasks,
-    /// the pages and the study sessions whose records changed.
-    public func receive(_ incoming: SyncIncoming, now: Date) -> (tasks: Set<UUID>, pages: Set<String>, sessions: Set<UUID>) {
+    /// the pages and the study sessions whose records changed, and, among those sessions,
+    /// the ones whose interval changed (``SessionField/interval``): a start or an end the
+    /// other Mac sent that won here.
+    public func receive(_ incoming: SyncIncoming, now: Date)
+        -> (tasks: Set<UUID>, pages: Set<String>, sessions: Set<UUID>, intervals: Set<UUID>) {
         var changed = state.apply(incoming.ops)
         for (id, record) in incoming.records where state.merge(record, for: id) {
             changed.insert(id)
@@ -312,11 +325,18 @@ public final class SyncReplica {
             changedPages.insert(tag)
         }
         var changedSessions: Set<UUID> = []
+        var changedIntervals: Set<UUID> = []
         for op in incoming.sessionOps where state.apply(op) {
             changedSessions.insert(op.sessionID)
+            if case .set(let field, _) = op.action, SessionField.interval.contains(field) {
+                changedIntervals.insert(op.sessionID)
+            }
         }
-        for (id, record) in incoming.sessions where state.merge(record, forSession: id) {
+        for (id, record) in incoming.sessions {
+            let before = state[session: id]?.intervalStamps
+            guard state.merge(record, forSession: id) else { continue }
             changedSessions.insert(id)
+            if state[session: id]?.intervalStamps != before { changedIntervals.insert(id) }
         }
         for (tag, choice) in incoming.tagColors {
             if let current = tagColors[tag] {
@@ -331,7 +351,7 @@ public final class SyncReplica {
         if let newest = stamps.max() {
             clock.observe(newest, now: now)
         }
-        return (changed, changedPages, changedSessions)
+        return (changed, changedPages, changedSessions, changedIntervals)
     }
 
     /// Give every task, page and study session sync has not heard in full a record of its

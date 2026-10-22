@@ -137,9 +137,16 @@ extension TaskStore {
     /// sleeps, so sleep is never mistaken for the clock being set: the timer never pauses
     /// on sleep.
     ///
-    /// The move is not an undo step, since the user did not make it, and is sent to the
-    /// other Mac like any change of a start. Sessions already ended stay where they were
-    /// recorded, and the other Mac's are its own.
+    /// The move is not an undo step, since the user did not make it, and it is not sent on
+    /// its own: it is saved here, and the session's next start and end this Mac sends, its
+    /// Pause, Stop, an edit of its times or the end the timer gives it, carries it
+    /// (``SessionField/interval``). Sending it alone would send the session's interval as
+    /// this Mac last saw it, running, under a new stamp, which would bring back running a
+    /// session the other Mac had just given an end it has not heard yet. Until then the
+    /// other Mac shows the start it last heard, and a start or end the other Mac sends
+    /// meanwhile wins whole (``settleSessions(_:newIntervals:)``).
+    /// Sessions already ended stay where they were recorded, and the other Mac's are its
+    /// own.
     /// Runs before every timer intent and whenever the day roll is asked for, which the
     /// app does when the Mac's clock, timezone or day changes and when it wakes.
     public func followClockSetting() {
@@ -195,11 +202,14 @@ extension TaskStore {
         timerSeen = TimerSeen(sessionID: running.id, at: now)
     }
 
-    /// Move a session's start without an undo step, sending the new start to the other Mac.
+    /// Move the start of a session this Mac's timer runs, without an undo step and without
+    /// sending it: the session's next start and end sent from here carry it. A clock being
+    /// set is no decision of the user's, so it never speaks over the other Mac's.
     private func move(_ session: StudySession, startingAt start: Date) {
         var moved = session
         moved.startedAt = start
         moved.updatedAt = now
-        enqueue(EditSession(id: session.id, previous: session, new: moved, fields: [.startedAt], undoName: "").apply(to: self))
+        upsertSession(moved)
+        enqueue([.upsertSession(moved, .local)])
     }
 }

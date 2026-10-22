@@ -369,6 +369,66 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertTrue(running.isRunning)
     }
 
+    // MARK: - A session's start and end, two lines under one stamp
+
+    /// The bytes another Mac writes when it changes a session's times: two `set` lines,
+    /// the start and the end, under one stamp (``SessionField/interval``). Here A, this Mac,
+    /// moved the end of 10:00 to 11:00 to 10:20, while the other Mac moved the start to
+    /// 10:40, which keeps its end at 11:00. Read from the other Mac's log in a real folder,
+    /// the two lines fold in as one interval: both win when their stamp is the later, and
+    /// neither when it is the earlier, so the session never ends before it starts.
+    func testTwoLinesSharingOneStampAreReadAsOneInterval() async throws {
+        for theirsIsLater in [true, false] {
+            let label = theirsIsLater ? "their stamp is the later" : "their stamp is the earlier"
+            let root = try temporaryFolder().appendingPathComponent("Tick Sync", isDirectory: true)
+            let mac = try await SimulatedMac("0123456789abcdef", folder: root)
+            let ten = Fixtures.now.addingTimeInterval(-3 * 3_600)
+            var session = try mac.store.addSession(page: "school", kind: .study, start: ten, end: ten.addingTimeInterval(3_600)).get()
+            session.endedAt = ten.addingTimeInterval(20 * 60)
+            XCTAssertNil(mac.store.editSession(session), label)
+            try await mac.store.flush()
+            let ours = try XCTUnwrap(mac.replica.state[session: session.id]?.fields[.endedAt]?.stamp, label)
+            let wall = ours.wall + (theirsIsLater ? 1_000 : -1_000)
+
+            let device = "f3f3f3f3f3f3f3f3"
+            let generation = "c3c3c3c3c3c3c3c3"
+            let folder = root.appendingPathComponent("devices/\(device)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: formatThree.appendingPathComponent("device.json"),
+                                             to: folder.appendingPathComponent("device.json"))
+            let start = Int(ten.addingTimeInterval(40 * 60).timeIntervalSince1970)
+            let end = Int(ten.addingTimeInterval(3_600).timeIntervalSince1970)
+            let id = session.id.uuidString
+            let bytes = """
+                {"count":0,"device":"\(device)","field":"startedAt","gen":"\(generation)","op":"set","seq":1,\
+                "session":"\(id)","subject":"session","v":3,"value":\(start),"wall":\(wall)}
+                {"count":0,"device":"\(device)","field":"endedAt","gen":"\(generation)","op":"set","seq":2,\
+                "session":"\(id)","subject":"session","v":3,"value":\(end),"wall":\(wall)}
+
+                """
+            try Data(bytes.utf8).write(to: folder.appendingPathComponent("ops-\(generation)-1.jsonl"))
+
+            let read = try await XCTUnwrap(mac.engine).pull()
+            try await mac.store.flush()
+            XCTAssertTrue(read.stopped.isEmpty, label)
+            let record = try XCTUnwrap(mac.replica.state[session: session.id], label)
+            let theirs = SyncStamp(wall: wall, counter: 0, device: SyncDeviceID(rawValue: device))
+            let winner = theirsIsLater ? theirs : ours
+            XCTAssertEqual(record.fields[.startedAt]?.stamp, winner, "\(label): the start")
+            XCTAssertEqual(record.fields[.endedAt]?.stamp, winner, "\(label): the end, under the same stamp")
+            let shown = try XCTUnwrap(mac.store.sessions[session.id], label)
+            if theirsIsLater {
+                XCTAssertEqual(shown.startedAt, ten.addingTimeInterval(40 * 60), label)
+                XCTAssertEqual(shown.endedAt, ten.addingTimeInterval(3_600), label)
+            } else {
+                XCTAssertEqual(shown.startedAt, ten, label)
+                XCTAssertEqual(shown.endedAt, ten.addingTimeInterval(20 * 60), label)
+            }
+            XCTAssertFalse(shown.hasConflictingTimes, "\(label): never ends before it starts")
+            XCTAssertEqual(try mac.database.loadSessions().first { $0.id == session.id }?.endedAt, shown.endedAt, "\(label): on disk")
+        }
+    }
+
     // MARK: - 5: migrating a format 1 database
 
     /// A copy of the fixture database, as it sits on a Mac about to update.

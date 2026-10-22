@@ -106,7 +106,8 @@ extension TaskStore {
         // to this Mac shows the colour the other Mac chose for it.
         let colorsChanged = replica.tagColors != colorsBefore
         if colorsChanged { refreshTagColors() }
-        let rowChanges = settle(changed.tasks) + settlePages(changed.pages) + settleSessions(changed.sessions)
+        let rowChanges = settle(changed.tasks) + settlePages(changed.pages)
+            + settleSessions(changed.sessions, newIntervals: changed.intervals)
         var records: [UUID: SyncRecord] = [:]
         for id in changed.tasks {
             records[id] = replica.state[id]
@@ -218,22 +219,49 @@ extension TaskStore {
     /// session it takes the session back, so the menu bar shows it running and Stop ends
     /// it; once the timer has moved on to another, it runs with no Mac timing it
     /// (``isTimedByNoMac(_:)``), marked so it is given an end, and this Mac never runs two
-    /// sessions of its own.
-    func settleSessions(_ ids: Set<UUID>) -> [TaskChange] {
+    /// sessions of its own. Should one batch bring back several, the timer takes the one
+    /// that started last, then by id, so every run settles them alike.
+    ///
+    /// The session this Mac's timer runs keeps its start when the clock follow has moved
+    /// it here and not sent it yet (``followClockSetting()``), as long as no newer interval
+    /// for it came with these changes: a change of its class or kind leaves the start this
+    /// Mac keeps, while the other Mac's start or end, such as its Set End, wins whole.
+    ///
+    /// - Parameter newIntervals: The sessions among `ids` whose interval the merged state
+    ///   took from elsewhere: heard from the other Mac, or kept over this Mac's own edit.
+    func settleSessions(_ ids: Set<UUID>, newIntervals: Set<UUID>) -> [TaskChange] {
         guard let replica = syncReplica, !ids.isEmpty else { return [] }
         var rowChanges: [TaskChange] = []
-        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
+        // Each key is worked out once, so a snapshot of thousands of sessions sorts cheaply.
+        struct Settled {
+            let id: UUID
+            let record: SessionRecord
+            let start: Double
+            let name: String
+        }
+        var ordered: [Settled] = []
+        for id in ids {
             guard let record = replica.state[session: id] else { continue }
+            let start = record.fields[.startedAt]?.value.number ?? -Double.infinity
+            ordered.append(Settled(id: id, record: record, start: start, name: id.uuidString))
+        }
+        ordered.sort { $0.start != $1.start ? $0.start > $1.start : $0.name < $1.name }
+        for settled in ordered {
+            let (id, record) = (settled.id, settled.record)
             let row = sessions[id]
             if record.isDeleted {
                 if removeSession(id: id) != nil { rowChanges.append(.deleteSession(id: id)) }
                 continue
             }
-            let reopened = row.map { !$0.isRunning && record.fields[.endedAt]?.value == .null } ?? false
+            let mergedIsRunning = record.fields[.endedAt]?.value == .null
+            let reopened = row.map { !$0.isRunning && mergedIsRunning } ?? false
             let timerIsFree = runningHereIDs.subtracting([id]).isEmpty
             let timedHere = (row?.timedHere ?? false) && (!reopened || timerIsFree)
             guard var shown = record.syncedSession(id: id, updatedAt: row?.updatedAt ?? now, timedHere: timedHere)
             else { continue }
+            if let row, row.timedHere, row.isRunning, mergedIsRunning, !newIntervals.contains(id) {
+                shown.startedAt = row.startedAt
+            }
             if let row, shown == row { continue }
             shown.updatedAt = now
             upsertSession(shown)
@@ -253,7 +281,13 @@ extension TaskStore {
             return [.upsertSession(session, .reinsert)]
         }
         if let deletion = record.deletion, deletion.value, deletion.stamp.device != replica.device { return [] }
-        let row = record.session(id: session.id, updatedAt: session.updatedAt, timedHere: session.timedHere)
+        var row = record.session(id: session.id, updatedAt: session.updatedAt, timedHere: session.timedHere)
+        // The session this Mac's timer ran keeps a start the clock follow moved and had not
+        // sent, while the merged interval is still this Mac's own last one: no other Mac's
+        // start or end has come since.
+        if session.timedHere, session.isRunning, row.isRunning, record.fields[.startedAt]?.stamp.device == replica.device {
+            row.startedAt = session.startedAt
+        }
         upsertSession(row)
         return [.upsertSession(row, .reinsert)]
     }

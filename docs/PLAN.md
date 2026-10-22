@@ -83,6 +83,7 @@ At most one session runs on a Mac: starting one first ends the one this Mac is r
 A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so only the Mac that timed a session ends it with its timer, while giving a session an end in its editor reaches the Mac timing it (see [Fixing the record](#fixing-the-record)).
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
 A session's start and end sync as one unit, its interval: every change to either sends both under one stamp, so where the two Macs change one session's times at once the later change's whole interval wins, and the merge never puts one Mac's start with the other's end, which could end a session before it starts though each Mac's own edit was valid; its class and kind still merge field by field.
+The two go to the other Mac in one append, since a publish never ends between two ops that share a stamp.
 Starting, ending, editing, adding and deleting a session are `Command`s with undo, like page changes; the rules an edit keeps are under [Fixing the record](#fixing-the-record).
 The timer, its break and the totals are under [The study timer](#the-study-timer).
 
@@ -616,7 +617,11 @@ Its sessions keep the time that really passed when the Mac's clock is set.
 `TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action, before the menu bar shows the time, and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
 `CLOCK_MONOTONIC` keeps the wall clock's corrected rate, so the clock being kept in time never reads as it being set.
 When the two disagree by 2 seconds or more, the clock was set, and the running session's start and the break's start move by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
-The move is no undo step, and reaches the other Mac like any change of a start; sessions already ended stay where they were recorded.
+The move is no undo step, and it is not sent on its own, since a clock being set is no decision of the user's: sent alone, it would carry the session's interval as this Mac last saw it, running, under a new stamp, and bring back running a session the other Mac had just given an end that this Mac had not heard of yet.
+It is saved in the row, so a relaunch keeps it, and the session's next start and end this Mac sends, its Pause, its Stop or an edit of its times, carry it; until then the other Mac shows the start it last heard.
+A change of class or kind from the other Mac meanwhile leaves the moved start alone, while a start or an end from the other Mac, such as its Set End, wins whole, as the later interval always does.
+Undoing the delete of the running session brings it back from the moved start, while no start or end from the other Mac has come since.
+Sessions already ended stay where they were recorded.
 So a clock set back past a running session's start no longer has its end come before its start: Stop keeps it with the time that passed.
 A clock set back past a running session's start while Tick was not running gives itself away at launch, as a start after now; how long the session ran while Tick was away cannot be known, so it keeps the time it had run when Tick was last seen running and counts on from the launch.
 Tick was last seen at the later of `lastSeenAt`, which a quit writes, and the timer's own sighting of that session, which the menu bar writes once a minute while it runs (`tick.timerSeen`, through `SessionState`), so a crash keeps the time to within a minute.
@@ -719,6 +724,7 @@ A session is changed or deleted from the Study view, and time studied without th
 - Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Kind (Study or Homework), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
   The end is a time of day: before the start's, it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
   Moving the start keeps the end's time of day after the new start; a field left alone keeps its instant to the second, so changing only the class never moves a session.
+  A start left as the editor opened on it is no change, so a start the clock follow moved while the editor was open is kept (see [The study timer](#the-study-timer)).
   The fields are the system's, in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
   Add Time… opens on the hour before now on the day listed, or before the start of the session this Mac is timing, so it overlaps nothing at first.
   While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
@@ -747,6 +753,9 @@ That Mac marks it in the day list and its editor says `Not running on any Mac`; 
 Either Mac ends it by giving it an end in its editor, which reaches the other; the same gives a timer left running on the other Mac an end, and stops that Mac's timer.
 The other Mac's later interval can bring back running a session this Mac's timer timed and has since ended, such as an edit of its start made there before it heard of the Stop, or the undo of an end it gave.
 While this Mac's timer runs no other session it takes the session back, so the menu bar shows it running and Stop ends it; once the timer has moved on to another, the session runs with no Mac timing it, marked so it is given an end, and no Mac ever runs two sessions of its own.
+Should one batch from the other Mac bring back several, the timer takes the one that started last.
+Undoing the Stop of such a session, once the timer is free again, gives it back to the timer.
+An undo or a redo never ends a session before it starts: when the other Mac has moved the other end meanwhile, as when it moved the start of a session whose Stop is then redone here past that start, the interval the command saw goes back whole.
 
 ### Study time
 

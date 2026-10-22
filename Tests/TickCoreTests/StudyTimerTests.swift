@@ -559,7 +559,9 @@ final class StudyTimerTests: XCTestCase {
         XCTAssertEqual(first, continuous, accuracy: max(1, continuous * 1e-5), "counts the time asleep too, as mach_continuous_time does")
     }
 
-    func testTheMovedStartReachesTheOtherMac() async throws {
+    /// The moved start is this Mac's own until the session's next start and end go out:
+    /// the other Mac shows the start it heard until the Stop, which carries the moved one.
+    func testTheMovedStartReachesTheOtherMacWithTheStop() async throws {
         let macs = try await TwoMacs.make()
         let started = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
         macs.a.advance(by: minutes(30))
@@ -569,7 +571,16 @@ final class StudyTimerTests: XCTestCase {
         try await macs.sync()
         let moved = try XCTUnwrap(macs.a.store.runningSession)
         XCTAssertEqual(moved.startedAt, started.startedAt.addingTimeInterval(-3_600))
-        XCTAssertEqual(macs.b.store.sessions[started.id]?.startedAt, moved.startedAt)
+        XCTAssertEqual(macs.b.store.sessions[started.id]?.startedAt, started.startedAt, "not sent on its own")
+        XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
+
+        macs.a.advance(by: minutes(15))
+        macs.a.store.stopTimer()
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.sessions[started.id]?.startedAt, moved.startedAt, "the Stop carries it")
+        XCTAssertEqual(macs.b.store.sessions[started.id]?.length(now: macs.b.store.now), minutes(45), "the time that passed")
+        XCTAssertEqual(macs.a.store.sessions[started.id]?.startedAt, moved.startedAt)
+        XCTAssertEqual(macs.a.store.sessions[started.id]?.endedAt, macs.b.store.sessions[started.id]?.endedAt)
         XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
     }
 }

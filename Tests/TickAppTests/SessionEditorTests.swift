@@ -328,6 +328,29 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(saved.startedAt, AppFixtures.date(2026, 9, 24, 20, 45))
     }
 
+    /// The Mac's clock set while the running session's editor is open moves its start, as
+    /// the timer follows the clock; saving a new class keeps the moved start, since the
+    /// start in the editor was left as it opened.
+    func testTheRunningSessionsEditorKeepsAStartTheClockFollowMoved() throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let running = try XCTUnwrap(store.runningSession)
+        controller.perform(.editStudySession, onSession: running.id, on: running.startedAt)
+        XCTAssertNotNil(controller.sessionDraft)
+
+        let clock = try XCTUnwrap(store.clock as? FixedClock)
+        store.clock = clock.advanced(by: 60).settingTime(by: -3_600)
+        store.followClockSetting()
+        let moved = running.startedAt.addingTimeInterval(-3_600)
+        XCTAssertEqual(store.runningSession?.startedAt, moved)
+        controller.sessionDraft?.pageTag = "spanish"
+        XCTAssertNil(controller.sessionDraftRefusal)
+        controller.saveSessionDraft()
+        let saved = try XCTUnwrap(store.runningSession)
+        XCTAssertEqual(saved.pageTag, "spanish")
+        XCTAssertEqual(saved.startedAt, moved, "the start the clock follow moved, not the one the editor opened on")
+    }
+
     // MARK: - A session whose times conflict
 
     /// A session whose end is not after its start, as an older build's merge could leave,

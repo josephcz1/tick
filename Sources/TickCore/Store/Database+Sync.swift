@@ -103,11 +103,35 @@ extension TaskDatabase {
         }
     }
 
-    /// The oldest `limit` ops in the outbox, each with its row id, for publishing.
+    /// The oldest ops in the outbox, each with its row id, for publishing: `limit` of them,
+    /// or a few more, since a batch never ends between two ops that share one stamp.
+    ///
+    /// Two ops share a stamp only as a study session's start and end
+    /// (``SessionField/interval``), which the other Mac must take together: a batch cut
+    /// between them would publish one Mac's start in one append and its end in the next,
+    /// and a pull between the two would show one Mac's start with the other Mac's end.
+    /// The app publishes the whole outbox (`limit` is `.max`); a smaller limit is for tests
+    /// that deliver part of a log, and for asking whether the outbox is empty.
     public func loadOutbox(limit: Int) throws -> [(id: Int64, op: SyncEntry)] {
         try writer.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) ORDER BY id LIMIT ?", arguments: [limit])
-                .map { row in (id: row["id"], op: try Self.op(from: row)) }
+            func rows(after id: Int64, limit: Int) throws -> [(id: Int64, op: SyncEntry)] {
+                try Row.fetchAll(db, sql: "SELECT * FROM \(Migrations.Sync.outboxTable) WHERE id > ? ORDER BY id LIMIT ?",
+                                 arguments: [id, limit])
+                    .map { row in (id: row["id"], op: try Self.op(from: row)) }
+            }
+            var batch = try rows(after: Int64.min, limit: limit)
+            guard batch.count == limit else { return batch }
+            // One export writes a session's start and end with at most its other fields
+            // between them, so the partner of an op in the batch is never further on than
+            // this; each look takes every op up to the last partner it finds.
+            let reach = 2 * SessionField.allCases.count
+            while let last = batch.last {
+                let stamps = Set(batch.map(\.op.stamp))
+                let next = try rows(after: last.id, limit: reach)
+                guard let end = next.lastIndex(where: { stamps.contains($0.op.stamp) }) else { break }
+                batch += next[...end]
+            }
+            return batch
         }
     }
 

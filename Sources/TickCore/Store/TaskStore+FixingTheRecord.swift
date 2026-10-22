@@ -83,7 +83,11 @@ extension TaskStore {
     /// `edited.updatedAt`, `createdAt` and `timedHere` are ignored: the store keeps its own.
     @discardableResult
     public func editSession(_ edited: StudySession, undoName: String = "Edit Session") -> SessionRefusal? {
+        var edited = edited
+        let before = sessions[edited.id]?.startedAt
         followClockSetting()
+        // A start the user left alone, which the clock follow has just moved, is not a change.
+        if edited.startedAt == before, let moved = sessions[edited.id]?.startedAt { edited.startedAt = moved }
         if let refusal = refusal(forEditing: edited) { return refusal }
         guard let current = sessions[edited.id] else { return .gone }
         let fields = Set(SessionField.allCases.filter { $0 != .createdAt && $0.value(of: edited) != $0.value(of: current) })

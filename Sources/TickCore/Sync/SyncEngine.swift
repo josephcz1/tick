@@ -185,6 +185,13 @@ public final class SyncEngine {
 
     /// Write up to `limit` queued ops to this Mac's log. Returns the ops written.
     ///
+    /// The app always publishes the whole outbox, the default: a study session's start and
+    /// end are sent as two ops under one stamp (``SessionField/interval``), which must reach
+    /// the other Mac in one append, so a pull never reads one Mac's start without the end
+    /// that came with it. A smaller `limit`, which only tests pass to deliver part of a log,
+    /// still never ends between two such ops (``TaskDatabase/loadOutbox(limit:)``), so it
+    /// may write a few more than `limit`.
+    ///
     /// A missing snapshot of this Mac's means the folder was deleted: everything is
     /// published again first. After enough log, a new snapshot replaces what it covers,
     /// and a tag colour chosen since the last `device.json` is written to a new one.

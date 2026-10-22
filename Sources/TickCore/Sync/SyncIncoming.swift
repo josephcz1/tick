@@ -121,6 +121,12 @@ extension SessionRecord {
         SessionField.required.allSatisfy { fields[$0] != nil }
     }
 
+    /// The stamps of the start and the end, which change together when a Mac's interval
+    /// wins (``SessionField/interval``).
+    var intervalStamps: [SyncStamp?] {
+        [fields[.startedAt]?.stamp, fields[.endedAt]?.stamp]
+    }
+
     /// The session with every field at its merged value, or `nil` while it does not exist
     /// or is not whole yet. `updatedAt` and `timedHere` are this Mac's own.
     public func syncedSession(id: UUID, updatedAt: Date, timedHere: Bool) -> StudySession? {

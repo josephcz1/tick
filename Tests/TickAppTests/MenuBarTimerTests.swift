@@ -347,17 +347,18 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(opened, 1)
     }
 
-    /// The app's own `Open Study…`, with Tick's window closed: it asks the scene to open the
-    /// window again, as a Dock click and Quick Capture do, and shows the Study view in it.
-    /// The scene's opener stands in for SwiftUI's `openWindow`, which only a running app has.
-    func testTheAppsOpenStudyOpensAClosedWindowOnTheStudyView() async throws {
+    /// The app's own `Open Study…`, its environment's window closed: it asks the scene to
+    /// open the window again, as a Dock click and Quick Capture do, and shows the Study view.
+    /// What proves the window then shows is SwiftUI's `openWindow`, which only a running app
+    /// has; a counter stands in for it, and the environment's windows are none, whatever
+    /// windows other tests leave open in the process.
+    func testOpenStudyWithTheWindowClosedAsksTheSceneToOpenItOnTheStudyView() async throws {
         let environment = AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil)
         await environment.load()
-        XCTAssertNil(AppEnvironment.mainWindow(in: NSApplication.shared.windows), "no Tick window is open in the test")
         var reopened = 0
         environment.openMainWindow = { reopened += 1 }
         environment.controller.perform(.show(.inbox))
-        environment.openStudy()
+        environment.openStudy(among: [])
         XCTAssertEqual(reopened, 1, "the closed window is opened again")
         XCTAssertEqual(environment.store.destination, .study)
         XCTAssertEqual(environment.store.focus, .browsing, "Return reaches the card")

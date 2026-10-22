@@ -73,12 +73,21 @@ struct PageStudyTime: View {
             }
             // What the button shows is read here, with the beat, and handed down, so the
             // running clock moves with it.
-            let role = controller.pageTimerButton(for: tag)
-            let running = role == .pause ? MenuBarLabel.running(in: store) : nil
+            let reading = Self.timerReading(for: tag, in: controller)
             PageTimerButton(
-                controller: controller, tag: tag, role: role,
-                clock: running?.time ?? 0, countsDown: running?.countsDown ?? false)
+                controller: controller, tag: tag, role: reading.role,
+                clock: reading.clock, countsDown: reading.countsDown)
         }
+    }
+
+    /// What `tag`'s timer button shows now: what a click does, and while the page's session
+    /// runs the run's clock as the menu bar shows it, and whether that is a timer's time left.
+    @MainActor
+    static func timerReading(for tag: String, in controller: AppController)
+        -> (role: AppController.PageTimerButton, clock: TimeInterval, countsDown: Bool) {
+        let role = controller.pageTimerButton(for: tag)
+        let running = role == .pause ? MenuBarLabel.running(in: controller.store) : nil
+        return (role, running?.time ?? 0, running?.countsDown ?? false)
     }
 
     /// The time the page's own sessions spent in this week, Monday to Sunday, the running

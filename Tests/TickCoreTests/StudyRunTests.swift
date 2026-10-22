@@ -311,6 +311,71 @@ final class StudyRunTests: XCTestCase {
         store.undoManager = undo
     }
 
+    /// An edit of the timer's running session is a timer step too: after zero, `Cmd-Z` does
+    /// not take the edit back, which would put the old start before an end it never had and
+    /// reopen the finished session, but the task edit before it.
+    func testAfterZeroUndoingAnEditOfTheRunningSessionReopensNothing() async throws {
+        let store = try await makeStore()
+        undo.removeAllActions()
+        let task = store.add(title: "read chapter 5")
+        let session = try XCTUnwrap(store.startStudy(timer(25)))
+        advance(store, by: minutes(1))
+        var earlier = session
+        earlier.startedAt = Fixtures.now - minutes(60)
+        XCTAssertNil(store.editSession(earlier))
+        store.finishCountdownIfDue()
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, Fixtures.now - minutes(35), "ended at its zero")
+        let recorded = store.sessions
+
+        store.undo()
+        XCTAssertNil(store.task(id: task.id), "Cmd-Z undoes the task edit before")
+        XCTAssertEqual(store.sessions, recorded, "the finished session is not reopened")
+        XCTAssertFalse(undo.canUndo)
+    }
+
+    /// Deleting a running session is a timer step too: after a later timer's zero, `Cmd-Z`
+    /// does not bring the deleted session back running.
+    func testAfterZeroUndoingTheDeleteOfARunningSessionRevivesNothing() async throws {
+        let store = try await makeStore()
+        undo.removeAllActions()
+        let task = store.add(title: "read chapter 5")
+        let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history", kind: .study)))
+        advance(store, by: minutes(20))
+        store.deleteSession(first.id)
+        store.startStudy(timer(25))
+        advance(store, by: minutes(30))
+        store.finishCountdownIfDue()
+        let recorded = store.sessions
+
+        store.undo()
+        XCTAssertNil(store.task(id: task.id), "Cmd-Z undoes the task edit before")
+        XCTAssertNil(store.sessions[first.id], "the deleted session stays deleted")
+        XCTAssertEqual(store.sessions, recorded)
+        XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertEqual(store.currentStudyRun?.isDone, true)
+    }
+
+    /// Set End on a session running with no timer here is a timer step too: after a timer's
+    /// zero, `Cmd-Z` does not take the end away and leave it counting for ever.
+    func testAfterZeroUndoingASetEndReopensNothing() async throws {
+        let store = try await makeStore()
+        undo.removeAllActions()
+        let orphan = StudySession(pageTag: "math", kind: .study, startedAt: Fixtures.now - minutes(90),
+                                  createdAt: Fixtures.now - minutes(90), updatedAt: Fixtures.now - minutes(90))
+        store.upsertSession(orphan)
+        let task = store.add(title: "read chapter 5")
+        var ended = orphan
+        ended.endedAt = Fixtures.now - minutes(30)
+        XCTAssertNil(store.editSession(ended, undoName: "Set End"))
+        store.startStudy(timer(25))
+        advance(store, by: minutes(30))
+        store.finishCountdownIfDue()
+
+        store.undo()
+        XCTAssertNil(store.task(id: task.id))
+        XCTAssertEqual(store.sessions[orphan.id]?.endedAt, Fixtures.now - minutes(30), "its end is kept")
+    }
+
     /// A run stopped by hand keeps its steps: `Cmd-Z` undoes the Stop as always.
     func testAStoppedRunKeepsItsUndo() async throws {
         let store = try await makeStore()

@@ -334,6 +334,16 @@ final class StudyTimerWindowTests: XCTestCase {
         XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, clock: 27 * 60 + 39, countsDown: true), "27 minutes left",
                        "a timer's time left, as the menu bar says it")
         XCTAssertEqual(PageTimerButton.accessibilityValue(.start, clock: 0), "")
+        // The header hands its button what it reads: a timer on the page, 17:21 in.
+        do {
+            let store = makeStore()
+            let controller = makeController(store)
+            controller.startStudy(StudySetup(pageTag: "history", kind: .study, mode: .timer, length: 45 * 60))
+            advance(store, by: 17 * 60 + 21)
+            let reading = PageStudyTime.timerReading(for: "history", in: controller)
+            XCTAssertEqual(PageTimerButton.accessibilityValue(reading.role, clock: reading.clock, countsDown: reading.countsDown),
+                           "27 minutes left", "the header's capsule says the time left, as the menu bar does")
+        }
         XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, clock: 0), "")
         XCTAssertEqual(PageTimerButton.optionAction(.homework), "Start Homework")
         XCTAssertEqual(PageTimerButton.optionAction(.study), "Start Study")

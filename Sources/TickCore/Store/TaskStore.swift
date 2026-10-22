@@ -136,11 +136,12 @@ public final class TaskStore {
     public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
 
     /// Where every study timer step is filed on the undo stacks, every run's Start, Pause,
-    /// Resume and Stop and the ending of a run a Start replaced: one target for them all, so
-    /// a timer reaching zero takes every one of them off both stacks, and no undo or redo can
-    /// delete time a run recorded, the timer's or one before it, or bring it back running
-    /// past zero (``finishCountdownIfDue()``). Task edits and fixes to the record are filed
-    /// under the store, and keep their undo.
+    /// Resume and Stop, the ending of a run a Start replaced, and every edit, Set End or
+    /// delete of a session while it runs: one target for them all, so a timer reaching zero
+    /// takes every one of them off both stacks, and no undo or redo can delete time a run
+    /// recorded, the timer's or one before it, or bring a session back running past zero
+    /// (``finishCountdownIfDue()``). Task edits, and fixes to sessions already ended, are
+    /// filed under the store, and keep their undo.
     ///
     /// Held for the life of the store, since the undo manager does not retain its targets.
     @ObservationIgnored
@@ -924,7 +925,8 @@ public final class TaskStore {
 
     /// ``perform(_:)``, with its undo filed under `undoTarget` rather than the store, so the
     /// steps filed under one target can be taken off the stacks together
-    /// (``forgetUndo(of:)``), as a study run's are once its timer reaches zero.
+    /// (``forgetUndo(of:)``), as the study timer's steps are once any timer reaches zero
+    /// (``timerUndo``).
     func perform(_ command: any Command, undoTarget: TimerUndo?) {
         let changes = command.apply(to: self)
         register(command, replaying: .backward, target: undoTarget)

@@ -31,8 +31,8 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
   Tests hold when they come and what the notification says through an injected notifier and sound, and never post a real one; the system's notifications exist only for a Tick running from its bundle, so a build run any other way says nothing.
 - In the evidence the quick start card's Start and Resume are drawn grey rather than in the accent colour.
   That is the test process, which is never the active app, so AppKit draws its prominent buttons as in an inactive app; in Tick's own window they are the system's default buttons.
-- A timer reaching zero takes every study timer step off the undo stacks, its own run's and every earlier run's Start, Pause, Resume and Stop, so none of them can be undone or redone after it; task edits and fixes to the record keep their undo.
-- The menu bar's `Open Study…` asks the scene to open Tick's window again when it is closed, and a test holds that it asks and shows the Study view, but SwiftUI's `openWindow` itself runs only in a running app, so the window coming back is for Joseph to see in `Tick Preview.app`.
+- A timer reaching zero takes every study timer step off the undo stacks, its own run's and every earlier run's Start, Pause, Resume and Stop, and every edit, Set End or delete of a session made while it ran, so none of them can be undone or redone after it; task edits and fixes to sessions already ended keep their undo.
+- The menu bar's `Open Study…` asks the scene to open Tick's window again when it is closed, and a test holds that, its environment's window closed, it asks and shows the Study view, but SwiftUI's `openWindow` itself runs only in a running app, so the window coming back is for Joseph to see in `Tick Preview.app`.
 - Format 3 stops a Mac still on format 2: once this ships, Joseph's MacBook Air says "Update Tick on this Mac to sync." until it updates, as it did for format 2.
 
 ## Fixed

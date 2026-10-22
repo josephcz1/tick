@@ -135,6 +135,17 @@ public final class TaskStore {
     @ObservationIgnored
     public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
 
+    /// Where each study run's timer steps, its Start, Pauses, Resumes and Stop, are filed on
+    /// the undo stacks, by the run's first session: so a timer reaching zero takes its run's
+    /// steps off the stacks, and no undo or redo can delete the time it recorded or bring it
+    /// back running past zero (``finishCountdownIfDue()``).
+    ///
+    /// Held here because the undo manager does not retain its targets: a target let go while
+    /// its steps are still on the stacks would crash the next undo, so one leaves only as its
+    /// steps are forgotten.
+    @ObservationIgnored
+    var runUndoTargets: [UUID: StudyRunUndo] = [:]
+
     /// The last reading of the wall clock beside the clock that is never set, which
     /// ``followClockSetting()`` compares the next reading with to tell the time that really
     /// passed from the Mac's clock being set.
@@ -908,10 +919,23 @@ public final class TaskStore {
     /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
     /// This is the single path every intent method funnels through.
     public func perform(_ command: any Command) {
+        perform(command, undoTarget: nil)
+    }
+
+    /// ``perform(_:)``, with its undo filed under `undoTarget` rather than the store, so the
+    /// steps filed under one target can be taken off the stacks together
+    /// (``forgetUndo(of:)``), as a study run's are once its timer reaches zero.
+    func perform(_ command: any Command, undoTarget: StudyRunUndo?) {
         let changes = command.apply(to: self)
-        registerUndo(for: command)
+        register(command, replaying: .backward, target: undoTarget)
         enqueue(changes)
         leaveVanishedPage()
+    }
+
+    /// Take every undo and redo step filed under `target` off the stacks.
+    func forgetUndo(of target: StudyRunUndo) {
+        undoRevision &+= 1
+        undoManager?.removeAllActions(withTarget: target)
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
@@ -956,16 +980,27 @@ public final class TaskStore {
     ///
     /// When the manager does not group by event - which is how tests drive it - each
     /// step gets its own group, so one `undo()` reverses exactly one command.
-    private func register(_ command: any Command, replaying direction: Replay) {
+    ///
+    /// The step is filed under `target`, or the store when it is `nil`, and its opposite
+    /// under the same, so a target's steps can be forgotten together.
+    private func register(_ command: any Command, replaying direction: Replay, target: StudyRunUndo? = nil) {
         // Every registration and every replay passes through here, so this is the one
         // place the stacks can change: bump the revision the menu observes.
         undoRevision &+= 1
         guard let undoManager else { return }
         let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
         if opensGroup { undoManager.beginUndoGrouping() }
-        undoManager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated {
-                store.replay(command, direction)
+        if let target {
+            undoManager.registerUndo(withTarget: target) { [weak self] target in
+                MainActor.assumeIsolated {
+                    self?.replay(command, direction, target: target)
+                }
+            }
+        } else {
+            undoManager.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    store.replay(command, direction, target: nil)
+                }
             }
         }
         undoManager.setActionName(command.undoName)
@@ -974,15 +1009,15 @@ public final class TaskStore {
 
     /// Run one replay step and register the opposite one, which the undo manager files
     /// on the other stack because it is mid-undo or mid-redo.
-    private func replay(_ command: any Command, _ direction: Replay) {
+    private func replay(_ command: any Command, _ direction: Replay, target: StudyRunUndo?) {
         switch direction {
         case .backward:
             let changes = command.revert(in: self)
-            register(command, replaying: .forward)
+            register(command, replaying: .forward, target: target)
             enqueue(changes)
         case .forward:
             let changes = command.reapply(to: self)
-            register(command, replaying: .backward)
+            register(command, replaying: .backward, target: target)
             enqueue(changes)
         }
         leaveVanishedPage()

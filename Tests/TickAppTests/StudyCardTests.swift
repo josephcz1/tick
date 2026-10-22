@@ -299,6 +299,16 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(notifier.posted, ["45 min of Chem homework done"])
         XCTAssertFalse(scheduler.hasPending, "nothing beats once it is done")
 
+        // No undo or redo brings the finished run back to ring again.
+        for _ in 0..<3 {
+            store.undo()
+            store.redo()
+            controller.studyTicker.tick()
+        }
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + minutes(45))
+        XCTAssertEqual(sound.plays, 1, "the sound at most once a run")
+        XCTAssertEqual(notifier.posted.count, 1)
+
         controller.perform(.startStudy)
         XCTAssertEqual(notifier.asks, 1, "asked once")
         XCTAssertEqual(sound.plays, 1)

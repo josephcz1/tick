@@ -78,6 +78,10 @@ public struct StudyRun: Hashable, Sendable, Codable {
     public var mode: StudyMode { countdown == nil ? .stopwatch : .timer }
 }
 
+/// Where one study run's timer steps are filed on the undo stacks: an object of its own,
+/// so they can all be taken off together. It holds nothing.
+final class StudyRunUndo: Sendable {}
+
 /// A timer that reached zero: what ended, for the sound and the notification.
 public struct StudyCountdownDone: Hashable, Sendable {
     /// The timer's length.

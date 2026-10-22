@@ -82,7 +82,7 @@ extension TaskStore {
         perform(CompositeCommand(undoName: "Pause Timer", [
             ending(running, at: now, undoName: "Pause Timer"),
             SetStudyBreak(previous: studyBreak, new: onBreak, undoName: "Pause Timer"),
-        ]))
+        ]), undoTarget: undoTarget(of: currentStudyRun))
     }
 
     /// End the break and start a new session now with its class and kind, as one undo
@@ -120,8 +120,9 @@ extension TaskStore {
         if let running = runningSession { commands.append(ending(running, at: now, undoName: "Stop Timer")) }
         if studyBreak != nil { commands.append(SetStudyBreak(previous: studyBreak, new: nil, undoName: "Stop Timer")) }
         guard !commands.isEmpty else { return }
+        let target = undoTarget(of: currentStudyRun)
         if studyRun != nil { commands.append(SetStudyRun(previous: studyRun, new: nil, undoName: "Stop Timer")) }
-        perform(CompositeCommand(undoName: "Stop Timer", commands))
+        perform(CompositeCommand(undoName: "Stop Timer", commands), undoTarget: target)
     }
 
     /// Start a session now, ending the one running here and any break, with the run
@@ -133,15 +134,28 @@ extension TaskStore {
         if let running = runningSession { commands.append(ending(running, at: now, undoName: undoName)) }
         commands.append(EditSession(id: session.id, previous: nil, new: session, fields: Set(SessionField.allCases), undoName: undoName))
         if studyBreak != nil { commands.append(SetStudyBreak(previous: studyBreak, new: nil, undoName: undoName)) }
-        commands.append(SetStudyRun(previous: studyRun, new: run(session.id), undoName: undoName))
-        perform(CompositeCommand(undoName: undoName, commands))
+        let newRun = run(session.id)
+        commands.append(SetStudyRun(previous: studyRun, new: newRun, undoName: undoName))
+        perform(CompositeCommand(undoName: undoName, commands), undoTarget: undoTarget(of: newRun))
         return session
     }
 
+    /// Where `run`'s timer steps are filed on the undo stacks, made the first time it is
+    /// asked for; the store itself for no run.
+    private func undoTarget(of run: StudyRun?) -> StudyRunUndo? {
+        guard let first = run?.sessionIDs.first else { return nil }
+        if let target = runUndoTargets[first] { return target }
+        let target = StudyRunUndo()
+        runUndoTargets[first] = target
+        return target
+    }
+
     /// The command that ends `session` at `end`, or discards it when it ran for less than
-    /// ``StudySession/shortest`` by then.
-    private func ending(_ session: StudySession, at end: Date, undoName: String) -> EditSession {
-        guard end.timeIntervalSince(session.startedAt) >= StudySession.shortest else {
+    /// ``StudySession/shortest`` by then; with `keepingShort`, only when it ran for no time
+    /// at all, as a timer's last stretch at zero is kept whatever its length.
+    private func ending(_ session: StudySession, at end: Date, undoName: String, keepingShort: Bool = false) -> EditSession {
+        let shortest = keepingShort ? .ulpOfOne : StudySession.shortest
+        guard end.timeIntervalSince(session.startedAt) >= shortest else {
             return EditSession(id: session.id, previous: session, new: nil, fields: [], undoName: undoName)
         }
         var ended = session
@@ -206,9 +220,11 @@ extension TaskStore {
     /// however late this is noticed, whether the Mac slept through it or Tick was not
     /// running, and the run is done. Then ``didFinishCountdown`` is told, once.
     ///
-    /// No undo step: the timer ended the run, not the user, and an undo that brought the
-    /// session back running past its zero would only end it again. A last stretch shorter
-    /// than ``StudySession/shortest`` is discarded, as any other is.
+    /// No undo step, and the run's own steps, its Start, Pauses and Resumes, are taken off
+    /// the undo stacks: a finished timer is a record, so no `Cmd-Z` deletes the time it
+    /// recorded, and no redo brings it back running past zero, to end and be told again.
+    /// The last stretch is kept however short, so the run records the whole length the
+    /// notification names.
     ///
     /// Runs before every timer action, on every beat of the study clock and at launch.
     /// Returns what ended, or `nil` when nothing did.
@@ -219,10 +235,13 @@ extension TaskStore {
         var done = run
         done.isDone = true
         let finish = CompositeCommand(undoName: "Timer Done", [
-            ending(running, at: zero, undoName: "Timer Done"),
+            ending(running, at: zero, undoName: "Timer Done", keepingShort: true),
             SetStudyRun(previous: run, new: done, undoName: "Timer Done"),
         ])
         enqueue(finish.apply(to: self))
+        if let first = run.sessionIDs.first, let target = runUndoTargets.removeValue(forKey: first) {
+            forgetUndo(of: target)
+        }
         TickLog.store.info("the study timer reached zero")
         let finished = StudyCountdownDone(length: countdown, pageTag: running.pageTag, kind: running.kind, at: zero)
         didFinishCountdown?(finished)

@@ -744,8 +744,9 @@ A session or a break the run does not hold, such as one started before runs were
 
 A timer counts only time worked, so a break uses none of its length.
 It reaches zero at the start of the stretch running then plus what was left when that stretch began, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
-The end is no undo step, since the user did not make it; `Cmd-Z` after it undoes the Start or Resume before it.
-A last stretch shorter than 30 seconds is discarded at zero, as at any end.
+A finished timer is a record: the end is no undo step, since the user did not make it, and it takes the run's own steps, its Start, Pauses, Resumes and Stop, off both undo stacks, so no `Cmd-Z` deletes the time it recorded and no redo brings it back running past zero; `Cmd-Z` then reaches whatever came before the run.
+The last stretch is kept at zero however short, so the run records the whole length the notification names, where a stretch under 30 seconds that Pause or Stop ends is discarded.
+The sound and the notification come at most once a run.
 Then Tick plays the system's `Glass` and posts a notification naming the length, the class and the kind, `45 min of Organic Chemistry homework done`, shown as a banner even while Tick is in front, when the user allowed notifications; Tick asks the first time a timer starts in a launch, and the system asks the user only once.
 A clock set while a timer runs moves its start, as for any running session, so its zero stays the time worked away.
 

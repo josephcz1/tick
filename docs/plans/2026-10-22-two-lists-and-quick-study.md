@@ -192,8 +192,8 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 - 2026-10-22, slice 3, decisions the plan left open:
   a run is kept as the timer's length and the ids of the sessions it started (`StudyRun`, `tick.studyRun`), never as a time of its own, so its total is always its sessions as they now are, and an edit, a delete or an undo of one counts at once;
   the run changes in the same undo step as Start, Resume and Stop (`SetStudyRun`), as the break does, so undo can never leave the run and the sessions apart;
-  a stretch shorter than 30 seconds is discarded as before, so it counts toward neither the stopwatch's total nor the timer's time worked;
-  the end at zero is no undo step, since the user did not make it, and an undo that brought the session back running past zero would only end it again, so `Cmd-Z` after it undoes the Start or Resume before it;
+  a stretch shorter than 30 seconds that Pause or Stop ends is discarded as before, so it counts toward neither the stopwatch's total nor the timer's time worked;
+  the end at zero is no undo step, since the user did not make it;
   every timer action, every beat and the launch end a countdown whose zero has passed before anything else, so a Pause or Stop after a sleep through zero records the length, never the night;
   every start records the setup, the card's and a page's play button or the menu bar's alike, which start a stopwatch and keep the timer's length, so the card always starts what was used last;
   a remembered class whose page has gone is shown and started as No class;
@@ -205,10 +205,18 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   with the capture bar hidden, entering the Study view hands the keyboard to the list, keeping a capture draft for the lists; a letter typed there goes through untouched; `Cmd-N` shows the Inbox with its field ready, as Quick Capture does; and `Cmd-F` shows the bar with its search field, its matches standing in for the Study view as before, the bar hiding again when the search closes;
   the notification is asked for the first time a timer starts in each launch, the system asking the user only once ever, and it shows as a banner even while Tick is in front, since its window may be on another list;
   the running digits are in the accent colour, the mark the colour rule already gives a running timer, and the chips are picked by a neutral fill, as the sidebar's selection is.
+- 2026-10-22, slice 3 review, its points fixed:
+  a finished timer is a record, so `Cmd-Z` after zero must never delete the time it recorded, and its sound and notification come at most once a run; before the fix, `Cmd-Z` undid the run's Start or Resume, deleting the finished stretch, and redo brought it back running past zero, to end and ring again;
+  each run's timer steps, its Start, Pauses, Resumes and Stop, are now filed on the undo stacks under a target of the run's own (`StudyRunUndo`, kept by the run's first session), and reaching zero takes every one of them off both stacks (`removeAllActions(withTarget:)`), so `Cmd-Z` after zero reaches whatever came before the run, a task's edit for one, and no redo exists to bring the run back;
+  rejected: clearing the whole undo history at zero, which would lose a task edit made while the timer ran, and leaving the steps on the stacks as no-ops, which would make `Cmd-Z` silently do nothing;
+  a run stopped by hand keeps its steps, so its Stop is undone as before;
+  the last stretch is kept at zero however short, so a timer paused with ten seconds left and resumed records the whole length its notification names; a stretch of no length at all is still discarded, so no session ends where it starts.
+  Receipts: leaving the steps on the stacks failed `StudyRunTests.testAFinishedTimerIsARecordNoUndoOrRedoTouches` (6 failures, the recorded stretch deleted and redo offered) and `StudyCardTests.testTheNotificationIsAskedForOnceAndNamesTheLengthClassAndKind` (the sound played and the notification posted again); discarding the short last stretch failed `testTheLastStretchIsKeptAtZeroHoweverShort`.
 
 ## Learnings
 
 - Slice 3, a field that moves the focus machine when clicked: `controlTextDidBeginEditing` comes with the first keystroke, not the click, so the card's length field reports taking the keyboard from `becomeFirstResponder` (`CaptureTextField.onTakeKeyboard`); otherwise the state set on the first keystroke clobbered what was typed.
 - Slice 3, the ticker in a synchronous test: it hears the timer change on the next turn of the main queue, so a test that starts a run and then reads the scheduler's next beat must await a turn first, or it finds no beat scheduled.
 - Slice 3, OCR and the middle dot: Vision reads `·` inconsistently, as `.` or not at all, so an evidence check on `Study · Stopwatch` looks for its words apart.
+- Slice 3 review, undo targets: `UndoManager` does not retain the target a step is registered with, so a target let go while its steps are on the stacks crashes the next undo with a bad access; a test that dropped a run's target without forgetting its steps ended the test process with signal 11, so the store keeps each run's target until its steps are forgotten.
 - Slice 3, prominent buttons in evidence: the test process is never the active app, and AppKit draws `.borderedProminent` buttons as an inactive app's, grey, even in a window that says it is key.

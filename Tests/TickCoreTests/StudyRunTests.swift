@@ -195,21 +195,66 @@ final class StudyRunTests: XCTestCase {
         XCTAssertEqual(ended.length(now: store.now), minutes(45))
     }
 
-    /// The end at zero is no undo step: the user did not make it. `Cmd-Z` after it takes
-    /// back the Start, as it would have before zero.
-    func testZeroIsNoUndoStep() async throws {
+    /// A finished timer is a record: zero is no undo step, and it takes the run's own steps,
+    /// its Start, Pause and Resume, off both stacks, so no `Cmd-Z` deletes the time it
+    /// recorded and no redo brings it back running past zero, to end and be told again.
+    /// What was done before the run stays undoable, and `Cmd-Z` reaches it next.
+    func testAFinishedTimerIsARecordNoUndoOrRedoTouches() async throws {
         let store = try await makeStore()
-        let session = try XCTUnwrap(store.startStudy(timer(25)))
-        advance(store, by: minutes(30))
-        store.finishCountdownIfDue()
-        XCTAssertEqual(undo.undoActionName, "Start Timer")
+        var told = 0
+        store.didFinishCountdown = { _ in told += 1 }
+        let task = store.add(title: "read chapter 5")
+        let undoBefore = undo.undoActionName
+        let first = try XCTUnwrap(store.startStudy(timer(25)))
+        advance(store, by: minutes(10))
+        store.pauseTimer()
+        advance(store, by: minutes(5))
+        let second = try XCTUnwrap(store.resumeTimer())
+        // A step undone during the run waits on the redo stack: an undone Pause.
+        advance(store, by: minutes(5))
+        store.pauseTimer()
         store.undo()
-        XCTAssertNil(store.sessions[session.id])
-        XCTAssertNil(store.studyRun)
+        XCTAssertTrue(undo.canRedo)
+        advance(store, by: minutes(20))
+        store.finishCountdownIfDue()
+        XCTAssertEqual(told, 1)
+        let recorded = store.sessions
+        XCTAssertEqual(store.studyTime(in: .allTime), minutes(25))
+
+        XCTAssertFalse(undo.canRedo, "no redo brings the run back running")
+        XCTAssertEqual(undo.undoActionName, undoBefore, "the run's own steps are gone")
+        store.undo()
+        XCTAssertNil(store.task(id: task.id), "Cmd-Z reaches what came before the run")
+        XCTAssertEqual(store.sessions, recorded, "and deletes no recorded time")
+        store.redo()
+        XCTAssertNotNil(store.task(id: task.id))
+        for _ in 0..<3 {
+            store.undo()
+            store.redo()
+        }
+        advance(store, by: minutes(60))
+        store.finishCountdownIfDue()
+        XCTAssertEqual(store.sessions, recorded)
+        XCTAssertEqual(store.sessions[first.id]?.endedAt, Fixtures.now + minutes(10))
+        XCTAssertEqual(store.sessions[second.id]?.endedAt, Fixtures.now + minutes(30))
+        XCTAssertEqual(told, 1, "told once per run")
     }
 
-    /// A last stretch shorter than a session may be is discarded at zero, as at any end.
-    func testAStretchOfSecondsLeftAtZeroIsDiscarded() async throws {
+    /// A run stopped by hand keeps its steps: `Cmd-Z` undoes the Stop as always.
+    func testAStoppedRunKeepsItsUndo() async throws {
+        let store = try await makeStore()
+        let session = try XCTUnwrap(store.startStudy(timer(25)))
+        advance(store, by: minutes(10))
+        store.stopTimer()
+        XCTAssertEqual(undo.undoActionName, "Stop Timer")
+        store.undo()
+        XCTAssertEqual(store.runningSession?.id, session.id)
+        XCTAssertEqual(store.currentStudyRun?.countdown, minutes(25))
+    }
+
+    /// The last stretch is kept at zero however short, so a timer paused with ten seconds
+    /// left and resumed records the whole length its notification names.
+    func testTheLastStretchIsKeptAtZeroHoweverShort() async throws {
         let store = try await makeStore()
         store.startStudy(timer(25))
         advance(store, by: minutes(25) - 10)
@@ -217,7 +262,8 @@ final class StudyRunTests: XCTestCase {
         let last = try XCTUnwrap(store.resumeTimer())
         advance(store, by: 60)
         store.finishCountdownIfDue()
-        XCTAssertNil(store.sessions[last.id], "ten seconds, discarded")
+        XCTAssertEqual(store.sessions[last.id]?.length(now: store.now), 10, "ten seconds, kept")
+        XCTAssertEqual(store.studyTime(in: .allTime), minutes(25))
         XCTAssertEqual(store.currentStudyRun?.isDone, true)
     }
 

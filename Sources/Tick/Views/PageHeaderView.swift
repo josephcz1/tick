@@ -49,9 +49,7 @@ struct PageHeaderView: View {
 ///
 /// The week's total is the page's own sessions only, the other Mac's included, and shows
 /// only once the page has study this week. The button starts a stopwatch on the page's
-/// class with the last kind started, or the other with Option held; while the page's
-/// session runs here it shows the running clock and pauses it, and on the page's own break
-/// it resumes it.
+/// class; while the page's session runs here it shows the running clock and stops it.
 struct PageStudyTime: View {
     let controller: AppController
     let tag: String
@@ -86,7 +84,7 @@ struct PageStudyTime: View {
     static func timerReading(for tag: String, in controller: AppController)
         -> (role: AppController.PageTimerButton, clock: TimeInterval, countsDown: Bool) {
         let role = controller.pageTimerButton(for: tag)
-        let running = role == .pause ? MenuBarLabel.running(in: controller.store) : nil
+        let running = role == .stop ? MenuBarLabel.running(in: controller.store) : nil
         return (role, running?.time ?? 0, running?.countsDown ?? false)
     }
 
@@ -108,8 +106,8 @@ struct PageTimerButton: View {
     let tag: String
     /// What a click does now.
     let role: AppController.PageTimerButton
-    /// The run's clock while ``role`` is pause, as the menu bar shows it: a timer's time
-    /// left, or the stopwatch's run total.
+    /// The run's clock while ``role`` is stop, as the menu bar shows it: a timer's time
+    /// left, or the stopwatch's time.
     let clock: TimeInterval
     /// `true` while ``clock`` is a timer's time left.
     var countsDown = false
@@ -121,11 +119,11 @@ struct PageTimerButton: View {
 
     var body: some View {
         Button {
-            controller.pressPageTimer(tag, option: NSApp.currentEvent?.modifierFlags.contains(.option) ?? false)
+            controller.pressPageTimer(tag)
         } label: {
             switch role {
-            case .pause: running
-            case .start, .resume: play
+            case .stop: running
+            case .start: play
             }
         }
         .buttonStyle(.plain)
@@ -137,53 +135,34 @@ struct PageTimerButton: View {
         .accessibilityLabel(accessibilityLabel(role))
         // The running clock is the button's value, so VoiceOver hears it on the button.
         .accessibilityValue(Self.accessibilityValue(role, clock: clock, countsDown: countsDown))
-        // A click with Option held starts the other kind; VoiceOver has no Option-click.
-        .accessibilityAction(named: Self.optionAction(controller.pageTimerKind(for: tag, option: true))) {
-            controller.pressPageTimer(tag, option: true)
-        }
         .accessibilityIdentifier("page-timer-button")
-    }
-
-    /// The name of the action VoiceOver offers for Option-click: `Start Homework` or
-    /// `Start Study`, the kind Option-click starts.
-    static func optionAction(_ kind: StudySession.Kind) -> String {
-        "Start " + kind.title
     }
 
     /// What VoiceOver hears as the button's value: the running clock to the minute while
     /// the page's session runs, `27 minutes left` for a timer as the menu bar says it, and
     /// nothing otherwise.
     static func accessibilityValue(_ role: AppController.PageTimerButton, clock: TimeInterval, countsDown: Bool = false) -> String {
-        guard role == .pause else { return "" }
+        guard role == .stop else { return "" }
         return SpokenTime.length(clock) + (countsDown ? " left" : "")
     }
 
-    /// Play, in a circle that tints like a key cap when hovered. On the page's own break
-    /// the circle is ringed, drawn inside it, so a break reads apart from idle and the
-    /// header keeps its size.
+    /// Play, in a circle that tints like a key cap when hovered.
     private var play: some View {
         Image(systemName: "play.fill")
             .font(.system(size: Theme.pageTimerGlyphSize, weight: .bold))
             .foregroundStyle(.secondary)
             .frame(width: Theme.pageTimerHeight, height: Theme.pageTimerHeight)
             .background(Circle().fill(Color.primary.opacity(isHovering ? Theme.pageTimerHoverOpacity : 0)))
-            .overlay {
-                if role == .resume {
-                    Circle()
-                        .strokeBorder(Color.secondary.opacity(Theme.pageTimerBreakRingOpacity), lineWidth: Theme.pageTimerBreakRingWidth)
-                        .accessibilityIdentifier("page-timer-break-ring")
-                }
-            }
             .contentShape(Circle())
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.capCentre }
     }
 
-    /// Pause and the running clock, in a capsule in the accent colour, centred on the line
+    /// Stop and the running clock, in a capsule in the accent colour, centred on the line
     /// as the play button is, which puts the clock on the week's baseline.
     @ViewBuilder
     private var running: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.pageTimerGlyphGap) {
-            Image(systemName: "pause.fill")
+            Image(systemName: "stop.fill")
                 .font(.system(size: Theme.pageTimerGlyphSize, weight: .bold))
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.capCentre }
             Text(StudyTime.clock(clock))
@@ -205,26 +184,15 @@ struct PageTimerButton: View {
 
     private func help(_ role: AppController.PageTimerButton) -> String {
         switch role {
-        case .start: "Start timing \(name) as \(kind(option: false)). Option-click for \(kind(option: true))."
-        case .pause: "Pause timing \(name)"
-        case .resume: "Resume timing \(name) as \(breakKind). Option-click for \(kind(option: true))."
+        case .start: "Start timing \(name)"
+        case .stop: "Stop timing \(name)"
         }
     }
 
     private func accessibilityLabel(_ role: AppController.PageTimerButton) -> String {
         switch role {
         case .start: "Start timing \(name)"
-        case .pause: "Pause timing \(name)"
-        case .resume: "Resume timing \(name)"
+        case .stop: "Stop timing \(name)"
         }
-    }
-
-    private func kind(option: Bool) -> String {
-        controller.pageTimerKind(for: tag, option: option).title
-    }
-
-    private var breakKind: String {
-        guard case .onBreak(let studyBreak) = store.studyTimer else { return StudySession.Kind.study.title }
-        return studyBreak.kind.title
     }
 }

@@ -58,14 +58,9 @@ enum StudyText {
         return formatter("EEE", calendar).string(from: session.startedAt) + " " + clock
     }
 
-    /// `World History · Homework`.
-    static func title(_ studyClass: StudyClass, _ kind: StudySession.Kind) -> String {
-        studyClass.name + " · " + kind.title
-    }
-
-    /// What VoiceOver says for a session: `World History, Homework, 2:10 PM, 45 minutes`.
+    /// What VoiceOver says for a session: `World History, 2:10 PM, 45 minutes`.
     static func spoken(_ session: StudySession, _ studyClass: StudyClass, in day: DateInterval, now: Date, calendar: Calendar) -> String {
-        [studyClass.name, session.kind.title, start(of: session, in: day, calendar: calendar),
+        [studyClass.name, start(of: session, in: day, calendar: calendar),
          session.hasConflictingTimes ? conflict : SpokenTime.length(session.length(now: now))].joined(separator: ", ")
     }
 
@@ -109,11 +104,10 @@ enum StudyText {
         return formatter("j", calendar).string(from: date)
     }
 
-    /// What a timer says at zero: `45 min of Organic Chemistry homework done`, or with no
-    /// class `1 hr 15 min of study done`.
+    /// What a timer says at zero: `45 min of Organic Chemistry done`, or with no class
+    /// `1 hr 15 min of study done`.
     static func done(_ done: StudyCountdownDone, className: String?) -> String {
-        let what = [className, done.kind.title.lowercased()].compactMap { $0 }.joined(separator: " ")
-        return minutes(done.length) + " of " + what + " done"
+        minutes(done.length) + " of " + (className ?? "study") + " done"
     }
 
     /// A timer's length in words: `45 min`, `1 hr`, `1 hr 15 min`.

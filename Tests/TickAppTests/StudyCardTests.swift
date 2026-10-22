@@ -5,9 +5,9 @@ import XCTest
 @testable import TickCore
 
 /// The Study view's quick start card: `Return` starts the remembered setup, `Space` is its
-/// own button, the setup cannot change while a run goes on, the digits count a stopwatch's
-/// total and a timer's time left and hold still on a break, and a timer at zero plays its
-/// sound and posts its notification, asked for once.
+/// own button, Start or Stop, the setup cannot change while a run goes on, the digits count
+/// a stopwatch up and a timer down, and a timer at zero plays its sound and posts its
+/// notification, asked for once.
 ///
 /// Every clock is injected and every beat is run by hand; nothing waits for real time, and
 /// no real notification is ever posted.
@@ -58,12 +58,12 @@ final class StudyCardTests: XCTestCase {
 
     // MARK: - Return starts the remembered setup
 
-    /// The card shows what was chosen last, and `Return` starts it at once: its class, its
-    /// kind and its timer's length. Elsewhere `Return` with no row selected goes through, and
+    /// The card shows what was chosen last, and `Return` starts it at once: its class and its
+    /// timer's length. Elsewhere `Return` with no row selected goes through, and
     /// while a run goes on it starts nothing more.
     func testReturnOnTheCardStartsTheRememberedSetup() throws {
         let store = makeStore()
-        store.studySetup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: minutes(45))
+        store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: minutes(45))
         let controller = makeController(store)
         controller.perform(.show(.today))
         controller.perform(.clearCaptureAndBrowse)
@@ -75,7 +75,6 @@ final class StudyCardTests: XCTestCase {
         XCTAssertTrue(controller.handle(KeyChord(.return)))
         guard case .running(let session) = store.studyTimer else { return XCTFail("running") }
         XCTAssertEqual(session.pageTag, "chem")
-        XCTAssertEqual(session.kind, .homework)
         XCTAssertEqual(store.currentStudyRun?.countdown, minutes(45))
         XCTAssertEqual(undo.undoActionName, "Start Timer")
         XCTAssertFalse(controller.handle(KeyChord(.return)), "running: nothing more to start")
@@ -85,28 +84,31 @@ final class StudyCardTests: XCTestCase {
     /// A class whose page has gone is let go: the card shows No class picked, and starts it.
     func testARememberedClassWithNoPageStartsWithNoClass() throws {
         let store = makeStore()
-        store.studySetup = StudySetup(pageTag: "econ", kind: .study)
+        store.studySetup = StudySetup(pageTag: "econ")
         let controller = onTheCard(store)
         XCTAssertNil(controller.studyCardSetup.pageTag)
         XCTAssertTrue(controller.handle(KeyChord(.return)))
         XCTAssertNil(store.runningSession?.pageTag)
     }
 
-    /// `Space` is the card's own button: Start, then Pause, then Resume. Elsewhere, with no
-    /// row selected, it goes through.
-    func testSpaceStartsPausesAndResumes() throws {
+    /// `Space` is the card's own button: Start, then Stop, which ends the run, then Start
+    /// again, a new session. Elsewhere, with no row selected, it goes through.
+    func testSpaceStartsAndStops() throws {
         let store = makeStore()
         let controller = onTheCard(store)
         XCTAssertTrue(controller.handle(KeyChord(.space)))
         guard case .running(let first) = store.studyTimer else { return XCTFail("started") }
         advance(store, by: minutes(10))
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        guard case .onBreak = store.studyTimer else { return XCTFail("paused") }
+        XCTAssertEqual(store.studyTimer, .idle, "stopped")
+        XCTAssertEqual(store.sessions[first.id]?.endedAt, AppFixtures.now + minutes(10))
+        XCTAssertEqual(undo.undoActionName, "Stop Timer")
+        XCTAssertEqual(controller.studyCardPhase, .ready, "nothing to resume")
         advance(store, by: minutes(3))
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        guard case .running(let second) = store.studyTimer else { return XCTFail("resumed") }
-        XCTAssertNotEqual(first.id, second.id)
-        XCTAssertEqual(undo.undoActionName, "Resume Timer")
+        guard case .running(let second) = store.studyTimer else { return XCTFail("started again") }
+        XCTAssertNotEqual(first.id, second.id, "a new session")
+        XCTAssertEqual(undo.undoActionName, "Start Timer")
 
         controller.perform(.show(.inbox))
         controller.perform(.clearCaptureAndBrowse)
@@ -121,9 +123,8 @@ final class StudyCardTests: XCTestCase {
         let store = makeStore()
         let controller = onTheCard(store)
         controller.pickStudyClass("history")
-        controller.pickStudyKind(.homework)
         controller.pickStudyLength(minutes(25))
-        XCTAssertEqual(store.studySetup, StudySetup(pageTag: "history", kind: .homework, mode: .timer, length: minutes(25)))
+        XCTAssertEqual(store.studySetup, StudySetup(pageTag: "history", mode: .timer, length: minutes(25)))
         XCTAssertEqual(controller.studyCardFace.digits, "0:25:00")
         controller.pickStudyMode(.stopwatch)
         XCTAssertEqual(controller.studyCardFace.digits, "0:00:00")
@@ -134,18 +135,17 @@ final class StudyCardTests: XCTestCase {
         XCTAssertNil(store.studySetup.pageTag)
     }
 
-    /// While a run goes on, running or on its break, no choice changes the setup or the run,
+    /// While a run goes on, no choice changes the setup or the run,
     /// and the length field takes no typing; once it stops, they do again.
     func testTheSetupCannotChangeWhileARunGoesOn() throws {
         let store = makeStore()
-        let setup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: minutes(45))
+        let setup = StudySetup(pageTag: "chem", mode: .timer, length: minutes(45))
         store.studySetup = setup
         let controller = onTheCard(store)
         controller.perform(.startStudy)
         let run = store.currentStudyRun
         func tryEverything() {
             controller.pickStudyClass("history")
-            controller.pickStudyKind(.study)
             controller.pickStudyMode(.stopwatch)
             controller.pickStudyLength(minutes(120))
             controller.beginStudyLength()
@@ -156,13 +156,7 @@ final class StudyCardTests: XCTestCase {
         XCTAssertFalse(controller.isEditingStudyLength)
         XCTAssertFalse(controller.studyCardFace.takesChoices)
         XCTAssertEqual(controller.studyRunLine?.studyClass.name, "Chem")
-        XCTAssertEqual(controller.studyRunLine?.words, "Homework · 45m timer")
-
-        advance(store, by: minutes(5))
-        controller.perform(.toggleStudy)
-        tryEverything()
-        XCTAssertEqual(store.studySetup, setup, "nor on its break")
-        XCTAssertEqual(controller.studyRunLine?.words, "Homework · 45m timer")
+        XCTAssertEqual(controller.studyRunLine?.words, "45m timer")
 
         controller.perform(.stopTimer)
         controller.pickStudyClass("history")
@@ -218,28 +212,27 @@ final class StudyCardTests: XCTestCase {
 
     // MARK: - The digits
 
-    /// The stopwatch's digits show the run's total, counting across its breaks, and hold
-    /// still on a break.
-    func testTheStopwatchDigitsShowTheRunsTotalAndHoldStillOnABreak() {
+    /// The stopwatch's digits count its session up, and go back to `0:00:00` at Stop: the
+    /// next Start counts from nothing.
+    func testTheStopwatchDigitsCountUpAndStartAgainFromNothing() {
         let store = makeStore()
         let controller = onTheCard(store)
         XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .ready, digits: "0:00:00"))
         controller.perform(.startStudy)
         advance(store, by: minutes(12) + 34.6)
         XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .running, digits: "0:12:34"))
-        controller.perform(.toggleStudy)
-        for _ in 0..<4 {
-            advance(store, by: minutes(7))
-            XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .onBreak, digits: "0:12:34"), "held")
-        }
-        controller.perform(.toggleStudy)
         advance(store, by: minutes(50))
-        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .running, digits: "1:02:34"), "the run's total")
+        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .running, digits: "1:02:34"))
+        controller.perform(.toggleStudy)
+        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .ready, digits: "0:00:00"), "stopped")
+        controller.perform(.toggleStudy)
+        advance(store, by: 5)
+        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .running, digits: "0:00:05"), "from nothing")
     }
 
-    /// A timer's digits count down the time worked, hold on a break, and read `Done` at
-    /// `0:00:00` from zero until the next start.
-    func testATimersDigitsCountDownOnlyTimeWorkedThenSayDone() {
+    /// A timer's digits count down, and read `Done` at `0:00:00` from zero until the next
+    /// start.
+    func testATimersDigitsCountDownThenSayDone() {
         let store = makeStore()
         store.studySetup = StudySetup(mode: .timer, length: minutes(25))
         let controller = onTheCard(store)
@@ -248,10 +241,6 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(controller.studyCardFace.digits, "0:25:00", "a second shows until it has gone")
         advance(store, by: minutes(10) - 0.4)
         XCTAssertEqual(controller.studyCardFace.digits, "0:15:00")
-        controller.perform(.toggleStudy)
-        advance(store, by: minutes(30))
-        XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .onBreak, digits: "0:15:00"))
-        controller.perform(.toggleStudy)
         advance(store, by: minutes(20))
         controller.studyTicker.tick()
         XCTAssertEqual(controller.studyCardFace, StudyCardFace(phase: .done, digits: "0:00:00"))
@@ -265,8 +254,8 @@ final class StudyCardTests: XCTestCase {
 
     /// The first timer started asks to post notifications, once in the launch, and a
     /// stopwatch never asks; at zero, reached by the beat, the session ends at zero, the
-    /// sound plays and the notification names the length, the class and the kind.
-    func testTheNotificationIsAskedForOnceAndNamesTheLengthClassAndKind() async throws {
+    /// sound plays and the notification names the length and the class.
+    func testTheNotificationIsAskedForOnceAndNamesTheLengthAndClass() async throws {
         let clock = SteppingClock(now: AppFixtures.now, calendar: AppFixtures.calendar)
         let store = makeStore(clock: clock)
         let scheduler = TickScheduler()
@@ -279,7 +268,7 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(notifier.asks, 0, "a stopwatch never asks")
         controller.perform(.stopTimer)
 
-        store.studySetup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: minutes(45))
+        store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: minutes(45))
         controller.perform(.startStudy)
         XCTAssertEqual(notifier.asks, 1, "asked the first time a timer starts")
         let session = try XCTUnwrap(store.runningSession)
@@ -296,7 +285,7 @@ final class StudyCardTests: XCTestCase {
         XCTAssertEqual(beats, 2_700, "a beat for each second of the countdown")
         XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + minutes(45), "ended at zero")
         XCTAssertEqual(sound.plays, 1)
-        XCTAssertEqual(notifier.posted, ["45 min of Chem homework done"])
+        XCTAssertEqual(notifier.posted, ["45 min of Chem done"])
         XCTAssertFalse(scheduler.hasPending, "nothing beats once it is done")
 
         // No undo or redo brings the finished run back to ring again.
@@ -316,13 +305,13 @@ final class StudyCardTests: XCTestCase {
 
     /// The notification's words: minutes, hours, and no class.
     func testTheNotificationsWords() {
-        func done(_ length: Double, _ kind: StudySession.Kind) -> StudyCountdownDone {
-            StudyCountdownDone(length: minutes(length), pageTag: nil, kind: kind, at: AppFixtures.now)
+        func done(_ length: Double) -> StudyCountdownDone {
+            StudyCountdownDone(length: minutes(length), pageTag: nil, at: AppFixtures.now)
         }
-        XCTAssertEqual(StudyText.done(done(45, .homework), className: "Chem"), "45 min of Chem homework done")
-        XCTAssertEqual(StudyText.done(done(60, .study), className: "World History"), "1 hr of World History study done")
-        XCTAssertEqual(StudyText.done(done(75, .study), className: nil), "1 hr 15 min of study done")
-        XCTAssertEqual(StudyText.done(done(120, .homework), className: nil), "2 hr of homework done")
+        XCTAssertEqual(StudyText.done(done(45), className: "Chem"), "45 min of Chem done")
+        XCTAssertEqual(StudyText.done(done(60), className: "World History"), "1 hr of World History done")
+        XCTAssertEqual(StudyText.done(done(75), className: nil), "1 hr 15 min of study done")
+        XCTAssertEqual(StudyText.done(done(120), className: nil), "2 hr of study done")
     }
 
     /// A zero that passed while Tick was not running is told at launch, once the app's
@@ -333,7 +322,7 @@ final class StudyCardTests: XCTestCase {
         let before = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: WriteQueue(database: database),
                                session: remembered)
         try await before.load()
-        before.startStudy(StudySetup(pageTag: nil, kind: .study, mode: .timer, length: minutes(25)))
+        before.startStudy(StudySetup(pageTag: nil, mode: .timer, length: minutes(25)))
         try await before.flush()
 
         let store = TaskStore(clock: AppFixtures.clock.advanced(by: 3_600), database: database,
@@ -349,9 +338,8 @@ final class StudyCardTests: XCTestCase {
 
     // MARK: - Only the digits redraw with the clock
 
-    /// While a run goes on, a minute of beats redraws the card's digits once a beat and the
-    /// rest of the card never; on a break the digits hold and only the break's own clock
-    /// beats.
+    /// While a run goes on, beats redraw the card's digits once a beat and the rest of the
+    /// card never.
     func testOnlyTheCardsDigitsRedrawWithTheClock() async throws {
         let clock = SteppingClock(now: AppFixtures.now, calendar: AppFixtures.calendar)
         let store = makeStore(clock: clock)
@@ -379,18 +367,9 @@ final class StudyCardTests: XCTestCase {
         }
         RedrawProbe.counts = [:]
         try await beat(30)
-        var counts = RedrawProbe.counts ?? [:]
+        let counts = RedrawProbe.counts ?? [:]
         XCTAssertGreaterThanOrEqual(counts["study.card-dial"] ?? 0, 30, "the digits redrew with every beat: \(counts)")
         XCTAssertEqual(counts["study.card"] ?? 0, 0, "the rest of the card never: \(counts)")
-
-        controller.perform(.toggleStudy)
-        await settle(host)
-        RedrawProbe.counts = [:]
-        try await beat(10)
-        counts = RedrawProbe.counts ?? [:]
-        XCTAssertEqual(counts["study.card-dial"] ?? 0, 0, "held on a break: \(counts)")
-        XCTAssertGreaterThanOrEqual(counts["study.card-break"] ?? 0, 10, "the break's clock beats: \(counts)")
-        XCTAssertEqual(counts["study.card"] ?? 0, 0, "\(counts)")
     }
 
     // MARK: - The Study view without its capture bar

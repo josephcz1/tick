@@ -70,32 +70,6 @@ public struct ClassTime: Hashable, Sendable {
     }
 }
 
-/// Homework against Study.
-public struct KindTime: Hashable, Sendable {
-    public var homework: TimeInterval
-    public var study: TimeInterval
-
-    public init(homework: TimeInterval = 0, study: TimeInterval = 0) {
-        self.homework = homework
-        self.study = study
-    }
-
-    public subscript(kind: StudySession.Kind) -> TimeInterval {
-        get {
-            switch kind {
-            case .homework: homework
-            case .study: study
-            }
-        }
-        set {
-            switch kind {
-            case .homework: homework = newValue
-            case .study: study = newValue
-            }
-        }
-    }
-}
-
 /// The Study view's four totals at one instant.
 public struct StudyTotals: Hashable, Sendable {
     public var today: TimeInterval
@@ -115,8 +89,7 @@ public struct StudyTotals: Hashable, Sendable {
 /// injected clock and calendar, and the one way a time is written.
 ///
 /// Every total is the sum, over sessions, of each one's time inside the period, so a
-/// session across midnight counts on both days, a running session counts up to `now`, and
-/// a break, which is no session, counts for nothing.
+/// session across midnight counts on both days, and a running session counts up to `now`.
 /// Each is one walk of the sessions with a few comparisons per session; only the calendar
 /// bounds of the period are worked out by the calendar, once.
 public enum StudyTime {
@@ -170,18 +143,6 @@ public enum StudyTime {
             case (nil, _): return false
             }
         }
-    }
-
-    /// Homework against Study inside `period`.
-    public static func byKind(
-        of sessions: some Sequence<StudySession>, in period: StudyPeriod, now: Date, calendar: Calendar
-    ) -> KindTime {
-        let interval = period.interval(in: calendar)
-        var times = KindTime()
-        for session in sessions {
-            times[session.kind] += time(of: session, in: interval, now: now)
-        }
-        return times
     }
 
     /// The sessions with time in the day holding `day`, one running that started in it, and

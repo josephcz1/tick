@@ -5,13 +5,13 @@ import TickCore
 // MARK: - The Study view
 
 /// The Study view, in place of the list: the quick start card, a classic clock; the
-/// totals for today, this week, this month and all time; time by class and Homework
-/// against Study for the period picked; the week graphic, closed until opened; and a day's
+/// totals for today, this week, this month and all time; time by class for the period
+/// picked; the week graphic, closed until opened; and a day's
 /// sessions, newest first.
 ///
 /// Only the live times redraw with the study timer: the running session's clock once a
-/// second, and once a minute (``AppController/studyClock``) the totals, the classes and the
-/// bar, the headers' totals and the running block. The day list, the graphic's grid and
+/// second, and once a minute (``AppController/studyClock``) the totals, the classes, the
+/// headers' totals and the running block. The day list, the graphic's grid and
 /// every ended block redraw only when what they show changes.
 struct StudyView: View {
     let controller: AppController
@@ -273,10 +273,9 @@ private struct StudyStepperButton: View {
     }
 }
 
-// MARK: - Time by class, and Homework against Study
+// MARK: - Time by class
 
-/// The period picker over time by class, largest first, and Homework against Study, all
-/// for the period picked.
+/// The period picker over time by class, largest first, for the period picked.
 private struct StudyBreakdownView: View {
     @Bindable var controller: AppController
     let today: Date
@@ -303,7 +302,7 @@ private struct StudyBreakdownView: View {
     }
 }
 
-/// The classes and the bar, live.
+/// The classes, live.
 struct StudyClassTimes: View {
     let controller: AppController
     let pages: Set<String>
@@ -325,7 +324,6 @@ struct StudyClassTimes: View {
                 ForEach(classes, id: \.pageTag) { time in
                     StudyClassRow(studyClass: .of(time.pageTag, pages: pages, in: store), time: time.time)
                 }
-                StudyKindBar(kinds: store.studyTimeByKind(in: period))
             }
         }
     }
@@ -379,104 +377,6 @@ private struct StudyDot: View {
     }
 }
 
-/// Homework against Study: one bar split in two, Homework hatched and Study solid, both
-/// in grey, over a legend with both times.
-struct StudyKindBar: View {
-    let kinds: KindTime
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.studyKindLegendGap) {
-            GeometryReader { proxy in
-                let widths = Self.widths(kinds, in: proxy.size.width)
-                HStack(spacing: widths.homework > 0 && widths.study > 0 ? Theme.studyKindBarGap : 0) {
-                    if widths.homework > 0 { StudyHatched(color: .primary).frame(width: widths.homework) }
-                    if widths.study > 0 { Rectangle().fill(Color.primary.opacity(Theme.studyKindSolidOpacity)) }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.studyKindBarRadius, style: .continuous))
-            }
-            .frame(height: Theme.studyKindBarHeight)
-            HStack(spacing: 0) {
-                legend(.homework)
-                Spacer(minLength: Theme.carryTrailingGap)
-                legend(.study)
-            }
-        }
-        .padding(.leading, Theme.separatorInset)
-        .padding(.trailing, Theme.rowTrailingPadding)
-        .padding(.top, Theme.studyKindBarTopPadding)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Homework \(SpokenTime.length(kinds.homework)), Study \(SpokenTime.length(kinds.study))")
-        .accessibilityIdentifier("study-kinds")
-    }
-
-    private func legend(_ kind: StudySession.Kind) -> some View {
-        HStack(spacing: 5) {
-            Group {
-                switch kind {
-                case .homework: StudyHatched(color: .primary)
-                case .study: Rectangle().fill(Color.primary.opacity(Theme.studyKindSolidOpacity))
-                }
-            }
-            .frame(width: Theme.studyKindSwatchSize, height: Theme.studyKindSwatchSize)
-            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-            Text(kind.title)
-                .foregroundStyle(.secondary)
-            Text(StudyTime.text(kinds[kind]))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-        }
-        .font(.system(size: Theme.studyTimeFontSize))
-        .lineLimit(1)
-    }
-
-    /// Each part's width in a bar `width` wide with the gap between them: in proportion
-    /// to its time, at least 2 pt while it has any, so a sliver of Homework still shows.
-    static func widths(_ kinds: KindTime, in width: CGFloat) -> (homework: CGFloat, study: CGFloat) {
-        let total = kinds.homework + kinds.study
-        guard total > 0, width > 0 else { return (0, 0) }
-        guard kinds.homework > 0 else { return (0, width) }
-        guard kinds.study > 0 else { return (width, 0) }
-        let room = max(0, width - Theme.studyKindBarGap)
-        let homework = min(max(room * kinds.homework / total, 2), room - 2)
-        return (homework, room - homework)
-    }
-}
-
-/// Homework's mark: diagonal hatching in `color` over a faint fill of it.
-struct StudyHatched: View {
-    let color: Color
-    var fillOpacity: Double = Theme.studyKindHatchFillOpacity
-    var lineOpacity: Double = Theme.studyKindSolidOpacity
-
-    var body: some View {
-        ZStack {
-            Rectangle().fill(color.opacity(fillOpacity))
-            StudyHatching().stroke(color.opacity(lineOpacity), lineWidth: Theme.studyHatchWidth)
-        }
-        .clipped()
-    }
-}
-
-/// Lines at 45 degrees, rising to the right, ``Theme/studyHatchSpacing`` apart, across the
-/// whole rect, measured from its origin so neighbouring pieces line up.
-struct StudyHatching: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        StudyHatching.add(to: &path, in: rect)
-        return path
-    }
-
-    static func add(to path: inout Path, in rect: CGRect) {
-        let spacing = Theme.studyHatchSpacing
-        var x = (rect.minX - rect.height) - (rect.minX - rect.height).truncatingRemainder(dividingBy: spacing) - spacing
-        while x < rect.maxX {
-            path.move(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-            x += spacing
-        }
-    }
-}
-
 /// One quiet line where a list has nothing to show.
 private struct StudyQuietLine: View {
     let text: String
@@ -523,7 +423,7 @@ private struct StudyWeekSection: View {
 }
 
 /// The week, Monday to Sunday, as seven columns over the hours: each session a block in
-/// its class's colour, Homework hatched, the running one growing with the clock.
+/// its class's colour, the running one growing with the clock.
 ///
 /// The grid and the ended blocks are one drawing that redraws only when they change;
 /// this view re-reads the week once a minute of this Mac's running session
@@ -573,7 +473,7 @@ struct StudyWeekGraphic: View {
                     if let hovered, let block = blocks.first(where: { $0.id == hovered }) {
                         StudyCalloutPlacement(anchor: layout.frame(of: block.block, day: block.day), area: layout.calloutArea) {
                             StudyCallout(
-                                title: StudyText.title(classes[block.session.pageTag ?? ""] ?? .of(nil, pages: pages, in: store), block.session.kind),
+                                title: (classes[block.session.pageTag ?? ""] ?? .of(nil, pages: pages, in: store)).name,
                                 line: StudyText.line(block.session, in: week.days[block.day].interval, now: store.now, calendar: store.calendar))
                         }
                         .allowsHitTesting(false)
@@ -627,7 +527,7 @@ struct StudyWeekGraphic: View {
     }
 }
 
-/// The hovered block's callout: its class and kind, and its start time and length.
+/// The hovered block's callout: its class, and its start time and length.
 private struct StudyCallout: View {
     let title: String
     let line: String
@@ -729,8 +629,8 @@ struct StudyWeekGrid: View, Equatable {
         .allowsHitTesting(false)
     }
 
-    /// One block: Study solid in its colour, Homework hatched over a faint fill of it with
-    /// an edge; a hovered one a shade lighter, a picked one ringed in the text colour.
+    /// One block, solid in its class's colour; a hovered one a shade lighter, a picked one
+    /// ringed in the text colour.
     static func draw(_ drawn: Drawn, layout: StudyWeekLayout, in context: inout GraphicsContext) {
         let frame = layout.frame(of: drawn.block.block, day: drawn.block.day)
         guard frame.width > 0, frame.height > 0 else { return }
@@ -738,19 +638,7 @@ struct StudyWeekGrid: View, Equatable {
         let shape = Path(roundedRect: frame, cornerRadius: min(StudyWeekLayout.blockRadius, frame.height / 2), style: .continuous)
         var block = context
         if drawn.isHovered { block.opacity = Theme.studyHoverDim }
-        switch drawn.block.session.kind {
-        case .study:
-            block.fill(shape, with: .color(color))
-        case .homework:
-            block.fill(shape, with: .color(color.opacity(Theme.studyHomeworkFillOpacity)))
-            var hatching = Path()
-            StudyHatching.add(to: &hatching, in: frame)
-            var clipped = block
-            clipped.clip(to: shape)
-            clipped.stroke(hatching, with: .color(color), lineWidth: Theme.studyHatchWidth)
-            block.stroke(shape.strokedPath(StrokeStyle(lineWidth: Theme.studyHomeworkEdgeWidth)).intersection(shape),
-                         with: .color(color))
-        }
+        block.fill(shape, with: .color(color))
         if drawn.isPicked {
             let ring = frame.insetBy(dx: -Theme.studyPickedRingWidth, dy: -Theme.studyPickedRingWidth)
             context.stroke(Path(roundedRect: ring, cornerRadius: StudyWeekLayout.blockRadius + Theme.studyPickedRingWidth, style: .continuous),
@@ -802,7 +690,7 @@ private struct StudyDaySection: View {
     }
 }
 
-/// One session: its class's dot, its class and kind, and its start time and length,
+/// One session: its class's dot, its class, and its start time and length,
 /// `2:10 PM · 45m`. While this Mac times it, its length is the running clock in the
 /// accent colour, the timer's mark, and redraws with the beat alone, while the row
 /// itself redraws once a minute, so what VoiceOver hears of its length keeps up.
@@ -829,11 +717,6 @@ struct StudySessionRow: View {
                     .font(.system(size: Theme.rowTitleSize))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(" · " + session.kind.title)
-                    .font(.system(size: Theme.rowTitleSize))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
                 Spacer(minLength: Theme.carryTrailingGap)
                 if let warning = Self.warning(session, isTimedByNoMac: isTimedByNoMac) {
                     Image(systemName: "exclamationmark.circle")

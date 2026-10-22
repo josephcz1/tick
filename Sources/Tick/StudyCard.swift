@@ -11,22 +11,20 @@ struct StudyCardFace: Equatable {
     enum Phase: Equatable {
         /// Nothing runs: the setup's chips, the digits ready, and Start.
         case ready
-        /// A session runs: the setup as text, the digits counting, Pause and Stop.
+        /// A session runs: the setup as text, the digits counting, and Stop.
         case running
-        /// On a break: the setup as text, the digits held, Resume and Stop.
-        case onBreak
         /// A timer reached zero: `Done` at `0:00:00`, with the chips and Start for the next.
         case done
     }
 
     var phase: Phase
 
-    /// The run's clock, hours, minutes and seconds: the stopwatch's total across breaks,
-    /// a countdown's time left, or, ready, `0:00:00` for the stopwatch and the length for
+    /// The run's clock, hours, minutes and seconds: the stopwatch's time, a countdown's
+    /// time left, or, ready, `0:00:00` for the stopwatch and the length for
     /// a timer.
     var digits: String
 
-    /// `true` while the setup can change: nothing runs, and no break waits.
+    /// `true` while the setup can change: nothing runs.
     var takesChoices: Bool { phase == .ready || phase == .done }
 }
 
@@ -62,7 +60,6 @@ extension AppController {
     var studyCardPhase: StudyCardFace.Phase {
         switch store.studyTimer {
         case .running: .running
-        case .onBreak: .onBreak
         case .idle: store.studyRun?.isDone == true ? .done : .ready
         }
     }
@@ -77,7 +74,7 @@ extension AppController {
             return StudyCardFace(phase: phase, digits: StudyTime.dial(setup.mode == .timer ? setup.length : 0))
         case .done:
             return StudyCardFace(phase: phase, digits: StudyTime.dial(0))
-        case .running, .onBreak:
+        case .running:
             guard let run else { return StudyCardFace(phase: phase, digits: StudyTime.dial(0)) }
             if let left = store.timeLeft(in: run) {
                 return StudyCardFace(phase: phase, digits: StudyTime.dial(left, roundingUp: true))
@@ -86,19 +83,13 @@ extension AppController {
         }
     }
 
-    /// While a run goes on, what it is as one line of text: `World History · Homework ·
-    /// 45m timer`, or `· Stopwatch`; `nil` while the card takes choices.
+    /// While a run goes on, what it is as one line of text: `World History · 45m timer`,
+    /// or `· Stopwatch`; `nil` while the card takes choices.
     var studyRunLine: (studyClass: StudyClass, words: String)? {
-        let pageTag: String?
-        let kind: StudySession.Kind
-        switch store.studyTimer {
-        case .idle: return nil
-        case .running(let session): (pageTag, kind) = (session.pageTag, session.kind)
-        case .onBreak(let onBreak): (pageTag, kind) = (onBreak.pageTag, onBreak.kind)
-        }
-        let studyClass = StudyClass.of(pageTag, pages: store.takenPageTags, in: store)
+        guard case .running(let session) = store.studyTimer else { return nil }
+        let studyClass = StudyClass.of(session.pageTag, pages: store.takenPageTags, in: store)
         let mode = store.currentStudyRun?.countdown.map { StudyTime.text($0) + " timer" } ?? "Stopwatch"
-        return (studyClass, kind.title + " · " + mode)
+        return (studyClass, mode)
     }
 
     /// The classes the card offers, in the sidebar's order, so a chip never moves.
@@ -111,10 +102,6 @@ extension AppController {
     func pickStudyClass(_ tag: String?) {
         if let tag, !store.takenPageTags.contains(tag) { return }
         changeStudySetup { $0.pageTag = tag }
-    }
-
-    func pickStudyKind(_ kind: StudySession.Kind) {
-        changeStudySetup { $0.kind = kind }
     }
 
     func pickStudyMode(_ mode: StudyMode) {
@@ -149,10 +136,10 @@ extension AppController {
         startStudy(studyCardSetup)
     }
 
-    /// Start a stopwatch on `page` as `kind`, keeping the timer's remembered length: the
-    /// menu bar's Start Study and Start Homework, and a page's play button.
-    func startStopwatch(page: String?, kind: StudySession.Kind) {
-        startStudy(StudySetup(pageTag: page, kind: kind, mode: .stopwatch, length: store.studySetup.length))
+    /// Start a stopwatch on `page`, keeping the timer's remembered length: the menu bar's
+    /// Start, and a page's play button.
+    func startStopwatch(page: String?) {
+        startStudy(StudySetup(pageTag: page, mode: .stopwatch, length: store.studySetup.length))
     }
 
     /// Every start from the window and the menu bar comes through here. The first time a
@@ -176,17 +163,6 @@ extension AppController {
             commitStudyLength(andStart: true)
         } else {
             perform(.startStudy)
-        }
-    }
-
-    /// A click on the card's Pause or Resume, as `Space`.
-    func pressStudyPause() {
-        guard acceptsInput, !isShowingShortcuts else { return }
-        touch()
-        switch store.studyTimer {
-        case .running: store.pauseTimer()
-        case .onBreak: store.resumeTimer()
-        case .idle: break
         }
     }
 
@@ -266,7 +242,7 @@ extension AppController {
     // MARK: Zero
 
     /// A timer reached zero: the system's `Glass`, and a notification naming what was done,
-    /// `45 min of Organic Chemistry homework done`, which the system shows when the user
+    /// `45 min of Organic Chemistry done`, which the system shows when the user
     /// allowed it.
     func countdownDidFinish(_ done: StudyCountdownDone) {
         studySound.play()

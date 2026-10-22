@@ -119,11 +119,11 @@ final class SeedPreviewTests: XCTestCase {
         let source = folder.appendingPathComponent("tasks.sqlite")
         let database = try TaskDatabase.open(at: source, now: Fixtures.now)
         let start = Fixtures.now.addingTimeInterval(-3_600)
-        let running = StudySession(pageTag: "history", kind: .study, startedAt: start, createdAt: start, updatedAt: start,
+        let running = StudySession(pageTag: "history", startedAt: start, createdAt: start, updatedAt: start,
                                    timedHere: true)
-        let ended = StudySession(pageTag: "math", kind: .homework, startedAt: start.addingTimeInterval(-7_200),
+        let ended = StudySession(pageTag: "math", startedAt: start.addingTimeInterval(-7_200),
                                  endedAt: start.addingTimeInterval(-3_600), createdAt: start, updatedAt: start, timedHere: true)
-        let added = StudySession(kind: .study, startedAt: start.addingTimeInterval(-86_400),
+        let added = StudySession(startedAt: start.addingTimeInterval(-86_400),
                                  endedAt: start.addingTimeInterval(-82_800), createdAt: start, updatedAt: start)
         let task = Task(title: "history essay #history", createdAt: start, updatedAt: start)
         let replica = SyncReplica(device: SyncDeviceID(rawValue: "real-mac"))

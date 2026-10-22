@@ -172,7 +172,7 @@ final class AppController {
 
     // MARK: The Study view's own state
 
-    /// What the Study view's time by class and Homework against Study cover.
+    /// What the Study view's time by class covers.
     var studyRange: StudyRange = .week
 
     /// The day whose sessions the Study view lists, as the start of an earlier day, or
@@ -503,8 +503,7 @@ final class AppController {
             touch()
             switch store.studyTimer {
             case .idle: startStudySetup()
-            case .running: store.pauseTimer()
-            case .onBreak: store.resumeTimer()
+            case .running: store.stopTimer()
             }
 
         case .stepStudyDay(let delta):
@@ -736,74 +735,56 @@ final class AppController {
 
     // MARK: The study timer
 
-    /// `Shift-Cmd-T` and Study ▸ Start Timer…, Pause Timer or Resume Timer: while idle,
-    /// show the Study view with its quick start card ready, so `Return` starts the
-    /// remembered setup; pause the timer while it runs; resume it on a break.
+    /// `Shift-Cmd-T` and Study ▸ Start Timer… or Stop Timer: while idle, show the Study
+    /// view with its quick start card ready, so `Return` starts the remembered setup; stop
+    /// the timer while it runs.
     ///
-    /// Running or on a break, it leaves whatever the window is in the middle of as it is,
-    /// an edit or a capture draft included, since it changes nothing in the list. Idle, it
-    /// moves on as showing any list does.
+    /// Running, it leaves whatever the window is in the middle of as it is, an edit or a
+    /// capture draft included, since it changes nothing in the list. Idle, it moves on as
+    /// showing any list does.
     private func toggleTimer() {
         switch store.studyTimer {
         case .idle: show(.study)
-        case .running: store.pauseTimer()
-        case .onBreak: store.resumeTimer()
+        case .running: store.stopTimer()
         }
     }
 
-    /// The name Study ▸ Start Timer…, Pause Timer or Resume Timer has now, for what
-    /// `Shift-Cmd-T` does: idle, it opens the card, so it ends in an ellipsis.
+    /// The name Study ▸ Start Timer… or Stop Timer has now, for what `Shift-Cmd-T` does:
+    /// idle, it opens the card, so it ends in an ellipsis.
     var timerToggleTitle: String {
         switch store.studyTimer {
         case .idle: "Start Timer…"
-        case .running: "Pause Timer"
-        case .onBreak: "Resume Timer"
+        case .running: "Stop Timer"
         }
     }
 
     /// What a page header's timer button does for `tag` now.
     enum PageTimerButton: Equatable {
-        /// Start the page's class, as Study, or as Homework with Option held.
+        /// Start a stopwatch on the page's class.
         case start
-        /// Pause the page's session, which is running.
-        case pause
-        /// Resume the break the page's session left, with its kind.
-        case resume
+        /// Stop the page's session, which is running.
+        case stop
     }
 
-    /// What `tag`'s header button does now: pause while this Mac times the page, resume on
-    /// the page's own break, and start it otherwise, even while another class runs, which
-    /// Start ends first.
+    /// What `tag`'s header button does now: stop while this Mac times the page, and start
+    /// it otherwise, even while another class runs, which Start ends first.
     func pageTimerButton(for tag: String) -> PageTimerButton {
         switch store.studyTimer {
-        case .running(let session) where session.pageTag == tag: .pause
-        case .onBreak(let studyBreak) where studyBreak.pageTag == tag: .resume
+        case .running(let session) where session.pageTag == tag: .stop
         default: .start
         }
     }
 
-    /// A click on a page header's timer button: Pause or Resume when the timer is on the
-    /// page, else a stopwatch on the page with the last kind started (``pageTimerKind``), or
-    /// with Option held (`option`) the other kind. Option-click on the page's own break
-    /// starts the kind the break does not have.
-    /// One undo step, as from the menu bar; nothing happens while Tick cannot take input.
-    func pressPageTimer(_ tag: String, option: Bool) {
+    /// A click on a page header's timer button: Stop when the timer is on the page, else a
+    /// stopwatch on the page. One undo step, as from the menu bar; nothing happens while
+    /// Tick cannot take input.
+    func pressPageTimer(_ tag: String) {
         guard acceptsInput, !isShowingShortcuts, Tags.isName(tag) else { return }
         touch()
         switch pageTimerButton(for: tag) {
-        case .pause: store.pauseTimer()
-        case .resume where !option: store.resumeTimer()
-        case .resume, .start: startStopwatch(page: tag, kind: pageTimerKind(for: tag, option: option))
+        case .stop: store.stopTimer()
+        case .start: startStopwatch(page: tag)
         }
-    }
-
-    /// The kind a page's play button starts: the last kind started, or on the page's own
-    /// break the break's, and the other one with Option held.
-    func pageTimerKind(for tag: String, option: Bool) -> StudySession.Kind {
-        var kind = store.studySetup.kind
-        if case .onBreak(let studyBreak) = store.studyTimer, studyBreak.pageTag == tag { kind = studyBreak.kind }
-        guard option else { return kind }
-        return kind == .study ? .homework : .study
     }
 
     /// `Open Study…` in the menu bar: the Study view with its card ready and the list
@@ -822,8 +803,7 @@ final class AppController {
 
     // MARK: The Study view
 
-    /// What the Study view's time by class and Homework against Study cover: this week,
-    /// this month or all time.
+    /// What the Study view's time by class covers: this week, this month or all time.
     enum StudyRange: CaseIterable, Hashable {
         case week, month, allTime
 
@@ -848,7 +828,7 @@ final class AppController {
 
     /// Read by a view that shows a live study time to the minute, so it redraws once a
     /// minute of this Mac's running session (``StudyTicker/minute``), and with nothing
-    /// else: a break or an idle timer changes no total, so nothing redraws for them.
+    /// else: an idle timer changes no total, so nothing redraws for it.
     var studyClock: Void {
         if store.runningSession != nil { _ = studyTicker.minute }
     }
@@ -1684,7 +1664,6 @@ struct TickCommands: Commands {
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
             item(MenuTitle.with("Start", key: "Return"), .startStudy)
-            item("Stop Timer", .stopTimer)
             Divider()
             item("Add Time…", .addStudyTime)
             item("Edit Session…", .editStudySession)

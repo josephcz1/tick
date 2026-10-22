@@ -183,8 +183,8 @@ final class StudyViewTests: XCTestCase {
 
     /// Today, this week, this month and all time are each the sum of their days, every
     /// day the sessions' overlap with it, the running session up to now and the session
-    /// across midnight on both days; time by class and by kind add up to the period's total
-    /// for every choice of the period picker.
+    /// across midnight on both days; time by class adds up to the period's total for every
+    /// choice of the period picker.
     func testEveryTotalMatchesTheDayMaths() throws {
         let store = fixture()
         let now = store.now
@@ -217,9 +217,7 @@ final class StudyViewTests: XCTestCase {
             let period = range.period(at: now)
             let total = store.studyTime(in: period)
             let classes = store.studyTimeByClass(in: period)
-            let kinds = store.studyTimeByKind(in: period)
             XCTAssertEqual(classes.reduce(0) { $0 + $1.time }, total, accuracy: 0.001, "\(range)")
-            XCTAssertEqual(kinds.homework + kinds.study, total, accuracy: 0.001, "\(range)")
             XCTAssertEqual(classes.map(\.time), classes.map(\.time).sorted(by: >), "largest first, \(range)")
         }
         XCTAssertEqual(store.studyTime(in: AppController.StudyRange.week.period(at: now)), totals.week)
@@ -227,32 +225,22 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(store.studyTime(in: AppController.StudyRange.allTime.period(at: now)), totals.allTime)
     }
 
-    /// The period picker starts on This Week and covers both time by class and Homework
-    /// against Study; the bar's two parts are in proportion, and a sliver still shows.
-    func testThePeriodPickerAndTheKindBar() {
+    /// The period picker starts on This Week and covers time by class.
+    func testThePeriodPicker() {
         let store = fixture()
         let controller = makeController(store)
         XCTAssertEqual(controller.studyRange, .week, "This Week by default")
         XCTAssertEqual(AppController.StudyRange.allCases.map(\.title), ["Week", "Month", "All Time"])
-        let week = store.studyTimeByKind(in: controller.studyRange.period(at: store.now))
-        XCTAssertEqual(StudyTime.text(week.homework), "5h 25m")
-        XCTAssertEqual(StudyTime.text(week.study), "6h")
         controller.studyRange = .allTime
         XCTAssertTrue(store.studyTimeByClass(in: controller.studyRange.period(at: store.now)).contains { $0.pageTag == "econ" })
         XCTAssertFalse(store.studyTimeByClass(in: .week(containing: store.now)).contains { $0.pageTag == "econ" })
 
-        let widths = StudyKindBar.widths(KindTime(homework: 3_600, study: 3 * 3_600), in: 202)
-        XCTAssertEqual(widths.homework, 50, accuracy: 0.001)
-        XCTAssertEqual(widths.study, 150, accuracy: 0.001)
-        XCTAssertEqual(StudyKindBar.widths(KindTime(homework: 1, study: 100_000), in: 202).homework, 2, "a sliver shows")
-        XCTAssertEqual(StudyKindBar.widths(KindTime(homework: 0, study: 60), in: 202).study, 202, "no gap with one part")
-        XCTAssertEqual(StudyKindBar.widths(KindTime(), in: 202).homework, 0)
         XCTAssertEqual(StudyClassTimes.emptyText(.week), "No study this week")
     }
 
     // MARK: - The day list
 
-    /// A day's sessions, newest first, each with its class, kind, start time and length:
+    /// A day's sessions, newest first, each with its class, start time and length:
     /// `2:20 PM · 1h 5m`, a session from the night before saying which night it began,
     /// and the running one with its running clock. The arrows step through earlier days,
     /// never past today, and Today comes back.
@@ -268,8 +256,7 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(StudyText.line(sessions[1], in: today, now: store.now, calendar: calendar), "2:20\u{202F}PM · 1h 5m")
         XCTAssertEqual(StudyText.line(sessions[2], in: today, now: store.now, calendar: calendar), "10:00\u{202F}AM · 45m")
         XCTAssertEqual(StudyTime.clock(sessions[0].length(now: store.now)), "40:00")
-        XCTAssertEqual(StudyText.title(.of(sessions[2].pageTag, pages: store.takenPageTags, in: store), sessions[2].kind),
-                       "Spanish · Homework")
+        XCTAssertEqual(StudyClass.of(sessions[2].pageTag, pages: store.takenPageTags, in: store).name, "Spanish")
         XCTAssertEqual(StudyText.day(store.now, now: store.now, calendar: calendar).title, "Today")
 
         XCTAssertFalse(controller.canStepStudyDayForward)
@@ -462,7 +449,7 @@ final class StudyViewTests: XCTestCase {
                                placed.id, "every block can be hovered and clicked")
             }
 
-            // Wednesday: Organic Chemistry's Homework, Calculus inside it and Spanish across both.
+            // Wednesday: Organic Chemistry, Calculus inside it and Spanish across both.
             let wednesday = blocks.filter { $0.day == 2 && $0.block.startHour >= 18 && $0.block.startHour < 19 }
             XCTAssertEqual(wednesday.map { "\($0.session.pageTag ?? ""): \($0.block.lane) of \($0.block.lanes)" },
                            ["chem: 0 of 3", "calc: 1 of 3", "spanish: 2 of 3"])
@@ -591,16 +578,16 @@ final class StudyViewTests: XCTestCase {
             accessibilityElements(under: host)
                 .filter { $0.accessibilityIdentifier?() == "study-session" }
                 .compactMap { $0.accessibilityLabel?() ?? nil }
-                .filter { $0.hasPrefix("World History, Study, 9:00") }
+                .filter { $0.hasPrefix("World History, 9:00") }
         }
-        XCTAssertEqual(spoken(), ["World History, Study, 9:00\u{202F}PM, 40 minutes"])
+        XCTAssertEqual(spoken(), ["World History, 9:00\u{202F}PM, 40 minutes"])
         for _ in 0..<60 {
             let delay = try XCTUnwrap(scheduler.delays.last)
             clock.advance(by: Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
             scheduler.runPending()
             await settle(host)
         }
-        XCTAssertEqual(spoken(), ["World History, Study, 9:00\u{202F}PM, 41 minutes"], "a minute on, it says so")
+        XCTAssertEqual(spoken(), ["World History, 9:00\u{202F}PM, 41 minutes"], "a minute on, it says so")
     }
 
     /// The Study view in a window, with its accessibility elements built as they are for
@@ -776,9 +763,8 @@ final class StudyViewTests: XCTestCase {
     /// no other study goes from nothing to `<1m`.
     func testTheTickersMinuteChangesExactlyWhenATimeToTheMinuteDoes() {
         let start = AppFixtures.now
-        let session = StudySession(kind: .study, startedAt: start, createdAt: start, updatedAt: start, timedHere: true)
+        let session = StudySession(startedAt: start, createdAt: start, updatedAt: start, timedHere: true)
         XCTAssertEqual(StudyTicker.minute(of: .idle, now: start), 0)
-        XCTAssertEqual(StudyTicker.minute(of: .onBreak(StudyBreak(pageTag: nil, kind: .study, since: start)), now: start + 90), 0)
         for earlier: TimeInterval in [0, 85 * 60] {
             var minute = StudyTicker.minute(of: .running(session), now: start)
             var text = StudySidebarRow.count(earlier)
@@ -846,12 +832,13 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(controller.shownStudyWeek, store.now)
     }
 
-    /// On a break or idle, nothing in the Study view redraws with the beat: no total moves.
-    func testNothingRedrawsWithTheBeatOnABreak() async throws {
+    /// Idle, nothing beats, so nothing in the Study view redraws with the clock: no total
+    /// moves.
+    func testNothingRedrawsWithTheClockWhileIdle() async throws {
         let store = fixture()
         let clock = SteppingClock(now: store.now, calendar: calendar)
         store.clock = clock
-        store.pauseTimer()
+        store.stopTimer()
         let scheduler = TickScheduler()
         let controller = makeController(store, scheduler: scheduler)
         controller.perform(.show(.study))
@@ -868,9 +855,9 @@ final class StudyViewTests: XCTestCase {
         }
         await settle(host)
         RedrawProbe.counts = [:]
+        XCTAssertFalse(scheduler.hasPending, "idle: no beat")
         for _ in 0..<10 {
-            let delay = try XCTUnwrap(scheduler.delays.last)
-            clock.advance(by: Double(delay.components.seconds) + Double(delay.components.attoseconds) / 1e18)
+            clock.advance(by: 1)
             scheduler.runPending()
             await settle(host)
         }
@@ -881,8 +868,8 @@ final class StudyViewTests: XCTestCase {
     // MARK: - Done means 7 for the Study view
 
     /// Everything the Study view reads to draw itself at 5,000 sessions, with a session
-    /// running: the totals, time by class with each class's name and colour, Homework
-    /// against Study, the week graphic's blocks and the day's sessions, each beat. Bound in
+    /// running: the totals, time by class with each class's name and colour, the week
+    /// graphic's blocks and the day's sessions, each beat. Bound in
     /// multiples of a sort of the sessions, as the store's reads are; it costs about 0.3,
     /// held under 2.
     func testTheStudyViewsReadsAtFiveThousandSessionsCostAFewSorts() {
@@ -893,11 +880,11 @@ final class StudyViewTests: XCTestCase {
         let tags: [String?] = StudyFixtures.pages.map(\.tag) + [nil, "econ"]
         for index in 0..<4_999 {
             let start = AppFixtures.date(2026, 9, 21).addingTimeInterval(Double(-(index / 7)) * 86_400 + hours[index % 7] * 3_600)
-            store.upsertSession(StudySession(pageTag: tags[index % tags.count], kind: index.isMultiple(of: 3) ? .homework : .study,
+            store.upsertSession(StudySession(pageTag: tags[index % tags.count],
                                              startedAt: start, endedAt: start + Double(25 + index % 70) * 60, createdAt: start,
                                              updatedAt: start, timedHere: true))
         }
-        XCTAssertNotNil(store.startTimer(page: "history", kind: .study))
+        XCTAssertNotNil(store.startTimer(page: "history"))
         store.clock = FixedClock(now: AppFixtures.now.addingTimeInterval(1_800), calendar: calendar)
         XCTAssertEqual(store.sessions.count, 5_000)
         let pages = store.takenPageTags
@@ -906,11 +893,10 @@ final class StudyViewTests: XCTestCase {
             let now = store.now
             let totals = store.studyTotals()
             let classes = store.studyTimeByClass(in: .week(containing: now)).map { StudyClass.of($0.pageTag, pages: pages, in: store) }
-            let kinds = store.studyTimeByKind(in: .week(containing: now))
             let week = store.studyWeek(containing: now)
             let blocks = week.placedBlocks.map { StudyClass.of($0.session.pageTag, pages: pages, in: store).colorSlot }
             let day = store.studySessions(on: now)
-            return Int(totals.allTime) + classes.count + Int(kinds.study) + blocks.count + day.count
+            return Int(totals.allTime) + classes.count + blocks.count + day.count
         }
         var elapsed = Duration.seconds(1_000)
         var sort = Duration.seconds(1_000)

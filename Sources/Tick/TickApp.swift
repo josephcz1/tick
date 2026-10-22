@@ -602,7 +602,7 @@ final class TickAppDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.shared.unregisterQuickCaptureHotKey()
     }
 
-    /// `false`: the study timer in the menu bar starts, pauses and stops with the window
+    /// `false`: the study timer in the menu bar starts and stops with the window
     /// closed, so closing it leaves Tick running, as a `Window` scene would otherwise quit.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

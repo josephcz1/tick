@@ -3,7 +3,7 @@ import XCTest
 @testable import TickCore
 
 /// The day maths: a session's length, a day's study time as each session's time inside it,
-/// weeks from Monday to Sunday, months and all time, time by class and by kind, a day's
+/// weeks from Monday to Sunday, months and all time, time by class, a day's
 /// sessions, the week graphic's blocks and hour axis, and the one way a time is written.
 /// Every rule runs on an injected clock and a pinned calendar, across midnight, both DST
 /// changes and a westward timezone hop.
@@ -16,9 +16,9 @@ final class StudyTimeTests: XCTestCase {
     }
 
     private func session(
-        _ tag: String? = "history", _ kind: StudySession.Kind = .study, from start: Date, to end: Date?
+        _ tag: String? = "history", from start: Date, to end: Date?
     ) -> StudySession {
-        StudySession(pageTag: tag, kind: kind, startedAt: start, endedAt: end, createdAt: start, updatedAt: start)
+        StudySession(pageTag: tag, startedAt: start, endedAt: end, createdAt: start, updatedAt: start)
     }
 
     private let hour: TimeInterval = 3_600
@@ -65,7 +65,7 @@ final class StudyTimeTests: XCTestCase {
     func testADaysTimeSumsEverySessionInsideIt() {
         let sessions = [
             session(from: date(2026, 9, 21, 22, 0), to: date(2026, 9, 22, 0, 30)),
-            session("math", .homework, from: date(2026, 9, 22, 9, 0), to: date(2026, 9, 22, 9, 50)),
+            session("math", from: date(2026, 9, 22, 9, 0), to: date(2026, 9, 22, 9, 50)),
             session(nil, from: date(2026, 9, 22, 13, 0), to: date(2026, 9, 22, 13, 25)),
             session(from: date(2026, 9, 23, 8, 0), to: date(2026, 9, 23, 9, 0)),
         ]
@@ -188,14 +188,14 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertEqual(later.allTime - totals.allTime, minutes(10))
     }
 
-    // MARK: - By class and by kind
+    // MARK: - By class
 
     func testTimeByClassIsLargestFirstAndCountsOnlyThePeriod() {
         let now = date(2026, 9, 22, 23, 0)
         let sessions = [
             session("math", from: date(2026, 9, 22, 9, 0), to: date(2026, 9, 22, 9, 30)),
             session("history", from: date(2026, 9, 22, 10, 0), to: date(2026, 9, 22, 11, 0)),
-            session("history", .homework, from: date(2026, 9, 21, 23, 0), to: date(2026, 9, 22, 0, 30)),
+            session("history", from: date(2026, 9, 21, 23, 0), to: date(2026, 9, 22, 0, 30)),
             session(nil, from: date(2026, 9, 22, 13, 0), to: date(2026, 9, 22, 13, 30)),
             session("art", from: date(2026, 9, 22, 14, 0), to: date(2026, 9, 22, 14, 30)),
             session("biology", from: date(2026, 9, 20, 14, 0), to: date(2026, 9, 20, 18, 0)),
@@ -208,20 +208,6 @@ final class StudyTimeTests: XCTestCase {
         ], "only the half hour after midnight of the late session; biology had none today")
         XCTAssertEqual(StudyTime.byClass(of: sessions, in: .allTime, now: now, calendar: calendar).first,
                        ClassTime(pageTag: "biology", time: 4 * hour))
-    }
-
-    func testTimeByKindSplitsHomeworkFromStudy() {
-        let now = date(2026, 9, 22, 23, 0)
-        let sessions = [
-            session("math", .homework, from: date(2026, 9, 22, 9, 0), to: date(2026, 9, 22, 9, 40)),
-            session("math", .study, from: date(2026, 9, 22, 10, 0), to: date(2026, 9, 22, 11, 0)),
-            session(nil, .homework, from: date(2026, 9, 22, 22, 0), to: nil),
-            session("history", .study, from: date(2026, 9, 1, 10, 0), to: date(2026, 9, 1, 12, 0)),
-        ]
-        XCTAssertEqual(StudyTime.byKind(of: sessions, in: .day(containing: now), now: now, calendar: calendar),
-                       KindTime(homework: minutes(40) + hour, study: hour))
-        XCTAssertEqual(StudyTime.byKind(of: sessions, in: .month(containing: now), now: now, calendar: calendar),
-                       KindTime(homework: minutes(100), study: 3 * hour))
     }
 
     // MARK: - A day's sessions
@@ -246,7 +232,7 @@ final class StudyTimeTests: XCTestCase {
         let store = TaskStore(clock: Fixtures.clock)
         for session in [
             session("history", from: date(2026, 9, 21, 9, 0), to: date(2026, 9, 21, 10, 0)),
-            session("history", .homework, from: date(2026, 9, 22, 8, 0), to: date(2026, 9, 22, 8, 20)),
+            session("history", from: date(2026, 9, 22, 8, 0), to: date(2026, 9, 22, 8, 20)),
             session("history", from: date(2026, 9, 22, 9, 50), to: nil),
             session("history", from: date(2026, 9, 18, 9, 0), to: date(2026, 9, 18, 12, 0)),
             session("math", from: date(2026, 9, 21, 12, 0), to: date(2026, 9, 21, 14, 0)),
@@ -261,7 +247,6 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertEqual(store.studyTime(in: week), hour + minutes(30) + 2 * hour + hour)
         XCTAssertEqual(store.studySessions(on: store.now).count, 2)
         XCTAssertEqual(store.studyTimeByClass(in: week).map(\.pageTag), ["math", "history", nil])
-        XCTAssertEqual(store.studyTimeByKind(in: week), KindTime(homework: minutes(20), study: 4 * hour + minutes(10)))
         XCTAssertEqual(store.studyTotals().week, store.studyTime(in: week))
         XCTAssertEqual(store.studyWeek(containing: store.now).blocks.count, 5)
     }
@@ -270,7 +255,7 @@ final class StudyTimeTests: XCTestCase {
 
     func testTheWeekGraphicPlacesEachSessionInItsDaysColumn() {
         let now = date(2026, 9, 26, 12, 0)
-        let monday = session("math", .homework, from: date(2026, 9, 21, 18, 20), to: date(2026, 9, 21, 19, 5))
+        let monday = session("math", from: date(2026, 9, 21, 18, 20), to: date(2026, 9, 21, 19, 5))
         let wednesday = session(from: date(2026, 9, 23, 20, 45), to: date(2026, 9, 23, 21, 10))
         let lastWeek = session(from: date(2026, 9, 20, 20, 0), to: date(2026, 9, 20, 21, 0))
         let nextWeek = session(from: date(2026, 9, 28, 20, 0), to: date(2026, 9, 28, 21, 0))
@@ -338,7 +323,7 @@ final class StudyTimeTests: XCTestCase {
             .days[2].blocks.map { "\($0.session.pageTag ?? "none"): \($0.lane) of \($0.lanes)" }
     }
 
-    /// Sessions apart, or one ending as the next begins, as a Pause and a Resume leave
+    /// Sessions apart, or one ending as the next begins, as a Stop and the next Start leave
     /// them, each take the whole column.
     func testSessionsThatDoNotOverlapEachTakeTheWholeColumn() {
         XCTAssertEqual(lanes(of: [
@@ -465,7 +450,7 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertFalse(StudyTime.text(1e300).isEmpty, "a corrupt length cannot trap")
     }
 
-    /// The menu bar's running and break clocks count seconds, where totals count minutes.
+    /// The menu bar's running clock counts seconds, where totals count minutes.
     func testARunningClockIsWrittenInMinutesAndSecondsThenHours() {
         XCTAssertEqual(StudyTime.clock(42), "0:42")
         XCTAssertEqual(StudyTime.clock(5 * 60 + 10), "5:10")
@@ -493,10 +478,10 @@ final class StudyTimeTests: XCTestCase {
         for (tag, hoursAgo) in timed {
             let start = Fixtures.now.addingTimeInterval(-hoursAgo * 3_600)
             // One from the other Mac counts as recent as this Mac's own.
-            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: hoursAgo == 0 ? nil : start + 600,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start, endedAt: hoursAgo == 0 ? nil : start + 600,
                                              createdAt: start, updatedAt: start, timedHere: tag != "art"))
         }
-        store.upsertSession(StudySession(kind: .homework, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now))
+        store.upsertSession(StudySession(startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now))
 
         let classes = store.studyClasses()
         XCTAssertEqual(classes.recent.map(\.tag), ["math", "chem", "history"], "newest start first, three at most")

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Begin, extend or end the study clock's run, beside the session change Start, Resume or
-/// Stop makes, so the two undo as one.
+/// Begin or end the study clock's run, beside the session change Start or Stop makes, so
+/// the two undo as one.
 ///
 /// Changes no row: a run is this Mac's alone and is never synced.
 public struct SetStudyRun: Command {

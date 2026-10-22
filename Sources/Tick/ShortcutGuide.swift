@@ -148,10 +148,10 @@ enum ShortcutGuide {
     ]
 
     private static let studyTimer: [ShortcutEntry] = [
-        entry(.studyTimer, "Show the timer, or pause and resume",
+        entry(.studyTimer, "Show the timer, or stop it",
               bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
         // On the Study view, which lists no task: Return starts, Space is the card's button.
-        entry(.studyTimer, "Start, or pause and resume",
+        entry(.studyTimer, "Start, or stop",
               ShortcutBinding(chord: KeyChord(.return), action: .startStudy, contexts: [.list], withoutSelection: true),
               ShortcutBinding(chord: KeyChord(.space), action: .toggleStudy, contexts: [.list], withoutSelection: true)),
         entry(.studyTimer, "Earlier or later day",

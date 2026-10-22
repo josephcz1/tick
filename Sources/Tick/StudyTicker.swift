@@ -40,13 +40,12 @@ final class ProcessTimerActivity: TimerActivity {
 /// The study timer's clock: the one beat every live study time keeps to, the menu bar's
 /// label and the window's alike.
 ///
-/// It beats just past every whole second of the run's time worked or of the break, and not
-/// at all while idle. Before every beat it lets the store follow a clock that was set
+/// It beats just past every whole second of the running session, and not at all while
+/// idle. Before every beat it lets the store follow a clock that was set
 /// (``TaskStore/followClockSetting()``) and end a countdown whose zero has passed
 /// (``TaskStore/finishCountdownIfDue()``), and once a minute it notes the timer as seen
 /// (``TaskStore/noteTimerSeen()``). It beats at once when the Mac's clock is set, rather
-/// than on the next second, and when the timer starts, pauses, resumes or stops, from
-/// anywhere, which it hears by observing ``TaskStore/studyTimer`` alone.
+/// than on the next second, and when the timer starts or stops, from anywhere, which it hears by observing ``TaskStore/studyTimer`` alone.
 ///
 /// A beat writes ``beat``, and ``minute`` when a new minute of the running session
 /// begins, and nothing else a view observes: a view showing a running clock reads the
@@ -54,7 +53,7 @@ final class ProcessTimerActivity: TimerActivity {
 /// window, the list included, never redraws for the clock. The menu bar's label, plain
 /// AppKit, is told through ``onBeat(_:)``.
 ///
-/// While the timer runs or is on a break it holds a ``TimerActivity``, so the beat stays
+/// While the timer runs it holds a ``TimerActivity``, so the beat stays
 /// on time with the window closed; while idle it holds nothing.
 @MainActor
 @Observable
@@ -71,8 +70,7 @@ final class StudyTicker {
     /// the running session, since every other session's time is fixed.
     private(set) var minute = 0
 
-    /// `true` while the ``TimerActivity`` is held: exactly while the timer runs or is on a
-    /// break.
+    /// `true` while the ``TimerActivity`` is held: exactly while the timer runs.
     @ObservationIgnored private(set) var holdsActivity = false
 
     /// How late a beat may come, so it can share a wake-up without ever being seconds late.
@@ -144,7 +142,7 @@ final class StudyTicker {
         let minute = Self.minute(of: timer, now: store.now)
         if minute != self.minute { self.minute = minute }
         for listener in listeners { listener() }
-        guard let delay = Self.untilNextBeat(of: timer, now: store.now, before: timeWorkedBefore(timer)) else { return }
+        guard let delay = Self.untilNextBeat(of: timer, now: store.now) else { return }
         scheduler.schedule(after: .milliseconds(Int((delay * 1_000).rounded(.up)))) { [weak self] in
             self?.tick()
         }
@@ -160,27 +158,14 @@ final class StudyTicker {
         return Int(min(length / 60, 1e12).rounded(.down)) + 1
     }
 
-    /// What the run worked before the stretch running now, so the beat keeps to the run's
-    /// whole seconds, which the card's digits and a countdown's zero count, rather than the
-    /// stretch's own.
-    private func timeWorkedBefore(_ timer: StudyTimer) -> TimeInterval {
-        guard case .running(let session) = timer, let run = store.currentStudyRun else { return 0 }
-        return store.timeWorked(in: StudyRun(sessionIDs: run.sessionIDs.filter { $0 != session.id }))
-    }
-
-    /// How long until the next beat: just past the next whole second of the time worked,
-    /// `before` the running session and in it, or of the break; `nil` while idle, when
-    /// nothing beats at all.
+    /// How long until the next beat: just past the next whole second of the running
+    /// session; `nil` while idle, when nothing beats at all.
     ///
     /// A countdown's length is whole minutes, so its zero falls on a whole second of the
-    /// time worked, and the beat just past it ends the run.
-    static func untilNextBeat(of timer: StudyTimer, now: Date, before: TimeInterval = 0) -> TimeInterval? {
-        let elapsed: TimeInterval
-        switch timer {
-        case .idle: return nil
-        case .running(let session): elapsed = before + session.length(now: now)
-        case .onBreak(let studyBreak): elapsed = studyBreak.length(now: now)
-        }
+    /// session, and the beat just past it ends the run.
+    static func untilNextBeat(of timer: StudyTimer, now: Date) -> TimeInterval? {
+        guard case .running(let session) = timer else { return nil }
+        let elapsed = session.length(now: now)
         // A hair past the second, so the clock is sure to read the new one.
         return elapsed.rounded(.down) + 1 - elapsed + 0.01
     }

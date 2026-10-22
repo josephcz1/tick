@@ -6,15 +6,14 @@ import TickCore
 
 /// The top of the Study view: a classic clock, quick to start.
 ///
-/// Ready, it offers the class (the pages, then No class), Homework or Study, and the
-/// stopwatch or a timer with its length, each one click, the last ones used picked, so
-/// `Return` starts at once. Running, the setup is one line of text that cannot change, the
-/// digits count, and Pause and Stop wait under them; on a break the digits hold still and
-/// Resume takes Pause's place. When a timer reaches zero the card says `Done` at
-/// `0:00:00` until the next start.
+/// Ready, it offers the class (the pages, then No class), and the stopwatch or a timer
+/// with its length, each one click, the last ones used picked, so `Return` starts at once.
+/// Running, the setup is one line of text that cannot change, the digits count, and Stop
+/// waits under them. When a timer reaches zero the card says `Done` at `0:00:00` until the
+/// next start.
 ///
-/// Only the digits, and on a break the break's own clock, redraw with the study timer's
-/// beat; the rest of the card redraws when what it shows changes.
+/// Only the digits redraw with the study timer's beat; the rest of the card redraws when
+/// what it shows changes.
 struct StudyCardView: View {
     let controller: AppController
 
@@ -54,8 +53,7 @@ struct StudyCardView: View {
 
 // MARK: - The choices
 
-/// The setup's three rows of chips: the class, the kind, and the mode with a timer's
-/// lengths.
+/// The setup's two rows of chips: the class, and the mode with a timer's lengths.
 private struct StudyCardChoices: View {
     let controller: AppController
 
@@ -76,13 +74,6 @@ private struct StudyCardChoices: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Class")
-            StudyChipFlow {
-                ForEach([StudySession.Kind.homework, .study], id: \.self) { kind in
-                    StudyChip(title: kind.title, isPicked: setup.kind == kind) { controller.pickStudyKind(kind) }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Kind")
             StudyChipFlow(groupGapAfter: 1) {
                 StudyChip(title: "Stopwatch", isPicked: setup.mode == .stopwatch) { controller.pickStudyMode(.stopwatch) }
                 StudyChip(title: "Timer", isPicked: setup.mode == .timer) { controller.pickStudyMode(.timer) }
@@ -198,7 +189,7 @@ private struct StudyLengthField: View {
     }
 }
 
-/// While a run goes on: its class's dot and name, then its kind and its mode, as text.
+/// While a run goes on: its class's dot and name, then its mode, as text.
 private struct StudyRunLine: View {
     let controller: AppController
 
@@ -229,8 +220,8 @@ private struct StudyRunLine: View {
 
 // MARK: - The clock
 
-/// The large digits, and under them `Done` or the break's own clock. Only these redraw
-/// with the beat: the digits while a session runs, the break's clock while on a break.
+/// The large digits, and under them `Done` once a timer reached zero. Only the digits
+/// redraw with the beat, while a session runs.
 private struct StudyCardDial: View {
     let controller: AppController
     let phase: StudyCardFace.Phase
@@ -244,14 +235,6 @@ private struct StudyCardDial: View {
                     Text("Done")
                         .font(.system(size: Theme.studyDialCaptionFontSize, weight: .semibold))
                         .foregroundStyle(.secondary)
-                case .onBreak:
-                    LiveStudyText(controller: controller, probe: "study.card-break", everySecond: true) { store in
-                        guard case .onBreak(let onBreak) = store.studyTimer else { return "" }
-                        return "On a break · " + StudyTime.clock(onBreak.length(now: store.now))
-                    }
-                    .font(.system(size: Theme.studyDialCaptionFontSize))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
                 case .ready, .running:
                     Color.clear
                 }
@@ -266,7 +249,7 @@ private struct StudyDialDigits: View {
     let phase: StudyCardFace.Phase
 
     var body: some View {
-        // A break holds the digits still, so only a running session's beat redraws them.
+        // Only a running session's beat redraws the digits.
         let _ = phase == .running ? controller.studyTicker.beat : 0
         let _ = RedrawProbe.note("study.card-dial")
         let face = controller.studyCardFace
@@ -280,12 +263,12 @@ private struct StudyDialDigits: View {
             .accessibilityIdentifier("study-dial")
     }
 
-    /// Running, the timer's accent, as everywhere a running timer shows; held on a break or
-    /// at `Done`, secondary; ready, the text's own colour.
+    /// Running, the timer's accent, as everywhere a running timer shows; at `Done`,
+    /// secondary; ready, the text's own colour.
     static func style(_ phase: StudyCardFace.Phase) -> AnyShapeStyle {
         switch phase {
         case .running: AnyShapeStyle(Theme.accent)
-        case .onBreak, .done: AnyShapeStyle(.secondary)
+        case .done: AnyShapeStyle(.secondary)
         case .ready: AnyShapeStyle(.primary)
         }
     }
@@ -295,7 +278,7 @@ private struct StudyDialDigits: View {
         switch face.phase {
         case .done: return "Done"
         case .ready: return face.digits
-        case .running, .onBreak:
+        case .running:
             guard let run = controller.store.currentStudyRun else { return face.digits }
             if let left = controller.store.timeLeft(in: run) { return SpokenTime.length(left) + " left" }
             return SpokenTime.length(controller.store.timeWorked(in: run))
@@ -305,7 +288,7 @@ private struct StudyDialDigits: View {
 
 // MARK: - The buttons
 
-/// Start; or Pause and Stop; or Resume and Stop.
+/// Start; or, while running, Stop.
 private struct StudyCardButtons: View {
     let controller: AppController
     let phase: StudyCardFace.Phase
@@ -316,11 +299,7 @@ private struct StudyCardButtons: View {
             case .ready, .done:
                 button("Start", help: "Start  (Return)", prominent: true) { controller.pressStudyStart() }
             case .running:
-                button("Pause", help: "Pause  (Space)", prominent: false) { controller.pressStudyPause() }
-                button("Stop", help: "Stop", prominent: false) { controller.perform(.stopTimer) }
-            case .onBreak:
-                button("Resume", help: "Resume  (Space)", prominent: true) { controller.pressStudyPause() }
-                button("Stop", help: "Stop", prominent: false) { controller.perform(.stopTimer) }
+                button("Stop", help: "Stop  (Space)", prominent: false) { controller.perform(.stopTimer) }
             }
         }
         .controlSize(.large)

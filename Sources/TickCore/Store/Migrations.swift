@@ -180,7 +180,6 @@ public enum Migrations {
                 CREATE TABLE \(sessionTableName) (
                     id         TEXT    PRIMARY KEY NOT NULL,
                     page_tag   TEXT,
-                    kind       TEXT    NOT NULL,
                     started_at REAL    NOT NULL,
                     ended_at   REAL,
                     created_at REAL    NOT NULL,

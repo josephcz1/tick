@@ -19,7 +19,7 @@ public struct StudyWeek: Hashable, Sendable {
     /// one in each day's column, clipped at midnight. A session started this very second
     /// is a block with no length yet, which grows with the clock.
     public struct Block: Hashable, Sendable {
-        /// The whole session, for its class, kind, start time and length.
+        /// The whole session, for its class, start time and length.
         public var session: StudySession
 
         /// Where the block starts and ends: the session's start and end, clipped to its day.

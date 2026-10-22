@@ -272,7 +272,7 @@ enum Theme {
     /// After the name, the page's study this week in quiet secondary text on the name's
     /// baseline, `3h 20m this week`, then its timer button: a play glyph in a circle that
     /// tints like a key cap when hovered, and while the page's session runs, a capsule in
-    /// accent at 9 % with a pause glyph and the running clock, the timer's one colour.
+    /// accent at 9 % with a stop glyph and the running clock, the timer's one colour.
     static let pageStudyFontSize: CGFloat = 12
     /// Between the name and what follows it.
     static let pageStudyNameGap: CGFloat = 10
@@ -285,15 +285,11 @@ enum Theme {
     static let pageTimerHoverOpacity: Double = keyCapFillOpacity
     static let pageTimerRunningOpacity: Double = captureChipOpacity
     static let pageTimerRunningHoverOpacity: Double = 0.15
-    /// On the page's own break, a ring in the secondary colour around the play glyph's
-    /// circle, drawn inside it, so a break reads apart from idle at the same size.
-    static let pageTimerBreakRingWidth: CGFloat = 1.25
-    static let pageTimerBreakRingOpacity: Double = 0.45
 
     // MARK: - Study view
 
-    /// The Study view, on the list's background: four totals, time by class with
-    /// Homework against Study, the week graphic, and a day's sessions, under headers
+    /// The Study view, on the list's background: four totals, time by class, the week
+    /// graphic, and a day's sessions, under headers
     /// drawn as the list's are. Its text starts where row titles do.
     static let studyTotalsTopPadding: CGFloat = 16
     static let studyTotalsCaptionSize: CGFloat = 10.5
@@ -305,21 +301,6 @@ enum Theme {
     static let studySessionRowHeight: CGFloat = 30
     static let studyDotSize: CGFloat = sidebarDotSize
     static let studyTimeFontSize: CGFloat = pageStudyFontSize
-    /// Homework against Study: a bar, 2 pt between its parts, over its legend.
-    static let studyKindBarHeight: CGFloat = 8
-    static let studyKindBarRadius: CGFloat = 3
-    static let studyKindBarGap: CGFloat = 2
-    static let studyKindBarTopPadding: CGFloat = 10
-    static let studyKindLegendGap: CGFloat = 6
-    static let studyKindSwatchSize: CGFloat = 9
-    /// The bar's greys, and the hatching that marks Homework here and in the graphic.
-    static let studyKindSolidOpacity: Double = 0.30
-    static let studyKindHatchFillOpacity: Double = 0.07
-    static let studyHatchSpacing: CGFloat = 4
-    static let studyHatchWidth: CGFloat = 1.25
-    /// A Homework block in the graphic: its colour faint behind its hatching, with an edge.
-    static let studyHomeworkFillOpacity: Double = 0.22
-    static let studyHomeworkEdgeWidth: CGFloat = 1
     /// The graphic's hour lines, today's column, and a hovered or picked block.
     static let studyGridLineOpacity: Double = 0.09
     static let studyTodayColumnOpacity: Double = 0.04
@@ -352,7 +333,7 @@ enum Theme {
     /// Between the rows of chips, and between chips in a row.
     static let studyCardRowSpacing: CGFloat = 8
     static let studyChipSpacing: CGFloat = 6
-    /// Between the kind's chips and the lengths, which follow the mode's on its row.
+    /// Between the mode's chips and the lengths, which follow them on their row.
     static let studyChipGroupGap: CGFloat = 14
     /// A chip: a neutral pill, picked by a fill as the sidebar's selection is, never by
     /// colour; a class's chip leads with its tag's dot.
@@ -371,7 +352,7 @@ enum Theme {
     /// The clock: large light digits, each the same width, so it never jiggles.
     static let studyDialFontSize: CGFloat = 52
     static let studyDialTopPadding: CGFloat = 12
-    /// The line under the digits saying `Done` or how long the break has been.
+    /// The line under the digits saying `Done`.
     static let studyDialCaptionHeight: CGFloat = 16
     static let studyDialCaptionFontSize: CGFloat = 12
     static let studyCardButtonWidth: CGFloat = 92

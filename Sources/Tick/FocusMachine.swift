@@ -293,19 +293,19 @@ enum AppAction: Hashable, Sendable {
     /// The menu item that forces a day roll. Not bound to a key.
     case rollDayForward
 
-    /// `Shift-Cmd-T` or Study ▸ Start Timer…, Pause Timer or Resume Timer, from any focus:
-    /// while idle, show the Study view with its quick start card ready for `Return`; pause
-    /// the timer while it runs, resume it on a break.
+    /// `Shift-Cmd-T` or Study ▸ Start Timer… or Stop Timer, from any focus: while idle,
+    /// show the Study view with its quick start card ready for `Return`; stop the timer
+    /// while it runs.
     case toggleTimer
 
     /// `Return` on the Study view, which lists no task, or the card's Start button: start
     /// the card's remembered setup. Only while the timer is idle.
     case startStudy
 
-    /// `Space` on the Study view: the card's own button, Start, Pause or Resume.
+    /// `Space` on the Study view: the card's own button, Start or Stop.
     case toggleStudy
 
-    /// Study ▸ Stop Timer: end the running session, or the break. Not bound to a key.
+    /// The card's Stop: end the running session. Not bound to a key of its own.
     case stopTimer
 
     /// `Left` / `Right` in the Study view, or Study ▸ Earlier Day and Later Day: the day
@@ -410,7 +410,7 @@ enum KeyRouter {
         guard var action = resolved else { return nil }
         // `Cmd-Delete`, `Return` and `Space` with no task selected are the Study view's,
         // which lists no task: its picked session, and its quick start card's Start and its
-        // Start, Pause or Resume. Elsewhere `AppController.canPerform` lets the key through.
+        // Start or Stop. Elsewhere `AppController.canPerform` lets the key through.
         if !hasSelection {
             switch action {
             case .deleteSelection: action = .deleteStudySession

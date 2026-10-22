@@ -249,7 +249,7 @@ struct RandomHistory {
         }
         if shared().isEmpty {
             let end = mac.store.now.addingTimeInterval(-TimeInterval(Int.random(in: 60...600, using: &random)) * 60)
-            mac.store.addSession(page: nil, kind: .study, start: end.addingTimeInterval(-3_600), end: end)
+            mac.store.addSession(page: nil, start: end.addingTimeInterval(-3_600), end: end)
             try await macs.deliver(from: mac, to: other)
         }
         guard var mine = shared().randomElement(using: &random), let end = mine.endedAt,
@@ -275,7 +275,7 @@ struct RandomHistory {
             return theirs
         }
         if shared() == nil {
-            guard mac.store.startTimer(page: nil, kind: .study) != nil else { return }
+            guard mac.store.startTimer(page: nil) != nil else { return }
             mac.advance(by: TimeInterval(Int.random(in: 1...90, using: &random)) * 60)
             try await macs.deliver(from: mac, to: other)
         }
@@ -308,9 +308,6 @@ struct RandomHistory {
         }
         func pickClass() -> String? {
             Bool.random(using: &random) ? nil : pickTag()
-        }
-        func pickKind() -> StudySession.Kind {
-            Bool.random(using: &random) ? .study : .homework
         }
 
         let kind = Int.random(in: 0..<42, using: &random)
@@ -409,32 +406,29 @@ struct RandomHistory {
             }
         case 33, 34:
             // Start the timer, which ends a session this Mac is running first.
-            store.startTimer(page: pickClass(), kind: pickKind())
+            store.startTimer(page: pickClass())
         case 35:
             // Stop, now and then within seconds of the start, which discards the session.
             if Bool.random(using: &random) { mac.advance(by: TimeInterval(Int.random(in: 0...90, using: &random))) }
             store.stopTimer()
         case 36:
-            // Pause, or resume with the class and kind of the session the break ended.
-            if store.runningSession != nil {
-                store.pauseTimer()
-            } else {
-                store.resumeTimer()
-            }
+            // Stop, and a while later Start again: a new session of its own.
+            store.stopTimer()
+            mac.advance(by: TimeInterval(Int.random(in: 1...30, using: &random)) * 60)
+            store.startTimer(page: pickClass())
         case 37:
-            // Fix the record: a session's class, kind, start or end, which also gives a
-            // session running on the other Mac an end.
-            let change = Int.random(in: 0..<6, using: &random)
-            if change == 4 {
+            // Fix the record: a session's class, start or end, which also gives a session
+            // running on the other Mac an end.
+            let change = Int.random(in: 0..<5, using: &random)
+            if change == 3 {
                 try await raceTheTimes(of: mac, against: other, using: &random)
                 return
             }
             guard var session = pickSession() else { return }
             switch change {
             case 0: session.pageTag = pickClass()
-            case 1: session.kind = pickKind()
-            case 2: session.startedAt = session.startedAt.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
-            case 3: session.startedAt = session.startedAt.addingTimeInterval(TimeInterval(Int.random(in: 1...90, using: &random)) * 60)
+            case 1: session.startedAt = session.startedAt.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
+            case 2: session.startedAt = session.startedAt.addingTimeInterval(TimeInterval(Int.random(in: 1...90, using: &random)) * 60)
             default: session.endedAt = (session.endedAt ?? store.now).addingTimeInterval(TimeInterval(Int.random(in: -60...60, using: &random)) * 60)
             }
             store.editSession(session)
@@ -445,7 +439,7 @@ struct RandomHistory {
             // Add Time: up to two hours recorded after the fact, ending up to ten hours ago.
             let end = store.now.addingTimeInterval(-TimeInterval(Int.random(in: 0...600, using: &random)) * 60)
             let start = end.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
-            store.addSession(page: pickClass(), kind: pickKind(), start: start, end: end)
+            store.addSession(page: pickClass(), start: start, end: end)
         case 40:
             // The Mac's clock is set, by seconds or by hours either way, and the timer
             // follows it, as the app does when the system says the clock changed.

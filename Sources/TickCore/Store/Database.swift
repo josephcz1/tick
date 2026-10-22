@@ -12,8 +12,7 @@ enum TaskDatabaseError: Error, CustomStringConvertible {
     /// A stored page's tag is not a tag.
     case malformedPage(String)
 
-    /// A stored study session's id is not a UUID, its class is not a tag, or its kind is
-    /// not one Tick knows.
+    /// A stored study session's id is not a UUID, or its class is not a tag.
     case malformedSession(String)
 
     var description: String {
@@ -270,14 +269,12 @@ public struct TaskDatabase: Sendable {
     private static func session(from row: Row) throws -> StudySession {
         let rawID: String = row["id"]
         let pageTag: String? = row["page_tag"]
-        let rawKind: String = row["kind"]
-        guard let id = UUID(uuidString: rawID), pageTag.map(Tags.isName) ?? true, let kind = StudySession.Kind(rawValue: rawKind) else {
+        guard let id = UUID(uuidString: rawID), pageTag.map(Tags.isName) ?? true else {
             throw TaskDatabaseError.malformedSession(rawID)
         }
         return StudySession(
             id: id,
             pageTag: pageTag,
-            kind: kind,
             startedAt: date(row["started_at"]) ?? Date(timeIntervalSince1970: 0),
             endedAt: date(row["ended_at"]),
             createdAt: date(row["created_at"]) ?? Date(timeIntervalSince1970: 0),
@@ -291,11 +288,11 @@ public struct TaskDatabase: Sendable {
         try db.execute(
             sql: """
                 INSERT OR REPLACE INTO \(Migrations.sessionTableName)
-                (id, page_tag, kind, started_at, ended_at, created_at, updated_at, timed_here)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, page_tag, started_at, ended_at, created_at, updated_at, timed_here)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
-                session.id.uuidString, session.pageTag, session.kind.rawValue,
+                session.id.uuidString, session.pageTag,
                 session.startedAt.timeIntervalSince1970, session.endedAt?.timeIntervalSince1970,
                 session.createdAt.timeIntervalSince1970, session.updatedAt.timeIntervalSince1970,
                 session.timedHere,

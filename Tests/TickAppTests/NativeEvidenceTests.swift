@@ -1266,8 +1266,7 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// A page's header with its study this week and its timer button: idle, running after
-    /// a real click on the button, on a break after another, and Homework after an
-    /// Option-click; a page with no study this week, which shows only the button; and a
+    /// a real click on the button, and stopped after another; a page with no study this week, which shows only the button; and a
     /// long name at the narrowest window, which gives way before the time and the button
     /// do. Light and dark, with the sidebar.
     func testAPageHeaderTimesItsClass() async throws {
@@ -1297,7 +1296,7 @@ final class NativeEvidenceTests: XCTestCase {
             ("history", AppFixtures.date(2026, 9, 15, 19), 90.0),
             ("intro", AppFixtures.date(2026, 9, 21, 14), 45.0),
         ] {
-            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + minutes * 60,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start, endedAt: start + minutes * 60,
                                              createdAt: start, updatedAt: start, timedHere: true))
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
@@ -1359,14 +1358,14 @@ final class NativeEvidenceTests: XCTestCase {
             return NSRect(x: found.minX * host.bounds.width, y: minY,
                           width: found.width * host.bounds.width, height: found.height * host.bounds.height)
         }
-        /// A real click on the timer button just after `text`, Option held when `option`.
+        /// A real click on the timer button just after `text`.
         ///
-        /// The button reads Option from the event the app is handling, so the click is put
-        /// on the app's queue and taken off it, as the event loop does, before it is sent.
-        func clickButton(after text: String, option: Bool = false) async throws {
+        /// The click is put on the app's queue and taken off it, as the event loop does,
+        /// before it is sent.
+        func clickButton(after text: String) async throws {
             let found = try box(of: text)
             let point = NSPoint(x: found.maxX + Theme.pageStudyButtonGap + Theme.pageTimerHeight / 2, y: found.midY)
-            let flags: NSEvent.ModifierFlags = option ? [.option] : []
+            let flags: NSEvent.ModifierFlags = []
             let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
             // Both on the queue before the press, so a control that tracks the mouse finds its
             // release there rather than waiting for one forever.
@@ -1402,7 +1401,6 @@ final class NativeEvidenceTests: XCTestCase {
         try await clickButton(after: "this week")
         guard case .running(let session) = store.studyTimer else { return XCTFail("the play button started the timer") }
         XCTAssertEqual(session.pageTag, "history")
-        XCTAssertEqual(session.kind, .study)
         advance(42)
         let moved = try await live()
         XCTAssertTrue(moved.contains("0:42"), "the clock moves with the beat alone: \(moved)")
@@ -1417,15 +1415,11 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(later.contains("3h 32m this week"), "the week's total grows with the session: \(later)")
 
         try await clickButton(after: "this week")
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
-        let onBreak = try await frames("04-on-a-break")
-        XCTAssertTrue(onBreak.contains("3h 32m this week"), onBreak)
-        XCTAssertFalse(onBreak.contains("12:42"), "no clock on a break: \(onBreak)")
-
-        try await clickButton(after: "this week", option: true)
-        XCTAssertEqual(store.runningSession?.kind, .homework, "Option-click is Homework")
-        XCTAssertEqual(store.runningSession?.pageTag, "history")
-        controller.perform(.stopTimer)
+        XCTAssertEqual(store.studyTimer, .idle, "the button stops its page's session")
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, store.now)
+        let stopped = try await frames("04-stopped")
+        XCTAssertTrue(stopped.contains("3h 32m this week"), stopped)
+        XCTAssertFalse(stopped.contains("12:42"), "no clock once stopped: \(stopped)")
 
         controller.perform(.show(.page("japan-trip")))
         let noTime = try await frames("05-no-study-this-week")
@@ -1502,7 +1496,7 @@ final class NativeEvidenceTests: XCTestCase {
         let totals = store.studyTotals()
         let closed = try await frames("01-narrowest-week-closed")
         for text in ["Study", "TODAY", StudyTime.text(totals.today), StudyTime.text(totals.week), "World History",
-                     "Organic Chemistry", "No class", "Homework", "THIS WEEK", "2:10 PM"].dropLast() {
+                     "Organic Chemistry", "No class", "THIS WEEK", "2:10 PM"].dropLast() {
             XCTAssertTrue(closed.contains(text), "\(text) is on screen: \(closed)")
         }
         XCTAssertTrue(closed.contains("40:00"), "the running session's clock: \(closed)")
@@ -1606,7 +1600,8 @@ final class NativeEvidenceTests: XCTestCase {
         controller.toggleStudyWeek()
         controller.studyRange = .month
         let month = try await frames("10-narrowest-this-month")
-        XCTAssertTrue(month.contains(StudyTime.text(store.studyTimeByKind(in: .month(containing: store.now)).homework)), month)
+        let largest = try XCTUnwrap(store.studyTimeByClass(in: .month(containing: store.now)).first)
+        XCTAssertTrue(month.contains(StudyTime.text(largest.time)), "the month's largest class: \(month)")
         controller.studyRange = .allTime
         let allTime = try await frames("11-narrowest-all-time")
         XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
@@ -1666,8 +1661,8 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// The quick start card, two lists and quick study slice 3: ready as a stopwatch and as a
-    /// timer, a length being typed and one picked, a running stopwatch, a running timer, a
-    /// break and `Done`, at the narrowest window with the sidebar and wide, light and dark.
+    /// timer, a length being typed and one picked, a running stopwatch, a running timer and
+    /// `Done`, at the narrowest window with the sidebar and wide, light and dark.
     /// The window says it is key, as Tick's is when used, so Start is drawn as it is there.
     func testTheQuickStartCard() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
@@ -1683,7 +1678,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
             store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
-        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: 45 * 60)
+        store.studySetup = StudySetup(pageTag: "history", mode: .stopwatch, length: 45 * 60)
         controller.perform(.show(.study))
         XCTAssertTrue(controller.isCaptureBarHidden)
         _ = NSApplication.shared
@@ -1716,13 +1711,12 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let ready = try await frames("01-ready-stopwatch")
-        for text in ["World History", "Organic Chemistry", "No class", "Homework", "Stopwatch", "Timer", "0:00:00", "Start"] {
+        for text in ["World History", "Organic Chemistry", "No class", "Stopwatch", "Timer", "0:00:00", "Start"] {
             XCTAssertTrue(ready.contains(text), "\(text) is on the card: \(ready)")
         }
         XCTAssertFalse(ready.contains("What needs doing?"), "no capture bar: \(ready)")
 
         controller.pickStudyClass("chem")
-        controller.pickStudyKind(.homework)
         controller.pickStudyMode(.timer)
         let timer = try await frames("02-ready-timer")
         for text in ["25m", "45m", "1h", "2h", "0:45:00"] {
@@ -1738,42 +1732,35 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(custom.contains("1:15:00") && custom.contains("1h 15m"), custom)
         controller.pickStudyLength(45 * 60)
 
-        // A stopwatch: World History as Study, twelve minutes in, then a break and on again.
+        // A stopwatch: World History, twelve minutes in.
         controller.pickStudyClass("history")
-        controller.pickStudyKind(.study)
         controller.pickStudyMode(.stopwatch)
         controller.perform(.startStudy)
         at(TimeInterval(754))
         let stopwatch = try await frames("05-running-stopwatch")
-        XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Pause") && stopwatch.contains("Stop"), stopwatch)
+        XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Stop"), stopwatch)
         XCTAssertTrue(stopwatch.contains("World History") && stopwatch.contains("Stopwatch"), "the setup as text: \(stopwatch)")
         controller.perform(.stopTimer)
 
-        // A timer: Organic Chemistry Homework, 45 minutes, 17 minutes worked.
-        store.studySetup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        // A timer: Organic Chemistry, 45 minutes, 17 minutes in.
+        store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: 45 * 60)
         at(20 * 60)
         controller.perform(.startStudy)
         at(TimeInterval(2_241))
         let running = try await frames("06-running-timer")
         XCTAssertTrue(running.contains("0:27:39") && running.contains("45m timer"), running)
 
-        controller.perform(.toggleStudy)
-        at(TimeInterval(2_551))
-        let onBreak = try await frames("07-on-a-break")
-        XCTAssertTrue(onBreak.contains("0:27:39") && onBreak.contains("5:10") && onBreak.contains("Resume"), onBreak)
-
-        controller.perform(.toggleStudy)
         at(3 * 3_600)
         controller.studyTicker.tick()
         XCTAssertEqual(controller.studyCardPhase, .done)
-        let done = try await frames("08-done")
+        let done = try await frames("07-done")
         XCTAssertTrue(done.contains("Done") && done.contains("0:00:00") && done.contains("Start"), done)
 
         width = 1_180
-        _ = try await frames("09-wide-done")
+        _ = try await frames("08-wide-done")
         controller.perform(.startStudy)
         at(TimeInterval(11_345))
-        _ = try await frames("10-wide-running-timer")
+        _ = try await frames("09-wide-running-timer")
     }
 
     /// Fixing the record, slice 5: a day's sessions with one picked by a real click and its
@@ -1913,7 +1900,7 @@ final class NativeEvidenceTests: XCTestCase {
         let editor = try await sheetFrames("03-edit-session") {
             controller.perform(.editStudySession)
         }
-        for text in ["Edit Session", "Class", "World History", "Study", "Homework", "Start", "End", "1h 5m", "Save", "Delete Session"] {
+        for text in ["Edit Session", "Class", "World History", "Start", "End", "1h 5m", "Save", "Delete Session"] {
             XCTAssertTrue(editor.contains(text), "\(text) is in the editor: \(editor)")
         }
         XCTAssertTrue(either("2:20", "14:20", in: editor) && either("3:25", "15:25", in: editor), "its start and end: \(editor)")
@@ -1930,7 +1917,7 @@ final class NativeEvidenceTests: XCTestCase {
         let runningEditor = try await sheetFrames("05-edit-the-running-session") {
             controller.perform(.editStudySession, onSession: running.id, on: running.startedAt)
         }
-        XCTAssertTrue(runningEditor.contains("Running") && runningEditor.contains("Pause or Stop ends it"), runningEditor)
+        XCTAssertTrue(runningEditor.contains("Running") && runningEditor.contains("Stop ends it"), runningEditor)
 
         let adding = try await sheetFrames("06-add-time") {
             controller.perform(.addStudyTime)
@@ -2001,7 +1988,7 @@ final class NativeEvidenceTests: XCTestCase {
 
         // A session no Mac is timing: marked in the list, and its editor says so.
         let start = AppFixtures.date(2026, 9, 24, 19, 0)
-        let orphan = StudySession(pageTag: "calc", kind: .study, startedAt: start, createdAt: start, updatedAt: start)
+        let orphan = StudySession(pageTag: "calc", startedAt: start, createdAt: start, updatedAt: start)
         store.upsertSession(orphan)
         controller.showStudyToday()
         _ = try await frames("10-a-session-no-mac-is-timing")
@@ -2026,7 +2013,7 @@ final class NativeEvidenceTests: XCTestCase {
         // field could once leave: listed by its start with a quiet mark and `times
         // conflict` for its length, counting nothing, and its editor says so.
         let conflictStart = AppFixtures.date(2026, 9, 24, 10, 40)
-        let conflicted = StudySession(pageTag: "chem", kind: .study, startedAt: conflictStart,
+        let conflicted = StudySession(pageTag: "chem", startedAt: conflictStart,
                                       endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: conflictStart, updatedAt: conflictStart)
         store.upsertSession(conflicted)
         controller.showStudyToday()
@@ -3560,8 +3547,8 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
-    /// The study timer's menu bar item idle, running, over an hour, on a break and running
-    /// a timer, and its menu in each state, idle with the card's remembered setup first and
+    /// The study timer's menu bar item idle, running, over an hour and running a timer, and
+    /// its menu in each state, idle with the card's remembered setup first and
     /// with the classes Start offers, light and dark, for Tick and for the preview.
     ///
     /// The menu bar itself follows the system's appearance and wallpaper, so the item's
@@ -3587,7 +3574,7 @@ final class NativeEvidenceTests: XCTestCase {
         // Earlier study, so Start has recent classes: Chemistry, then Math, then History.
         for (tag, daysAgo) in [("history", 3), ("math", 2), ("chem", 1)] {
             let start = AppFixtures.now.addingTimeInterval(-Double(daysAgo) * 86_400)
-            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + 3_600,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start, endedAt: start + 3_600,
                                              createdAt: start, updatedAt: start, timedHere: true))
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
@@ -3698,40 +3685,34 @@ final class NativeEvidenceTests: XCTestCase {
             }
         }
 
-        // The quick start card was last set to Chemistry Homework, a 45 minute timer.
-        let chemistryTimer = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        // The quick start card was last set to Chemistry, a 45 minute timer.
+        let chemistryTimer = StudySetup(pageTag: "chem", mode: .timer, length: 45 * 60)
         store.studySetup = chemistryTimer
         try await label("1-idle", expect: nil)
         XCTAssertEqual(button.title, "")
-        try await menu("1-idle", of: timer, expect: ["Start Chemistry Homework", "45 min", "Start Study", "Start Homework", "Open Study"])
-        try await menu("2-start-study", of: timer, submenu: "Start Study",
+        try await menu("1-idle", of: timer, expect: ["Start Chemistry", "45 min", "Start", "Open Study"])
+        try await menu("2-start", of: timer, submenu: "Start",
                        expect: ["Chemistry", "Math", "World History", "Art", "Introduction", "Science", "Japan trip", "No class"])
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         advance(42)
         try await label("2-running", expect: "0:42")
-        try await menu("3-running", of: timer, expect: ["World History", "Pause", "Stop", "Start Study"])
+        try await menu("3-running", of: timer, expect: ["World History", "Stop", "Start"])
         advance(3_600 + 5 * 60)
         try await label("3-running-over-an-hour", expect: "1:05:42")
-
-        store.pauseTimer()
-        advance(310)
-        try await label("4-on-a-break", expect: "Break 5:10")
-        try await menu("4-on-a-break", of: timer, expect: ["World History", "Resume", "Stop"])
-
-        try await menu("5-preview-on-a-break", of: preview, expect: ["Tick Preview", "Resume"])
+        try await menu("4-preview-running", of: preview, expect: ["Tick Preview", "World History", "Stop"])
 
         // The card's timer, started from the menu: the clock counts down the time left.
         store.stopTimer()
         store.studySetup = chemistryTimer
         timer.perform(.startSetup)
         advance(17 * 60 + 21)
-        try await label("6-running-timer", expect: "27:39")
-        try await menu("6-running-timer", of: timer, expect: ["Chemistry", "Homework", "Pause", "Stop", "Open Study"])
+        try await label("5-running-timer", expect: "27:39")
+        try await menu("5-running-timer", of: timer, expect: ["Chemistry", "Stop", "Open Study"])
         store.stopTimer()
 
         // A real status item in the real menu bar, as it shows on this Mac now.
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         advance(42)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item) }

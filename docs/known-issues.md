@@ -37,24 +37,26 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
 - Closing the window leaves Tick running in the Dock and the menu bar, and a Dock click opens it again through `applicationShouldHandleReopen`, but neither has been seen in a real Tick bundle.
   It rests on a throwaway SwiftUI app with the same delegate, on macOS 15.1, since no Tick may be launched while it is built, and the reopen has no unit test, as its only path opens the real environment's window.
   Joseph should also say whether he is happy that `Cmd-W` and the close button no longer quit Tick.
-- While a session or a break runs, Tick holds a `userInitiatedAllowingIdleSystemSleep` process activity so macOS neither naps it nor gathers its beat with its window closed.
+- While a session runs, Tick holds a `userInitiatedAllowingIdleSystemSleep` process activity so macOS neither naps it nor gathers its beat with its window closed.
   Tests hold that the activity is taken and let go exactly when it should be, through an injected `TimerActivity`, but App Nap itself has not been watched in a real bundle with the window closed.
 - In the evidence, the session editor's time fields read `14:20` beside the list's `2:20 PM`.
   That is the test environment, not the app: the fixtures pin `en_US_POSIX`, which the list's formatters follow, while `NSDatePicker` follows this Mac's 24 hour setting whatever locale it is given; in the app both follow the Mac.
 - A session's start and end reach the other Mac as two lines in one append, so a pull reads them together; should iCloud deliver only part of the file, a pull can show one Mac's start with the other Mac's end for a moment, marked `times conflict` when that end comes first, until the next pull reads the rest and both Macs converge.
   No test reads a session's start without its end from a half-delivered file: `SyncSafetyTests` holds back a half-written line until it is complete, and `SessionSyncTests` lists and fixes a session whose times conflict arriving from sync, but the two have not been seen together.
-- When the Mac's clock is set while a session runs, the timer moves the session's start here and sends it with the session's next Pause, Stop or edit of its times; until then the other Mac shows the start it last heard, and its totals for that session are off by as much as the clock moved.
+- When the Mac's clock is set while a session runs, the timer moves the session's start here and sends it with the session's next Stop or edit of its times; until then the other Mac shows the start it last heard, and its totals for that session are off by as much as the clock moved.
 - An undo or a redo kept from before the Mac's clock was set puts back the start it saw, so undoing a Stop made before the clock was set, or redoing a Start, can bring back a start off by as much as the clock moved; the session editor fixes the record.
 - A session left running with no Mac timing it, as when the other Mac undoes the delete of a session after this Mac's timer has moved on, is never ended by itself: it is marked in the day list, and Set End in its editor gives it an end.
   The other Mac cannot tell such a session from one the first Mac is timing, and shows it as `Running on another Mac`.
 - The preview's menu bar item idles as `clock.badge`, which reads a little like a notification dot; Joseph should say whether it is the mark he wants.
 - A timer's `Glass` sound and its notification at zero have not been heard or seen in a real bundle.
   Tests hold when they come and what the notification says through an injected notifier and sound, and never post a real one; the system's notifications exist only for a Tick running from its bundle, so a build run any other way says nothing.
-- In the evidence the quick start card's Start and Resume are drawn grey rather than in the accent colour.
+- In the evidence the quick start card's Start is drawn grey rather than in the accent colour.
   That is the test process, which is never the active app, so AppKit draws its prominent buttons as in an inactive app; in Tick's own window they are the system's default buttons.
-- A timer reaching zero takes every study timer step off the undo stacks, its own run's and every earlier run's Start, Pause, Resume and Stop, and every edit, Set End or delete of a session made while it ran, so none of them can be undone or redone after it; task edits and fixes to sessions already ended keep their undo.
+- A timer reaching zero takes every study timer step off the undo stacks, its own run's and every earlier run's Start and Stop, and every edit, Set End or delete of a session made while it ran, so none of them can be undone or redone after it; task edits and fixes to sessions already ended keep their undo.
 - The menu bar's `Open Study…` asks the scene to open Tick's window again when it is closed, and a test holds that, its environment's window closed, it asks and shows the Study view, but SwiftUI's `openWindow` itself runs only in a running app, so the window coming back is for Joseph to see in `Tick Preview.app`.
 - Format 3 stops a Mac still on format 2: once this ships, Joseph's MacBook Air says "Update Tick on this Mac to sync." until it updates, as it did for format 2.
+- Format 3 and the `study_session` table lost a session's kind in place, since neither has shipped, so a preview database an earlier build of this branch wrote has a `kind` column this build never fills, so saving a session there fails.
+  `Tick Preview.app` must be reseeded with `--seed --fresh` before this build opens it, as [One Clock](plans/2026-10-22-one-clock.md) slice 5 does, and an earlier preview's format 3 lines naming `kind` stop this build reading them.
 
 ## Fixed
 

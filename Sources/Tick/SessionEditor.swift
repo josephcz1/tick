@@ -23,7 +23,7 @@ struct SessionDraft: Equatable {
     /// Where a session that was running when the editor opened is timed, which says what
     /// its end row offers.
     enum Running: Equatable {
-        /// On this Mac's timer, which alone ends it, with Pause or Stop.
+        /// On this Mac's timer, which alone ends it, with Stop.
         case here
         /// Not on this Mac's timer: the other Mac's, or, when `timedByNoMac`, no Mac's at
         /// all (``TaskStore/isTimedByNoMac(_:)``). Either can be given an end here.
@@ -32,7 +32,6 @@ struct SessionDraft: Equatable {
 
     let target: Target
     var pageTag: String?
-    var kind: StudySession.Kind
     var start: Date
     /// `nil` while the session runs on.
     var end: Date?
@@ -50,7 +49,7 @@ struct SessionDraft: Equatable {
     static func editing(_ session: StudySession, in store: TaskStore) -> SessionDraft {
         let running: Running? = !session.isRunning ? nil
             : store.isRunningHere(session) ? .here : .elsewhere(timedByNoMac: store.isTimedByNoMac(session))
-        return SessionDraft(target: .session(session.id), pageTag: session.pageTag, kind: session.kind,
+        return SessionDraft(target: .session(session.id), pageTag: session.pageTag,
                             start: session.startedAt, end: session.endedAt, running: running, openedStart: session.startedAt)
     }
 
@@ -65,21 +64,20 @@ struct SessionDraft: Equatable {
         let wholeMinute = minute(of: latest, calendar: calendar)
         let end = at(wholeMinute, on: day, calendar: calendar)
         let start = max(end.addingTimeInterval(-3_600), calendar.startOfDay(for: day))
-        return SessionDraft(target: .newTime, pageTag: nil, kind: .study, start: start, end: end, running: nil)
+        return SessionDraft(target: .newTime, pageTag: nil, start: start, end: end, running: nil)
     }
 
-    /// The draft as the session it would save: `current` with its class, kind, start and
-    /// end changed, or the time to add. `nil` when the session is gone.
+    /// The draft as the session it would save: `current` with its class, start and end
+    /// changed, or the time to add. `nil` when the session is gone.
     @MainActor
     func proposal(in store: TaskStore) -> StudySession? {
         switch target {
         case .newTime:
-            return StudySession(pageTag: pageTag, kind: kind, startedAt: start, endedAt: end,
+            return StudySession(pageTag: pageTag, startedAt: start, endedAt: end,
                                 createdAt: store.now, updatedAt: store.now)
         case .session(let id):
             guard var session = store.sessions[id] else { return nil }
             session.pageTag = pageTag
-            session.kind = kind
             if start != openedStart { session.startedAt = start }
             // A session this Mac is timing keeps whatever end it has now: none, or the one
             // Stop gave it while the editor was open.
@@ -202,8 +200,7 @@ extension AppController {
         let saved: StudySession
         if draft.isAddingTime {
             guard let end = proposal.endedAt,
-                  case .success(let added) = store.addSession(page: proposal.pageTag, kind: proposal.kind,
-                                                              start: proposal.startedAt, end: end) else { return }
+                  case .success(let added) = store.addSession(page: proposal.pageTag, start: proposal.startedAt, end: end) else { return }
             saved = added
         } else {
             switch store.editSession(proposal) {
@@ -255,7 +252,7 @@ extension SessionRefusal {
             if store.isRunningHere(other) {
                 "Overlaps the session the timer is running, since \(StudyText.time(other.startedAt, calendar: store.calendar))."
             } else {
-                "Overlaps " + StudyText.title(.of(other.pageTag, pages: store.takenPageTags, in: store), other.kind)
+                "Overlaps " + StudyClass.of(other.pageTag, pages: store.takenPageTags, in: store).name
                     + " from \(StudyText.time(other.startedAt, calendar: store.calendar))."
             }
         }
@@ -264,8 +261,8 @@ extension SessionRefusal {
 
 // MARK: - The sheet
 
-/// Edit Session… and Add Time…: a sheet on the window with the session's class, kind,
-/// day, start and end, a line under them with its length or why it cannot be saved, and
+/// Edit Session… and Add Time…: a sheet on the window with the session's class, day,
+/// start and end, a line under them with its length or why it cannot be saved, and
 /// Save, which waits while it cannot.
 ///
 /// The times are fields in the store's calendar and timezone, so they agree with the day
@@ -292,7 +289,6 @@ struct SessionEditorSheet: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Theme.sessionEditorLabelGap,
                      verticalSpacing: Theme.sessionEditorRowSpacing) {
                     row("Class") { classPicker(draft, store) }
-                    row("Kind") { kindPicker(draft) }
                     row("Day") { dayPicker(draft, store) }
                     row("Start") { startPicker(draft, store) }
                     row("End") { endRow(draft, store) }
@@ -336,7 +332,7 @@ struct SessionEditorSheet: View {
         let pages = store.takenPageTags
         let binding = Binding<String?>(get: { controller.sessionDraft?.pageTag }, set: { controller.sessionDraft?.pageTag = $0 })
         return Picker("Class", selection: binding) {
-            // A class whose page is gone stays choosable, so changing only the kind keeps it.
+            // A class whose page is gone stays choosable, so changing only the times keeps it.
             if let tag = draft.pageTag, !pages.contains(tag) {
                 Text(StudyClass.of(tag, pages: pages, in: store).name).tag(String?.some(tag))
                 Divider()
@@ -354,19 +350,6 @@ struct SessionEditorSheet: View {
         .labelsHidden()
         .frame(maxWidth: Theme.sessionEditorClassWidth, alignment: .leading)
         .accessibilityIdentifier("session-editor-class")
-    }
-
-    private func kindPicker(_ draft: SessionDraft) -> some View {
-        let binding = Binding<StudySession.Kind>(get: { controller.sessionDraft?.kind ?? draft.kind },
-                                                 set: { controller.sessionDraft?.kind = $0 })
-        return Picker("Kind", selection: binding) {
-            Text(StudySession.Kind.study.title).tag(StudySession.Kind.study)
-            Text(StudySession.Kind.homework.title).tag(StudySession.Kind.homework)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .accessibilityIdentifier("session-editor-kind")
     }
 
     private func dayPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {
@@ -455,7 +438,7 @@ struct SessionEditorSheet: View {
     static func note(_ draft: SessionDraft, calendar: Calendar) -> String {
         guard let end = draft.end else {
             switch draft.running {
-            case .here?, nil: return "Pause or Stop ends it."
+            case .here?, nil: return "Stop ends it."
             case .elsewhere(let timedByNoMac)?:
                 return timedByNoMac ? "No timer will end it, so it counts on until you set its end."
                     : "Its own Mac's timer ends it, or set its end here."

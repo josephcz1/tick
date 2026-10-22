@@ -101,15 +101,6 @@ public final class TaskStore {
     /// when none was running.
     private(set) var runningHereIDs: Set<UUID> = []
 
-    /// The study timer's break, or `nil` when it is not on one: what Resume starts the
-    /// next session with. Written through to ``session``, so a break survives a quit.
-    ///
-    /// Changed only by the timer's intents and their undo, through ``setStudyBreak(_:)``,
-    /// and by the clock being set (see ``followClockSetting()``). Never synced.
-    public private(set) var studyBreak: StudyBreak? {
-        didSet { session?.studyBreak = studyBreak }
-    }
-
     /// The last instant this Mac's timer was seen running its session, written at most once
     /// a minute by ``noteTimerSeen()`` and through to ``session``. Not observed: nothing on
     /// screen shows it, and the menu bar notes it as its clock ticks.
@@ -118,19 +109,19 @@ public final class TaskStore {
         didSet { session?.timerSeen = timerSeen }
     }
 
-    /// What the Study view's quick start card starts: the class, kind, mode and length
+    /// What the Study view's quick start card starts: the class, mode and length
     /// last chosen or last started on this Mac. Written through to ``session``, so it
     /// survives a quit, and never synced.
     ///
-    /// Every start records its class, kind and mode here (see ``startStudy(_:)``), so the
+    /// Every start records its class and mode here (see ``startStudy(_:)``), so the
     /// card and `Return` start what was used last; the card's own choices write it too.
     public var studySetup: StudySetup {
         didSet { if studySetup != oldValue { session?.studySetup = studySetup } }
     }
 
-    /// The run the study clock is on, or `nil`: the timer's length and the sessions it
-    /// started, so the card counts the run's total across breaks and a countdown only the
-    /// time worked. Written through to ``session``, and never synced.
+    /// The run the study clock is on, or `nil`: the timer's length and the session it
+    /// started, so the card counts a countdown down from its length. Written through to
+    /// ``session``, and never synced.
     ///
     /// Changed only by the timer's intents and their undo, through ``setStudyRun(_:)``, and
     /// by a countdown reaching zero (``finishCountdownIfDue()``).
@@ -144,8 +135,8 @@ public final class TaskStore {
     @ObservationIgnored
     public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
 
-    /// Where every study timer step is filed on the undo stacks, every run's Start, Pause,
-    /// Resume and Stop, the ending of a run a Start replaced, and every edit, Set End or
+    /// Where every study timer step is filed on the undo stacks, every run's Start and
+    /// Stop, the ending of a run a Start replaced, and every edit, Set End or
     /// delete of a session while it runs: one target for them all, so a timer reaching zero
     /// takes every one of them off both stacks, and no undo or redo can delete time a run
     /// recorded, the timer's or one before it, or bring a session back running past zero
@@ -362,7 +353,6 @@ public final class TaskStore {
         self.session = session
         self.tasks = tasks
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
-        self.studyBreak = session?.studyBreak
         self.timerSeen = session?.timerSeen
         self.studySetup = session?.studySetup ?? .standard
         self.studyRun = session?.studyRun
@@ -1520,12 +1510,6 @@ public final class TaskStore {
         let removed = sessions.removeValue(forKey: id)
         noteRunningHere(id, false)
         return removed
-    }
-
-    /// Set or clear the study timer's break. Only the timer's commands call this.
-    func setStudyBreak(_ studyBreak: StudyBreak?) {
-        guard self.studyBreak != studyBreak else { return }
-        self.studyBreak = studyBreak
     }
 
     /// Set or clear the study clock's run. Only the timer's commands call this.

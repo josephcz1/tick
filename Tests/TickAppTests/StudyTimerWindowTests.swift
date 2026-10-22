@@ -330,9 +330,11 @@ final class StudyTimerWindowTests: XCTestCase {
     /// VoiceOver hears the running clock on the button itself, to the minute, and can start
     /// Homework, which a sighted user does with Option-click.
     func testVoiceOverHearsTheClockOnTheButtonAndCanStartHomework() {
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, elapsed: 42 * 60 + 5), "42 minutes")
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.start, elapsed: 0), "")
-        XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, elapsed: 0), "")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, clock: 42 * 60 + 5), "42 minutes")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.pause, clock: 27 * 60 + 39, countsDown: true), "27 minutes left",
+                       "a timer's time left, as the menu bar says it")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.start, clock: 0), "")
+        XCTAssertEqual(PageTimerButton.accessibilityValue(.resume, clock: 0), "")
         XCTAssertEqual(PageTimerButton.optionAction(.homework), "Start Homework")
         XCTAssertEqual(PageTimerButton.optionAction(.study), "Start Study")
         // The action runs the Option-click path, which starts the other kind than the last,

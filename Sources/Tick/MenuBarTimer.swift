@@ -84,14 +84,14 @@ struct MenuBarLabel: Equatable {
     /// time as the card counts it (``running(in:)``), or else the session's own length.
     init(_ timer: StudyTimer, now: Date, shown: TimeInterval? = nil, countsDown: Bool = false) {
         let elapsed: TimeInterval
-        self.countsDown = false
+        // Only a running clock counts down; idle and a break count nothing down.
+        if case .running = timer { self.countsDown = countsDown } else { self.countsDown = false }
         switch timer {
         case .idle:
             state = .idle
             elapsed = 0
         case .running(let session):
             elapsed = shown ?? session.length(now: now)
-            self.countsDown = countsDown
             state = .running(StudyTime.clock(elapsed))
         case .onBreak(let studyBreak):
             elapsed = studyBreak.length(now: now)

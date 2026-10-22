@@ -135,16 +135,16 @@ public final class TaskStore {
     @ObservationIgnored
     public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
 
-    /// Where each study run's timer steps, its Start, Pauses, Resumes and Stop, are filed on
-    /// the undo stacks, by the run's first session: so a timer reaching zero takes its run's
-    /// steps off the stacks, and no undo or redo can delete the time it recorded or bring it
-    /// back running past zero (``finishCountdownIfDue()``).
+    /// Where every study timer step is filed on the undo stacks, every run's Start, Pause,
+    /// Resume and Stop and the ending of a run a Start replaced: one target for them all, so
+    /// a timer reaching zero takes every one of them off both stacks, and no undo or redo can
+    /// delete time a run recorded, the timer's or one before it, or bring it back running
+    /// past zero (``finishCountdownIfDue()``). Task edits and fixes to the record are filed
+    /// under the store, and keep their undo.
     ///
-    /// Held here because the undo manager does not retain its targets: a target let go while
-    /// its steps are still on the stacks would crash the next undo, so one leaves only as its
-    /// steps are forgotten.
+    /// Held for the life of the store, since the undo manager does not retain its targets.
     @ObservationIgnored
-    var runUndoTargets: [UUID: StudyRunUndo] = [:]
+    let timerUndo = TimerUndo()
 
     /// The last reading of the wall clock beside the clock that is never set, which
     /// ``followClockSetting()`` compares the next reading with to tell the time that really
@@ -925,7 +925,7 @@ public final class TaskStore {
     /// ``perform(_:)``, with its undo filed under `undoTarget` rather than the store, so the
     /// steps filed under one target can be taken off the stacks together
     /// (``forgetUndo(of:)``), as a study run's are once its timer reaches zero.
-    func perform(_ command: any Command, undoTarget: StudyRunUndo?) {
+    func perform(_ command: any Command, undoTarget: TimerUndo?) {
         let changes = command.apply(to: self)
         register(command, replaying: .backward, target: undoTarget)
         enqueue(changes)
@@ -933,7 +933,7 @@ public final class TaskStore {
     }
 
     /// Take every undo and redo step filed under `target` off the stacks.
-    func forgetUndo(of target: StudyRunUndo) {
+    func forgetUndo(of target: TimerUndo) {
         undoRevision &+= 1
         undoManager?.removeAllActions(withTarget: target)
     }
@@ -983,7 +983,7 @@ public final class TaskStore {
     ///
     /// The step is filed under `target`, or the store when it is `nil`, and its opposite
     /// under the same, so a target's steps can be forgotten together.
-    private func register(_ command: any Command, replaying direction: Replay, target: StudyRunUndo? = nil) {
+    private func register(_ command: any Command, replaying direction: Replay, target: TimerUndo? = nil) {
         // Every registration and every replay passes through here, so this is the one
         // place the stacks can change: bump the revision the menu observes.
         undoRevision &+= 1
@@ -1009,7 +1009,7 @@ public final class TaskStore {
 
     /// Run one replay step and register the opposite one, which the undo manager files
     /// on the other stack because it is mid-undo or mid-redo.
-    private func replay(_ command: any Command, _ direction: Replay, target: StudyRunUndo?) {
+    private func replay(_ command: any Command, _ direction: Replay, target: TimerUndo?) {
         switch direction {
         case .backward:
             let changes = command.revert(in: self)

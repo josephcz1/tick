@@ -496,6 +496,13 @@ final class AppEnvironment {
 
     // MARK: The menu bar timer
 
+    /// The menu bar's `Open Study…`: bring the window forward, opening it again when it was
+    /// closed, on the Study view with its quick start card ready.
+    func openStudy() {
+        showMainWindow()
+        controller.summonStudy()
+    }
+
     /// Put the study timer in the menu bar, for the life of the process. Idempotent.
     ///
     /// An `NSStatusItem` rather than SwiftUI's `MenuBarExtra`: a `MenuBarExtra` beside the
@@ -512,10 +519,8 @@ final class AppEnvironment {
             NSStatusBar.system.removeStatusItem(item)
             return
         }
-        // `Open Study…` brings the window forward, opening it again when it was closed.
         let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button, openStudy: { [weak self] in
-            self?.showMainWindow()
-            self?.controller.summonStudy()
+            self?.openStudy()
         })
         item.menu = timer.menu
         timer.start()

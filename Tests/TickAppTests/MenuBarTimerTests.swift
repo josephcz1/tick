@@ -305,6 +305,33 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(notifier.posted, ["25 min of study done"])
     }
 
+    /// A stopwatch run of 20 minutes, stopped, then a timer started from the menu's first
+    /// item and run to zero: `Cmd-Z` keeps both runs' sessions and the timer's `Done`, and
+    /// undoes the task edit made before them.
+    func testCmdZAfterAMenuTimersZeroKeepsTheRunBeforeIt() throws {
+        let store = makeStore()
+        let (timer, controller) = makeTimer(store)
+        let task = store.add(title: "read chapter 5")
+        controller.startStopwatch(page: "history", kind: .study)
+        let first = try XCTUnwrap(store.runningSession)
+        advance(store, by: 20 * 60)
+        timer.perform(.stop)
+        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 25 * 60)
+        timer.perform(.startSetup)
+        let second = try XCTUnwrap(store.runningSession)
+        advance(store, by: 30 * 60)
+        timer.tick()
+        let recorded = store.sessions
+        XCTAssertEqual(recorded[first.id]?.length(now: store.now), 20 * 60)
+        XCTAssertEqual(recorded[second.id]?.length(now: store.now), 25 * 60)
+
+        store.undo()
+        XCTAssertNil(store.task(id: task.id), "Cmd-Z undoes the task edit before the runs")
+        XCTAssertEqual(store.sessions, recorded)
+        XCTAssertEqual(controller.studyCardPhase, .done)
+        XCTAssertFalse(undo.canUndo)
+    }
+
     /// `Open Study…` is always offered and shows the Study view with its card ready; the
     /// app hands in its own, which also brings the window back.
     func testOpenStudyShowsTheCard() {
@@ -318,6 +345,22 @@ final class MenuBarTimerTests: XCTestCase {
         let own = MenuBarTimer(controller: controller, flavor: .standard, button: NSButton(), openStudy: { opened += 1 })
         own.perform(.openStudy)
         XCTAssertEqual(opened, 1)
+    }
+
+    /// The app's own `Open Study…`, with Tick's window closed: it asks the scene to open the
+    /// window again, as a Dock click and Quick Capture do, and shows the Study view in it.
+    /// The scene's opener stands in for SwiftUI's `openWindow`, which only a running app has.
+    func testTheAppsOpenStudyOpensAClosedWindowOnTheStudyView() async throws {
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil)
+        await environment.load()
+        XCTAssertNil(AppEnvironment.mainWindow(in: NSApplication.shared.windows), "no Tick window is open in the test")
+        var reopened = 0
+        environment.openMainWindow = { reopened += 1 }
+        environment.controller.perform(.show(.inbox))
+        environment.openStudy()
+        XCTAssertEqual(reopened, 1, "the closed window is opened again")
+        XCTAssertEqual(environment.store.destination, .study)
+        XCTAssertEqual(environment.store.focus, .browsing, "Return reaches the card")
     }
 
     // MARK: - What the menu says

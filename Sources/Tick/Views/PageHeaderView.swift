@@ -74,9 +74,10 @@ struct PageStudyTime: View {
             // What the button shows is read here, with the beat, and handed down, so the
             // running clock moves with it.
             let role = controller.pageTimerButton(for: tag)
+            let running = role == .pause ? MenuBarLabel.running(in: store) : nil
             PageTimerButton(
                 controller: controller, tag: tag, role: role,
-                elapsed: role == .pause ? MenuBarLabel.running(in: store)?.time ?? 0 : 0)
+                clock: running?.time ?? 0, countsDown: running?.countsDown ?? false)
         }
     }
 
@@ -100,7 +101,9 @@ struct PageTimerButton: View {
     let role: AppController.PageTimerButton
     /// The run's clock while ``role`` is pause, as the menu bar shows it: a timer's time
     /// left, or the stopwatch's run total.
-    let elapsed: TimeInterval
+    let clock: TimeInterval
+    /// `true` while ``clock`` is a timer's time left.
+    var countsDown = false
 
     @State private var isHovering = false
 
@@ -124,7 +127,7 @@ struct PageTimerButton: View {
         .help(help(role))
         .accessibilityLabel(accessibilityLabel(role))
         // The running clock is the button's value, so VoiceOver hears it on the button.
-        .accessibilityValue(Self.accessibilityValue(role, elapsed: elapsed))
+        .accessibilityValue(Self.accessibilityValue(role, clock: clock, countsDown: countsDown))
         // A click with Option held starts the other kind; VoiceOver has no Option-click.
         .accessibilityAction(named: Self.optionAction(controller.pageTimerKind(for: tag, option: true))) {
             controller.pressPageTimer(tag, option: true)
@@ -139,9 +142,11 @@ struct PageTimerButton: View {
     }
 
     /// What VoiceOver hears as the button's value: the running clock to the minute while
-    /// the page's session runs, and nothing otherwise.
-    static func accessibilityValue(_ role: AppController.PageTimerButton, elapsed: TimeInterval) -> String {
-        role == .pause ? SpokenTime.length(elapsed) : ""
+    /// the page's session runs, `27 minutes left` for a timer as the menu bar says it, and
+    /// nothing otherwise.
+    static func accessibilityValue(_ role: AppController.PageTimerButton, clock: TimeInterval, countsDown: Bool = false) -> String {
+        guard role == .pause else { return "" }
+        return SpokenTime.length(clock) + (countsDown ? " left" : "")
     }
 
     /// Play, in a circle that tints like a key cap when hovered. On the page's own break
@@ -172,7 +177,7 @@ struct PageTimerButton: View {
             Image(systemName: "pause.fill")
                 .font(.system(size: Theme.pageTimerGlyphSize, weight: .bold))
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.capCentre }
-            Text(StudyTime.clock(elapsed))
+            Text(StudyTime.clock(clock))
                 .font(.system(size: Theme.pageStudyFontSize, weight: .medium))
                 .monospacedDigit()
         }

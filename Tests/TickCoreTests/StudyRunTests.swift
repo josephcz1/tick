@@ -240,6 +240,77 @@ final class StudyRunTests: XCTestCase {
         XCTAssertEqual(told, 1, "told once per run")
     }
 
+    /// The run before a timer's is no more within reach of `Cmd-Z` after zero than the
+    /// timer's own, however it ended: replaced by the timer's Start while it ran, stopped by
+    /// hand, or left on a break. `Cmd-Z` after zero keeps both runs' sessions and the timer's
+    /// `Done`, and undoes the task edit made before them.
+    func testCmdZAfterZeroTouchesNoRunBeforeIt() async throws {
+        enum Before: CaseIterable { case replaced, stopped, paused }
+        for before in Before.allCases {
+            let store = try await makeStore()
+            undo.removeAllActions()
+            let task = store.add(title: "read chapter 5")
+            let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history", kind: .study)))
+            advance(store, by: minutes(20))
+            switch before {
+            case .replaced: break
+            case .stopped: store.stopTimer()
+            case .paused: store.pauseTimer()
+            }
+            let second = try XCTUnwrap(store.startStudy(timer(25)))
+            advance(store, by: minutes(30))
+            store.finishCountdownIfDue()
+            let recorded = store.sessions
+            XCTAssertEqual(recorded[first.id]?.length(now: store.now), minutes(20), "\(before)")
+            XCTAssertEqual(recorded[second.id]?.length(now: store.now), minutes(25), "\(before)")
+
+            store.undo()
+            XCTAssertNil(store.task(id: task.id), "\(before): Cmd-Z undoes the task edit before the runs")
+            XCTAssertEqual(store.sessions, recorded, "\(before): no recorded time is touched")
+            XCTAssertEqual(store.currentStudyRun?.isDone, true, "\(before): still Done")
+            XCTAssertEqual(store.studyTimer, .idle, "\(before)")
+            XCTAssertFalse(undo.canUndo, "\(before)")
+        }
+    }
+
+    /// The app's undo manager groups by event: a task edit and a timer's Start made in one
+    /// event share a `Cmd-Z`, and zero takes only the Start out of it; zero settling while
+    /// an event's group is open, beside a task edit of that event, leaves that edit undoable.
+    func testZeroUnderAGroupingByEventUndoManagerKeepsTaskEdits() async throws {
+        let store = try await makeStore()
+        let manager = UndoManager()
+        manager.groupsByEvent = true
+        store.undoManager = manager
+        func endOfEvent() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        // One event: a task added and a timer started.
+        let first = store.add(title: "read chapter 5")
+        let session = try XCTUnwrap(store.startStudy(timer(25)))
+        await endOfEvent()
+        XCTAssertEqual(manager.groupingLevel, 0)
+        advance(store, by: minutes(30))
+
+        // Another event, its group still open as zero settles in it.
+        let second = store.add(title: "problem set 4")
+        XCTAssertEqual(manager.groupingLevel, 1)
+        store.finishCountdownIfDue()
+        await endOfEvent()
+        let recorded = store.sessions
+        XCTAssertEqual(recorded[session.id]?.endedAt, Fixtures.now + minutes(25))
+
+        manager.undo()
+        XCTAssertNil(store.task(id: second.id), "the edit beside zero is undone")
+        XCTAssertNotNil(store.task(id: first.id))
+        manager.undo()
+        XCTAssertNil(store.task(id: first.id), "the edit that shared the Start's event is undone")
+        XCTAssertEqual(store.sessions, recorded, "and the timer's session is kept")
+        XCTAssertFalse(manager.canUndo)
+        store.undoManager = undo
+    }
+
     /// A run stopped by hand keeps its steps: `Cmd-Z` undoes the Stop as always.
     func testAStoppedRunKeepsItsUndo() async throws {
         let store = try await makeStore()

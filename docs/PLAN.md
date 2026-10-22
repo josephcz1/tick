@@ -639,7 +639,7 @@ The item is an `NSStatusItem`, driven by `MenuBarTimer`, not SwiftUI's `MenuBarE
 Its label (`MenuBarLabel`) is:
 
 - idle, a quiet clock symbol, a template the menu bar draws in its own colour;
-- running, `● 0:42`, the dot in the accent colour, then the run's clock as the quick start card counts it: a stopwatch's total across the run's breaks, or a timer's time left, counting down, whole seconds rounded up so it reads `0:00` only at zero;
+- running, `● 0:42`, the dot in the accent colour, then the run's clock as the quick start card counts it: a stopwatch's total across the run's breaks, or a timer's time left, counting down, whole seconds rounded up so it reads `0:01` in its last second and goes idle at zero;
 - on a break, `Break 5:10`, the break's length.
 
 The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, a ring in the accent colour where Tick has its dot while running, and a ring in the menu bar's own colour before `Break 5:10`.
@@ -746,7 +746,7 @@ A session or a break the run does not hold, such as one started before runs were
 
 A timer counts only time worked, so a break uses none of its length.
 It reaches zero at the start of the stretch running then plus what was left when that stretch began, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
-A finished timer is a record: the end is no undo step, since the user did not make it, and it takes the run's own steps, its Start, Pauses, Resumes and Stop, off both undo stacks, so no `Cmd-Z` deletes the time it recorded and no redo brings it back running past zero; `Cmd-Z` then reaches whatever came before the run.
+A finished timer is a record: the end is no undo step, since the user did not make it, and it takes every study timer step off both undo stacks, this run's Start, Pauses, Resumes and Stop and every earlier run's, which are all filed under one target of their own (`TaskStore.timerUndo`), so no `Cmd-Z` deletes time a run recorded and no redo brings one back running past zero; `Cmd-Z` then reaches the last task edit, or fix to the record, before it, which keep their undo.
 The last stretch is kept at zero however short, so the run records the whole length the notification names, where a stretch under 30 seconds that Pause or Stop ends is discarded.
 The sound and the notification come at most once a run.
 Then Tick plays the system's `Glass` and posts a notification naming the length, the class and the kind, `45 min of Organic Chemistry homework done`, shown as a banner even while Tick is in front, when the user allowed notifications; Tick asks the first time a timer starts in a launch, and the system asks the user only once.

@@ -541,7 +541,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself, nor on a ticked-off row.
 - A row speaks of its deadline when it has no day to do it, or the deadline is within three days or missed: the date column reads `due Fri`, `due today` or `due 3 PM` on the day (in primary text, the loudest a date gets short of red), and `was due Sat` in red once missed.
   Otherwise it shows its day to do it, and the carry badge if it has one.
-- Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
+- Section headers float with 16 pt of air above and 6 pt below.
+  They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
   Its left side is empty while all is well.

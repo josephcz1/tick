@@ -1,0 +1,186 @@
+# Study Timer
+
+Status: approved by Joseph on 2026-10-21, being built.
+Builds on [Today and Pages](2026-10-17-today-and-pages.md), on a branch cut from it while Joseph tests its preview.
+
+## Goal
+
+Give Tick a study timer Joseph starts every time he works, so he can see how long he studied each day, for which class, and whether it was homework or study.
+In his words: "track how long I've studied each day", "hit stop to take breaks", "the goal is to hit it every time I work", categorise time by class and by homework or study, see total study time, time per class and homework against study.
+Asked about a studied-days calendar he said: "I don't need studied days, I'm not interested in the streaks metric"; instead he wants "a cool graphic, if I wish, of the times that I did work throughout the week", and sessions he can remove that record "time and also length".
+
+Decisions Joseph made (2026-10-21), which this plan must not reopen:
+
+- A class is a Tick page: time logged to `#history` belongs to the History page and shows there beside its tasks, notes and goal.
+- The timer lives in the menu bar and in the window: the menu bar shows the running time and starts, pauses and stops it with the window closed, and the window shows it too.
+- Study time syncs to the other Mac through the same iCloud Drive sync as tasks.
+- Build now, on a branch cut from Today and Pages, while Joseph tests that preview.
+- Every stretch of timed work is one session with a class (or none), a kind (Homework or Study), a start and an end; a session shows its start time and its length, `2:10 PM · 45m`.
+- Pause is a break: it ends the session and keeps the class and kind ready, so Resume starts a new session with the same ones and the time on break counts for nothing.
+  Stop ends the session and clears the timer.
+- Joseph stops the timer himself; the timer does not pause when the Mac sleeps, and a session that ran too long is deleted or edited.
+- A day's study time is the time its sessions spent inside that day, so a session running past midnight counts on both days.
+- The Study view shows totals for today, this week, this month and all time, time by class, Homework against Study, and, when Joseph opens it, a week graphic of when he worked.
+- No studied days, streaks or calendar of days.
+
+## Non-goals
+
+- Shipping: no PR, no merge to `main`, no `no-mistakes` run, no install over `/Applications/Tick.app`, no publish to the other Mac.
+  Shipping is a separate request after Joseph's test.
+- A Pomodoro cycle, automatic breaks, sounds or notifications.
+- A daily study target, streaks, or a calendar of studied and unstudied days.
+- Pausing or stopping the timer by itself, on sleep, idle or after a time limit.
+- Timing a single task: a session belongs to a class and a kind, not to a task row.
+- Kinds beyond Homework and Study, or kinds Joseph names himself.
+- Charts beyond the week graphic and the totals listed here, and any export.
+- Two timers at once on one Mac.
+
+## Done means
+
+Every check names its command or its judge.
+
+1. **Gates green** (judge: verifier, from command output): the gates of [Today and Pages](2026-10-17-today-and-pages.md#done-means) item 1, unchanged.
+2. **Evidence screenshots** (judge: verifier, then Joseph): `TICK_UI_EVIDENCE_DIR=<fresh empty dir> caffeinate -d -u swift test --filter NativeEvidenceTests` passes, and the directory holds light and dark captures of each surface listed under "Evidence" in every slice.
+   The verifier opens every PNG and checks it against the slice's acceptance text, listing anything that looks off.
+3. **Behaviour tests** (judge: verifier): each rule under "Rules to lock in tests" has a test in `TickCoreTests` or `TickAppTests` that fails if the rule is broken; the verifier breaks at least five, from different slices, and shows each test fail.
+4. **Sync** (judge: verifier, from tests and receipts):
+   - (a) Today and Pages' format 2 lines, snapshots and `device.json` still read, from committed fixtures.
+   - (b) A Tick still on format 2 stops reading a format 3 Mac and says "Update Tick on this Mac to sync.", proven by building the format 2 commit in a temporary checkout and decoding format 3 fixtures with it.
+   - (c) `MergeConvergenceTests` and `SyncConvergenceTests` cover the session subject and its intents (start, pause, resume, stop, edit, delete), and a scenario test covers a session started on one Mac while the other Mac deletes its page.
+5. **Migration safety** (judge: verifier, from tests): opening a format 2 database runs the new migration after a `VACUUM INTO` backup and loses no task, page, sync record or outbox row.
+6. **Clock safety** (judge: verifier, from tests): every rule about time is tested with an injected clock across midnight, both DST transitions and a westward timezone hop, and a running session survives a relaunch with its start unchanged.
+7. **Performance** (judge: verifier, from tests): the Study view's totals and week graphic over 5,000 sessions are bounded in multiples of a sort, as `docs/performance-contract.md` does for lists, and the menu bar's once-a-second tick redraws only the menu bar item.
+8. **Spec updated** (judge: reviewer and verifier): `docs/PLAN.md` describes the timer, the Study view and the session data, its data model matches the code, the sync plan's format history gains format 3, and Markdown keeps one sentence per line with no em dash.
+9. **Preview isolation** (judge: verifier): as in Today and Pages, with the preview's menu bar item named `Tick Preview` so the two never look alike.
+10. **Joseph's verdict** (judge: Joseph): he times a few days of real study in `Tick Preview.app` and says whether it is right.
+
+## Project gate facts
+
+The gates, standards and hazards are those of [Today and Pages](2026-10-17-today-and-pages.md#project-gate-facts), unchanged, except:
+
+- Work on the branch `feat/study-timer`, cut from `feat/today-and-pages` at `8cec3b3`, committing once per slice.
+  If Today and Pages changes after Joseph's test, rebase onto it.
+- Joseph is using `Tick Preview.app` while this is built: never run `./Scripts/make-app.sh --preview` or `--seed`, never quit or relaunch `Tick Preview`, and never touch `~/Library/Application Support/Tick Preview` until he says he is done with it.
+  `./Scripts/make-app.sh --no-install` is still the bundle gate.
+  Do not push, open a PR, or merge.
+- The timer's tick is driven by an injected clock in `TickCore`; no test may wait for real seconds to pass.
+
+## Architecture decisions
+
+### Sessions
+
+A session is a row in a new `study_session` table: `id` (UUID), `page_tag` (a page's tag, or none), `kind` (`homework` or `study`), `started_at`, `ended_at` (none while it runs), `created_at`, `updated_at`, STRICT like `task`.
+At most one session on a Mac runs at a time; starting one while another runs ends the other first, as one undo step.
+The running session is a row like any other, so a quit, a crash or a relaunch keeps it running from the same start.
+A session's class is its page's tag, so renaming a page keeps its time, and deleting a page leaves its sessions as unfiled time rather than deleting study that happened.
+
+### The timer
+
+`TickCore` holds a `StudyTimer` state: idle, running (the session), or on break (the class and kind to resume with, and when the break began).
+Start takes a class and a kind; Pause ends the running session and goes on break; Resume starts a new session with the break's class and kind; Stop ends any running session and goes idle.
+A session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
+
+### Days and totals
+
+A day's study time is the sum, over sessions, of each session's overlap with that calendar day in the Mac's current timezone.
+Totals are computed from the sessions in memory on read, as goal progress is, and bounded by a performance test; sessions are never hidden from memory, since they are small.
+Time shows as `1h 25m`, or `25m` under an hour; the running session counts toward every total live.
+
+### The week graphic
+
+The Study view's `This Week` section is collapsed until Joseph opens it, and stays as he left it.
+It draws the week Monday to Sunday as seven columns over the hours of the day, with each session a rounded block from its start to its end in its page's tag colour (secondary grey for no class), Homework blocks hatched so the two kinds read apart, and the running session growing live.
+The hour axis spans the earliest start to the latest end of the week, rounded out to whole hours, so a week of evening study is not squeezed into the bottom of a 24-hour column.
+Hovering a block names its class, kind, start time and length; clicking it selects that session in the list.
+Arrows step to earlier weeks.
+
+### Sync format 3
+
+Sessions become a third sync subject, `"subject":"session"`, with fields `page`, `kind`, `startedAt`, `endedAt`, `createdAt`, plus delete and undelete, merged field by field like a task.
+Every line, snapshot and `device.json` says `"v":3`; format 2 input still reads.
+A session running on both Macs at once is allowed, since each Mac times its own work; both count.
+
+### Window and menu bar
+
+A `MenuBarExtra` shows a quiet clock symbol while idle, `● 0:42` in the accent while running, and `Break 5:10` while on break.
+Its menu: the running class and kind, Pause or Resume, Stop, then Start with a class (recent pages first, then all, then No class) and a kind.
+The window's sidebar gains a Study row under Upcoming, with today's study time as its count; `Shift-Cmd-T` starts, pauses and resumes the timer from anywhere in the window, and Study ▸ Stop stops it.
+A page's header shows `3h 20m this week` beside its goal, with a play button that starts the timer on that page as Study, Option-click as Homework.
+
+## Slices
+
+Smallest first; each slice ends with its own end-to-end check, a fresh-context review, and a commit.
+
+### Slice 0: Sessions and sync format 3
+
+- The `study_session` table and its migration with the pre-migration backup; `Session`, store APIs to start, end, edit and delete sessions through `Command`s with undo.
+- Sessions as a sync subject in format 3, with format 2 fixtures committed first.
+
+Rules to lock in tests: one running session per Mac; a short session is discarded; a session survives a relaunch running; format 2 still reads; a format 2 Tick refuses format 3; convergence with the new intents.
+Evidence: none (no UI).
+
+### Slice 1: The timer and the day maths
+
+- `StudyTimer` with Start, Pause, Resume and Stop.
+- Day totals, week, month and all-time totals, totals by class and by kind, and each session's length.
+
+Rules to lock in tests: Pause ends the session and Resume starts a new one with the same class and kind; a break counts for nothing; a session across midnight counts on both days; DST and timezone hops; a session's length is its end minus its start, and a running one's grows with the clock.
+Evidence: none (no UI).
+
+### Slice 2: The menu bar timer
+
+- The `MenuBarExtra` with its idle, running and break states and its menu; the preview's item says `Tick Preview`.
+
+Rules to lock in tests: the menu offers exactly the actions the state allows; the label updates once a second without redrawing the window.
+Evidence: the menu bar item idle, running and on break, and its open menu, light and dark.
+
+### Slice 3: The timer in the window
+
+- The Study row in the sidebar with today's time; `Shift-Cmd-T` and the Study menu; the page header's week total and play button.
+
+Rules to lock in tests: the shortcut starts, pauses and resumes; the play button starts on that page; a page's week total counts only its sessions; no single-letter shortcut changes.
+Evidence: a page header with its week total, running and idle; the sidebar's Study row; light and dark.
+
+### Slice 4: The Study view
+
+- Totals for today, this week, this month and all time; time by class, largest first; Homework against Study as a split bar with both times.
+- The sessions of the selected day, newest first, each with its class, kind, start time and length; days step with arrows.
+- The week graphic described under Architecture decisions.
+
+Rules to lock in tests: every total matches the day maths; the week graphic places each session in its day's column from its start to its end, splits one that crosses midnight, and fits its hour axis to the week; its colours stay within the colour rule (tag colours for classes).
+Evidence: the Study view with a month of varied study, light and dark, at the narrowest and a wide window, with the week graphic closed and open.
+
+### Slice 5: Fixing the record
+
+- A session in the day's list or the week graphic can be deleted (Delete, or its right-click menu), or change its class, kind, start and end, each one undo step and synced; `Add Time…` records a session after the fact.
+
+Rules to lock in tests: an edit never makes a session end before it starts or overlap the running one; each edit is one undo step; edits converge on both Macs.
+Evidence: a day's session list and the edit sheet, light and dark.
+
+### Slice 6: Hand-off
+
+- Run every gate and the full evidence suite fresh; the verifier judges every "Done means" check.
+- Update `docs/PLAN.md`, `docs/performance-contract.md`, `docs/known-issues.md` and the sync plan's format history.
+- Build `./Scripts/make-app.sh --preview` and ask Joseph whether to seed it.
+- Hand Joseph a short "what to try" list, and tell him that shipping means his MacBook Air will say "Update Tick on this Mac to sync." until it updates, as it did for format 2.
+
+## Risks and open questions
+
+- **Forgotten timers.** A timer left running inflates a day; Joseph has said he will stop it himself, and Slice 5 lets him delete or trim a session that ran on.
+- **Another format bump.** Format 3 again stops the Air until it updates; shipping Today and Pages and the timer together would make that one bump, if Joseph prefers.
+- **What counts as a class.** Every page can take time, including pages that are not classes (Reading, Japan trip); the class picker lists recent pages first so this stays quick.
+- **Menu bar clutter.** A second menu bar item beside Tick's Quick Capture hotkey; the idle symbol is quiet, and hiding it while idle is an option.
+
+## Execution protocol
+
+- Work one slice at a time; run the slice's end-to-end check before moving on.
+- After each slice, spawn a fresh-context `reviewer` agent that sees only this plan file and the diff, and reviews first for plan compliance, then for quality.
+- Two-failure rule: if the same check fails twice after a fix, stop patching, state the root cause in one sentence, and decide whether the plan or the code is wrong.
+- Run every gate named in Project gate facts, and check what each gate actually runs.
+- The builder never declares done; a fresh-context `verifier` agent judges the "Done means" checks and shows receipts.
+
+## Amendments
+
+- 2026-10-21, before Slice 0, Joseph's review: no studied days or streaks; no pause on sleep, since he stops the timer himself and deletes a session that ran on; sessions show start time and length; a week graphic of when he worked, opened on demand; build now on a branch cut from Today and Pages.
+
+## Learnings

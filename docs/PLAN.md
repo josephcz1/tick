@@ -206,8 +206,10 @@ Its header reads `TODAY` with the date and how many rows are left to do.
 
 Top to bottom, Today orders:
 
-1. Due-soon and missed deadline rows, by deadline then creation. They are never dragged.
-2. Rows carried from earlier days, by the day they were planned for, then by `sort_key`. A carried row's key was set among the rows planned for its own day, so a day coming round never interleaves keys from different days.
+1. Due-soon and missed deadline rows, by deadline then creation.
+   They are never dragged.
+2. Rows carried from earlier days, by the day they were planned for, then by `sort_key`.
+   A carried row's key was set among the rows planned for its own day, so a day coming round never interleaves keys from different days.
 3. Rows planned for today, by `sort_key`.
 4. Rows ticked off today, in the order they were ticked off.
 
@@ -260,7 +262,9 @@ The counter resets to zero whenever the user makes a fresh decision, because eve
 Completed work is never automatically deleted.
 Today's Done header carries a quiet `Clear` button (also `Task ▸ Clear Done`) that deletes every row it shows from the database as one undo step.
 At the boundary, tasks completed on an earlier day move into the collapsed Done section: Today's for a task with no tag, its pages' for a tagged one.
-Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task is never hidden, so a page keeps its whole history, and a step is hidden exactly while its task is. Undo restores their visibility. For explicit deletion, see [Keyboard](#keyboard).
+Untagged entries more than 7 calendar days old are hidden from memory while their SQLite records are retained; a tagged task is never hidden, so a page keeps its whole history, and a step is hidden exactly while its task is.
+Undo restores their visibility.
+For explicit deletion, see [Keyboard](#keyboard).
 
 ### Boundary mechanics
 
@@ -365,7 +369,8 @@ Five paths, all funnelling into one `Reschedule` command so all five share one u
 1. Single letters on the selected row: `T` today, `M` tomorrow, `W` this weekend (the coming Saturday), `N` next week (the coming Monday), `X` clear the date.
 2. `Cmd-Right` / `Cmd-Left` nudge one day, `Cmd-Shift-Right` / `Cmd-Shift-Left` nudge one week.
 3. `D` or a click on the date cell opens the date popover.
-4. Dragging a row under a different group's header applies that group's date (see [Upcoming](#upcoming)). Dropping within a group is a pure reorder and never touches the date.
+4. Dragging a row under a different group's header applies that group's date (see [Upcoming](#upcoming)).
+   Dropping within a group is a pure reorder and never touches the date.
 5. Editing a title inline re-runs the parser on commit.
 
 A reschedule into a day the task was not already planned for, by any path but a drag, gives it a `sort_key` one gap below the last open row planned for that day, so it lands at the bottom of the day's rows; a drag places it where it was dropped.
@@ -492,7 +497,8 @@ The checklist grows with its steps up to eight lines, then scrolls.
 A row with steps shows `done/total` in secondary text just left of the badge and the date.
 In the Today view only, a row with an open step reads `history essay › draft`, the task in secondary text and its next open step in the row's own; its checkbox and `Space` tick that step, the last one ticking off the task.
 
-Turn into Page (the row menu and Task ▸ Turn into Page) makes a big task a page: a page named after its title, tags left out, with the slug rules of New Page; the task's notes become the page's; each step becomes a task in the page, undated, in the same order; the task carries the page's tag and keeps its day and deadline. One undo step, and the page is shown.
+Turn into Page (the row menu and Task ▸ Turn into Page) makes a big task a page: a page named after its title, tags left out, with the slug rules of New Page; the task's notes become the page's; each step becomes a task in the page, undated, in the same order; the task carries the page's tag and keeps its day and deadline.
+One undo step, and the page is shown.
 
 ## Tags
 
@@ -523,7 +529,8 @@ Native macOS, light and dark, following the system accent colour.
 Soft geometry with one deliberate exception: the date is a fixed-width right-aligned column so the eye finds it in the same place on every row.
 
 - Window 420 x 640 minimum, restoring its frame; with the sidebar shown, 200 pt wider plus its 1 pt rule.
-- Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures. The selected row is a neutral fill, not the accent, which stays the list's selection.
+- Sidebar: the system sidebar material, 28 pt rows with a 6 pt radius and 8 pt insets, a 15 pt accent icon or an 8 pt page dot, 13 pt titles, counts in 11.5 pt tertiary tabular figures.
+  The selected row is a neutral fill, not the accent, which stays the list's selection.
 - Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, the name in 20 pt bold starting where row titles do, an 11.5 pt secondary meta line (`4 open · 2 done`, hidden while the page is empty), and a 50 pt notes box, three lines, 8 pt below it.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - Checkbox is a 15 pt circle, 1.25 pt stroke. Completed fills with the accent and a white check.
@@ -532,7 +539,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
 - A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself, nor on a ticked-off row.
-- A row speaks of its deadline when it has no day to do it, or the deadline is within three days or missed: the date column reads `due Fri`, `due today` or `due 3 PM` on the day (in primary text, the loudest a date gets short of red), and `was due Sat` in red once missed. Otherwise it shows its day to do it, and the carry badge if it has one.
+- A row speaks of its deadline when it has no day to do it, or the deadline is within three days or missed: the date column reads `due Fri`, `due today` or `due 3 PM` on the day (in primary text, the loudest a date gets short of red), and `was due Sat` in red once missed.
+  Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below. 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do (Done counts its rows).
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow. The parse preview is a 5 pt rounded chip in accent at 9 %.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
@@ -542,7 +550,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
 - A goal's bar is 140 by 4 pt, the accent filling as far as the page has got on a faint track, with a 10 pt secondary mark where the pace says it should be.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and fills a goal's bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header). Nothing else is ever coloured.
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and fills a goal's bar), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, and the page dots in the sidebar and the page header).
+  Nothing else is ever coloured.
 
 Completing a task does not make it disappear.
 It dims, strikes through and slides below the open rows of its section, where it stays until the next day boundary.

@@ -62,7 +62,8 @@ What this says:
 - Holding a page's whole history costs about 1 to 2 MB of store at 5,000 tasks, within run-to-run noise of the peak.
 - The list stays lazy: about 330 views exist whatever the list's length.
 - Each list costs SwiftUI about 14 MB the first time it is drawn, and the footprint keeps its high-water mark: switching back and forth adds about 1 MB a round and then levels off.
-- So the 60 MB budget is exceeded by about 7 MB once Today, Upcoming and a page have all been drawn, with or without page history. That is the cost of the sidebar's several lists, not of pages keeping their history.
+- So the 60 MB budget is exceeded by about 7 MB once Today, Upcoming and a page have all been drawn, with or without page history.
+  That is the cost of the sidebar's several lists, not of pages keeping their history.
 
 The app's own footprint has not been measured on this branch: it can only be read from the app, and no build is installed before Joseph's verdict.
 

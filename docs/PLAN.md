@@ -79,9 +79,9 @@ Page changes are `Command`s with undo like task changes, and a command that chan
 The `study_session` table holds every stretch of timed study (see [Study Timer](plans/2026-10-21-study-timer.md)): its id, its class as a page's tag or none, its kind (`homework` or `study`), when it started and when it ended, with no end while it runs, `created_at`, `updated_at`, and `timed_here`, which says this Mac's timer started it.
 The running session is a row like any other, so a quit, a crash or a relaunch keeps it running from the same start.
 At most one session runs on a Mac: starting one first ends the one this Mac is running, in the same undo step, and a session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
-A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so a session is only ever ended by the Mac that timed it.
+A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so only the Mac that timed a session ends it with its timer, while giving a session an end in its editor reaches the Mac timing it (see [Fixing the record](#fixing-the-record)).
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
-Starting, ending, editing and deleting a session are `Command`s with undo, like page changes; an edit never puts a session's end before its start, and never starts or ends one, which only the timer does.
+Starting, ending, editing, adding and deleting a session are `Command`s with undo, like page changes; the rules an edit keeps are under [Fixing the record](#fixing-the-record).
 The timer, its break and the totals are under [The study timer](#the-study-timer).
 
 The `v3_pages` migration added those columns and the `page` table, and renamed the table from `task` to `tasks`.
@@ -427,7 +427,7 @@ Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Retu
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows Today, `Cmd-2` the Inbox and `Cmd-3` Scheduled, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
 The study timer: `Shift-Cmd-T` starts, pauses and resumes it from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
-The Study view: while the list holds the keyboard, `Left` and `Right` step its days and, while its week graphic is open, `Shift-Left` and `Shift-Right` its weeks; elsewhere the keys do nothing (see [The Study view](#the-study-view)).
+The Study view: while the list holds the keyboard, `Left` and `Right` step its days and, while its week graphic is open, `Shift-Left` and `Shift-Right` its weeks, and `Cmd-Delete` deletes the picked session; elsewhere the keys do nothing (see [The Study view](#the-study-view) and [Fixing the record](#fixing-the-record)).
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 `Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
@@ -604,7 +604,7 @@ A session the other Mac is timing is that Mac's, and never makes this Mac's time
 
 Each is one undo step, named `Start Timer`, `Pause Timer`, `Resume Timer` and `Stop Timer`, and each does nothing where the timer cannot take it, such as Pause while idle, recording nothing, nor before the saved sessions have loaded.
 Every one that ends a session discards it when it ran less than 30 seconds, and Pause still begins its break.
-They are the only way a session starts or ends.
+They are the only way a session starts running, and the only way the session this Mac is timing ends; time studied without the timer is added afterwards (see [Fixing the record](#fixing-the-record)).
 
 A break is this Mac's alone: it is never synced, and lives in `UserDefaults` beside the list the window shows (`tick.studyBreak`, through `SessionState`), so a break taken before a quit is still there to resume after it.
 Should a crash leave a break beside a session running here, the running session is what shows, and the next Start, Pause or Stop replaces or clears the break.
@@ -691,6 +691,8 @@ Top to bottom it shows:
   Its header names the day (`Today`, `Yesterday` or the weekday) with its date and total, and arrows step through earlier days, never past today, with `Today` between them.
   The session this Mac is timing shows its running clock, `9:00 PM · 40:00`, in the accent colour.
   Clicking a row picks it, as the selection is drawn.
+  A session running with no Mac timing it carries a quiet `exclamationmark.circle` before its time (see [Fixing the record](#fixing-the-record)).
+  Under the sessions, or under the line saying the day has none, a quiet `Add Time…` row, a plus in the dots' column, records time studied without the timer on the day listed.
 
 The week graphic draws Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, under an hour axis fitted to the week (see [Study time](#study-time)): every hour a hairline, labelled every hour, or every second when the axis is long.
 Each session is a rounded block in its day's column from its start to its end, in its class's tag colour, grey for no class; Homework is hatched in that colour over a faint fill of it, Study solid.
@@ -702,6 +704,37 @@ The Study menu steps its days and weeks too, Earlier Day and Later Day, Earlier 
 
 Only its live times redraw with the clock: the running session's clock once a second, and the totals, the classes and the bar, the headers' totals, the Study row's count and the running block once a minute, as the ticker's minute changes; the day list, the graphic's grid and every ended block never.
 Nothing redraws for a break, which changes no total.
+
+### Fixing the record
+
+A session is changed or deleted from the Study view, and time studied without the timer is added there, each one undo step sent to the other Mac (`TaskStore` `+FixingTheRecord`).
+
+- A session's right-click menu, on its row in the day list or its block in the week graphic, offers Edit Session… and Delete Session (`Cmd-Delete`); each picks the session first, as a click would, and runs the Study menu's own action.
+- `Cmd-Delete` deletes the picked session while the Study view shows it, as it deletes a selected task; a bare `Delete` destroys nothing, here as in the list.
+  Deleting the session this Mac's timer is running leaves the timer idle and lets its process activity go; undo brings it back running from the same start.
+- The Study menu holds Add Time…, Edit Session… and Delete Session; Add Time… works from any list, the others while the Study view shows a picked session.
+- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Kind (Study or Homework), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
+  The end is a time of day: before the start's, it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
+  Moving the start keeps the end's time of day after the new start; a field left alone keeps its instant to the second, so changing only the class never moves a session.
+  The fields are the system's, in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
+  Add Time… opens on the hour before now on the day listed, or before the start of the session this Mac is timing, so it overlaps nothing at first.
+  While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
+- The running session's End reads `Running`, `Pause or Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
+
+The rules, which `TaskStore` keeps however the change is asked for, refusing with a reason (`SessionRefusal`) and changing nothing:
+
+- an end never comes before its start, and a session with an end is at least 30 seconds long, as the timer keeps one;
+- only time that has passed is recorded: an end is never after now, nor a running session's start;
+- a session never comes to overlap the session this Mac's timer is running, or overlap it more than it already did, and the running session's start never moves onto another session, so no time counts twice on this Mac; sessions that already overlap, as when both Macs timed at once, keep doing so, and an edit may make the overlap smaller;
+- only the timer ends the session this Mac is timing, and no edit gives an ended session its running back.
+
+The time rules look only at a start or an end that changes, so a session's class and kind can always be changed.
+The editor says why it cannot save as the fields change, such as `Overlaps the session the timer is running, since 9:00 PM.`, and its Save waits; it never moves a time by itself to fit.
+
+A session left running with no Mac timing it happens when the other Mac deletes the session this Mac is timing, which stops this Mac's timer, and then undoes the delete after this Mac has moved on: the session comes back running, and no timer will ever end it.
+The Mac whose timer made it knows, since it stamped the session's `createdAt` and is not timing it (`TaskStore.isTimedByNoMac`), and without sync every session was made here, so any running session this Mac is not timing is such a one, as after a database is put back from a copy.
+That Mac marks it in the day list and its editor says `Not running on any Mac`; the other Mac cannot tell it from a session the first is timing.
+Either Mac ends it by giving it an end in its editor, which reaches the other; the same gives a timer left running on the other Mac an end, and stops that Mac's timer.
 
 ### Study time
 
@@ -748,6 +781,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Homework against Study is an 8 pt bar with 3 pt corners and 2 pt between its parts, Study primary at 30 %, Homework 1.25 pt hatching 4 pt apart in primary at 30 % over primary at 7 %.
   The week graphic has a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
   A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a Homework block is its colour at 22 % under hatching in its colour with a 1 pt edge; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
+  The `Add Time…` row is a session row's 30 pt, an 11 pt medium plus centred on the checkboxes' column and its words in 13 pt, both secondary, primary while hovered.
+- Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, a segmented Study and Homework, and stepper date and time fields.
+  Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
 - Row height 34 pt. Selection is a 5 pt rounded rect in accent at 9 % opacity.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.

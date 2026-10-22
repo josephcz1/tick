@@ -343,6 +343,22 @@ enum Theme {
     static let studyStepperRadius: CGFloat = 4
     static let studyBottomPadding: CGFloat = 20
 
+    /// The plus of the day list's `Add Time…` row.
+    static let studyAddTimeGlyphSize: CGFloat = 11
+
+    // The session editor, Edit Session… and Add Time…: a sheet on the window.
+    static let sessionEditorWidth: CGFloat = 340
+    static let sessionEditorPadding: CGFloat = 20
+    static let sessionEditorRowSpacing: CGFloat = 10
+    static let sessionEditorLabelGap: CGFloat = 10
+    /// The fields' column, the sheet's width less its padding, the labels and the gap, so
+    /// the line under the fields and a running session's words have the room there is.
+    static let sessionEditorFieldsWidth: CGFloat = 240
+    static let sessionEditorClassWidth: CGFloat = 200
+    /// Room for two lines of the status under the fields, so the sheet keeps its height
+    /// whether it shows a length, a note or why it cannot save.
+    static let sessionEditorStatusHeight: CGFloat = 32
+
     // MARK: - Shortcut sheet
 
     /// The sheet is not in the visual spec's measurement list either, so it borrows:

@@ -1611,6 +1611,248 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
     }
 
+    /// Fixing the record, slice 5: a day's sessions with one picked by a real click and its
+    /// real right-click menu; the session editor on an ended session, refusing an overlap
+    /// with the running one, on the running session, adding time and adding time past
+    /// midnight, then Return in the sheet adding it; a block's right-click menu in the week
+    /// graphic; a session no Mac is timing, marked in the list, and its editor before and
+    /// after Set End; and the list after `Cmd-Delete`. Light and dark.
+    func testFixingTheRecord() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("fixing-the-record")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let (store, undo) = StudyFixtures.store()
+        _ = undo
+        // The editor's time fields are the system's, which follow this Mac's own 12 or 24
+        // hour setting whatever the locale, while the list's words here follow the fixtures'
+        // pinned `en_US_POSIX`; in the app both follow the Mac's setting. So a time in the
+        // editor is looked for either way, `2:20` or `14:20`.
+        let calendar = AppFixtures.calendar
+        func either(_ twelve: String, _ twentyFour: String, in text: String) -> Bool {
+            text.contains(twelve) || text.contains(twentyFour)
+        }
+        let controller = AppController(store: store, studyTicker: StudyTicker(
+            store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
+        controller.studyTicker.start()
+        controller.perform(.show(.study))
+        controller.perform(.clearCaptureAndBrowse)
+        _ = NSApplication.shared
+        var width = Theme.windowMinWidth(sidebar: true)
+        let height: CGFloat = 900
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func surface(dark: Bool) -> EvidenceSurface {
+            EvidenceSurface(controller: controller, dark: dark, height: height, width: width, sidebar: true)
+        }
+        func show(dark: Bool) async {
+            window.setContentSize(NSSize(width: width, height: height))
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = surface(dark: dark)
+            await settle(host)
+        }
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            await show(dark: false)
+            try snapshot(host, to: light)
+            await show(dark: true)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            await show(dark: false)
+            return try recognizedText(light)
+        }
+        func point(of text: String) throws -> NSPoint {
+            let probe = output.appendingPathComponent("probe.png")
+            defer { try? FileManager.default.removeItem(at: probe) }
+            try snapshot(host, to: probe)
+            let box = try XCTUnwrap(try textBox(text, in: probe), "\(text) is on screen")
+            return NSPoint(x: box.midX * host.bounds.width, y: (host.isFlipped ? 1 - box.midY : box.midY) * host.bounds.height)
+        }
+        func mouse(_ type: NSEvent.EventType, at hostPoint: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: host.convert(hostPoint, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .mouseMoved ? 0 : 1))
+        }
+        func click(at hostPoint: NSPoint) async throws {
+            let target = try XCTUnwrap(host.hitTest(host.convert(hostPoint, to: host.superview)))
+            target.mouseDown(with: try mouse(.leftMouseDown, at: hostPoint))
+            target.mouseUp(with: try mouse(.leftMouseUp, at: hostPoint))
+            await settle(host)
+        }
+        /// The real right-click menu at `hostPoint`, captured light and dark, then closed.
+        func rightClickMenu(_ name: String, at hostPoint: @escaping () throws -> NSPoint,
+                            before: () async throws -> Void = {}) async throws -> String {
+            for dark in [false, true] {
+                await show(dark: dark)
+                try await before()
+                let file = output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
+                let peek = MenuPeek(window: window, screenshot: file)
+                NotificationCenter.default.addObserver(peek, selector: #selector(MenuPeek.menuOpened(_:)),
+                                                       name: NSMenu.didBeginTrackingNotification, object: nil)
+                let at = try hostPoint()
+                let target = try XCTUnwrap(host.hitTest(host.convert(at, to: host.superview)))
+                target.rightMouseDown(with: try mouse(.rightMouseDown, at: at))
+                NotificationCenter.default.removeObserver(peek)
+                if let error = peek.error { throw error }
+                await settle(host)
+            }
+            await show(dark: false)
+            return try recognizedText(output.appendingPathComponent("\(name)-light.png"))
+        }
+        /// The session editor, opened by `open` over the window in each appearance, captured
+        /// as the sheet it is, then cancelled unless `keepOpen`.
+        func sheetFrames(_ name: String, keepOpen: Bool = false, open: () throws -> Void) async throws -> String {
+            for dark in [false, true] {
+                await show(dark: dark)
+                try open()
+                try await _Concurrency.Task.sleep(for: .milliseconds(800))
+                await settle(host)
+                let sheet = try XCTUnwrap(window.attachedSheet, "\(name): the editor is a sheet on the window")
+                sheet.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                await settle(sheet.contentView ?? host)
+                try ContextMenuEvidenceDriver.snapshot(sheet, to: output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                if dark && keepOpen { break }
+                controller.cancelSessionDraft()
+                try await _Concurrency.Task.sleep(for: .milliseconds(800))
+                await settle(host)
+            }
+            if !keepOpen {
+                XCTAssertNil(window.attachedSheet, "\(name): Cancel closed the sheet")
+                await show(dark: false)
+            }
+            return try recognizedText(output.appendingPathComponent("\(name)-light.png"))
+        }
+
+        // A real click on Thursday's 2:20 PM History picks it.
+        let afternoon = try XCTUnwrap(store.sessions.values.first { $0.startedAt == AppFixtures.date(2026, 9, 24, 14, 20) })
+        let twoTwenty = StudyText.time(afternoon.startedAt, calendar: calendar)
+        try await click(at: point(of: "2:20"))
+        XCTAssertEqual(controller.selectedSessionID, afternoon.id, "the click picked the session")
+        let picked = try await frames("01-day-list-picked")
+        for text in ["World History", "2:20", "1h 5m", "Add Time", "40:00"] {
+            XCTAssertTrue(picked.contains(text), "\(text) is on screen: \(picked)")
+        }
+
+        let rowMenu = try await rightClickMenu("02-row-right-click-menu", at: { try point(of: "2:20") })
+        XCTAssertTrue(rowMenu.contains("Edit Session") && rowMenu.contains("Delete Session"), rowMenu)
+
+        let editor = try await sheetFrames("03-edit-session") {
+            controller.perform(.editStudySession)
+        }
+        for text in ["Edit Session", "Class", "World History", "Study", "Homework", "Start", "End", "1h 5m", "Save", "Delete Session"] {
+            XCTAssertTrue(editor.contains(text), "\(text) is in the editor: \(editor)")
+        }
+        XCTAssertTrue(either("2:20", "14:20", in: editor) && either("3:25", "15:25", in: editor), "its start and end: \(editor)")
+        _ = twoTwenty
+
+        let refused = try await sheetFrames("04-edit-session-refuses-an-overlap") {
+            controller.perform(.editStudySession)
+            controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 21, 10), calendar: calendar)
+        }
+        XCTAssertTrue(refused.contains("Overlaps the session"), refused)
+        XCTAssertTrue(refused.contains("9:00"), refused)
+
+        let running = try XCTUnwrap(store.runningSession)
+        let runningEditor = try await sheetFrames("05-edit-the-running-session") {
+            controller.perform(.editStudySession, onSession: running.id, on: running.startedAt)
+        }
+        XCTAssertTrue(runningEditor.contains("Running") && runningEditor.contains("Pause or Stop ends it"), runningEditor)
+
+        let adding = try await sheetFrames("06-add-time") {
+            controller.perform(.addStudyTime)
+        }
+        XCTAssertTrue(adding.contains("Add Time") && either("8:00", "20:00", in: adding) && either("9:00", "21:00", in: adding) && adding.contains("1h"), adding)
+
+        controller.stepStudyDay(by: -1)
+        let pastMidnight = try await sheetFrames("07-add-time-past-midnight", keepOpen: true) {
+            controller.perform(.addStudyTime)
+            controller.sessionDraft?.setStartTime(AppFixtures.date(2026, 9, 23, 23, 15), calendar: calendar)
+            controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 23, 0, 20), calendar: calendar)
+            controller.sessionDraft?.pageTag = "spanish"
+        }
+        XCTAssertTrue(pastMidnight.contains("ends the next day"), pastMidnight)
+        // Return in the sheet is its Add.
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
+            characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        XCTAssertTrue(sheet.performKeyEquivalent(with: returnKey), "Return is the sheet's Add")
+        try await _Concurrency.Task.sleep(for: .milliseconds(800))
+        await settle(host)
+        XCTAssertNil(controller.sessionDraft, "added, and the sheet closed")
+        XCTAssertNil(window.attachedSheet)
+        let added = try XCTUnwrap(store.sessions.values.first { $0.startedAt == AppFixtures.date(2026, 9, 23, 23, 15) })
+        XCTAssertEqual(added.endedAt, AppFixtures.date(2026, 9, 24, 0, 20))
+        XCTAssertEqual(controller.selectedSessionID, added.id)
+        let afterAdd = try await frames("08-wednesday-after-add-time")
+        XCTAssertTrue(afterAdd.contains("11:15") && afterAdd.contains("1h 5m"), afterAdd)
+
+        // A block's right-click menu in the week graphic, for the block under the pointer.
+        controller.showStudyToday()
+        controller.toggleStudyWeek()
+        width = 1_180
+        await show(dark: false)
+        let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
+        let week = store.studyWeek(containing: store.now)
+        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: mainWidth)
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
+        try? FileManager.default.removeItem(at: probe)
+        let label = layout.label(3)
+        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
+        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
+        let block = try XCTUnwrap(week.placedBlocks.first { $0.session.id == afternoon.id })
+        let frame = layout.frame(of: block.block, day: block.day)
+        let blockPoint = NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? origin.y + frame.midY : host.bounds.height - origin.y - frame.midY)
+        let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
+        func hover() async throws {
+            let location = host.convert(blockPoint, to: nil)
+            host.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: location,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                userData: nil)))
+            host.mouseMoved(with: try mouse(.mouseMoved, at: NSPoint(x: blockPoint.x + 1, y: blockPoint.y)))
+            host.mouseMoved(with: try mouse(.mouseMoved, at: blockPoint))
+            await settle(host)
+        }
+        let blockMenu = try await rightClickMenu("09-week-block-right-click-menu", at: { blockPoint }, before: hover)
+        XCTAssertTrue(blockMenu.contains("Edit Session") && blockMenu.contains("Delete Session"), blockMenu)
+        controller.toggleStudyWeek()
+        width = Theme.windowMinWidth(sidebar: true)
+
+        // A session no Mac is timing: marked in the list, and its editor says so.
+        let start = AppFixtures.date(2026, 9, 24, 19, 0)
+        let orphan = StudySession(pageTag: "calc", kind: .study, startedAt: start, createdAt: start, updatedAt: start)
+        store.upsertSession(orphan)
+        controller.showStudyToday()
+        _ = try await frames("10-a-session-no-mac-is-timing")
+        let lost = try await sheetFrames("11-its-editor") {
+            controller.perform(.editStudySession, onSession: orphan.id, on: start)
+        }
+        XCTAssertTrue(lost.contains("Not running on any Mac") && lost.contains("Set End"), lost)
+        let ending = try await sheetFrames("12-its-editor-after-set-end") {
+            controller.perform(.editStudySession, onSession: orphan.id, on: start)
+            controller.sessionDraft?.giveAnEnd(in: store)
+        }
+        XCTAssertTrue(either("7:00", "19:00", in: ending) && either("9:00", "21:00", in: ending) && ending.contains("2h"), ending)
+
+        // Cmd-Delete on the picked session, which leaves the list without it.
+        controller.selectStudySession(afternoon.id, on: afternoon.startedAt)
+        XCTAssertTrue(controller.handle(KeyChord(.delete, .command)))
+        XCTAssertNil(store.sessions[afternoon.id])
+        let deleted = try await frames("13-after-cmd-delete")
+        XCTAssertFalse(deleted.contains("2:20"), deleted)
+    }
+
     /// Resident memory at 5,000 tasks, now that a page keeps its whole history in memory.
     ///
     /// Three cases, each to be run in a process of its own so one cannot inherit another's

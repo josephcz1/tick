@@ -225,7 +225,7 @@ final class StudySessionTests: XCTestCase {
         edited.pageTag = "math"
         edited.kind = .homework
         edited.startedAt = ended.startedAt.addingTimeInterval(-15 * 60)
-        XCTAssertTrue(store.editSession(edited))
+        XCTAssertNil(store.editSession(edited))
         let shown = try XCTUnwrap(store.sessions[started.id])
         XCTAssertEqual(shown.pageTag, "math")
         XCTAssertEqual(shown.kind, .homework)
@@ -261,7 +261,7 @@ final class StudySessionTests: XCTestCase {
         notATag.pageTag = "Not a tag"
         let missing = StudySession(kind: .study, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
         for edit in [backwards, reopened, stopped, notATag, missing] {
-            XCTAssertFalse(store.editSession(edit))
+            XCTAssertNotNil(store.editSession(edit))
         }
         XCTAssertEqual(store.sessions[started.id], ended)
         XCTAssertEqual(store.runningSession, running)

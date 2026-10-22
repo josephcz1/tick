@@ -4,14 +4,18 @@ The target budgets are owned by [PLAN.md](PLAN.md#performance-contract).
 This file records the asserting tests and signposts actually present in Sources and Tests, including their measurement limits.
 
 The Swift Package test setup limits what can be measured automatically.
-This repository uses a Swift Package without an Xcode project, scheme, or `.xcbaseline` store. Its timing tests do not drive a painted window, so they cannot assert budgets ending "on screen".
-Five budget rows have asserting tests for model or parser work; the midnight row also tests undo.
-Six rows have real `os_signpost` intervals in Sources.
-These sets overlap: launch, capture commit, and popover opening have signposts but no asserting test; scrolling and drag frame time have only partial model tests.
-Resident memory and idle CPU have neither asserting tests nor signposts.
-The five rows without asserting tests are therefore not all “signpost only.”
+This repository uses a Swift Package without an Xcode project, scheme, or `.xcbaseline` store.
+Its timing tests do not drive a painted window, so they cannot assert budgets ending "on screen".
+The table has thirteen budget rows.
+Nine have asserting tests for model, parser or view work: the parse, the date key, the popover, the midnight transition, drag frame time, scrolling, importing from the other Mac, the Study view and the study timer's beat.
+Of those, drag frame time and scrolling are partial, the popover's test is opt-in, and the midnight row also tests undo.
+Resident memory has an opt-in test that measures it but asserts only that the list draws what is on screen.
+Six rows have real `os_signpost` intervals in Sources: launch, the parse, capture commit, the date key, the popover and the midnight transition.
+These sets overlap: launch and capture commit have signposts but no asserting test, and four rows have both.
+Idle CPU has neither an asserting test nor a signpost.
 
-No budget has a recorded XCTest baseline. Historical manual observations in [renderer-notes.md](renderer-notes.md) are not automated coverage, and timing model work does not assert a painted-frame budget.
+No budget has a recorded XCTest baseline.
+Historical manual observations in [renderer-notes.md](renderer-notes.md) are not automated coverage, and timing model work does not assert a painted-frame budget.
 
 ## The table
 

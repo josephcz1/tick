@@ -588,6 +588,13 @@ struct StudyWeekGraphic: View {
                     guard let block = Self.block(at: value.location, in: blocks, layout: layout) else { return }
                     controller.selectStudySession(block.session.id, on: week.days[block.day].interval.start)
                 })
+                // The pointer is over a block before it can right-click it, so the block
+                // hovered is the one the menu is for; elsewhere there is no menu.
+                .contextMenu {
+                    if let hovered, let block = blocks.first(where: { $0.id == hovered }) {
+                        StudySessionMenu(controller: controller, session: block.session.id, day: week.days[block.day].interval.start)
+                    }
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityChildren {
                     ForEach(blocks) { block in
@@ -784,9 +791,11 @@ private struct StudyDaySection: View {
                 ForEach(sessions) { session in
                     StudySessionRow(
                         controller: controller, session: session, studyClass: .of(session.pageTag, pages: pages, in: store),
-                        day: interval, isPicked: controller.selectedSessionID == session.id)
+                        day: interval, isPicked: controller.selectedSessionID == session.id,
+                        isTimedByNoMac: store.isTimedByNoMac(session))
                 }
             }
+            StudyAddTimeRow(controller: controller)
         }
     }
 }
@@ -801,6 +810,9 @@ struct StudySessionRow: View {
     let studyClass: StudyClass
     let day: DateInterval
     let isPicked: Bool
+    /// `true` for a session running with no Mac timing it (``TaskStore/isTimedByNoMac(_:)``),
+    /// which is marked so it is found and given an end.
+    var isTimedByNoMac = false
 
     var body: some View {
         let _ = session.isRunning ? controller.studyClock : ()
@@ -820,6 +832,13 @@ struct StudySessionRow: View {
                     .lineLimit(1)
                     .fixedSize()
                 Spacer(minLength: Theme.carryTrailingGap)
+                if isTimedByNoMac {
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: Theme.studyTimeFontSize))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 5)
+                        .help("No Mac is timing this session. Edit it to give it an end.")
+                }
                 Group {
                     if session.isRunning && session.timedHere {
                         HStack(spacing: 0) {
@@ -853,9 +872,72 @@ struct StudySessionRow: View {
         .buttonStyle(.plain)
         .focusable(false)
         .focusEffectDisabled()
+        .contextMenu { StudySessionMenu(controller: controller, session: session.id, day: day.start) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(StudyText.spoken(session, studyClass, in: day, now: store.now, calendar: store.calendar))
+        .accessibilityLabel(StudyText.spoken(session, studyClass, in: day, now: store.now, calendar: store.calendar)
+                            + (isTimedByNoMac ? ", not running on any Mac" : ""))
         .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("study-session")
+    }
+}
+
+// MARK: - Fixing the record
+
+/// A session's right-click menu, in the day list and the week graphic: Edit Session… and
+/// Delete Session, each picking the session first, as a click would, then running the
+/// Study menu's own action.
+struct StudySessionMenu: View {
+    let controller: AppController
+    let session: UUID
+    /// The day the session was right-clicked in, which the day list then shows.
+    let day: Date
+
+    var body: some View {
+        Button {
+            controller.perform(.editStudySession, onSession: session, on: day)
+        } label: {
+            Label("Edit Session…", systemImage: "pencil")
+        }
+        Divider()
+        Button(role: .destructive) {
+            controller.perform(.deleteStudySession, onSession: session, on: day)
+        } label: {
+            Label("Delete Session", systemImage: "trash")
+        }
+        .keyboardShortcut(KeyChord(.delete, .command).menuShortcut)
+    }
+}
+
+/// `Add Time…`, under the day's sessions: time studied without the timer, on the day
+/// listed. Quiet, as the sidebar's New Page is: a plus in the dots' column and its words
+/// where a class's name starts, both secondary, primary while hovered.
+private struct StudyAddTimeRow: View {
+    let controller: AppController
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            controller.perform(.addStudyTime)
+        } label: {
+            HStack(spacing: 0) {
+                Image(systemName: "plus")
+                    .font(.system(size: Theme.studyAddTimeGlyphSize, weight: .medium))
+                    .frame(width: Theme.checkboxDiameter)
+                    .padding(.leading, Theme.rowLeadingPadding)
+                    .frame(width: Theme.separatorInset, alignment: .leading)
+                Text("Add Time…")
+                    .font(.system(size: Theme.rowTitleSize))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isHovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .frame(height: Theme.studySessionRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .focusEffectDisabled()
+        .onHover { isHovering = $0 }
+        .accessibilityIdentifier("study-add-time")
     }
 }

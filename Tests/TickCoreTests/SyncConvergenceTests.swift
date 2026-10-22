@@ -232,7 +232,7 @@ struct RandomHistory {
             Bool.random(using: &random) ? .study : .homework
         }
 
-        let kind = Int.random(in: 0..<39, using: &random)
+        let kind = Int.random(in: 0..<40, using: &random)
         trace.append("\(mac.name) step \(kind) at \(store.now)")
         switch kind {
         case 0, 1, 2:
@@ -340,18 +340,24 @@ struct RandomHistory {
                 store.resumeTimer()
             }
         case 37:
-            // Fix the record: a session's class, kind, start or end.
+            // Fix the record: a session's class, kind, start or end, which also gives a
+            // session running on the other Mac an end.
             guard var session = pickSession() else { return }
             switch Int.random(in: 0..<4, using: &random) {
             case 0: session.pageTag = pickClass()
             case 1: session.kind = pickKind()
             case 2: session.startedAt = session.startedAt.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
-            default: session.endedAt = session.endedAt.map { $0.addingTimeInterval(TimeInterval(Int.random(in: 1...60, using: &random)) * 60) }
+            default: session.endedAt = (session.endedAt ?? store.now).addingTimeInterval(TimeInterval(Int.random(in: -60...60, using: &random)) * 60)
             }
             store.editSession(session)
         case 38:
             guard let session = pickSession() else { return }
             store.deleteSession(session.id)
+        case 39:
+            // Add Time: up to two hours recorded after the fact, ending up to ten hours ago.
+            let end = store.now.addingTimeInterval(-TimeInterval(Int.random(in: 0...600, using: &random)) * 60)
+            let start = end.addingTimeInterval(-TimeInterval(Int.random(in: 1...120, using: &random)) * 60)
+            store.addSession(page: pickClass(), kind: pickKind(), start: start, end: end)
         default:
             // A delivery that lands while the user is mid-edit waits for the edit to end.
             other.store.beginInteraction()

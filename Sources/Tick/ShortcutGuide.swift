@@ -138,7 +138,7 @@ enum ShortcutGuide {
               bind(KeyChord(.return), .commitInlineEdit, in: [.edit]),
               bind(KeyChord(.escape), .cancelInlineEdit, in: [.edit])),
         entry(.editing, "Notes and links", bind(.letter("i", .command), .openNotes)),
-        entry(.editing, "Delete task", bind(KeyChord(.delete, .command), .deleteSelection)),
+        entry(.editing, "Delete task, or picked session", bind(KeyChord(.delete, .command), .deleteSelection)),
         entry(.editing, "Undo or redo",
               bind(.letter("z", .command), .undo),
               bind(.letter("z", [.command, .shift]), .redo)),

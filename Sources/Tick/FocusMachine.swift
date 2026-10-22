@@ -317,6 +317,19 @@ enum AppAction: Hashable, Sendable {
     /// click on its header does. Not bound to a key.
     case toggleStudyWeek
 
+    /// `Cmd-Delete` in the Study view, as for a task, Study ▸ Delete Session, or a
+    /// session's right-click Delete Session: delete the session picked in the day list or
+    /// the week graphic. A bare `Delete` destroys nothing, here as in the list.
+    case deleteStudySession
+
+    /// Study ▸ Edit Session… or a session's right-click Edit Session…: open the session
+    /// editor on the picked session. Not bound to a key.
+    case editStudySession
+
+    /// Study ▸ Add Time… or the day list's Add Time… row: open the session editor on time
+    /// studied without the timer. Not bound to a key.
+    case addStudyTime
+
     /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
     ///
     /// A single printable key, so it is browsing-only like every single-letter command:
@@ -336,13 +349,13 @@ enum AppAction: Hashable, Sendable {
         switch self {
         case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
-             .toggleShortcutSheet:
+             .toggleShortcutSheet, .deleteStudySession:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .clearDone, .toggleTimer, .stopTimer,
-             .stepStudyDay, .stepStudyWeek, .toggleStudyWeek,
+             .stepStudyDay, .stepStudyWeek, .toggleStudyWeek, .editStudySession, .addStudyTime,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }
@@ -391,7 +404,10 @@ enum KeyRouter {
         showingShortcuts: Bool = false
     ) -> AppAction? {
         let resolved = showingShortcuts ? shortcutSheet(chord) : unchecked(chord, mode)
-        guard let action = resolved else { return nil }
+        guard var action = resolved else { return nil }
+        // `Cmd-Delete` with no task selected is the Study view's, which lists no task: its
+        // picked session. Elsewhere `AppController.canPerform` lets the key through.
+        if action == .deleteSelection, !hasSelection { action = .deleteStudySession }
         // The first of the two state assertions. `AppController.perform` repeats it.
         guard FocusMachine.allows(action, in: mode) else { return nil }
         guard !action.requiresSelection || hasSelection else { return nil }

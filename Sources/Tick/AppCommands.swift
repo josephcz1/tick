@@ -186,6 +186,18 @@ final class AppController {
     /// The session picked in the Study view's day list or week graphic, or `nil`.
     private(set) var selectedSessionID: UUID?
 
+    /// The session editor's draft while Edit Session… or Add Time… is open, or `nil`.
+    ///
+    /// Opened by ``beginEditingSession(_:)`` and ``beginAddingTime()``, closed by
+    /// ``saveSessionDraft()``, ``deleteSessionInDraft()`` and ``cancelSessionDraft()``.
+    /// The editor is a sheet that holds the keyboard, so every other command waits for it,
+    /// and so do changes from the other Mac, as under a row's popover.
+    var sessionDraft: SessionDraft? {
+        didSet {
+            if (oldValue == nil) != (sessionDraft == nil) { holdRemoteChangesWhilePopoverIsOpen() }
+        }
+    }
+
     /// `true` while the Study view's `This Week` graphic is open. It starts closed and is
     /// remembered on this Mac.
     var isStudyWeekOpen: Bool {
@@ -202,9 +214,9 @@ final class AppController {
     }
 
     /// A change from the other Mac never rewrites a row under an open date popover or
-    /// notes box: it waits until the popover closes.
+    /// notes box, nor a session under its open editor: it waits until they close.
     private func holdRemoteChangesWhilePopoverIsOpen() {
-        store.holdsRemoteChanges = isRowPopoverOpen
+        store.holdsRemoteChanges = isRowPopoverOpen || sessionDraft != nil
     }
 
     /// The other Mac deleted rows: if the selected one is among them, the selection moves
@@ -245,7 +257,7 @@ final class AppController {
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
-        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil,
+        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
               FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
@@ -269,6 +281,9 @@ final class AppController {
         case .stepStudyDay(let delta): return isStudyViewShown && (delta < 0 || canStepStudyDayForward)
         case .stepStudyWeek(let delta): return isStudyViewShown && isStudyWeekOpen && (delta < 0 || canStepStudyWeekForward)
         case .toggleStudyWeek: return isStudyViewShown
+        // The picked session, only while the Study view shows it; time can be added from
+        // anywhere.
+        case .deleteStudySession, .editStudySession: return isStudyViewShown && pickedSession != nil
         // Search results come from every list, in no order of the user's to change.
         case .moveWithinSection: return !store.isSearching
         default: return true
@@ -279,7 +294,7 @@ final class AppController {
     /// shortcuts while saved tasks are still loading. It never stacks on a row popover,
     /// which already owns the keyboard.
     private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
-        guard !isRowPopoverOpen, FocusMachine.allows(action, in: store.focus) else { return false }
+        guard !isRowPopoverOpen, sessionDraft == nil, FocusMachine.allows(action, in: store.focus) else { return false }
         switch action {
         case .showShortcutSheet: return !isShowingShortcuts
         case .hideShortcutSheet: return isShowingShortcuts
@@ -470,6 +485,19 @@ final class AppController {
 
         case .toggleStudyWeek:
             toggleStudyWeek()
+
+        case .deleteStudySession:
+            guard let session = pickedSession else { return }
+            touch()
+            store.deleteSession(session.id)
+            letGoOfSession(session.id)
+
+        case .editStudySession:
+            guard let session = pickedSession else { return }
+            beginEditingSession(session)
+
+        case .addStudyTime:
+            beginAddingTime()
 
         case .stopTimer:
             touch()
@@ -831,6 +859,29 @@ final class AppController {
         selectedSessionID = id
     }
 
+    /// The session picked in the day list or the week graphic, while it is still here.
+    var pickedSession: StudySession? {
+        selectedSessionID.flatMap { store.sessions[$0] }
+    }
+
+    /// Let go of `id` if it is the session picked, as when it is deleted.
+    func letGoOfSession(_ id: UUID) {
+        if selectedSessionID == id { selectedSessionID = nil }
+    }
+
+    /// A session's right-click Edit Session… or Delete Session, in the day list or the
+    /// week graphic: pick the session on `day`, as a click would, then run the ordinary
+    /// action, so the menu and the key share one path. A capture draft is kept and the
+    /// list takes the keyboard, as a row's menu does.
+    func perform(_ action: AppAction, onSession id: UUID, on day: Date) {
+        guard [.editStudySession, .deleteStudySession].contains(action), acceptsInput, !isShowingShortcuts,
+              sessionDraft == nil, store.sessions[id] != nil else { return }
+        cancelPageName()
+        if store.focus == .capturing { transition(.captureDismissed) }
+        selectStudySession(id, on: day)
+        perform(action)
+    }
+
     /// Open or close the `This Week` graphic.
     func toggleStudyWeek() {
         isStudyWeekOpen.toggle()
@@ -1063,7 +1114,7 @@ final class AppController {
     }
 
     /// Any real interaction dismisses the `Away N days` footer.
-    private func touch() {
+    func touch() {
         store.clearAwaySummary()
     }
 
@@ -1544,6 +1595,10 @@ struct TickCommands: Commands {
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
             item("Stop Timer", .stopTimer)
+            Divider()
+            item("Add Time…", .addStudyTime)
+            item("Edit Session…", .editStudySession)
+            item("Delete Session", .deleteStudySession, key: .delete)
             Divider()
             item(controller.isStudyWeekOpen ? "Hide Week" : "Show Week", .toggleStudyWeek)
             item(MenuTitle.with("Earlier Day", key: "Left"), .stepStudyDay(delta: -1))

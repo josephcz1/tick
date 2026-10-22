@@ -74,6 +74,11 @@ final class KeyRouterTests: XCTestCase {
         XCTAssertEqual(action(KeyChord(.delete, .command), .browsing), .deleteSelection)
         // Bare Delete must not destroy anything.
         XCTAssertNil(action(KeyChord(.delete), .browsing))
+        // With no task selected, as in the Study view, which lists none, it is the picked
+        // session's.
+        XCTAssertEqual(KeyRouter.action(for: KeyChord(.delete, .command), in: .browsing, hasSelection: false), .deleteStudySession)
+        XCTAssertNil(KeyRouter.action(for: KeyChord(.delete, .command), in: .capturing, hasSelection: false))
+        XCTAssertNil(KeyRouter.action(for: KeyChord(.delete), in: .browsing, hasSelection: false))
     }
 
     func testNudgeKeys() {
@@ -109,9 +114,12 @@ final class KeyRouterTests: XCTestCase {
     }
 
     func testRowCommandsDeclineWithoutASelection() {
-        for chord in [KeyChord.letter("t"), .letter("d"), KeyChord(.space), KeyChord(.return), KeyChord(.delete, .command)] {
+        for chord in [KeyChord.letter("t"), .letter("d"), KeyChord(.space), KeyChord(.return)] {
             XCTAssertNil(action(chord, .browsing, selection: false), "\(chord)")
         }
+        // `Cmd-Delete` turns to the Study view's picked session, which only the controller
+        // can tell is there, and goes through when it is not (`SessionEditorTests`).
+        XCTAssertEqual(action(KeyChord(.delete, .command), .browsing, selection: false), .deleteStudySession)
         // Moving the selection still works: it picks the first row.
         XCTAssertEqual(action(KeyChord(.downArrow), .browsing, selection: false), .moveSelection(delta: 1))
     }

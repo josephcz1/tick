@@ -3,8 +3,9 @@ import Foundation
 /// The study timer and the session intents: each builds its commands, applies them,
 /// registers their undo and enqueues their writes, as the task and page intents do.
 ///
-/// The timer is the only way a session starts or ends: Start, Pause, Resume and Stop,
-/// each one undo step named after it.
+/// The timer is the only way a session starts running, and the only way the session this
+/// Mac is timing ends: Start, Pause, Resume and Stop, each one undo step named after it.
+/// Fixing the record afterwards is `TaskStore+FixingTheRecord`.
 /// At most one session runs on this Mac at a time: the one its timer started, which is
 /// this Mac's alone to end. A session the other Mac is timing runs beside it, since each
 /// Mac times its own work, and both count.
@@ -200,36 +201,5 @@ extension TaskStore {
         moved.startedAt = start
         moved.updatedAt = now
         enqueue(EditSession(id: session.id, previous: session, new: moved, fields: [.startedAt], undoName: "").apply(to: self))
-    }
-
-    // MARK: - Fixing the record
-
-    /// Change a session's class, kind, start or end, as one undo step that sends only the
-    /// fields that changed. Returns `false`, changing nothing, for a session not here,
-    /// a class that is not a tag, an end before the start, or a session the edit would
-    /// start or end: the timer does those.
-    @discardableResult
-    public func editSession(_ edited: StudySession, undoName: String = "Edit Session") -> Bool {
-        guard let current = sessions[edited.id],
-              edited.pageTag.map(Tags.isName) ?? true,
-              edited.isRunning == current.isRunning,
-              edited.endedAt.map({ $0 >= edited.startedAt }) ?? true
-        else { return false }
-        let fields = Set(SessionField.allCases.filter { $0.value(of: edited) != $0.value(of: current) })
-        guard !fields.isEmpty else { return true }
-        var new = current
-        for field in fields {
-            field.assign(field.value(of: edited), to: &new)
-        }
-        new.updatedAt = now
-        perform(EditSession(id: current.id, previous: current, new: new, fields: fields, undoName: undoName))
-        return true
-    }
-
-    /// Delete a session, running or not, as one undo step. Deleting the running session
-    /// leaves the timer idle.
-    public func deleteSession(_ id: UUID, undoName: String = "Delete Session") {
-        guard let session = sessions[id] else { return }
-        perform(EditSession(id: id, previous: session, new: nil, fields: [], undoName: undoName))
     }
 }

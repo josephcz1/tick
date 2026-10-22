@@ -29,11 +29,17 @@ enum StudyFixtures {
     /// A store on ``now`` with the pages, a few tasks, and a month of sessions; with
     /// `running`, the timer has run History as Study since 9 PM.
     static func store(running: Bool = true) -> (store: TaskStore, undo: UndoManager) {
+        // Made a second apart, so their tags take their colours in this order on every run:
+        // tags first seen at one instant are coloured in the order of their tasks' random ids.
         let tasks = [
             AppFixtures.task("read chapter 5 #history", dueAt: AppFixtures.date(2026, 9, 24), sortKey: 1000),
             AppFixtures.task("problem set 4 #calc", dueAt: AppFixtures.date(2026, 9, 25), sortKey: 2000),
             AppFixtures.task("call mom", dueAt: AppFixtures.date(2026, 9, 24), sortKey: 3000),
-        ]
+        ].enumerated().map { index, task in
+            var made = task
+            made.createdAt = task.createdAt.addingTimeInterval(TimeInterval(index))
+            return made
+        }
         let (store, undo) = AppFixtures.store(tasks: tasks)
         for page in pages { store.createPage(tag: page.tag, title: page.title) }
         for session in month() { store.upsertSession(session) }

@@ -217,7 +217,7 @@ final class SessionSyncTests: XCTestCase {
         try await macs.sync()
         var edited = try XCTUnwrap(macs.b.store.sessions[running.id])
         edited.kind = .homework
-        XCTAssertTrue(macs.b.store.editSession(edited))
+        XCTAssertNil(macs.b.store.editSession(edited))
         try await macs.sync()
         let shown = try XCTUnwrap(macs.a.store.runningSession, "still this Mac's to end")
         XCTAssertEqual(shown.kind, .homework)
@@ -285,13 +285,13 @@ final class SessionSyncTests: XCTestCase {
 
         var homework = try XCTUnwrap(macs.b.store.sessions[session.id])
         homework.kind = .homework
-        XCTAssertTrue(macs.b.store.editSession(homework))
+        XCTAssertNil(macs.b.store.editSession(homework))
         try await macs.sync()
         XCTAssertEqual(macs.a.store.sessions[session.id]?.kind, .homework)
 
         var study = try XCTUnwrap(macs.a.store.sessions[session.id])
         study.kind = .study
-        XCTAssertTrue(macs.a.store.editSession(study))
+        XCTAssertNil(macs.a.store.editSession(study))
         try await macs.a.store.flush()
         let sent = try XCTUnwrap(try macs.a.database.loadOutbox().compactMap(\.sessionOp).last)
         let winner = try XCTUnwrap(macs.a.replica.state[session: session.id]?.fields[.kind])
@@ -305,6 +305,127 @@ final class SessionSyncTests: XCTestCase {
             XCTAssertEqual(mac.store.sessions[session.id]?.kind, .homework, "\(mac.name): the later stamp wins")
             XCTAssertEqual(try mac.database.loadSessions().map(\.kind), [.homework], "\(mac.name): on disk too")
         }
+    }
+
+    // MARK: - Fixing the record on two Macs
+
+    /// Each edit is one undo step on its Mac and reaches the other: A changes a session's
+    /// class while B moves its start and end, B adds time, then A deletes it; both Macs end
+    /// with the same sessions, in memory and on disk, and the same merged state.
+    func testEditsAndAddedTimeConvergeOnBothMacs() async throws {
+        let macs = try await TwoMacs.make()
+        let session = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+        advance(macs.a, by: 50 * 60)
+        macs.a.store.stopTimer()
+        advance(macs.b, by: 50 * 60)
+        try await macs.sync()
+
+        var classChanged = try XCTUnwrap(macs.a.store.sessions[session.id])
+        classChanged.pageTag = "math"
+        XCTAssertNil(macs.a.store.editSession(classChanged))
+        var timesChanged = try XCTUnwrap(macs.b.store.sessions[session.id])
+        timesChanged.startedAt = session.startedAt.addingTimeInterval(-10 * 60)
+        timesChanged.endedAt = session.startedAt.addingTimeInterval(30 * 60)
+        XCTAssertNil(macs.b.store.editSession(timesChanged))
+        let start = macs.b.store.now.addingTimeInterval(-5 * 3_600)
+        let added = try macs.b.store.addSession(page: "chem", kind: .homework, start: start, end: start.addingTimeInterval(3_600)).get()
+        try await macs.sync()
+
+        for mac in [macs.a, macs.b] {
+            let merged = try XCTUnwrap(mac.store.sessions[session.id], mac.name)
+            XCTAssertEqual(merged.pageTag, "math", "\(mac.name): A's class")
+            XCTAssertEqual(merged.startedAt, timesChanged.startedAt, "\(mac.name): B's start")
+            XCTAssertEqual(merged.endedAt, timesChanged.endedAt, "\(mac.name): B's end")
+            XCTAssertEqual(mac.store.sessions[added.id]?.endedAt, added.endedAt, "\(mac.name): the time added")
+            XCTAssertFalse(mac.store.sessions[added.id]?.timedHere ?? true, "\(mac.name): timed by no Mac's timer")
+        }
+
+        macs.a.store.deleteSession(added.id)
+        try await macs.sync()
+        XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
+        for mac in [macs.a, macs.b] {
+            XCTAssertNil(mac.store.sessions[added.id], mac.name)
+            let onDisk = Dictionary(uniqueKeysWithValues: try mac.database.loadSessions().map { ($0.id, $0) })
+            XCTAssertEqual(Set(onDisk.keys), Set(mac.store.sessions.keys), "\(mac.name): on disk too")
+            XCTAssertEqual(onDisk[session.id]?.pageTag, "math", mac.name)
+        }
+
+        // B's undo takes back B's last step, the time it added, which A deleted meanwhile,
+        // so it stays deleted; its next takes back its edit, and A hears that.
+        macs.b.store.undo()
+        macs.b.store.undo()
+        try await macs.sync()
+        XCTAssertNil(macs.a.store.sessions[added.id], "what the other Mac deleted is not brought back")
+        XCTAssertEqual(macs.a.store.sessions[session.id]?.startedAt, session.startedAt, "B's edit undone, on A too")
+        XCTAssertEqual(macs.a.store.sessions[session.id]?.pageTag, "math", "A's own edit stays")
+        XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
+    }
+
+    /// The slice 0 review's open question. A times a session; B deletes it, which stops A's
+    /// timer; A starts another; B undoes its delete. The first session comes back running
+    /// on both Macs with no timer to end it, and would count on for ever.
+    /// A, whose timer made it, knows no Mac is timing it; B cannot tell it from one A is
+    /// timing. Either Mac ends it by giving it an end, which reaches the other, and A's
+    /// own timer runs on untouched.
+    func testASessionLeftRunningWithNoMacTimingItIsFoundAndEitherMacCanEndIt() async throws {
+        for ender in ["mac-a", "mac-b"] {
+            let macs = try await TwoMacs.make()
+            let lost = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+            try await macs.sync()
+            advance(macs.a, by: 20 * 60)
+            advance(macs.b, by: 20 * 60)
+            macs.b.store.deleteSession(lost.id)
+            try await macs.sync()
+            XCTAssertEqual(macs.a.store.studyTimer, .idle, "B's delete stopped A's timer")
+            advance(macs.a, by: 60)
+            let timer = try XCTUnwrap(macs.a.store.startTimer(page: "math", kind: .homework))
+            macs.b.store.undo()
+            advance(macs.a, by: 30 * 60)
+            advance(macs.b, by: 31 * 60)
+            try await macs.sync()
+
+            let backOnA = try XCTUnwrap(macs.a.store.sessions[lost.id], "the undo brought it back")
+            let backOnB = try XCTUnwrap(macs.b.store.sessions[lost.id])
+            XCTAssertTrue(backOnA.isRunning && backOnB.isRunning, "running, with no end")
+            XCTAssertEqual(macs.a.store.runningSession?.id, timer.id, "A's timer runs its own session")
+            XCTAssertTrue(macs.a.store.isTimedByNoMac(backOnA), "A made it, and A's timer is not running it: no Mac is")
+            XCTAssertFalse(macs.a.store.isTimedByNoMac(timer))
+            XCTAssertFalse(macs.b.store.isTimedByNoMac(backOnB), "to B it is A's, which B cannot see into")
+
+            // Ended where A's timer stopped timing it, so the two never overlap.
+            let mac = ender == "mac-a" ? macs.a : macs.b
+            var ended = try XCTUnwrap(mac.store.sessions[lost.id])
+            ended.endedAt = lost.startedAt.addingTimeInterval(20 * 60)
+            XCTAssertNil(mac.store.editSession(ended), ender)
+            XCTAssertEqual(mac.undo.undoActionName, "Edit Session")
+            try await macs.sync()
+            for each in [macs.a, macs.b] {
+                let shown = try XCTUnwrap(each.store.sessions[lost.id], "\(ender), \(each.name)")
+                XCTAssertEqual(shown.endedAt, lost.startedAt.addingTimeInterval(20 * 60), "\(ender), \(each.name): ended")
+                XCTAssertFalse(each.store.isTimedByNoMac(shown))
+            }
+            XCTAssertEqual(macs.a.store.runningSession?.id, timer.id, "\(ender): A's timer runs on")
+            XCTAssertEqual(macs.a.replica.state, macs.b.replica.state, ender)
+        }
+    }
+
+    /// A timer left running on the other Mac is ended from this one by giving its session
+    /// an end: the other Mac's timer goes idle, its session ended where this Mac said.
+    func testGivingTheOtherMacsRunningSessionAnEndStopsItsTimer() async throws {
+        let macs = try await TwoMacs.make()
+        let left = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+        try await macs.sync()
+        advance(macs.a, by: 3 * 3_600)
+        advance(macs.b, by: 3 * 3_600)
+        let seen = try XCTUnwrap(macs.b.store.sessions[left.id])
+        XCTAssertFalse(macs.b.store.isTimedByNoMac(seen), "to B it is A's timer's")
+        var ended = seen
+        ended.endedAt = left.startedAt.addingTimeInterval(50 * 60)
+        XCTAssertNil(macs.b.store.editSession(ended))
+        try await macs.sync()
+        XCTAssertEqual(macs.a.store.studyTimer, .idle, "A's timer stopped")
+        XCTAssertEqual(macs.a.store.sessions[left.id]?.endedAt, left.startedAt.addingTimeInterval(50 * 60))
+        XCTAssertEqual(macs.a.replica.state, macs.b.replica.state)
     }
 
     // MARK: - The running session's index

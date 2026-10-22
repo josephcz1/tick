@@ -79,6 +79,10 @@ struct RootContent: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
+        .sheet(isPresented: Binding(get: { controller.sessionDraft != nil },
+                                    set: { if !$0 { controller.cancelSessionDraft() } })) {
+            SessionEditorSheet(controller: controller)
+        }
         .alert(
             deleteQuestion,
             isPresented: Binding(get: { controller.pageToDelete != nil }, set: { if !$0 { controller.cancelDeletePage() } }),

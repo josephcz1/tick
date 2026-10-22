@@ -39,11 +39,16 @@ enum StudyText {
         start(of: session, in: day, calendar: calendar) + " · " + StudyTime.text(session.length(now: now))
     }
 
+    /// A time of day, `2:10 PM`, or `14:10` where the locale has no AM/PM.
+    static func time(_ date: Date, calendar: Calendar) -> String {
+        formatter("jmm", calendar).string(from: date)
+    }
+
     /// The session's start, with its weekday when it started before `day`.
     static func start(of session: StudySession, in day: DateInterval, calendar: Calendar) -> String {
-        let time = formatter("jmm", calendar).string(from: session.startedAt)
-        guard session.startedAt < day.start else { return time }
-        return formatter("EEE", calendar).string(from: session.startedAt) + " " + time
+        let clock = time(session.startedAt, calendar: calendar)
+        guard session.startedAt < day.start else { return clock }
+        return formatter("EEE", calendar).string(from: session.startedAt) + " " + clock
     }
 
     /// `World History · Homework`.

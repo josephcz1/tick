@@ -28,6 +28,10 @@ It runs once, on the first `onChanged` of the gesture, and nothing recomputes it
 Hit-testing a drop is then a comparison against numbers that cannot move under the pointer mid-gesture.
 No `GeometryReader` per row, no anchor preferences, no layout pass per frame.
 
+**The gap a drag opens is layout too.**
+`ListLayout(blocks:parting:)` takes the dragged block out and opens a gap its height where it would land, so the rows below the gap are a gap lower and nothing is drawn over anything.
+The drop is aimed against the same list with the block taken out and no gap, taken once at drag start, so where the gap was a moment ago can never change where it goes next.
+
 **The rows themselves are frozen for the gesture too.**
 `sectionBlocks()` returns `drag.blocks` while a drag is running.
 The store defers day rolls while `isInteracting` is true and the user cannot be typing, so the rows genuinely cannot change during the gesture; recomputing them every frame would burn the budget to arrive at the same array.
@@ -106,7 +110,7 @@ Every one of those needs a pointer or the keyboard, and the remaining numbers ab
 Current test and instrumentation coverage, including unmeasured budgets, is owned by [performance-contract.md](performance-contract.md).
 
 What *is* covered by tests, since the merge gave the app target one:
-`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - drop index and indicator y, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops).
+`DateColumn` (`Tests/TickAppTests/DateColumnTests.swift` - all-day against timed, the year rollover, the undated dash, the 7-day weekday cutoff, and two time zones) and `ListLayout` (`Tests/TickAppTests/ListLayoutTests.swift` - the drop place, the gap a drag opens and the rows it moves, the empty-Today placeholder's reserved row, collapsed sections, and Done refusing drops), and a drag in a mounted window, judged by its pixels (`Tests/TickAppTests/DragGapTests.swift`).
 Both are pure and clock-injected, so neither needs a window.
 
 ## Geometry is duplicated, deliberately
@@ -130,7 +134,14 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
 - A task is dragged with its subtasks: the stack hides the task's block and draws a lifted copy of it, task and subtasks, in an overlay above the whole stack, following the pointer.
   A `LazyVStack` draws its rows in order whatever their `zIndex`, so offsetting the row inside the stack slid it under every row below it; the evidence's window capture caught that.
   Subtask rows have no drag gesture of their own, and a drop lands between tasks' blocks, never among a task's subtasks.
-  The 2 pt drop line is drawn under the lifted copy, so it never runs across the words being carried; where the copy covers the place it will land, the copy itself shows it.
+- The rows part where the block would land, as native lists do.
+  The dragged block keeps its place in the stack at zero height, so the view its gesture runs on is never taken away, and the gap is top padding on the row under it, or a zero-height view at the end of each group that is always there, so it opens rather than appears.
+  Neither is an `if`, so nothing a gesture runs on is rebuilt as the gap moves, and the dragged row's opacity is kept out of the gap's animation, or a fading copy of it shows the task twice.
+  A drop line was tried first, drawn across the carried title and then under the lifted block; under it, the place a one-row drag would land was almost always hidden.
+- The place is the one whose gap would sit nearest the lifted block's top, in the list with the block taken out, so a tall block and a short one both move on once they cover half of the next row.
+  A group that takes no drops, Done, counts as a place where its header is drawn while the block's own place keeps its gap, and the gap goes home while the block is nearer it.
+- On a drop the list after it is the list that was drawn under the block, so the store's move is drawn without animation and nothing moves; the lifted block glides the rest of the way onto its row, its shadow fading.
+  The glide is an implicit animation of an `Animatable` progress, so a window drawn without animation lands it at once, and the block is taken away when the progress arrives rather than on a completion callback that might never come.
 - Nothing a drag may have begun on is rebuilt mid-gesture: a mask wrapped in an `if` around a row's title, toggled when the drag started and hid the `+`, rebuilt the title and the drag never ended.
   The `+`'s fade is an overlay for that reason.
 - `DragGesture` has no cancellation callback, and autoscroll can carry the dragged row out of the `LazyVStack`'s realised range, which destroys the view that owns the gesture. The row's `onDisappear` ends the drag for exactly that case; without it `drag` would stay non-nil, the list would freeze on its snapshot and the day roll would be deferred for the rest of the session.
@@ -141,7 +152,7 @@ Any one of these:
 
 1. **The measured scroll rate misses 120 fps at 5,000 rows once there is a window to measure it in.** `NSTableView` reuses row views; `LazyVStack` builds and discards them. This is the most likely one to bite, and it is the first thing to check once the app runs.
 2. **Rows stop being a fixed height.** A notes subtitle, a wrapping title, anything self-sizing. The moment heights have to be measured, the argument above collapses, and `NSTableView` with `usesAutomaticRowHeights` has spent a decade on that problem.
-3. **The drag needs live gaps.** Right now a 2 pt indicator marks the drop and the other rows stay put. If the design wants rows to part and close around the dragged row, `NSTableView`'s own drag session does that natively and animating it by hand in a `LazyVStack` means moving every row below the drop.
+3. **Parting the rows misses the drag's frame budget.** The rows part around a drag by padding and a zero-height block, which moves every row below the gap as it moves; the 8 ms drag frame at 1,000 tasks is still unmeasured. `NSTableView`'s own drag session parts its rows natively.
 4. **Resident memory misses 60 MB at 5,000 rows.** SwiftUI keeps view values for the whole list; a table keeps a handful of row views.
 
 What would *not* make me switch: wanting a different look.

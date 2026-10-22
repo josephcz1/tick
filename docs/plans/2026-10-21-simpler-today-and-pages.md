@@ -232,6 +232,22 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   the resident-memory harness draws the Inbox too, its seed leaves one open task in six with no date and no tag so the Inbox holds 167, and `docs/performance-contract.md` and `docs/known-issues.md` carry the new figures: 68.8 to 75.3 MB in two rounds, about 67 to 78 MB counting earlier runs, with up to 6 MB between runs of one case, still over the 60 MB budget and open for Joseph;
   `TaskDatabaseError.malformedPage`'s comment no longer mentions a page's kind;
   `PageSyncTests.testPageLinesNoTickWroteAreSkipped` is now `testPageLinesNoTickWritesDecodeAsMalformed`, which is what it asserts: the log reader skips a malformed line and holds its place before it, where an unsupported one stops the reader.
+- 2026-10-22, drag feedback, from the review of the hand-off polish:
+  the drop line drawn under the lifted block left a one-row drag with no sign of where it would land, since that place is almost always under the block, and before that the line ran across the carried title.
+  The rows now part instead, as native lists do: the dragged block takes no room, and a gap its height, a task with its subtasks, opens where it would land and moves with it, animated (`Theme.dragGapAnimation`, snappy over 0.18 s), so the landing place is always in sight and nothing is drawn across the words being carried.
+  The place is the one whose gap would sit nearest the lifted block's top, aimed against the list with the block taken out (`ListLayout.dropPlan(liftedMinY:)`), so it never depends on where the gap was and cannot flicker between two; a tall block moves on once it covers half the next row, as a short one does.
+  Over Done, which takes no drop, the gap goes back to the block's own place and the list stands as it did, a drop there doing nothing as before; Done counts as a place where its header is drawn while that gap is at home.
+  `DropPlan.index` is now a place among the group's rows with the dragged one taken out, which is what `TaskStore.move` takes, and `DropPlan.indicatorY` and the line's `Theme` constants are gone.
+  On a drop the store's move is drawn without animation, since the list after it is the list that was drawn under the block, and the lifted block glides the rest of the way onto its row (`Theme.dropAnimation`, 0.16 s) with its shadow fading, then goes.
+  The rows on either side of the gap draw no hairline into it, as around the selected block at rest, and the lifted block draws none of its own.
+  The lifted block's shadow is 60 % black in dark mode, where the 18 % it keeps in light mode left its edges lost against the list.
+  Autoscroll, the escape hatch that ends a drag whose row is scrolled away, drops into another day of Scheduled and the day roll held back by a drag are unchanged; mounted tests in `DragGapTests` now prove the last three, and the gap and the carried title by their pixels.
+  `AddSubtaskRowTests.testNoPlusWhileARowIsDragged` drags upward, since its 60 pt drag downward now rightly carries the essay past `call mom`.
+- 2026-10-22, the hand-off polish review's minor findings:
+  `testNoPlusOverATitleBeingEdited` proves the `+` stays off a title being edited while the other rows keep theirs;
+  `SyncAppWiringTests.testARowMenuItemOnARowTheOtherMacDeletedDoesNothing` runs every row menu item on a row the other Mac deleted while an edit was open, and each does nothing;
+  `AppController.toggleComplete(_:shownDone:)` says, and `testACheckboxClickDoesNothingWhileTickTakesNoInput` proves, that a click does nothing at all while Tick takes no input, not even move on from an open edit;
+  whether a tag reaches the `+`'s fade does not go stale: `onGeometryChange` measures it again when a resize moves the fade though the tag stays put, and when a rename moves the tag with the `+` showing, which `testWhatTheFadeTakesFollowsAResizeAndATitleEdit` proves by clicks, so nothing was changed there.
 
 ## Learnings
 
@@ -261,3 +277,9 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
 - Hand-off polish, the caret: AppKit's insertion point is about 2 pt wide and straddles the text origin, so it touches the first letter of any field, typed or placeholder; measure the placeholder against the same words typed before moving it.
 - Hand-off polish, memory: one case's peak moved by up to 6 MB between rounds in fresh processes at one commit, so record two rounds and a range, never one figure.
 - Hand-off polish, mutation checks restored with `git checkout -- <file>` need the work committed first, or the restore takes the fix with it; a temporary commit, squashed into the one commit afterwards, keeps both.
+- Drag feedback, a gap in a `LazyVStack`: padding on the row under the gap and a zero height on the dragged block, never an `if`, so the view the gesture runs on is never rebuilt or taken away.
+  The dragged row's opacity must be kept out of the gap's animation with `.animation(nil, value:)`, or a fading copy of the row shows the task twice; the window capture of a scratch build with the animations slowed tenfold found that.
+- Drag feedback, synthesised drags: SwiftUI recognises the drag on a varying event, so where a lifted block is drawn varies from run to run; a test reads it off the window, by the top of its selection tint, and settles again until the drag is drawn, since a gesture's change is now and then drawn a pass late.
+- Drag feedback, `withAnimation` is not stopped by a test surface's `disablesAnimations`, so a mounted test caught a landing block mid-flight; an implicit animation of an `Animatable` progress lands at once without animation, and its arrival is a completion that always comes.
+- Drag feedback, `cacheDisplay` drew the parted rows and the lifted overlay just as `screencapture -l` did, unlike slice 4's rows offset in the stack, so gate-run pixel tests can judge a drag; read the bitmap's bytes through an sRGB `CGContext`, since `colorAt` per pixel took seconds.
+- Drag feedback, a title typed into an inline edit is parsed again on commit, so a word such as `today` in a test's new title is taken as a date and vanishes from it.

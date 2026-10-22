@@ -1499,23 +1499,79 @@ final class NativeEvidenceTests: XCTestCase {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         }
-        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
-        // Down past the middle of `call mom`'s row, below the essay's block.
-        let blockHeight = ListLayout.height(subtasks: 4)
-        for step in 1...8 {
-            let y = essayRow.minY + essayRow.height / 2 + (blockHeight + Theme.rowHeight * 0.3) * CGFloat(step) / 8
-            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: windowPoint(contentY: y)))
+        // Where the lifted block is: the top of the selection tint in a column left of the
+        // checkboxes, since the drag selects the block it carries and hides its row. SwiftUI
+        // starts measuring a drag from whichever event it recognises it on, so where the
+        // block is drawn is read off the window rather than assumed from the pointer.
+        func tintTop() throws -> CGFloat? {
+            let height: CGFloat = 300
+            let middle = host.convert(windowPoint(contentY: height / 2), from: nil)
+            let rect = NSRect(x: middle.x - Theme.separatorInset - 20 + 8, y: middle.y - height / 2, width: 1, height: height)
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+            host.cacheDisplay(in: rect, to: bitmap)
+            for y in 0..<bitmap.pixelsHigh {
+                guard let color = bitmap.colorAt(x: 0, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if color.blueComponent - color.redComponent > 8 / 255 { return CGFloat(y) * height / CGFloat(bitmap.pixelsHigh) }
+            }
+            return nil
+        }
+        store.selectedTaskID = essay.id
+        await settle(host)
+        let tintInset = try XCTUnwrap(try tintTop(), "a selected row is tinted") - essayRow.minY
+        store.selectedTaskID = draft.id
+        await settle(host)
+
+        // The window as the screen shows it, light and dark, mid-drag. A dark frame is the
+        // same window drawn dark: the drag, held by the list's state, carries on through it.
+        func dragFrames(_ name: String) async throws {
+            try await _Concurrency.Task.sleep(for: .milliseconds(200))
+            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-light.png"))
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try await _Concurrency.Task.sleep(for: .milliseconds(200))
+            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
             await settle(host)
         }
-        // The window as the screen shows it: a view snapshot draws each layer where its
-        // view sits and misses the lifted block's offset and order.
-        try await _Concurrency.Task.sleep(for: .milliseconds(200))
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("06-drag-light.png"))
-        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: windowPoint(contentY: essayRow.minY + blockHeight + Theme.rowHeight * 0.8)))
+
+        // With the essay's block taken out its places are 0 at the header, its own, 1 under
+        // `call mom` and 2 under `water the plants`, the nearest to the block's top
+        // winning, and the rows part to open a gap the block's height at each. Carried down
+        // to 2, back up to 1 and to its own place, where nothing has moved, and down to 2
+        // again to be dropped.
+        let places = [essayRow.minY, essayRow.minY + Theme.rowHeight, essayRow.minY + Theme.rowHeight * 2]
+        func place() throws -> Int? {
+            guard store.isInteracting, let tint = try tintTop() else { return nil }
+            let top = tint - tintInset
+            return places.indices.min { abs(places[$0] - top) < abs(places[$1] - top) }
+        }
+        var travel: CGFloat = 0
+        func carry(to wanted: Int, by step: CGFloat) async throws {
+            for _ in 0..<16 {
+                travel += step
+                grabbed.mouseDragged(with: try mouse(.leftMouseDragged,
+                                                     at: windowPoint(contentY: essayRow.minY + essayRow.height / 2 + travel)))
+                await settle(host)
+                if try place() == wanted { return }
+            }
+            XCTFail("the block never reached place \(wanted)")
+        }
+        grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        try await carry(to: 2, by: 20)
+        try await dragFrames("06a-drag-gap-under-water")
+        try await carry(to: 1, by: -8)
+        try await dragFrames("06b-drag-gap-under-call")
+        try await carry(to: 0, by: -8)
+        try await dragFrames("06c-drag-lifted-over-its-own-place")
+        try await carry(to: 2, by: 8)
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: windowPoint(contentY: essayRow.minY + essayRow.height / 2 + travel)))
         await settle(host)
-        XCTAssertEqual(store.todayRows().map(\.title).prefix(3), ["call mom", "history essay #school", "water the plants"],
-                       "the essay was dropped below call mom")
-        XCTAssertEqual(store.groupedEntries().first?.entries.dropFirst().first?.steps.map(\.title),
+        XCTAssertFalse(store.isInteracting, "the drag is over")
+        XCTAssertEqual(store.todayRows().map(\.title).prefix(3), ["call mom", "water the plants", "history essay #school"],
+                       "the essay was dropped where its gap was, below water the plants")
+        XCTAssertEqual(store.groupedEntries().first?.entries.dropFirst(2).first?.steps.map(\.title),
                        ["outline", "find sources", "draft", "edit"], "its subtasks came with it, in order")
         _ = try await frames("07-after-drag")
 

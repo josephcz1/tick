@@ -53,6 +53,10 @@ struct TaskListView: View {
     /// The in-flight reorder, or `nil`. Its layout snapshot is taken once, at drag start.
     @State private var drag: DragState?
 
+    /// The lifted block settling into its place after a drop, or `nil`. Only drawn: the
+    /// drop has already landed in the store and the drag's interaction is closed.
+    @State private var landing: Landing?
+
     /// Bridge to the enclosing `NSScrollView`, for edge autoscroll during a drag.
     @State private var scroll = ListScrollController()
 
@@ -111,10 +115,10 @@ struct TaskListView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The rows part for a dragged block as its gap moves; the block itself
+                // follows the pointer, so only the stack under it is animated.
+                .animation(Theme.dragGapAnimation, value: drag?.gap)
                 .coordinateSpace(listSpace)
-                // The line marks a place in the list, so it is under the block lifted above
-                // it, never across the words being carried.
-                .overlay(alignment: .top) { insertionIndicator }
                 .overlay(alignment: .top) { liftedBlock }
                 .background { ScrollViewBridge(controller: scroll) }
                 .padding(.bottom, Theme.sectionHeaderTopPadding)
@@ -165,8 +169,17 @@ struct TaskListView: View {
 
     // MARK: - Content
 
+    /// A group's rows: each task's block, or the placeholder of a list with nothing in it.
+    ///
+    /// While a task is dragged the rows part for it, as ``ListLayout/init(blocks:parting:)``
+    /// lays them out: its block takes no room and a gap its height opens where it would
+    /// land, above the task that has that place among the others, or at the group's end.
+    /// The gap is padding and the block a zero height, never an `if`, so nothing a gesture
+    /// runs on is rebuilt as the gap moves.
     @ViewBuilder
     private func rows(of block: SectionBlock) -> some View {
+        let gap = gapIndex(in: block)
+        let dragged = drag.flatMap { $0.originGroup == block.group ? $0.originIndex : nil }
         if block.isCollapsed {
             EmptyView()
         } else if block.entries.isEmpty {
@@ -176,6 +189,9 @@ struct TaskListView: View {
         } else {
             ForEach(Array(block.entries.enumerated()), id: \.element.id) { index, entry in
                 let task = entry.task
+                let isDragged = index == dragged
+                // Its place among the group's tasks with the dragged one taken out.
+                let place = index - (dragged.map { $0 < index ? 1 : 0 } ?? 0)
                 taskBlock(entry, at: index, in: block, isLifted: false)
                     // Opaque, so a block sliding past another covers it instead of printing
                     // both titles on top of each other.
@@ -184,8 +200,14 @@ struct TaskListView: View {
                     // content a section identity while keeping its UUID scroll anchor.
                     .id("\(block.id)-\(task.id)")
                     .id(task.id)
-                    // While it is dragged, the lifted copy above the stack stands in for it.
-                    .opacity(drag?.taskID == task.id ? 0 : 1)
+                    // While it is dragged, the lifted copy above the stack stands in for it,
+                    // and the gap for its place.
+                    .opacity(isDragged ? 0 : 1)
+                    // At once, not with the rows parting: a fading copy left behind under
+                    // the lifted one would show the task twice.
+                    .animation(nil, value: isDragged)
+                    .frame(height: isDragged ? 0 : nil, alignment: .top)
+                    .padding(.top, !isDragged && place == gap ? gapHeight : 0)
                     // A `DragGesture` has no cancellation callback, and edge autoscroll can
                     // carry the dragged row out of the `LazyVStack`'s realized range, which
                     // destroys the view that owns the gesture: `onEnded` then never arrives,
@@ -197,6 +219,50 @@ struct TaskListView: View {
                     }
             }
         }
+        // The gap at the group's end, after its last row, its folded header or its
+        // placeholder: always here, at no height at rest, so it opens rather than appears.
+        Color.clear
+            .frame(height: gap != nil && gap == placeCount(in: block) ? gapHeight : 0)
+            .accessibilityHidden(true)
+    }
+
+    /// The place among `block`'s tasks where the dragged block's gap is open, or `nil`.
+    private func gapIndex(in block: SectionBlock) -> Int? {
+        guard let gap = drag?.gap, gap.group == block.group else { return nil }
+        return gap.index
+    }
+
+    /// How many places `block` lays out with the dragged task taken out: the gap's index
+    /// when it is at the group's end.
+    private func placeCount(in block: SectionBlock) -> Int {
+        guard !block.isCollapsed else { return 0 }
+        return block.entries.count - (drag?.originGroup == block.group ? 1 : 0)
+    }
+
+    /// The dragged block's height, which its gap opens to.
+    private var gapHeight: CGFloat {
+        guard let drag else { return 0 }
+        return drag.layout.blocks.lazy.flatMap(\.entries).first { $0.taskID == drag.taskID }?.blockHeight ?? 0
+    }
+
+    /// What is drawn under a task's block: nothing more in its group (`isLast`), or a row
+    /// that is selected and takes the hairline (`nextIsSelected`).
+    ///
+    /// While a task is dragged its block takes no room, so the row under a block is the
+    /// next one that is not dragged, and the gap stands in for the dragged block, selected
+    /// as it is: the row above the gap draws no hairline into it, as the row above the
+    /// selected block drew none at rest. The lifted copy is a card of its own and has none.
+    private func below(_ index: Int, in block: SectionBlock, isLifted: Bool) -> (isLast: Bool, nextIsSelected: Bool) {
+        if isLifted { return (true, false) }
+        guard let drag else {
+            let isLast = index == block.entries.count - 1
+            return (isLast, !isLast && selection == block.entries[index + 1].task.id)
+        }
+        let dragged = drag.originGroup == block.group ? drag.originIndex : nil
+        let place = index - (dragged.map { $0 < index ? 1 : 0 } ?? 0)
+        if gapIndex(in: block) == place + 1 { return (false, true) }
+        guard let next = block.entries[(index + 1)...].first(where: { $0.task.id != drag.taskID }) else { return (true, false) }
+        return (false, selection == next.task.id)
     }
 
     /// A task's row with its subtasks' rows under it. `isLifted` is the copy a drag
@@ -204,9 +270,10 @@ struct TaskListView: View {
     @ViewBuilder
     private func taskBlock(_ entry: ListEntry, at index: Int, in block: SectionBlock, isLifted: Bool) -> some View {
         let task = entry.task
-        let isLast = index == block.entries.count - 1
-        // The row under this task's block, which a selection there takes the hairline from.
-        let nextIsSelected = !isLast && selection == block.entries[index + 1].task.id
+        // What is under this task's block, which a selection there takes the hairline from.
+        let under = below(index, in: block, isLifted: isLifted)
+        let isLast = under.isLast
+        let nextIsSelected = under.nextIsSelected
         // The add row, when it is open under this task. The lifted copy never carries it,
         // and a drag closes it before it starts.
         let hasAddRow = !isLifted && block.addRowTaskID == task.id
@@ -266,21 +333,39 @@ struct TaskListView: View {
     }
 
     /// The dragged task's block, lifted above the whole stack and following the pointer,
-    /// its subtasks with it.
+    /// its subtasks with it, and after the drop gliding the last few points into its place.
     ///
     /// Drawn here rather than by offsetting the row in the stack: a `LazyVStack` draws its
     /// rows in order whatever their `zIndex`, so a row dragged down slid under the rows
-    /// below it.
+    /// below it. One view for the drag and the landing, so the landing moves it rather than
+    /// drawing another.
+    ///
+    /// The landing is an implicit animation of how far it has come, so a window drawn
+    /// without animation lands it at once, and the block is taken away when it arrives
+    /// rather than on a callback that might never come.
     @ViewBuilder
     private var liftedBlock: some View {
-        if let drag, let frame = drag.layout.frame(of: drag.taskID),
-           let block = drag.blocks.first(where: { $0.group == drag.originGroup }),
-           block.entries.indices.contains(drag.originIndex) {
-            taskBlock(block.entries[drag.originIndex], at: drag.originIndex, in: block, isLifted: true)
+        if let lift = drag.flatMap(Lift.init(dragging:)) ?? landing.flatMap(lift(landing:)) {
+            taskBlock(lift.entry, at: lift.index, in: lift.block, isLifted: true)
                 .background(Theme.listBackground)
-                .shadow(color: .black.opacity(Theme.dragShadowOpacity), radius: Theme.dragShadowRadius)
-                .offset(y: frame.minY + drag.offset)
+                .modifier(LandingGlide(from: lift.from, to: lift.to, progress: lift.progress, onLanded: endLanding))
+                .animation(Theme.dropAnimation, value: lift.progress)
         }
+    }
+
+    /// The landing block has arrived over its row: take it away.
+    private func endLanding() {
+        guard landing?.progress == 1 else { return }
+        landing = nil
+    }
+
+    /// The landing block as it is now: the task as the store has it after the drop, since
+    /// a drop into another day gave it that day's date.
+    private func lift(landing: Landing) -> Lift? {
+        guard let task = store.task(id: landing.taskID) else { return nil }
+        let entry = ListEntry(task: task, steps: store.steps(of: task.id))
+        let block = SectionBlock(group: landing.group, entries: [entry], isCollapsed: false, isCollapsible: false)
+        return Lift(entry: entry, index: 0, block: block, from: landing.from, to: landing.to, progress: landing.progress)
     }
 
     /// The row's right-click menu: the controller decides the items, this only lays them
@@ -343,22 +428,6 @@ struct TaskListView: View {
         case .scheduled: return "Nothing scheduled"
         // A page with only done tasks left has had something in it.
         case .page(let tag): return store.tasks(inPage: tag).isEmpty ? "Nothing here yet" : "Nothing left to do"
-        }
-    }
-
-    /// The 2 pt bar showing where the dragged row will land. Drawn in content
-    /// coordinates, so it stays put while the list autoscrolls beneath it, and under the
-    /// lifted block: where the block covers the place, the block itself shows it.
-    @ViewBuilder
-    private var insertionIndicator: some View {
-        if let plan = drag?.plan {
-            RoundedRectangle(cornerRadius: Theme.insertionIndicatorRadius, style: .continuous)
-                .fill(Theme.accent)
-                .frame(height: Theme.insertionIndicatorHeight)
-                .padding(.leading, Theme.separatorInset)
-                .padding(.trailing, Theme.rowTrailingPadding)
-                .offset(y: plan.indicatorY - Theme.insertionIndicatorHeight / 2)
-                .allowsHitTesting(false)
         }
     }
 
@@ -574,6 +643,7 @@ struct TaskListView: View {
             isStart = false
         } else {
             isStart = true
+            landing = nil
             store.clearAwaySummary()
             // No `+` while a row is carried; the pointer's next move brings it back.
             hoveredTaskID = nil
@@ -587,6 +657,9 @@ struct TaskListView: View {
             let blocks = sectionBlocks()
             guard let origin = origin(of: taskID, in: blocks) else { return }
 
+            let layout = ListLayout(blocks: blocks)
+            guard let frame = layout.frame(of: taskID) else { return }
+
             store.beginInteraction()
             scroll.onScrolled = { refreshDropPlan() }
             state = DragState(
@@ -594,7 +667,9 @@ struct TaskListView: View {
                 originGroup: origin.group,
                 originIndex: origin.index,
                 blocks: blocks,
-                layout: ListLayout(blocks: blocks),
+                layout: layout,
+                closedUp: ListLayout(blocks: blocks, parting: .init(taskID: taskID, gapAt: nil)),
+                originMinY: frame.minY,
                 startContentY: value.location.y - value.translation.height,
                 contentY: value.location.y,
                 viewportY: value.location.y - scroll.offsetY,
@@ -604,7 +679,7 @@ struct TaskListView: View {
 
         state.contentY = value.location.y
         state.viewportY = value.location.y - scroll.offsetY
-        state.plan = state.layout.dropPlan(pointerY: state.contentY, dragging: taskID)
+        state.plan = state.closedUp.dropPlan(liftedMinY: state.liftedMinY)
         drag = state
 
         // Selected only once `drag` is set, so the selection change does not also try to
@@ -637,7 +712,7 @@ struct TaskListView: View {
     private func refreshDropPlan() {
         guard var state = drag else { return }
         state.contentY = state.viewportY + scroll.offsetY
-        state.plan = state.layout.dropPlan(pointerY: state.contentY, dragging: state.taskID)
+        state.plan = state.closedUp.dropPlan(liftedMinY: state.liftedMinY)
         drag = state
     }
 
@@ -645,26 +720,34 @@ struct TaskListView: View {
         scroll.setAutoscrollVelocity(0)
         scroll.onScrolled = nil
 
-        let state = drag
-        drag = nil
-
         // A gesture that never started - the list was filtered - never opened an
         // interaction, and closing one it did not open would run a deferred day roll
         // out from under whatever else is holding it open.
-        guard let state else { return }
+        guard let state = drag else { return }
+        // Run after the drop, so a day roll that waited for the drag animates on its own.
         defer { store.endInteraction() }
 
-        guard let plan = state.plan else { return }
-
-        var index = plan.index
-        if plan.group == state.originGroup {
-            // `move` wants the destination among the section's rows *after* removal.
-            if index > state.originIndex { index -= 1 }
-            guard index != state.originIndex else { return }
+        // The gap was open where the block lands, its own place when it lands nowhere, so
+        // the list as it is drawn after the drop is the list as it was drawn under the
+        // block: without animation nothing moves, and the block takes the gap's place.
+        let place = ListLayout(blocks: state.blocks, parting: .init(taskID: state.taskID, gapAt: state.gap)).gap?.minY
+            ?? state.originMinY
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            drag = nil
+            // The lifted block stays where it was let go, over its place in the list.
+            landing = Landing(taskID: state.taskID, group: state.gap.group, from: state.liftedMinY, to: place)
+            // `plan.index` is already a place among the group's rows with the dragged one
+            // taken out, which is what `move` wants.
+            if let plan = state.plan, plan != DropPlan(group: state.originGroup, index: state.originIndex) {
+                store.move(state.taskID, toIndex: plan.index, in: plan.group)
+            }
         }
-
-        withAnimation(Theme.rollAnimation) {
-            store.move(state.taskID, toIndex: index, in: plan.group)
+        // Then, once that is drawn, it glides the rest of the way and is gone.
+        _Concurrency.Task {
+            guard landing?.taskID == state.taskID else { return }
+            landing?.progress = 1
         }
     }
 
@@ -720,23 +803,100 @@ struct DragState {
     /// The rows as they were when the gesture began. They cannot change while it runs.
     let blocks: [SectionBlock]
 
-    /// Their geometry, computed once from `blocks`.
+    /// Their geometry at rest, computed once from `blocks`: where the lifted block started.
     let layout: ListLayout
+
+    /// Their geometry with the dragged block taken out and no gap, computed once from
+    /// `blocks`: what a drop is aimed against. See ``ListLayout/dropPlan(liftedMinY:)``.
+    let closedUp: ListLayout
+
+    /// Where the dragged block's top was at rest, in content coordinates.
+    let originMinY: CGFloat
     let startContentY: CGFloat
 
     var contentY: CGFloat
     var viewportY: CGFloat
     var plan: DropPlan?
 
-    /// How far to lift the row from where it sits in the stack.
+    /// How far to lift the block from where it sat at rest.
     var offset: CGFloat { contentY - startContentY }
+
+    /// Where the lifted block's top is drawn, in content coordinates.
+    var liftedMinY: CGFloat { originMinY + offset }
+
+    /// Where the list opens its gap: where the block would land, or its own place when a
+    /// drop there would do nothing, so the list then stands as it did.
+    var gap: DropPlan { plan ?? DropPlan(group: originGroup, index: originIndex) }
 }
 
-/// Where a drop would land.
+/// The block drawn lifted above the list: the task's block, and where its top is drawn,
+/// `progress` of the way from `from` to `to`. A dragged block is where the pointer has
+/// it, at no progress; a landing one goes from where it was let go to its row.
+private struct Lift {
+    let entry: ListEntry
+    let index: Int
+    let block: SectionBlock
+    let from: CGFloat
+    let to: CGFloat
+    let progress: CGFloat
+
+    /// The dragged block, from the rows as they were when the drag began.
+    init?(dragging drag: DragState) {
+        guard let block = drag.blocks.first(where: { $0.group == drag.originGroup }),
+              block.entries.indices.contains(drag.originIndex) else { return nil }
+        self.init(entry: block.entries[drag.originIndex], index: drag.originIndex, block: block,
+                  from: drag.liftedMinY, to: drag.liftedMinY, progress: 0)
+    }
+
+    init(entry: ListEntry, index: Int, block: SectionBlock, from: CGFloat, to: CGFloat, progress: CGFloat) {
+        self.entry = entry
+        self.index = index
+        self.block = block
+        self.from = from
+        self.to = to
+        self.progress = progress
+    }
+}
+
+/// A dropped block gliding into its row: which task, the group it landed in, where it was
+/// let go and where its row is, and how far it has come.
+private struct Landing {
+    let taskID: UUID
+    let group: ListGroup
+    let from: CGFloat
+    let to: CGFloat
+    var progress: CGFloat = 0
+}
+
+/// Draws a lifted block `progress` of the way from `from` to `to`, its shadow fading as it
+/// comes, and says when it has arrived. `progress` is what animates, so the block glides
+/// under an animation, lands at once without one, and arrives either way.
+private struct LandingGlide: ViewModifier, Animatable {
+    let from: CGFloat
+    let to: CGFloat
+    var progress: CGFloat
+    let onLanded: () -> Void
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: Theme.dragShadowColor.opacity(1 - progress), radius: Theme.dragShadowRadius)
+            .offset(y: from + (to - from) * progress)
+            .onChange(of: progress >= 1) { _, arrived in
+                if arrived { onLanded() }
+            }
+    }
+}
+
+/// Where a drop would land: a place among a group's tasks with the dragged one taken out,
+/// which is what ``TaskStore/move(_:toIndex:in:)`` means by an index.
 struct DropPlan: Equatable {
     let group: ListGroup
     let index: Int
-    let indicatorY: CGFloat
 }
 
 // MARK: - Layout snapshot
@@ -747,9 +907,13 @@ struct DropPlan: Equatable {
 /// Taken once at drag start. Nothing recomputes it mid-gesture, so the drop target
 /// cannot shift because a row somewhere else re-laid itself out.
 ///
+/// While a task is dragged the list parts for it: its block takes no room where it was,
+/// and a gap its height opens where it would land (``init(blocks:parting:)``). The gap is
+/// layout, as a row is, so the rows below it move down rather than being drawn over.
+///
 /// - Important: this mirrors what `TaskListView` renders. A change to the stack's
-///   structure - the empty-Today placeholder, the header's padding, a subtask's row - has
-///   to be made in both places. That is the price of not measuring; see
+///   structure - the empty-Today placeholder, the header's padding, a subtask's row, the
+///   gap - has to be made in both places. That is the price of not measuring; see
 ///   `docs/renderer-notes.md`.
 struct ListLayout {
     /// One task's block: its row, then its subtasks' rows, then the add row when it is
@@ -759,8 +923,20 @@ struct ListLayout {
         let stepIDs: [UUID]
         var hasAddRow = false
         let minY: CGFloat
+        /// `true` for the dragged task's block while the list parts for it: it takes no
+        /// room, and the gap stands in for it.
+        var isTakenOut = false
 
-        var height: CGFloat { ListLayout.height(subtasks: stepIDs.count + (hasAddRow ? 1 : 0)) }
+        /// The block's height as it is drawn at rest.
+        var blockHeight: CGFloat { ListLayout.height(subtasks: stepIDs.count + (hasAddRow ? 1 : 0)) }
+        var height: CGFloat { isTakenOut ? 0 : blockHeight }
+        var maxY: CGFloat { minY + height }
+    }
+
+    /// A stretch of the list: where it starts and how tall it is.
+    struct Span: Equatable {
+        let minY: CGFloat
+        let height: CGFloat
         var maxY: CGFloat { minY + height }
     }
 
@@ -771,18 +947,46 @@ struct ListLayout {
         let entries: [Entry]
         /// How many of ``entries`` are open. They come first; completed ones follow.
         let openCount: Int
+        /// The gap a drag has opened in this group, or `nil`.
+        let gap: Span?
         let maxY: CGFloat
+    }
+
+    /// A drag the list parts for: the task taken out, and where its gap opens, or `nil`
+    /// for nowhere, which is the list a drop is aimed against.
+    struct Parting {
+        let taskID: UUID
+        let gapAt: DropPlan?
     }
 
     let blocks: [Block]
     let contentHeight: CGFloat
+
+    /// The gap a drag has opened, or `nil`.
+    var gap: Span? { blocks.lazy.compactMap(\.gap).first }
 
     /// A task's block: its own row and one subtask row per subtask.
     static func height(subtasks: Int) -> CGFloat {
         Theme.rowHeight + Theme.subtaskRowHeight * CGFloat(subtasks)
     }
 
+    /// The list at rest.
     init(blocks sectionBlocks: [SectionBlock]) {
+        self.init(blocks: sectionBlocks, parting: nil)
+    }
+
+    /// The list as it is drawn while `parting`'s task is dragged: its block takes no room,
+    /// and a gap of its block's height opens at `parting.gapAt`, before the task that has
+    /// that index among the group's others, or after the group's last row when none has.
+    /// The rows from the gap down sit that much lower; nothing is drawn over anything.
+    init(blocks sectionBlocks: [SectionBlock], parting: Parting?) {
+        let gapHeight = parting.flatMap { parting in
+            sectionBlocks.lazy.flatMap(\.entries).first { $0.task.id == parting.taskID }.map { entry in
+                ListLayout.height(subtasks: entry.steps.count
+                    + (sectionBlocks.contains { $0.addRowTaskID == parting.taskID } ? 1 : 0))
+            }
+        } ?? 0
+
         var cursor: CGFloat = 0
         var built: [Block] = []
         built.reserveCapacity(sectionBlocks.count)
@@ -792,6 +996,10 @@ struct ListLayout {
             if block.hasHeader { cursor += Theme.sectionHeaderHeight }
             let rowsMinY = cursor
             var entries: [Entry] = []
+            let gapIndex = parting?.gapAt.flatMap { $0.group == block.group ? $0.index : nil }
+            var gap: Span?
+            // Tasks laid out so far, the dragged one not counted: the index a gap opens at.
+            var others = 0
 
             if !block.isCollapsed {
                 if block.entries.isEmpty {
@@ -799,12 +1007,25 @@ struct ListLayout {
                 } else {
                     entries.reserveCapacity(block.entries.count)
                     for entry in block.entries {
+                        let isTakenOut = entry.task.id == parting?.taskID
+                        if !isTakenOut, others == gapIndex {
+                            gap = Span(minY: cursor, height: gapHeight)
+                            cursor += gapHeight
+                        }
                         let laid = Entry(taskID: entry.task.id, stepIDs: entry.steps.map(\.id),
-                                         hasAddRow: block.addRowTaskID == entry.task.id, minY: cursor)
+                                         hasAddRow: block.addRowTaskID == entry.task.id, minY: cursor,
+                                         isTakenOut: isTakenOut)
                         entries.append(laid)
                         cursor = laid.maxY
+                        if !isTakenOut { others += 1 }
                     }
                 }
+            }
+            // After the group's last row, a folded group's header or an empty one's
+            // placeholder.
+            if gap == nil, others == gapIndex {
+                gap = Span(minY: cursor, height: gapHeight)
+                cursor += gapHeight
             }
 
             built.append(
@@ -814,6 +1035,7 @@ struct ListLayout {
                     rowsMinY: rowsMinY,
                     entries: entries,
                     openCount: block.isCollapsed ? 0 : block.entries.prefix { !$0.task.isCompleted }.count,
+                    gap: gap,
                     maxY: cursor
                 )
             )
@@ -848,26 +1070,45 @@ struct ListLayout {
         return nil
     }
 
-    /// The drop for a pointer at `pointerY` in content coordinates, or `nil` when it is
-    /// over a section that does not accept drops. A drop lands between tasks' blocks,
-    /// never among a task's subtasks.
-    func dropPlan(pointerY: CGFloat, dragging taskID: UUID) -> DropPlan? {
-        guard let last = blocks.last else { return nil }
-        let block = blocks.first { pointerY < $0.maxY } ?? last
-        guard block.group.acceptsDrop else { return nil }
+    /// Where a dragged block whose top is drawn at `liftedMinY` would land, or `nil` when
+    /// it is over a group that takes no drops, such as Done: the place whose gap would sit
+    /// closest under it. Asked of the list with the block taken out and no gap
+    /// (``Parting/gapAt`` `nil`), which nothing the pointer does can change, so the answer
+    /// never depends on where the gap was a moment ago and cannot flicker between two.
+    ///
+    /// A gap at a place opens with its top where that place starts here, so each place is
+    /// that one y: the block lands where it is drawn, and moves on to the next place once
+    /// its top is past the middle of the row between them. A drop lands between tasks'
+    /// blocks, never among a task's subtasks, and above the completed rows of its group.
+    ///
+    /// A group that takes no drops is a place too, where its header is drawn while the
+    /// block's own place keeps its gap: the block passes to it once it is nearer that
+    /// header than the gap it would leave.
+    func dropPlan(liftedMinY: CGFloat) -> DropPlan? {
+        guard let taken = blocks.enumerated().lazy.compactMap({ index, block in
+            block.entries.first(where: \.isTakenOut).map { (block: index, height: $0.blockHeight) }
+        }).first else { return nil }
 
-        var index = 0
-        for (position, entry) in block.entries.enumerated() where pointerY >= entry.minY + entry.height / 2 {
-            index = position + 1
+        var best: (distance: CGFloat, plan: DropPlan?)?
+        func consider(_ y: CGFloat, _ plan: DropPlan?) {
+            let distance = abs(y - liftedMinY)
+            if best.map({ distance < $0.distance }) ?? true { best = (distance, plan) }
         }
-        // A dragged row is always open, and open rows always sit above completed ones.
-        index = min(index, block.openCount)
 
-        return DropPlan(
-            group: block.group,
-            index: index,
-            indicatorY: block.entries.indices.contains(index) ? block.entries[index].minY : block.entries.last?.maxY ?? block.rowsMinY
-        )
+        for (index, block) in blocks.enumerated() {
+            guard block.group.acceptsDrop else {
+                consider(block.headerMinY + (index > taken.block ? taken.height : 0), nil)
+                continue
+            }
+            let others = block.entries.filter { !$0.isTakenOut }
+            // A dragged row is always open, and open rows always sit above completed ones.
+            let open = block.openCount - (index == taken.block ? 1 : 0)
+            for place in 0...max(0, min(others.count, open)) {
+                consider(others.indices.contains(place) ? others[place].minY : block.maxY,
+                         DropPlan(group: block.group, index: place))
+            }
+        }
+        return best?.plan
     }
 }
 

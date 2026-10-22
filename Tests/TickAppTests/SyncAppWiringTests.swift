@@ -573,6 +573,53 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(b.store.task(id: walk.id)?.isCompleted, false)
     }
 
+    /// A row's menu picked while A edits a title and B has deleted that row: settling the
+    /// edit lets B's deletion in, and then every item does nothing, rather than select a row
+    /// that is gone or act on the row that was selected. The title is kept, the edited row
+    /// stays selected and untouched, nothing opens, and the title is the last undo step.
+    func testARowMenuItemOnARowTheOtherMacDeletedDoesNothing() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let walk = a.store.add(title: "walk the dog")
+        let actions: [AppAction] = [.deleteSelection, .beginInlineEdit, .toggleComplete, .schedule(.tomorrow),
+                                    .schedule(.clear), .openNotes, .openDatePopover, .clearDeadline]
+        let gone = actions.indices.map { a.store.add(title: "errand \($0) by friday") }
+        await a.publish()
+        await b.folderChanged()
+
+        for (action, row) in zip(actions, gone) {
+            let before = try XCTUnwrap(a.store.task(id: walk.id))
+            a.controller.beginInlineEdit(for: walk.id)
+            a.controller.inlineEditText = before.title + " again"
+            b.store.delete(row.id)
+            await b.publish()
+            await a.folderChanged()
+            XCTAssertNotNil(a.store.task(id: row.id), "\(action): B's deletion waits while the title is edited")
+
+            a.controller.perform(action, onRow: row.id)
+            XCTAssertNil(a.store.task(id: row.id), "\(action): B's deletion is in")
+            let after = try XCTUnwrap(a.store.task(id: walk.id), "\(action): the edited row is not deleted")
+            XCTAssertEqual(after.title, before.title + " again", "\(action): the title is kept")
+            XCTAssertEqual(after.isCompleted, before.isCompleted, "\(action)")
+            XCTAssertEqual(after.dueAt, before.dueAt, "\(action)")
+            XCTAssertEqual(after.deadlineAt, before.deadlineAt, "\(action)")
+            XCTAssertEqual(a.store.selectedTaskID, walk.id, "\(action): the selection stays on the edited row")
+            XCTAssertEqual(a.store.focus, .browsing, "\(action): no edit opens")
+            XCTAssertNil(a.controller.notesTaskID, "\(action): no notes box opens")
+            XCTAssertNil(a.controller.datePopoverTaskID, "\(action): no date popover opens")
+            XCTAssertFalse(a.store.hasHeldIncoming)
+
+            // The last undo step is the title: the item recorded nothing.
+            a.environment.undoManager.undo()
+            XCTAssertEqual(a.store.task(id: walk.id)?.title, before.title, "\(action): undo takes back the title")
+            a.environment.undoManager.redo()
+            XCTAssertEqual(a.store.task(id: walk.id)?.title, before.title + " again")
+        }
+        XCTAssertEqual(a.store.tasks.filter { !a.store.isSubtask($0) }.map(\.id), [walk.id], "only the edited row is left")
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)

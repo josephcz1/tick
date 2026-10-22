@@ -1353,6 +1353,42 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.selectedTaskID, thought.id)
     }
 
+    // MARK: - A checkbox while Tick takes no input
+
+    /// While the saved tasks are still loading, or could not be, or Tick is quitting, a
+    /// click on a checkbox does nothing at all: it ticks nothing off, reopens nothing, and
+    /// does not move on from an open edit, whose draft waits for the click that counts.
+    func testACheckboxClickDoesNothingWhileTickTakesNoInput() {
+        let controller = makeController(tasks: [AppFixtures.task("call mom"), AppFixtures.task("pay rent")])
+        let store = controller.store
+        let (call, rent) = (store.tasks[0], store.tasks[1])
+        store.toggleComplete(rent.id)
+        controller.beginInlineEdit(for: call.id)
+        controller.inlineEditText = "call mom back"
+        let undoSteps = undo?.canUndo
+
+        for refuse in [{ controller.isPersistenceReady = false }, { controller.isShuttingDown = true }] {
+            refuse()
+            XCTAssertFalse(controller.acceptsInput)
+            controller.toggleComplete(call.id, shownDone: false)
+            controller.toggleComplete(rent.id, shownDone: true)
+            XCTAssertEqual(store.task(id: call.id)?.isCompleted, false, "nothing ticked off")
+            XCTAssertEqual(store.task(id: rent.id)?.isCompleted, true, "nothing reopened")
+            XCTAssertEqual(store.focus, .editing(taskID: call.id), "the edit is still open")
+            XCTAssertEqual(controller.inlineEditText, "call mom back", "with its draft")
+            XCTAssertEqual(store.task(id: call.id)?.title, "call mom")
+            XCTAssertEqual(undo?.canUndo, undoSteps)
+            controller.isPersistenceReady = true
+            controller.isShuttingDown = false
+        }
+
+        // Taking input again, the same click moves on from the edit and ticks off.
+        controller.toggleComplete(call.id, shownDone: false)
+        XCTAssertEqual(store.task(id: call.id)?.title, "call mom back")
+        XCTAssertEqual(store.task(id: call.id)?.isCompleted, true)
+        XCTAssertEqual(store.focus, .browsing)
+    }
+
     // MARK: - Helpers
 
     /// `XCTUnwrap` throws, which does not suit the non-throwing assertions above.

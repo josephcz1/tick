@@ -535,7 +535,7 @@ There is no step count on a task's row, and the Today view shows a task as itsel
 
 While the pointer is over an open task's row, a quiet `+` shows on it, at the same place on every task's row, just left of where its badge and date sit; it says `Add a subtask` when hovered.
 It takes no room from the row: while it shows, the end of a long title fades out before it, and while it is hidden the title has the whole row.
-It never shows on a subtask's row, which has no subtasks, nor on a ticked-off task's, which is reopened first, nor while a row is being dragged.
+It never shows on a subtask's row, which has no subtasks, nor on a ticked-off task's, which is reopened first, nor while a row is being dragged, nor over a title being edited, whose caret would sit under the fade.
 Only the row under the pointer shows one: leaving the row or the window takes it away, and so does a scroll, since the rows move under a still pointer, until the pointer moves again.
 
 Clicking the `+` selects the task and opens an empty subtask row under its last subtask, or right under the task when it has none, holding the keyboard.
@@ -621,7 +621,11 @@ It dims, strikes through and slides below the open rows of its section, with its
 Completed rows sit in the order they were completed, so the one just ticked off is always last.
 Reopening a row puts it back where it was among the open rows, because completing never touches its `sort_key`.
 Only open rows can be dragged or moved with `Cmd-Up`/`Cmd-Down`, and a drop never lands below a completed row.
-A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and a 2 pt accent line marks where it will land.
+A dragged task lifts with its subtasks, opaque, with a soft shadow, above every other row, and follows the pointer.
+The rows part to show where it will land: its own place closes up and a gap its height opens at the place it would drop, moving as it moves, so nothing is ever drawn across the words being carried.
+It lands at the place whose gap is nearest its top, and moves on to the next once its top passes the middle of the row between them, whatever its own height.
+Over Done, which takes no drop, the gap goes back to its own place and the list stands as it did.
+Let go, it glides into its gap while the rows stay where they are.
 
 ## Dock badge
 

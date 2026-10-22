@@ -943,6 +943,11 @@ final class AppController {
     /// The click meant the opposite of what the checkbox showed, so when they have already
     /// done that (the other Mac ticked the task off), or deleted the row, it does nothing:
     /// a click that meant "done" never reopens a task.
+    ///
+    /// While Tick takes no input (``acceptsInput`` is `false`: the saved tasks are still
+    /// loading or could not be, or Tick is quitting) the click does nothing at all: it
+    /// neither ticks nor reopens, and does not move on from an open edit, whose draft
+    /// waits for a click that counts, as every other command waits.
     func toggleComplete(_ id: UUID, shownDone: Bool) {
         guard acceptsInput else { return }
         touch()

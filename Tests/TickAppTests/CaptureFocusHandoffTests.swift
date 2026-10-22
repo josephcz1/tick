@@ -339,6 +339,8 @@ final class CaptureFocusHandoffTests: XCTestCase {
 /// harness is what let this bug hide.
 struct FocusHandoffSurface: View {
     let controller: AppController
+    /// The window's width: a test can make it narrower or wider, as a resize does.
+    var width: CGFloat = 420
     @FocusState private var listHasKeyboard: Bool
 
     private var store: TaskStore { controller.store }
@@ -371,7 +373,7 @@ struct FocusHandoffSurface: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .shortcutSheet(controller)
-        .frame(width: 420, height: 640)
+        .frame(width: width, height: 640)
         .focusable()
         .focusEffectDisabled()
         .focused($listHasKeyboard)

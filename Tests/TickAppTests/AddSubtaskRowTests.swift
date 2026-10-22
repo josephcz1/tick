@@ -410,16 +410,17 @@ final class AddSubtaskRowTests: XCTestCase {
         let grabbed = try XCTUnwrap(host.hitTest(host.convert(start, from: nil)))
         grabbed.mouseDown(with: try mouse(.leftMouseDown, at: start))
         // Steps of 20 pt, as a quick drag moves: synthesised steps of 3 or 8 pt never started
-        // SwiftUI's drag, though its minimum distance is 4 pt.
+        // SwiftUI's drag, though its minimum distance is 4 pt. Up, where the first row can
+        // only keep its place.
         for step in 1...3 {
-            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - CGFloat(step * 20))))
+            grabbed.mouseDragged(with: try mouse(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y + CGFloat(step * 20))))
             await settle()
         }
         XCTAssertTrue(controller.store.isInteracting, "the drag is under way")
         // The pointer passes over another task's row while it carries the essay.
         try await move(to: try titlePoint(of: errand.id))
         XCTAssertEqual(changed(rest, try pixels(around: try plusPoint(on: errand.id))), 0, "no + while a row is carried")
-        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 60)))
+        grabbed.mouseUp(with: try mouse(.leftMouseUp, at: NSPoint(x: start.x, y: start.y + 60)))
         await settle()
         XCTAssertFalse(controller.store.isInteracting, "the drag is over")
         XCTAssertEqual(controller.store.todayRows().first?.id, essay.id, "the drop changed nothing")
@@ -561,6 +562,105 @@ final class AddSubtaskRowTests: XCTestCase {
         try await move(to: try titlePoint(of: short.id))
         try await click(at: shortTagPoint)
         XCTAssertEqual(controller.store.destination, .page("school"), "a tag fully drawn beside the + still opens its page")
+    }
+
+    /// The list `width` points wide, as a window resize makes it.
+    private func resize(to width: CGFloat) async {
+        window.setContentSize(NSSize(width: width, height: 640))
+        host.rootView = FocusHandoffSurface(controller: controller, width: width)
+        await settle()
+    }
+
+    /// Where a row's coloured ink is, its tag, in content coordinates.
+    private func tagSpan(of id: UUID) throws -> ClosedRange<CGFloat>? {
+        let all = try band(from: 0, to: try listWidth, of: id)
+        let coloured = all.columns.indices.filter { column in
+            all.columns[column].contains { pixel in (pixel.max() ?? 0) - (pixel.min() ?? 0) > 60 }
+        }
+        guard let first = coloured.first, let last = coloured.last else { return nil }
+        return (CGFloat(first) / all.scale)...(CGFloat(last + 1) / all.scale)
+    }
+
+    /// Where the `+`'s fade starts on a row of a list `width` points wide.
+    private func fadeStart(width: CGFloat) -> CGFloat {
+        width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap - Theme.addSubtaskFadeWidth
+    }
+
+    /// Whether a tag reaches into the `+`'s fade is found again whenever that changes: when
+    /// a resize moves the fade though the tag stays where it is, and when an edit of the
+    /// title moves the tag, the `+` showing before and after. A tag in the fade cannot be
+    /// clicked while the `+` shows; one clear of it can.
+    func testWhatTheFadeTakesFollowsAResizeAndATitleEdit() async throws {
+        let today = AppFixtures.date(2026, 9, 22)
+        let tagged = AppFixtures.task("write up the lab report quickly #school", dueAt: today, sortKey: 0)
+        try await remount([tagged])
+        let (narrow, wide): (CGFloat, CGFloat) = (420, 560)
+
+        func clickTag(expectingPage: Bool, _ message: String) async throws {
+            let span = try XCTUnwrap(try tagSpan(of: tagged.id), "the row has its tag")
+            try await hover(at: try titlePoint(of: tagged.id))
+            try await click(at: try point(x: span.upperBound - 6, contentY: try midY(of: tagged.id)))
+            XCTAssertEqual(controller.store.destination, expectingPage ? .page("school") : .today, message)
+            controller.perform(.show(.today))
+            try await leave(at: try point(x: 200, contentY: -40))
+        }
+
+        let atNarrow = try XCTUnwrap(try tagSpan(of: tagged.id))
+        XCTAssertGreaterThan(atNarrow.upperBound, fadeStart(width: narrow) + 4, "narrow, the tag reaches into the fade")
+        XCTAssertLessThan(atNarrow.upperBound, try listWidth - Theme.addSubtaskTrailingInset, "and is not cut short")
+
+        await resize(to: wide)
+        let atWide = try XCTUnwrap(try tagSpan(of: tagged.id))
+        XCTAssertEqual(atWide.lowerBound, atNarrow.lowerBound, accuracy: 0.5, "the tag itself does not move")
+        XCTAssertLessThan(atWide.upperBound, fadeStart(width: wide) - 4, "wide, it is clear of the fade")
+        try await clickTag(expectingPage: true, "made wider, a tag clear of the fade opens its page")
+
+        await resize(to: narrow)
+        try await clickTag(expectingPage: false, "made narrower, a tag in the fade cannot be clicked")
+
+        // Renamed while the `+` shows: a title long enough to carry the tag into the fade,
+        // then short enough to bring it out, at the wide width.
+        await resize(to: wide)
+        for (title, inFade) in [("write up the lab report quickly with all the enzyme figures #school", true), ("lab report #school", false)] {
+            try await hover(at: try titlePoint(of: tagged.id))
+            controller.beginInlineEdit(for: tagged.id)
+            controller.inlineEditText = title
+            controller.perform(.commitInlineEdit)
+            await settle()
+            XCTAssertEqual(controller.store.task(id: tagged.id)?.title, title)
+            let span = try XCTUnwrap(try tagSpan(of: tagged.id))
+            XCTAssertEqual(span.upperBound > fadeStart(width: wide), inFade, "\(title): the tag at \(span)")
+            try await click(at: try point(x: span.upperBound - 6, contentY: try midY(of: tagged.id)))
+            XCTAssertEqual(controller.store.destination, inFade ? .today : .page("school"),
+                           "\(title): renamed with the + showing, the tag \(inFade ? "in" : "clear of") the fade")
+            controller.perform(.show(.today))
+            try await leave(at: try point(x: 200, contentY: -40))
+        }
+    }
+
+    /// Not over a title being edited, whose caret would sit under the `+`'s fade; the
+    /// other rows still offer theirs, and the edited row's comes back once it is done.
+    func testNoPlusOverATitleBeingEdited() async throws {
+        let callRest = try pixels(around: try plusPoint(on: call.id))
+        let essayRest = try pixels(around: try plusPoint(on: essay.id))
+        controller.beginInlineEdit(for: call.id)
+        await settle()
+        XCTAssertEqual(controller.store.focus, .editing(taskID: call.id))
+        let editing = try pixels(around: try plusPoint(on: call.id))
+
+        try await hover(at: try titlePoint(of: call.id))
+        XCTAssertEqual(changed(editing, try pixels(around: try plusPoint(on: call.id))), 0, "no + over the title being edited")
+        try await move(to: try titlePoint(of: essay.id))
+        XCTAssertGreaterThan(changed(essayRest, try pixels(around: try plusPoint(on: essay.id))), 20, "another task's row has its +")
+        try await move(to: try titlePoint(of: call.id))
+        XCTAssertEqual(changed(editing, try pixels(around: try plusPoint(on: call.id))), 0, "and back over the edit, none")
+
+        controller.perform(.cancelInlineEdit)
+        await settle()
+        var moved = try titlePoint(of: call.id)
+        moved.x += 8
+        try await move(to: moved)
+        XCTAssertGreaterThan(changed(callRest, try pixels(around: try plusPoint(on: call.id))), 20, "done editing, the row has its + again")
     }
 
     // MARK: - The add row

@@ -321,14 +321,15 @@ enum Theme {
     /// How far the pointer travels before a press becomes a reorder rather than a click.
     static let dragMinimumDistance: CGFloat = 4
 
-    /// The 2 pt insertion indicator drawn between rows during a drag.
-    static let insertionIndicatorHeight: CGFloat = 2
-    static let insertionIndicatorRadius: CGFloat = 1
-
     /// How lifted the dragged row looks while it is in the air. It stays opaque, so the
     /// rows it passes over never show through its subtasks.
     static let dragShadowRadius: CGFloat = 8
-    static let dragShadowOpacity: Double = 0.18
+    /// Black at 18 % on the light list, and darker on the dark one, where 18 % left the
+    /// block's edges all but lost against a list almost its own colour.
+    static let dragShadowColor = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor.black.withAlphaComponent(isDark ? 0.6 : 0.18)
+    })
 
     /// Autoscroll starts when the pointer comes within this much of a viewport edge and
     /// ramps linearly to ``autoscrollMaxSpeed`` at the very edge.
@@ -466,6 +467,12 @@ enum Theme {
 
     /// Scrolling a keyboard-selected row back into view.
     static var revealAnimation: Animation { .easeOut(duration: 0.12) }
+
+    /// The rows parting for a dragged block, as its gap moves to where it would land.
+    static var dragGapAnimation: Animation { .snappy(duration: 0.18) }
+
+    /// A dropped block gliding the last few points into its gap, its shadow going with it.
+    static var dropAnimation: Animation { .snappy(duration: 0.16) }
 
     // MARK: - Coordinate spaces
 

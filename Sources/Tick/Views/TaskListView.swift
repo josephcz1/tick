@@ -318,7 +318,7 @@ struct TaskListView: View {
                 onSelectTag: onSelectTag,
                 onSelect: { select(task.id) },
                 onToggleComplete: { onTickOff(task.id) },
-                // Nor over its title's own edit, whose caret would go under the `+`'s fade.
+                // Nor while its title is being edited: the row is the edit's until it ends.
                 showsAddSubtask: !isLifted && drag == nil && hoveredTaskID == task.id && !hasAddRow
                     && focus.editingTaskID != task.id,
                 onHover: { inside in hover(task.id, inside: inside, isLifted: isLifted) },

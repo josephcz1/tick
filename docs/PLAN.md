@@ -570,9 +570,10 @@ There is no step count on a task's row, and the Today view shows a task as itsel
 
 ### Adding a subtask
 
-While the pointer is over an open task's row, a quiet `+` shows on it, at the same place on every task's row, just left of where its badge and date sit; it says `Add a subtask` when hovered.
-It takes no room from the row: while it shows, the end of a long title fades out before it, and while it is hidden the title has the whole row.
-It never shows on a subtask's row, which has no subtasks, nor while a row is being dragged, nor over a title being edited, whose caret would sit under the fade.
+While the pointer is over an open task's row, a quiet `+` shows on it, in a slot of its own at the row's right edge, after the date, whether or not the row has a date; it says `Add a subtask` when hovered.
+Every task's row keeps the slot, shown or not, so the `+` is at the same place on every row and the date column never moves when it appears.
+Nothing covers or fades the title, its tags or its notes icon, which can be clicked as ever while the `+` shows.
+It never shows on a subtask's row, which has no subtasks, nor while a row is being dragged, nor while its title is being edited, which has the row until the edit ends.
 Only the row under the pointer shows one: leaving the row or the window takes it away, and so does a scroll, since the rows move under a still pointer, until the pointer moves again.
 
 Clicking the `+` selects the task and opens an empty subtask row under its last subtask, or right under the task when it has none, holding the keyboard.
@@ -874,10 +875,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
-- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box drawn over the row and centred on it, at one x on every task's row: 4 pt left of the 29 pt a three-digit badge takes beside the date column, so no badge ever reaches it and it never moves between a row with a badge and one without.
-  It takes no width from the row; while it shows, the title, its tags and its notes icon fade out over 16 pt that end 4 pt before its box and are gone under it and past it, under the row's own background (the list's colour, and the selection's tint on a selected row) laid over them from clear to whole, and the `+`'s own tint shows above it.
-  A tag or the notes icon that reaches into the fade can then be neither clicked nor read by VoiceOver; one still fully drawn stays a link.
-  It never shows over a title being edited.
+- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box that is the last thing in every task's row: 6 pt after the date column, as a badge is 6 pt before it, and ending on the row's 12 pt gutter, as the checkbox starts on the leading one, so its hover tint sits 6 pt inside the selection.
+  Every task's row keeps that 24 pt slot whether or not the `+` shows, so the date column ends 36 pt from the row's edge on every row, hovered or not, dated or not.
+  It never shows while its title is being edited.
   Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
   It shows no selection; its task stays selected above it, and the block's hairline moves under it while it is open.
@@ -885,6 +885,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   It fills with the accent and a white check while its row fades away after the tick.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
+  It ends 36 pt from the row's right edge, before the `+`'s slot (`Theme.dateColumnTrailingInset`).
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
 - A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself.
@@ -892,6 +893,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below.
   They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do, which changes at once, as the footer's count does.
+  The count ends where the rows' dates do, 36 pt from the edge.
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow.
   The parse preview is a 5 pt rounded chip in accent at 9 %, inside the field at its trailing edge, so the capture bar is the field alone, 8 pt above and below it.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.

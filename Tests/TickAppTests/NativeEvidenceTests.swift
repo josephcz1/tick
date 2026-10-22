@@ -2586,7 +2586,7 @@ final class NativeEvidenceTests: XCTestCase {
         var call = AppFixtures.task("call mom", dueAt: today, sortKey: 2000)
         call.plannedFor = AppFixtures.date(2026, 9, 21)
         let pset = AppFixtures.task("math pset #school", dueAt: today, sortKey: 3000)
-        // Long enough to run on under the `+`'s place, and put off long enough for a
+        // Long enough to truncate before its badge and date, and put off long enough for a
         // two-digit badge.
         var report = AppFixtures.task("write up the chemistry lab report with every figure redrawn #school",
                                       dueAt: today, sortKey: 3500)
@@ -2646,7 +2646,7 @@ final class NativeEvidenceTests: XCTestCase {
         func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
         // One x on every task's row, whatever its badge.
         func plus(of id: UUID) throws -> NSPoint {
-            try windowPoint(x: document.bounds.width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize / 2, of: id)
+            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
         }
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func hover(at location: NSPoint, entering: Bool = false) async throws {
@@ -2676,10 +2676,10 @@ final class NativeEvidenceTests: XCTestCase {
 
         try await hover(at: try title(of: essay.id), entering: true)
         _ = try await frames("01-hover-task-with-subtasks")
-        // `call mom` was put off a day: its `+` is where the essay's is, left of the badge.
+        // `call mom` was put off a day: its `+` is where the essay's is, after the date.
         try await hover(at: try title(of: call.id))
         _ = try await frames("02-hover-task-with-a-badge-and-no-subtasks")
-        // The report's title runs on under the `+`'s place and fades out before it.
+        // The report's title truncates before its badge and date, untouched by the `+`.
         try await hover(at: try title(of: report.id))
         _ = try await frames("02b-hover-a-long-title")
 
@@ -2730,6 +2730,122 @@ final class NativeEvidenceTests: XCTestCase {
         let tickedText = try await frames("06-ticked-subtask-gone")
         XCTAssertTrue(tickedText.contains("problems 5 to 8"), tickedText)
         XCTAssertFalse(tickedText.contains("problems 1 to 4"), tickedText)
+    }
+
+    /// The hover `+` in its slot after the date column on every kind of task's row in the
+    /// Inbox: a date alone, a carry badge, tags, subtasks, a deadline's countdown, a long
+    /// title with notes, and no date with and without a tag; then a selected row, and the
+    /// pointer on the `+` itself, which tints its box; light and dark.
+    func testTheHoverPlusOnEveryKindOfRow() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("hover-plus")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let today = AppFixtures.date(2026, 9, 22)
+        let dated = AppFixtures.task("call mom", dueAt: today, sortKey: 1000)
+        var carried = AppFixtures.task("renew passport", dueAt: today, sortKey: 2000)
+        carried.plannedFor = AppFixtures.date(2026, 9, 10)
+        let tagged = AppFixtures.task("lab report #school #chem", dueAt: today, sortKey: 3000)
+        let essay = AppFixtures.task("history essay", dueAt: today, sortKey: 4000)
+        var long = AppFixtures.task("read the chapters on thermodynamics and answer every question at the end #school",
+                                    dueAt: today, sortKey: 5000)
+        long.notes = "pages 40 to 90"
+        var deadline = AppFixtures.task("physics problem set", sortKey: 6000)
+        deadline.deadlineAt = AppFixtures.date(2026, 9, 24)
+        let undated = AppFixtures.task("water the plants", sortKey: 7000)
+        let undatedTagged = AppFixtures.task("read Dune #reading", sortKey: 8000)
+        let (store, undo) = AppFixtures.store(tasks: [dated, carried, tagged, essay, long, deadline, undated, undatedTagged])
+        _ = undo
+        for title in ["outline", "find sources"] { store.addStep(to: essay.id, title: title) }
+        store.destination = .inbox
+        store.selectedTaskID = nil
+        store.focus = .browsing
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let height: CGFloat = 760
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth(sidebar: true), height: height),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, height: height, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+
+        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first {
+            $0.convert($0.bounds, to: nil).minX >= Theme.sidebarWidth
+        }, "the list scrolls")
+        let document = try XCTUnwrap(scrollView.documentView)
+        func windowPoint(x: CGFloat, of id: UUID) throws -> NSPoint {
+            let layout = ListLayout(blocks: store.groupedEntries().map {
+                SectionBlock(group: $0.group, entries: $0.entries, isCollapsed: false, isCollapsible: false, addRowTaskID: nil)
+            })
+            let frame = try XCTUnwrap(layout.frame(of: id))
+            XCTAssertLessThanOrEqual(frame.minY + frame.height, scrollView.contentView.bounds.maxY, "the row is on screen")
+            let y = frame.minY + frame.height / 2
+            return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
+        }
+        func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
+        func plus(of id: UUID) throws -> NSPoint {
+            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
+        }
+        let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+        }
+        func hover(at location: NSPoint, entering: Bool = false) async throws {
+            if entering {
+                host.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: location,
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                    userData: nil)))
+            }
+            host.mouseMoved(with: try mouse(.mouseMoved, at: location))
+            await settle(host)
+        }
+
+        // At rest, every row's date column ends at one x and no `+` shows.
+        _ = try await frames("00-at-rest")
+        let kinds: [(String, TickTask)] = [
+            ("01-dated", dated), ("02-carry-badge", carried), ("03-tags", tagged), ("04-with-subtasks", essay),
+            ("05-long-title-with-notes", long), ("06-deadline-countdown", deadline), ("07-undated", undated),
+            ("08-undated-with-a-tag", undatedTagged),
+        ]
+        for (index, (name, task)) in kinds.enumerated() {
+            try await hover(at: try title(of: task.id), entering: index == 0)
+            let text = try await frames(name)
+            let words = String(Tags.strippingTags(from: task.title).prefix(12))
+            XCTAssertTrue(text.contains(words), "\(name): \(words) is on screen: \(text)")
+        }
+
+        // A selected row hovered, and the pointer on its `+`, which tints the box behind it.
+        store.selectedTaskID = tagged.id
+        try await hover(at: try title(of: tagged.id))
+        _ = try await frames("09-selected-and-hovered")
+        try await hover(at: try plus(of: tagged.id))
+        _ = try await frames("10-pointer-on-the-plus")
+        store.selectedTaskID = nil
+        try await hover(at: try plus(of: undated.id))
+        _ = try await frames("11-pointer-on-an-undated-rows-plus")
     }
 
     /// Opens the real notes box on a row, types a link and an email into it the way the

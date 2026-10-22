@@ -1,14 +1,15 @@
 import SwiftUI
 import TickCore
 
-/// One 34 pt row: checkbox, title, carry badge, date column, and over them the `+` that
-/// adds a subtask.
+/// One 34 pt row: checkbox, title, carry badge, date column, and the `+` that adds a
+/// subtask in a slot of its own at the trailing edge.
 ///
 /// The row never changes height. Completing a task fades the row away (``TickAway``); no
 /// list shows a ticked-off task. The date cell is a real control at a fixed x on every
-/// row, including a row with no date, which shows a dim dash that is just as clickable. A task's subtasks are rows of their own
-/// under it (``SubtaskRowView``), and the `+` that shows while the pointer is over an open
-/// task opens an empty one under them (``SubtaskDraftRowView``).
+/// row, including a row with no date, which draws nothing there and is just as clickable.
+/// A task's subtasks are rows of their own under it (``SubtaskRowView``), and the `+` that
+/// shows while the pointer is over an open task opens an empty one under them
+/// (``SubtaskDraftRowView``).
 struct TaskRowView: View {
     let store: TaskStore
     let task: TickCore.Task
@@ -44,9 +45,8 @@ struct TaskRowView: View {
     let onToggleComplete: () -> Void
 
     /// `true` while the pointer is over this open task's row and nothing else is going on,
-    /// such as a drag or an edit of its title: the `+` shows, drawn over the end of the
-    /// title, which fades out under it. It takes no room in the row, so nothing moves when
-    /// it appears.
+    /// such as a drag or an edit of its title: the `+` shows in its slot after the date
+    /// column. The slot is kept whether or not it shows, so nothing moves when it appears.
     let showsAddSubtask: Bool
 
     /// The pointer came onto the row (`true`) or left it (`false`).
@@ -56,12 +56,6 @@ struct TaskRowView: View {
     let onAddSubtask: () -> Void
 
     @FocusState private var editFieldFocused: Bool
-
-    /// The tags and the notes icon that reach into where the title fades out for the `+`,
-    /// measured whether or not it shows. While it shows they can be neither clicked nor
-    /// read by VoiceOver, so a click on a faded `#school` selects the row rather than
-    /// opening a page the user cannot see.
-    @State private var partsInFade: Set<FadingPart> = []
 
     init(
         store: TaskStore,
@@ -102,24 +96,19 @@ struct TaskRowView: View {
             checkbox
                 .padding(.trailing, Theme.checkboxTrailingGap)
 
-            // The title and what follows it, which the `+` is drawn over: under it they
-            // fade out while it shows, and they have the whole row while it is hidden.
-            HStack(spacing: 0) {
-                title
-                    // Attached here, not to the list, so the arrow points at the task the
-                    // notes are about. Only one row can match `targetID`.
-                    .popover(
-                        isPresented: notesPopover.isPresented(for: task.id),
-                        arrowEdge: .bottom
-                    ) {
-                        notesPopover.content()
-                    }
+            title
+                // Attached here, not to the list, so the arrow points at the task the
+                // notes are about. Only one row can match `targetID`.
+                .popover(
+                    isPresented: notesPopover.isPresented(for: task.id),
+                    arrowEdge: .bottom
+                ) {
+                    notesPopover.content()
+                }
 
-                tagLabels
+            tagLabels
 
-                notesIcon
-            }
-            .overlay { AddSubtaskFade(isShown: showsAddSubtask, isSelected: isSelected) }
+            notesIcon
 
             Spacer(minLength: Theme.carryTrailingGap)
 
@@ -127,18 +116,16 @@ struct TaskRowView: View {
             badge(shown.badge)
 
             dateCell(shown)
+
+            // Its own slot, kept on every task's row whether or not it shows, so the `+`
+            // is at one x on every row and the date column never moves when it appears.
+            AddSubtaskButton(isShown: showsAddSubtask, action: onAddSubtask)
+                .padding(.leading, Theme.addSubtaskLeadingGap)
         }
         .padding(.leading, Theme.rowLeadingPadding)
         .padding(.trailing, Theme.rowTrailingPadding)
         .frame(height: Theme.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .coordinateSpace(.named(Theme.taskRowCoordinateSpace))
-        // Over the row rather than in it, at one x on every row whatever its badge, so it
-        // takes no width from the title and never moves.
-        .overlay(alignment: .trailing) {
-            AddSubtaskButton(isShown: showsAddSubtask, action: onAddSubtask)
-                .padding(.trailing, Theme.addSubtaskTrailingInset)
-        }
         .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }
         .overlay(alignment: .bottom) { RowSeparator(isShown: showsSeparator) }
         .contentShape(Rectangle())
@@ -218,7 +205,6 @@ struct TaskRowView: View {
                         color: Theme.tagColor(slot: store.tagColors.slot(for: tag)),
                         onSelect: { onSelectTag(tag) }
                     )
-                    .modifier(fadeReach(.tag(tag)))
                 }
             }
             .fixedSize()
@@ -243,22 +229,9 @@ struct TaskRowView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .modifier(fadeReach(.notes))
             .padding(.leading, Theme.notesIconLeadingGap)
             .help(task.notes ?? "")
             .accessibilityLabel("Notes")
-        }
-    }
-
-    /// Keeps a tag label or the notes icon out of reach while the `+` shows and it reaches
-    /// into the fade. See ``partsInFade``.
-    private func fadeReach(_ part: FadingPart) -> AddSubtaskFade.Reach {
-        AddSubtaskFade.Reach(isOutOfReach: showsAddSubtask && partsInFade.contains(part)) { reaches in
-            if reaches {
-                partsInFade.insert(part)
-            } else {
-                partsInFade.remove(part)
-            }
         }
     }
 
@@ -385,10 +358,10 @@ struct TaskRowView: View {
 
 // MARK: - Add a subtask
 
-/// The quiet `+` that opens an empty subtask row under a task, drawn over the row while
-/// the pointer is over an open task. It sits at one x on every task's row, just left of
-/// the room the widest badge takes, so a badge never reaches it and it never moves from
-/// row to row; it takes no width from the row, so nothing moves when it appears.
+/// The quiet `+` that opens an empty subtask row under a task, shown while the pointer is
+/// over an open task. It sits in a slot of its own at the row's trailing edge, after the
+/// date column, which every task's row keeps whether or not it shows, so it is at one x
+/// on every row, dated or not, and nothing moves when it appears.
 /// Hovering the `+` itself tints a box in behind it, as a tag label's does.
 struct AddSubtaskButton: View {
     /// Drawn and clickable: the pointer is over the row. VoiceOver, which never hovers,
@@ -417,96 +390,6 @@ struct AddSubtaskButton: View {
         // No tooltip from a `+` that is not there.
         .help(isShown ? "Add a subtask" : "")
         .accessibilityLabel("Add a subtask")
-    }
-}
-
-/// A part of a task's row the `+` can fade out: one of its tag labels, or its notes icon.
-private enum FadingPart: Hashable {
-    case tag(String)
-    case notes
-}
-
-/// The fade over the end of a task's title, its tags and its notes icon while the `+`
-/// shows: they fade out over 16 pt that end 4 pt before the `+`'s box, and are gone from
-/// there to the row's end, so a long title never runs into the glyph or out the other
-/// side of it.
-///
-/// It is the row's own background, the list's colour and the selection's tint when the row
-/// is selected, drawn over them from clear to whole, so the title fades into exactly what
-/// is behind it. Laid over them rather than masking them, it leaves the views under it
-/// as they are while it comes and goes: nothing moves, nothing is rebuilt, and a drag, a
-/// field or a popover begun on them carries on. It is drawn only while the `+` shows, so
-/// it costs nothing on every other row; its own gradient is the one mask, on one row. The
-/// `+`, drawn over the whole row, keeps its hover tint above it.
-///
-/// The fade's place is counted from the row's trailing edge, found through the row's
-/// coordinate space, since the title's region ends wherever the row's badge begins.
-struct AddSubtaskFade: View {
-    let isShown: Bool
-    let isSelected: Bool
-
-    /// Where the title is gone, a little before the `+`'s box, for a row whose trailing
-    /// edge is at `rowMaxX`, in the same coordinates.
-    nonisolated static func end(rowMaxX: CGFloat) -> CGFloat {
-        rowMaxX - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap
-    }
-
-    /// Where the title starts to fade.
-    nonisolated static func start(rowMaxX: CGFloat) -> CGFloat {
-        end(rowMaxX: rowMaxX) - Theme.addSubtaskFadeWidth
-    }
-
-    /// `true` when the view `proxy` measures reaches past where the fade starts, so the
-    /// `+` showing would fade it out at least in part. `false` outside a task's row.
-    nonisolated static func reachesFade(_ proxy: GeometryProxy) -> Bool {
-        guard let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) else { return false }
-        return proxy.size.width > start(rowMaxX: row.maxX)
-    }
-
-    var body: some View {
-        if isShown {
-            GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let row = proxy.bounds(of: .named(Theme.taskRowCoordinateSpace)) ?? CGRect(origin: .zero, size: proxy.size)
-                ZStack {
-                    Theme.listBackground
-                    if isSelected { Theme.accent.opacity(Theme.selectionOpacity) }
-                }
-                .mask {
-                    // Unit points beyond 0...1 carry the end colours on, so a region that
-                    // ends before the fade is untouched and one that starts after it is
-                    // covered whole.
-                    LinearGradient(
-                        colors: [.clear, .black],
-                        startPoint: UnitPoint(x: Self.start(rowMaxX: row.maxX) / width, y: 0.5),
-                        endPoint: UnitPoint(x: Self.end(rowMaxX: row.maxX) / width, y: 0.5)
-                    )
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-
-    /// A tag label or the notes icon, which reports whether it reaches into the fade and,
-    /// while the `+` shows and it does, can be neither clicked nor read by VoiceOver.
-    /// Only the part of the row still fully drawn stays interactive.
-    ///
-    /// `nonisolated`, as every modifier here whose body SwiftUI may ask for while an
-    /// animation runs (see ``TickAway``): its row can be fading away.
-    struct Reach: ViewModifier {
-        let isOutOfReach: Bool
-        /// Called from `onGeometryChange`'s action, which runs on the main thread.
-        let onChange: @MainActor (Bool) -> Void
-
-        nonisolated func body(content: Content) -> some View {
-            content
-                .onGeometryChange(for: Bool.self, of: AddSubtaskFade.reachesFade) { reaches in
-                    MainActor.assumeIsolated { onChange(reaches) }
-                }
-                .allowsHitTesting(!isOutOfReach)
-                .accessibilityHidden(isOutOfReach)
-        }
     }
 }
 

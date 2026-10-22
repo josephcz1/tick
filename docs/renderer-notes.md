@@ -154,7 +154,7 @@ The duplication is small, it lives in one initialiser, and `Theme` is the single
   A block whose row is deleted or leaves the list mid-glide is let go at once, so it cannot hide its row if Undo brings it back.
   The glide is an implicit animation of an `Animatable` progress, so a window drawn without animation lands it at once, and the block is taken away when the progress arrives rather than on a completion callback that might never come.
 - Nothing a drag may have begun on is rebuilt mid-gesture: a mask wrapped in an `if` around a row's title, toggled when the drag started and hid the `+`, rebuilt the title and the drag never ended.
-  The `+`'s fade is an overlay for that reason.
+  So the `+` comes and goes by its opacity in a slot every task's row keeps, and nothing is wrapped around a title in an `if`.
 - `DragGesture` has no cancellation callback, and autoscroll can carry the dragged row out of the `LazyVStack`'s realised range, which destroys the view that owns the gesture. The row's `onDisappear` ends the drag for exactly that case; without it `drag` would stay non-nil, the list would freeze on its snapshot and the day roll would be deferred for the rest of the session.
 
 ## What would make me switch to `NSTableView`
@@ -181,7 +181,7 @@ Under Reduce Motion every one of these is `nil`, the roll's included.
 No row is kept on screen after its tick and no timer waits on it, so the list never holds a row the store has let go, and a drag's snapshot or `Up` / `Down` never meets one.
 `TickAway.body` is `nonisolated`: SwiftUI asks a transition for its body on its render thread while an animation runs, and a main-actor body traps there on Swift 6's isolation check.
 The evidence run's two windows crashed on the first tick until it was; `TickAwayTests` holds it at compile time, since a test window never draws on that thread.
-So are the bodies of the list's modifiers that can run under an animation, `LandingGlide`, `WaitsForTheFade` and the row's `AddSubtaskFade.Reach`, their callbacks typed `@MainActor` and called through `MainActor.assumeIsolated` from actions that run on the main thread.
+So are the bodies of the list's modifiers that can run under an animation, `LandingGlide` and `WaitsForTheFade`, the glide's callback typed `@MainActor` and called through `MainActor.assumeIsolated` from an action that runs on the main thread.
 The custom `Layout`s and `Shape` (`CaptureLineLayout`, `StudyCalloutPlacement`, `StudyHatching`) need nothing: those protocols' requirements are `nonisolated`, so the compiler already holds them to it.
 The header's count changes at once, as the footer's does, or the old number and the new are drawn over each other while the row fades.
 `TickAwayTests` judges the fade frame by frame in a mounted window with animations on: the title's ink between full and gone over several frames, the checkbox in the accent while it fades, the rows below through the positions between, and none of that under Reduce Motion.

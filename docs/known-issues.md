@@ -30,6 +30,14 @@ It is covered by tests and `NativeEvidenceTests` snapshots, light and dark, but 
 - Text with no date words typed into Today lands on today; typed into the Inbox or a page it has no date and goes under the Inbox's No date, and the Study view has no capture bar.
 - A drag's start in the Inbox at 5,000 tasks costs about 3.4 sorts against a bound of 5, more than in Today because the Inbox shows every task; see [performance-contract.md](performance-contract.md).
 
+## The subtask `+` at the right edge, open before it ships
+
+The `+` that adds a subtask now sits in a slot of its own after the date column on every task's row, and the title's fade under it is gone ([One Clock](plans/2026-10-22-one-clock.md), slice 1).
+It is covered by tests in a mounted window and by `NativeEvidenceTests` frames of every kind of row hovered, light and dark, but no one has hovered a row by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
+
+- Every task's row keeps the `+`'s 24 pt slot whether or not it shows, so at the 420 pt minimum width a title has 24 pt less room before it truncates than in build 90.
+- While a list scrolls, macOS draws its overlay scroller 2 to 9 pt from the window's right edge, just past the `+`'s box, which ends 12 pt from it; the two never overlap in the tests, but a scroller widened by hovering it may reach the box's hover tint.
+
 ## The study timer, open before it ships
 
 The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests and `NativeEvidenceTests` snapshots, but no one has timed real study with it yet; that is Joseph's verdict on `Tick Preview.app`.

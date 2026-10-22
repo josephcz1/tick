@@ -67,7 +67,8 @@ struct SectionHeaderView: View {
 
             Spacer(minLength: Theme.carryTrailingGap)
 
-            // Right-aligned in a date-column-wide box, so counts line up with dates.
+            // Right-aligned in a date-column-wide box that ends where a task's date
+            // column does, short of the `+`'s slot, so counts line up with dates.
             // An empty section says nothing rather than "0".
             Text(count > 0 ? count.formatted(.number) : "")
                 .font(.system(size: Theme.sectionHeaderFontSize))
@@ -79,7 +80,7 @@ struct SectionHeaderView: View {
                 .animation(nil, value: count)
         }
         .padding(.leading, Theme.rowLeadingPadding)
-        .padding(.trailing, Theme.rowTrailingPadding)
+        .padding(.trailing, Theme.dateColumnTrailingInset)
         .frame(height: Theme.sectionHeaderContentHeight)
         .padding(.top, Theme.sectionHeaderTopPadding)
         .padding(.bottom, Theme.sectionHeaderBottomPadding)

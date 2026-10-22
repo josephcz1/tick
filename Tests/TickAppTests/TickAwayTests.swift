@@ -248,7 +248,7 @@ final class TickAwayTests: XCTestCase {
 
         // The header's count, right of everything else in the header.
         func count() throws -> [[Int]] {
-            try pixels(x: 420 - Theme.rowTrailingPadding - 24, width: 24, contentY: header / 2 + 4, height: header - 8).pixels
+            try pixels(x: 420 - Theme.dateColumnTrailingInset - 24, width: 24, contentY: header / 2 + 4, height: header - 8).pixels
         }
         let four = try count()
 
@@ -494,7 +494,7 @@ final class TickAwayTests: XCTestCase {
         _ = try await frames(for: .milliseconds(300)) { () }
         // The Inbox: Today's header and call mom, then No date's header and pay rent.
         let undatedY = header + row + header + row / 2
-        let columnX = 420 - Theme.rowTrailingPadding - Theme.dateColumnWidth
+        let columnX = 420 - Theme.dateColumnTrailingInset - Theme.dateColumnWidth
         let column = try pixels(x: columnX, width: Theme.dateColumnWidth, contentY: undatedY, height: row - 8)
         let darkest = column.pixels.map { $0.min() ?? 255 }.min() ?? 255
         XCTAssertGreaterThan(darkest, 245, "nothing drawn in pay rent's date column")
@@ -507,7 +507,7 @@ final class TickAwayTests: XCTestCase {
         XCTAssertGreaterThan(lastInk, Theme.dateColumnWidth - 3, "Today ends at the column's right edge")
 
         // Near the row's top edge: the column is the row's full height, empty or not.
-        let location = try point(x: 420 - Theme.rowTrailingPadding - 8, contentY: undatedY - row / 2 + 3)
+        let location = try point(x: 420 - Theme.dateColumnTrailingInset - 8, contentY: undatedY - row / 2 + 3)
         let target = try XCTUnwrap(host.hitTest(host.convert(location, from: nil)), "the empty column is under the pointer")
         target.mouseDown(with: try mouse(.leftMouseDown, at: location))
         target.mouseUp(with: try mouse(.leftMouseUp, at: location))
@@ -566,13 +566,11 @@ nonisolated private func tickAwayBodyOffTheMainActor(_ transition: TickAway, _ c
 
 /// Compiles only while the list's modifiers that can run under an animation have
 /// `nonisolated` bodies, for the reason ``tickAwayBodyOffTheMainActor(_:_:)`` gives: the
-/// landing glide is animatable, and the other two sit on rows that fade away.
+/// landing glide is animatable, and the rows that wait sit beside rows that fade away.
 nonisolated private func modifierBodiesOffTheMainActor(
     _ glide: LandingGlide, _ glideContent: LandingGlide.Content,
-    _ reach: AddSubtaskFade.Reach, _ reachContent: AddSubtaskFade.Reach.Content,
     _ wait: WaitsForTheFade, _ waitContent: WaitsForTheFade.Content
 ) {
     _ = glide.body(content: glideContent)
-    _ = reach.body(content: reachContent)
     _ = wait.body(content: waitContent)
 }

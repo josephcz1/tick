@@ -56,7 +56,8 @@ enum Theme {
     /// Left gutter before the checkbox. Chosen so the title lands on ``separatorInset``.
     static let rowLeadingPadding: CGFloat = 12
 
-    /// Right gutter after the date column.
+    /// Right gutter at a row's end, mirroring the leading one. A task's row ends with the
+    /// `+`'s slot after its date column (``dateColumnTrailingInset``).
     static let rowTrailingPadding: CGFloat = 12
 
     /// The title's point size. Not in the spec; the macOS control size for a list row.
@@ -227,35 +228,23 @@ enum Theme {
     // MARK: - Adding a subtask
 
     /// The `+` on an open task's row while the pointer is over it: a secondary glyph in an
-    /// 18 pt box drawn over the row, at one x on every task's row, just left of where the
-    /// widest carry or deadline badge would sit, so no badge ever reaches it and it never
-    /// moves from row to row. It takes no width from the row: while it shows, the end of
-    /// the title under it fades out, and while it is hidden the title has the whole row.
-    /// Hovering the `+` tints its box like a key cap.
+    /// 18 pt box in a slot of its own at the row's trailing edge, after the date column.
+    /// Every task's row keeps the slot, shown or not, dated or not, so the `+` is at one x
+    /// on every row and the date column never moves when it appears. Hovering the `+` tints
+    /// its box like a key cap.
     static let addSubtaskSymbol = "plus"
     static let addSubtaskButtonSize: CGFloat = 18
     static let addSubtaskGlyphSize: CGFloat = 11
     static let addSubtaskHoverOpacity: Double = keyCapFillOpacity
 
-    /// The room the `+` leaves for a badge: a three-digit one, 999 days, measures 28.9 pt
-    /// in the badge's 10.5 pt semibold figures and its padding.
-    static let addSubtaskBadgeClearance: CGFloat = 29
+    /// Between the date column and the `+`'s box: the gap a badge keeps from the date.
+    static let addSubtaskLeadingGap: CGFloat = carryTrailingGap
 
-    /// Between the `+`'s box and the room it leaves for a badge.
-    static let addSubtaskBadgeGap: CGFloat = 4
-
-    /// From the row's trailing edge to the `+`'s box: the gutter, the date column, the
-    /// badge's gap to it, the room for a badge and the gap to that.
-    static let addSubtaskTrailingInset: CGFloat = rowTrailingPadding + dateColumnWidth + carryTrailingGap
-        + addSubtaskBadgeClearance + addSubtaskBadgeGap
-
-    /// How far a title under the `+` takes to fade to nothing, and the clear air it then
-    /// leaves before the `+`'s box, so the last faded letters never crowd the glyph.
-    static let addSubtaskFadeWidth: CGFloat = 16
-    static let addSubtaskFadeGap: CGFloat = 4
-
-    /// The coordinate space of one task's row, which the title's fade is placed in.
-    static let taskRowCoordinateSpace = "tick.taskRow"
+    /// From the row's trailing edge to the date column's right edge, the same on every
+    /// task's row: the gutter, the `+`'s box and the gap before it. The box ends on the
+    /// gutter as a checkbox starts on the leading one, so its hover tint sits as far inside
+    /// the selection. A header's count ends here too.
+    static let dateColumnTrailingInset: CGFloat = rowTrailingPadding + addSubtaskButtonSize + addSubtaskLeadingGap
 
     /// The add row's checkbox ring, fainter than a subtask's until it is one.
     static let subtaskDraftRingOpacity: Double = 0.5

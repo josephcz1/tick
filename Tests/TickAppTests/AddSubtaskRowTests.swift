@@ -117,12 +117,13 @@ final class AddSubtaskRowTests: XCTestCase {
         get throws { try XCTUnwrap(try scrollView.documentView).bounds.width }
     }
 
-    /// Where the `+`'s box starts, in content coordinates: one x on every task's row.
+    /// Where the `+`'s box starts, in content coordinates: one x on every task's row, in
+    /// its slot after the date column.
     private var plusMinX: CGFloat {
-        get throws { try listWidth - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize }
+        get throws { try listWidth - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize }
     }
 
-    /// Where a task's `+` is drawn: at one x on every row, left of the room for a badge.
+    /// Where a task's `+` is drawn: at one x on every row, after the date column.
     private func plusPoint(on id: UUID) throws -> NSPoint {
         try point(x: try plusMinX + Theme.addSubtaskButtonSize / 2, contentY: midY(of: id))
     }
@@ -176,11 +177,15 @@ final class AddSubtaskRowTests: XCTestCase {
         await settle()
     }
 
-    /// The brightness of every pixel in a box around `location`, as the window draws it.
+    /// The brightness of every pixel in a box around `location`, as the window draws it:
+    /// the `+`'s glyph and a little air above and below. No wider, since the `+` sits at
+    /// the row's trailing edge, and the overlay scroller a scroll shows is drawn 2 to 9 pt
+    /// from it, just past the `+`'s box.
     private func pixels(around location: NSPoint) throws -> [Int] {
         let local = host.convert(location, from: nil)
-        let half = Theme.addSubtaskButtonSize / 2 + 2
-        let rect = NSRect(x: local.x - half, y: local.y - half, width: half * 2, height: half * 2)
+        let halfWidth = Theme.addSubtaskButtonSize / 2 - 2
+        let halfHeight = Theme.addSubtaskButtonSize / 2 + 2
+        let rect = NSRect(x: local.x - halfWidth, y: local.y - halfHeight, width: halfWidth * 2, height: halfHeight * 2)
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
         host.cacheDisplay(in: rect, to: bitmap)
         var values: [Int] = []
@@ -254,7 +259,11 @@ final class AddSubtaskRowTests: XCTestCase {
     }
 
     private func band(from minX: CGFloat, to maxX: CGFloat, of id: UUID) throws -> Band {
-        let topLeft = host.convert(try point(x: minX, contentY: try midY(of: id)), from: nil)
+        try band(from: minX, to: maxX, contentY: try midY(of: id))
+    }
+
+    private func band(from minX: CGFloat, to maxX: CGFloat, contentY y: CGFloat) throws -> Band {
+        let topLeft = host.convert(try point(x: minX, contentY: y), from: nil)
         let rect = NSRect(x: topLeft.x, y: topLeft.y - 10, width: maxX - minX, height: 20)
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
         host.cacheDisplay(in: rect, to: bitmap)
@@ -405,102 +414,127 @@ final class AddSubtaskRowTests: XCTestCase {
         XCTAssertGreaterThan(changed(rest, try pixels(around: try plusPoint(on: errand.id))), 20, "the + is back once the drag is over")
     }
 
-    /// The `+` takes no room in the row: it is drawn at one x on every task's row, with a
-    /// badge or without one, a three-digit badge included, and never touches the badge.
-    func testThePlusSitsAtOneXOnEveryTaskRowClearOfItsBadge() async throws {
-        let today = AppFixtures.date(2026, 9, 22)
-        let plain = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
-        var putOff = AppFixtures.task("pay rent", dueAt: today, sortKey: SortKey.gap)
-        putOff.plannedFor = AppFixtures.date(2026, 9, 19)
-        var longPutOff = AppFixtures.task("renew passport", dueAt: today, sortKey: SortKey.gap * 2)
-        longPutOff.plannedFor = AppFixtures.date(2026, 5, 25)
-        try await remount([plain, putOff, longPutOff])
-        XCTAssertEqual(controller.store.carriedDays(for: putOff), 3)
-        XCTAssertEqual(controller.store.carriedDays(for: longPutOff), 120, "a three-digit badge, the widest the + leaves room for")
+    /// Where the date column ends, in content coordinates: one x on every task's row, left
+    /// of the `+`'s slot and its gap.
+    private var dateMaxX: CGFloat {
+        get throws { try listWidth - Theme.dateColumnTrailingInset }
+    }
 
-        // From just left of the `+`'s place to the date column: the `+` and any badge.
-        let minX = try plusMinX - 4
-        let maxX = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth
+    /// The span, in content coordinates, of a band's columns where some pixel is inked:
+    /// more than `threshold` from the band's first column in some channel.
+    private func inkSpan(of band: Band, threshold: Int = 40) -> ClosedRange<CGFloat>? {
+        let background = band.columns.first?[band.columns[0].count / 2] ?? [255, 255, 255]
+        let inked = band.columns.indices.filter { column in
+            band.columns[column].contains { pixel in zip(pixel, background).contains { abs($0 - $1) > threshold } }
+        }
+        guard let first = inked.first, let last = inked.last else { return nil }
+        return (band.minX + CGFloat(first) / band.scale)...(band.minX + CGFloat(last + 1) / band.scale)
+    }
+
+    /// Today's rows of every kind, and No date's, in the Inbox: a date alone, a three-digit
+    /// carry badge, tags, subtasks, and no date with and without a tag.
+    private func mountEveryKindOfRow() async throws -> (dated: TickTask, badge: TickTask, tagged: TickTask,
+                                                         withSubtasks: TickTask, undated: TickTask, undatedTagged: TickTask) {
+        let today = AppFixtures.date(2026, 9, 22)
+        let dated = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
+        var badge = AppFixtures.task("renew passport", dueAt: today, sortKey: SortKey.gap)
+        badge.plannedFor = AppFixtures.date(2026, 5, 25)
+        let tagged = AppFixtures.task("lab report #school #chem", dueAt: today, sortKey: SortKey.gap * 2)
+        let withSubtasks = AppFixtures.task("history essay", dueAt: today, sortKey: SortKey.gap * 3)
+        let undated = AppFixtures.task("water the plants", sortKey: SortKey.gap * 4)
+        let undatedTagged = AppFixtures.task("read Dune #reading", sortKey: SortKey.gap * 5)
+        try await remount([dated, badge, tagged, withSubtasks, undated, undatedTagged])
+        controller.store.addStep(to: withSubtasks.id, title: "find sources")
+        controller.perform(.show(.inbox))
+        controller.store.selectedTaskID = nil
+        undo?.removeAllActions()
+        await settle()
+        XCTAssertEqual(controller.store.carriedDays(for: badge), 120, "a three-digit badge, the widest a row shows")
+        for task in [dated, badge, tagged, withSubtasks, undated, undatedTagged] {
+            XCTAssertTrue(try isOnScreen(task.id), "\(task.title) is on screen")
+        }
+        XCTAssertNil(controller.store.task(id: undated.id)?.dueAt)
+        return (dated, badge, tagged, withSubtasks, undated, undatedTagged)
+    }
+
+    /// The `+` sits in its slot after the date column at one x on every kind of task's row:
+    /// with a date or none, with a badge, with tags, with subtasks. Nothing else in the row
+    /// changes when it shows.
+    func testThePlusSitsAtOneXAfterTheDateOnEveryKindOfTaskRow() async throws {
+        let rows = try await mountEveryKindOfRow()
+        let kinds: [(String, UUID)] = [("dated", rows.dated.id), ("badge", rows.badge.id), ("tags", rows.tagged.id),
+                                       ("subtasks", rows.withSubtasks.id), ("undated", rows.undated.id),
+                                       ("undated with a tag", rows.undatedTagged.id)]
+        // From the row's leading edge to its trailing edge: anything that changes.
+        let width = try listWidth
         var spans: [ClosedRange<CGFloat>] = []
-        let plainRest = try band(from: minX, to: maxX, of: plain.id)
-        for (index, id) in [plain.id, putOff.id, longPutOff.id].enumerated() {
-            let rest = try band(from: minX, to: maxX, of: id)
+        for (index, (kind, id)) in kinds.enumerated() {
+            let rest = try band(from: 0, to: width, of: id)
             if index == 0 {
                 try await hover(at: try titlePoint(of: id))
             } else {
                 try await move(to: try titlePoint(of: id))
             }
-            let span = try XCTUnwrap(try band(from: minX, to: maxX, of: id).changedSpan(from: rest), "the + shows")
-            XCTAssertGreaterThanOrEqual(span.lowerBound, try plusMinX, "inside its box")
-            XCTAssertLessThanOrEqual(span.upperBound, try plusMinX + Theme.addSubtaskButtonSize)
+            let span = try XCTUnwrap(try band(from: 0, to: width, of: id).changedSpan(from: rest), "\(kind): the + shows")
+            XCTAssertGreaterThanOrEqual(span.lowerBound, try plusMinX, "\(kind): only the +'s box changes")
+            XCTAssertLessThanOrEqual(span.upperBound, try plusMinX + Theme.addSubtaskButtonSize, "\(kind)")
             spans.append(span)
-            if index > 0 {
-                // Its box at the faintest: a day's pale yellow on white.
-                let badge = try XCTUnwrap(rest.changedSpan(from: plainRest, threshold: 4), "the row has its badge")
-                XCTAssertGreaterThanOrEqual(badge.lowerBound - span.upperBound, 4, "the + keeps clear of a \(index == 1 ? "one" : "three")-digit badge")
-            }
         }
-        for span in spans.dropFirst() {
-            XCTAssertEqual(span.lowerBound, spans[0].lowerBound, accuracy: 0.5, "the + is at one x with or without a badge")
-            XCTAssertEqual(span.upperBound, spans[0].upperBound, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(try plusMinX - (try dateMaxX), Theme.addSubtaskLeadingGap, "the slot is after the date column")
+        let glyph = try XCTUnwrap(spans.first)
+        XCTAssertEqual((glyph.lowerBound + glyph.upperBound) / 2, try plusMinX + Theme.addSubtaskButtonSize / 2, accuracy: 0.5,
+                       "the glyph is centred in its box, which ends on the row's gutter")
+        for (span, kind) in zip(spans, kinds.map(\.0)).dropFirst() {
+            XCTAssertEqual(span.lowerBound, spans[0].lowerBound, accuracy: 0.5, "\(kind): the + is at one x on every row")
+            XCTAssertEqual(span.upperBound, spans[0].upperBound, accuracy: 0.5, "\(kind)")
         }
     }
 
-    /// A title runs on under the `+`'s place while it is hidden, and while it shows, the
-    /// title fades out a little before its box and is gone from there, under it and past
-    /// it, selected or not, into exactly the row's own background: the list's colour, and
-    /// the selection's tint on a selected row.
-    func testALongTitleHasTheWholeRowAndFadesOutUnderThePlus() async throws {
-        let today = AppFixtures.date(2026, 9, 22)
-        let short = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
-        let long = AppFixtures.task("write up the lab report with every figure redrawn and the discussion rewritten",
-                                    dueAt: today, sortKey: SortKey.gap)
-        try await remount([short, long])
-
-        let fadeStart = try plusMinX - Theme.addSubtaskFadeGap - Theme.addSubtaskFadeWidth
-        let dateMinX = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth
-        // From where the title must be gone to the date column.
-        let goneX = try plusMinX - Theme.addSubtaskFadeGap
-        let shortRest = try band(from: goneX, to: dateMinX, of: short.id)
-        let longRest = try band(from: goneX, to: dateMinX, of: long.id)
-        let titleRest = try band(from: Theme.separatorInset, to: fadeStart - 1, of: long.id)
-        XCTAssertNotNil(longRest.changedSpan(from: shortRest), "hidden, the + leaves the title the whole row")
-
-        for selected in [false, true] {
-            controller.store.selectedTaskID = selected ? short.id : nil
-            await settle()
-            // Either side of the `+`'s box, on a short row with the pointer away: the row's
-            // background alone, which is what the fade must leave where it takes a title.
-            let plusMaxX = try plusMinX + Theme.addSubtaskButtonSize
-            let beforePlus = try band(from: goneX, to: try plusMinX, of: short.id)
-            let pastPlus = try band(from: plusMaxX, to: dateMinX, of: short.id)
-            try await hover(at: try titlePoint(of: short.id))
-            let shortHovered = try band(from: goneX, to: dateMinX, of: short.id)
-            controller.store.selectedTaskID = selected ? long.id : nil
-            await settle()
-            try await move(to: try titlePoint(of: long.id))
-            let longHovered = try band(from: goneX, to: dateMinX, of: long.id)
-            XCTAssertNil(longHovered.changedSpan(from: shortHovered),
-                         "selected: \(selected): from just before the + on, the long row shows only the +, as a short one does")
-            XCTAssertNil(try band(from: goneX, to: try plusMinX, of: long.id).changedSpan(from: beforePlus, threshold: 6),
-                         "selected: \(selected): the title is gone into the row's own background")
-            XCTAssertNil(try band(from: plusMaxX, to: dateMinX, of: long.id).changedSpan(from: pastPlus, threshold: 6),
-                         "selected: \(selected): under and past the + too")
-            if !selected {
-                XCTAssertNil(try band(from: Theme.separatorInset, to: fadeStart - 1, of: long.id).changedSpan(from: titleRest),
-                             "before the fade the title is as it was: the + takes no room from it")
-            }
+    /// Every dated row's date ends at one x, hovered or not, a badge, tags or subtasks
+    /// beside it or none, and a header's count ends there too; an undated row's empty date
+    /// cell reaches that x and opens the date popover there.
+    func testTheDateColumnEndsAtOneXOnEveryRowHoveredOrNot() async throws {
+        let rows = try await mountEveryKindOfRow()
+        let maxX = try dateMaxX
+        // The date column and the `+`'s slot after it.
+        let from = maxX - Theme.dateColumnWidth
+        let to = try listWidth
+        func dateEnd(of id: UUID, _ kind: String) throws -> CGFloat {
+            // Left of the `+`'s box, so a `+` showing is not taken for the date.
+            let span = try XCTUnwrap(inkSpan(of: try band(from: from, to: try plusMinX, of: id)), "\(kind) shows its date")
+            return span.upperBound
+        }
+        let dated: [(String, UUID)] = [("dated", rows.dated.id), ("badge", rows.badge.id), ("tags", rows.tagged.id),
+                                       ("subtasks", rows.withSubtasks.id)]
+        for (kind, id) in dated {
+            let rest = try dateEnd(of: id, kind)
+            XCTAssertEqual(rest, maxX, accuracy: 1.5, "\(kind): the date ends at the column's right edge")
+            try await hover(at: try titlePoint(of: id))
+            XCTAssertNotNil(inkSpan(of: try band(from: try plusMinX, to: to, of: id)), "\(kind): its + shows")
+            XCTAssertEqual(try dateEnd(of: id, kind), rest, accuracy: 0.25, "\(kind): hovered, the date stays where it was")
             try await leave(at: try point(x: 200, contentY: -40))
         }
+
+        // The Inbox's first header, Today's, counts its rows at the dates' right edge.
+        let count = try XCTUnwrap(inkSpan(of: try band(from: from, to: to,
+                                                       contentY: Theme.sectionHeaderTopPadding + Theme.sectionHeaderContentHeight / 2)),
+                                  "the header shows its count")
+        XCTAssertEqual(count.upperBound, maxX, accuracy: 1.5, "a header's count ends where the dates do")
+
+        // No date draws nothing in its column, which still reaches the same edge.
+        XCTAssertNil(inkSpan(of: try band(from: from, to: to, of: rows.undated.id)), "nothing drawn for no date")
+        try await click(at: try point(x: maxX - 2, contentY: try midY(of: rows.undated.id)))
+        XCTAssertEqual(controller.datePopoverTaskID, rows.undated.id, "the empty date cell reaches the column's edge")
+        controller.dismissDatePopover()
+        await settle()
     }
 
-    /// While the `+` shows, a tag or the notes icon that the title's fade takes, faded or
-    /// gone under and past the `+`, cannot be clicked: a click on a `#school` the user
-    /// cannot see opens no page. One that is still fully drawn can, and with the `+` hidden
-    /// the same places work as ever.
-    func testATagOrNotesIconFadedForThePlusCannotBeClicked() async throws {
+    /// Nothing covers or fades a title, its tags or its notes icon while the `+` shows,
+    /// selected or not: a long title truncates before the date column either way, and its
+    /// tag and notes icon can still be clicked.
+    func testNothingCoversOrFadesTheTitleWhileThePlusShows() async throws {
         let today = AppFixtures.date(2026, 9, 22)
-        let short = AppFixtures.task("a #school", dueAt: today, sortKey: 0)
+        let short = AppFixtures.task("call mom", dueAt: today, sortKey: 0)
         let tagged = AppFixtures.task("write up the lab report with every figure redrawn and the discussion rewritten #school",
                                       dueAt: today, sortKey: SortKey.gap)
         var noted = AppFixtures.task("read the chapters on thermodynamics and answer every question at the end",
@@ -508,46 +542,44 @@ final class AddSubtaskRowTests: XCTestCase {
         noted.notes = "pages 40 to 90"
         try await remount([short, tagged, noted])
 
-        // A long title truncates and its tag or notes icon ends where the title's region
-        // does, before the date column: there, right of the `+`'s box, is under the fade.
-        let regionEnd = try listWidth - Theme.rowTrailingPadding - Theme.dateColumnWidth - Theme.carryTrailingGap
-        XCTAssertGreaterThan(regionEnd - 10, try plusMinX + Theme.addSubtaskButtonSize, "the probe is past the +, not on it")
-        let tagPoint = try point(x: regionEnd - 10, contentY: midY(of: tagged.id))
-        let notesPoint = try point(x: regionEnd - 10, contentY: midY(of: noted.id))
-        let shortTagPoint = try point(x: Theme.separatorInset + 40, contentY: midY(of: short.id))
+        // From the title's start to the date column, which the title's region ends before.
+        let titleEnd = try dateMaxX - Theme.dateColumnWidth
+        for selected in [false, true] {
+            for id in [tagged.id, noted.id] {
+                controller.store.selectedTaskID = selected ? id : nil
+                await settle()
+                let rest = try band(from: Theme.separatorInset, to: titleEnd, of: id)
+                XCTAssertGreaterThan(try XCTUnwrap(inkSpan(of: rest)).upperBound, titleEnd - 20, "the long title runs to the date column")
+                try await hover(at: try titlePoint(of: id))
+                XCTAssertNotNil(inkSpan(of: try band(from: try plusMinX, to: try listWidth, of: id)), "its + shows")
+                XCTAssertNil(try band(from: Theme.separatorInset, to: titleEnd, of: id).changedSpan(from: rest, threshold: 6),
+                             "selected: \(selected): the title, its tag and its notes icon are as they were")
+                try await leave(at: try point(x: 200, contentY: -40))
+            }
+        }
+        controller.store.selectedTaskID = nil
+        await settle()
 
-        // With the `+` hidden, the probes are on the notes icon and the #school. First, since
-        // a click on a row that just took one waits out the double-click interval.
+        // The tag and the notes icon end where the title's region does, before the date
+        // column: still links with the `+` showing.
+        let tagSpan = try XCTUnwrap(try colouredSpan(of: tagged.id), "the row has its tag")
+        XCTAssertGreaterThan(tagSpan.upperBound, titleEnd - 20, "the tag is at the title's end")
+        // The notes icon is the row's last ink before the date column; where it ends moves
+        // with how the title truncates, so it is found, not assumed.
+        let notesIcon = try XCTUnwrap(inkSpan(of: try band(from: titleEnd - 30, to: titleEnd, of: noted.id)), "the notes icon")
+        let notesPoint = try point(x: notesIcon.upperBound - 4, contentY: midY(of: noted.id))
+        try await hover(at: try titlePoint(of: noted.id))
         try await click(at: notesPoint)
-        XCTAssertEqual(controller.notesTaskID, noted.id, "with the + hidden, the probe is on the notes icon")
+        XCTAssertEqual(controller.notesTaskID, noted.id, "with the + showing, the notes icon opens the notes box")
         controller.closeNotes(on: noted.id)
         await settle()
-        try await click(at: tagPoint)
-        XCTAssertEqual(controller.store.destination, .page("school"), "and this one on the #school")
-        controller.perform(.show(.today))
-        await settle()
-
-        try await hover(at: try titlePoint(of: tagged.id))
-        try await click(at: tagPoint)
-        XCTAssertEqual(controller.store.destination, .today, "a click on the faded #school opens no page")
-        try await move(to: try titlePoint(of: noted.id))
-        try await click(at: notesPoint)
-        XCTAssertNil(controller.notesTaskID, "a click on the notes icon under the + opens no notes box")
-
-        try await move(to: try titlePoint(of: short.id))
-        try await click(at: shortTagPoint)
-        XCTAssertEqual(controller.store.destination, .page("school"), "a tag fully drawn beside the + still opens its page")
-    }
-
-    /// The list `width` points wide, as a window resize makes it.
-    private func resize(to width: CGFloat) async {
-        window.setContentSize(NSSize(width: width, height: 640))
-        host.rootView = FocusHandoffSurface(controller: controller, width: width)
-        await settle()
+        try await move(to: try titlePoint(of: tagged.id))
+        try await click(at: try point(x: tagSpan.upperBound - 6, contentY: midY(of: tagged.id)))
+        XCTAssertEqual(controller.store.destination, .page("school"), "and the #school opens its page")
     }
 
     /// Where a row's coloured ink is, its tag, in content coordinates.
-    private func tagSpan(of id: UUID) throws -> ClosedRange<CGFloat>? {
+    private func colouredSpan(of id: UUID) throws -> ClosedRange<CGFloat>? {
         let all = try band(from: 0, to: try listWidth, of: id)
         let coloured = all.columns.indices.filter { column in
             all.columns[column].contains { pixel in (pixel.max() ?? 0) - (pixel.min() ?? 0) > 60 }
@@ -556,65 +588,8 @@ final class AddSubtaskRowTests: XCTestCase {
         return (CGFloat(first) / all.scale)...(CGFloat(last + 1) / all.scale)
     }
 
-    /// Where the `+`'s fade starts on a row of a list `width` points wide.
-    private func fadeStart(width: CGFloat) -> CGFloat {
-        width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize - Theme.addSubtaskFadeGap - Theme.addSubtaskFadeWidth
-    }
-
-    /// Whether a tag reaches into the `+`'s fade is found again whenever that changes: when
-    /// a resize moves the fade though the tag stays where it is, and when an edit of the
-    /// title moves the tag, the `+` showing before and after. A tag in the fade cannot be
-    /// clicked while the `+` shows; one clear of it can.
-    func testWhatTheFadeTakesFollowsAResizeAndATitleEdit() async throws {
-        let today = AppFixtures.date(2026, 9, 22)
-        let tagged = AppFixtures.task("write up the lab report quickly #school", dueAt: today, sortKey: 0)
-        try await remount([tagged])
-        let (narrow, wide): (CGFloat, CGFloat) = (420, 560)
-
-        func clickTag(expectingPage: Bool, _ message: String) async throws {
-            let span = try XCTUnwrap(try tagSpan(of: tagged.id), "the row has its tag")
-            try await hover(at: try titlePoint(of: tagged.id))
-            try await click(at: try point(x: span.upperBound - 6, contentY: try midY(of: tagged.id)))
-            XCTAssertEqual(controller.store.destination, expectingPage ? .page("school") : .today, message)
-            controller.perform(.show(.today))
-            try await leave(at: try point(x: 200, contentY: -40))
-        }
-
-        let atNarrow = try XCTUnwrap(try tagSpan(of: tagged.id))
-        XCTAssertGreaterThan(atNarrow.upperBound, fadeStart(width: narrow) + 4, "narrow, the tag reaches into the fade")
-        XCTAssertLessThan(atNarrow.upperBound, try listWidth - Theme.addSubtaskTrailingInset, "and is not cut short")
-
-        await resize(to: wide)
-        let atWide = try XCTUnwrap(try tagSpan(of: tagged.id))
-        XCTAssertEqual(atWide.lowerBound, atNarrow.lowerBound, accuracy: 0.5, "the tag itself does not move")
-        XCTAssertLessThan(atWide.upperBound, fadeStart(width: wide) - 4, "wide, it is clear of the fade")
-        try await clickTag(expectingPage: true, "made wider, a tag clear of the fade opens its page")
-
-        await resize(to: narrow)
-        try await clickTag(expectingPage: false, "made narrower, a tag in the fade cannot be clicked")
-
-        // Renamed while the `+` shows: a title long enough to carry the tag into the fade,
-        // then short enough to bring it out, at the wide width.
-        await resize(to: wide)
-        for (title, inFade) in [("write up the lab report quickly with all the enzyme figures #school", true), ("lab report #school", false)] {
-            try await hover(at: try titlePoint(of: tagged.id))
-            controller.beginInlineEdit(for: tagged.id)
-            controller.inlineEditText = title
-            controller.perform(.commitInlineEdit)
-            await settle()
-            XCTAssertEqual(controller.store.task(id: tagged.id)?.title, title)
-            let span = try XCTUnwrap(try tagSpan(of: tagged.id))
-            XCTAssertEqual(span.upperBound > fadeStart(width: wide), inFade, "\(title): the tag at \(span)")
-            try await click(at: try point(x: span.upperBound - 6, contentY: try midY(of: tagged.id)))
-            XCTAssertEqual(controller.store.destination, inFade ? .today : .page("school"),
-                           "\(title): renamed with the + showing, the tag \(inFade ? "in" : "clear of") the fade")
-            controller.perform(.show(.today))
-            try await leave(at: try point(x: 200, contentY: -40))
-        }
-    }
-
-    /// Not over a title being edited, whose caret would sit under the `+`'s fade; the
-    /// other rows still offer theirs, and the edited row's comes back once it is done.
+    /// Not while a title is being edited, which has the row until it ends; the other rows
+    /// still offer theirs, and the edited row's comes back once it is done.
     func testNoPlusOverATitleBeingEdited() async throws {
         let callRest = try pixels(around: try plusPoint(on: call.id))
         let essayRest = try pixels(around: try plusPoint(on: essay.id))

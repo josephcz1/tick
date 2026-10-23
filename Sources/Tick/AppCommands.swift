@@ -175,15 +175,16 @@ final class AppController {
     /// What the Study view's time by class covers.
     var studyRange: StudyRange = .week
 
-    /// The day whose sessions the Study view lists, as the start of an earlier day, or
-    /// `nil` for today, which follows the clock past midnight.
+    /// The day whose sessions the Study view lists, picked by a click on its line in the
+    /// week's picture or on one of its sessions, or `nil` for the day it lists by itself
+    /// (``shownStudyDay``).
     private(set) var studyDay: Date?
 
     /// The week the Study view's graphic draws, as the start of an earlier week, or `nil`
     /// for this week, which follows the clock.
     private(set) var studyWeek: Date?
 
-    /// The session picked in the Study view's day list or week graphic, or `nil`.
+    /// The session picked in the Study view's day list or the week's picture, or `nil`.
     private(set) var selectedSessionID: UUID?
 
     /// `true` while the quick start card's own length field holds the keyboard, which it
@@ -244,11 +245,10 @@ final class AppController {
         AccessibilityNotification.Announcement(line).post()
     }
 
-    /// `true` while the Study view's `This Week` graphic is open. It starts closed and is
-    /// remembered on this Mac.
-    var isStudyWeekOpen: Bool {
-        didSet { store.session?.isStudyWeekOpen = isStudyWeekOpen }
-    }
+    /// `true` while the Study view's Details are open: the totals, the week's calendar
+    /// columns, time by class and every session of the week. They start closed, each
+    /// launch, so the view stays simple until asked for more.
+    var isStudyDetailsOpen = false
 
     init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil,
          studyNotifier: any StudyNotifier = QuietStudyNotifier(), studySound: any StudySound = QuietStudySound()) {
@@ -258,7 +258,6 @@ final class AppController {
         self.studyNotifier = studyNotifier
         self.studySound = studySound
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
-        self.isStudyWeekOpen = store.session?.isStudyWeekOpen ?? false
         store.didFinishCountdown = { [weak self] done in self?.countdownDidFinish(done) }
     }
 
@@ -326,9 +325,8 @@ final class AppController {
         case .typeIntoCapture: return !isCaptureBarHidden
         // The Study view's arrows and fold, only while it is on screen, as its own
         // controls are; neither arrow steps past today or this week.
-        case .stepStudyDay(let delta): return isStudyViewShown && (delta < 0 || canStepStudyDayForward)
-        case .stepStudyWeek(let delta): return isStudyViewShown && isStudyWeekOpen && (delta < 0 || canStepStudyWeekForward)
-        case .toggleStudyWeek: return isStudyViewShown
+        case .stepStudyWeek(let delta): return isStudyViewShown && (delta < 0 || canStepStudyWeekForward)
+        case .toggleStudyDetails: return isStudyViewShown
         // The picked session, only while the Study view shows it; time can be added from
         // anywhere.
         case .deleteStudySession, .editStudySession: return isStudyViewShown && pickedSession != nil
@@ -529,8 +527,6 @@ final class AppController {
             case .running: store.stopTimer()
             }
 
-        case .stepStudyDay(let delta):
-            stepStudyDay(by: delta)
 
         case .openClassPicker:
             toggleClassPicker()
@@ -542,8 +538,8 @@ final class AppController {
         case .stepStudyWeek(let delta):
             stepStudyWeek(by: delta)
 
-        case .toggleStudyWeek:
-            toggleStudyWeek()
+        case .toggleStudyDetails:
+            toggleStudyDetails()
 
         case .deleteStudySession:
             guard let session = pickedSession else { return }
@@ -870,25 +866,25 @@ final class AppController {
         store.destination == .study && !store.isSearching
     }
 
-    /// An instant in the day the Study view lists: today, or the earlier day chosen. A day
-    /// chosen that is no longer earlier, because the clock was set back, is today again.
-    var shownStudyDay: Date { earlierStudyDay ?? store.now }
+    /// An instant in the day the Study view lists under the week's picture: the day picked
+    /// in the week shown, else today while the week shown is this one, else the latest day
+    /// of the week shown with study, else its Sunday.
+    var shownStudyDay: Date {
+        let calendar = store.calendar
+        let week = StudyPeriod.week(containing: shownStudyWeek).interval(in: calendar)
+            ?? DateInterval(start: shownStudyWeek, duration: 0)
+        if let studyDay, week.contains(studyDay), studyDay <= store.now { return studyDay }
+        if week.contains(store.now) { return store.now }
+        let latest = store.studyWeek(containing: shownStudyWeek).days.last { !$0.blocks.isEmpty }
+        return latest?.interval.start ?? week.end.addingTimeInterval(-1)
+    }
 
     /// An instant in the week the graphic draws: this week, or the earlier one chosen,
     /// which is this week again once the clock was set back past it.
     var shownStudyWeek: Date { earlierStudyWeek ?? store.now }
 
-    /// `true` while the day list shows an earlier day, so it can step forward towards
-    /// today; it never steps past today, which has nothing after it yet.
-    var canStepStudyDayForward: Bool { earlierStudyDay != nil }
-
     /// `true` while the graphic draws an earlier week.
     var canStepStudyWeekForward: Bool { earlierStudyWeek != nil }
-
-    /// ``studyDay`` while it is before today.
-    private var earlierStudyDay: Date? {
-        studyDay.flatMap { $0 < store.calendar.startOfDay(for: store.now) ? $0 : nil }
-    }
 
     /// ``studyWeek`` while it is before this week.
     private var earlierStudyWeek: Date? {
@@ -896,39 +892,41 @@ final class AppController {
         return studyWeek < thisWeek.start ? studyWeek : nil
     }
 
-    /// Step the day list `delta` days, never past today; reaching today follows the clock
-    /// again. A picked session is let go, since the list it was in is gone.
-    func stepStudyDay(by delta: Int) {
-        studyDay = Self.studyStep(from: shownStudyDay, by: delta, of: .day, now: store.now, calendar: store.calendar)
-        selectedSessionID = nil
+    /// A click on a day's line in the week's picture: its sessions are the ones listed
+    /// under it. A picked session is let go, since the list it was in is gone.
+    func showStudyDay(_ day: Date) {
+        let start = store.calendar.startOfDay(for: day)
+        guard start <= store.now else { return }
+        if studyDay != start { selectedSessionID = nil }
+        studyDay = start
     }
 
-    /// The day list's Today.
-    func showStudyToday() {
-        guard studyDay != nil else { return }
+    /// Step the week shown `delta` weeks, Monday to Sunday, never past this week. The day
+    /// listed goes back to the week's own.
+    func stepStudyWeek(by delta: Int) {
+        studyWeek = Self.studyStep(from: shownStudyWeek, by: delta, of: .weekOfYear, now: store.now, calendar: store.calendar)
         studyDay = nil
         selectedSessionID = nil
     }
 
-    /// Step the week graphic `delta` weeks, Monday to Sunday, never past this week.
-    func stepStudyWeek(by delta: Int) {
-        studyWeek = Self.studyStep(from: shownStudyWeek, by: delta, of: .weekOfYear, now: store.now, calendar: store.calendar)
-    }
-
-    /// The week graphic's This Week.
+    /// The week header's This Week.
     func showThisStudyWeek() {
         studyWeek = nil
+        studyDay = nil
+        selectedSessionID = nil
     }
 
-    /// A click on a session's block in the week graphic, or on its row in the day list:
-    /// the day list shows the day the block is in and the session is picked there.
+    /// A click on a session's block or its row: the week holding `day`, the day it sits
+    /// on, is shown, its day listed, and the session picked there.
     func selectStudySession(_ id: UUID, on day: Date) {
         let calendar = store.calendar
-        studyDay = calendar.isDate(day, inSameDayAs: store.now) ? nil : calendar.startOfDay(for: day)
+        let thisWeek = StudyPeriod.week(containing: store.now).interval(in: calendar)
+        studyWeek = thisWeek?.contains(day) == true ? nil : day
+        studyDay = calendar.startOfDay(for: day)
         selectedSessionID = id
     }
 
-    /// The session picked in the day list or the week graphic, while it is still here.
+    /// The session picked in the day list or the week's picture, while it is still here.
     var pickedSession: StudySession? {
         selectedSessionID.flatMap { store.sessions[$0] }
     }
@@ -939,7 +937,7 @@ final class AppController {
     }
 
     /// A session's right-click Edit Session… or Delete Session, in the day list or the
-    /// week graphic: pick the session on `day`, as a click would, then run the ordinary
+    /// week's picture: pick the session on `day`, as a click would, then run the ordinary
     /// action, so the menu and the key share one path. A capture draft is kept and the
     /// list takes the keyboard, as a row's menu does.
     func perform(_ action: AppAction, onSession id: UUID, on day: Date) {
@@ -952,9 +950,9 @@ final class AppController {
         perform(action)
     }
 
-    /// Open or close the `This Week` graphic.
-    func toggleStudyWeek() {
-        isStudyWeekOpen.toggle()
+    /// Open or close the Study view's Details.
+    func toggleStudyDetails() {
+        isStudyDetailsOpen.toggle()
     }
 
     /// Today, this week and nothing picked, as the Study view opens.
@@ -1704,9 +1702,7 @@ struct TickCommands: Commands {
             item("Edit Session…", .editStudySession)
             item("Delete Session", .deleteStudySession, key: .delete)
             Divider()
-            item(controller.isStudyWeekOpen ? "Hide Week" : "Show Week", .toggleStudyWeek)
-            item("Earlier Day", .stepStudyDay(delta: -1))
-            item("Later Day", .stepStudyDay(delta: 1))
+            item(controller.isStudyDetailsOpen ? "Hide Details" : "Show Details", .toggleStudyDetails)
             item(MenuTitle.with("Earlier Week", key: "Shift-Left"), .stepStudyWeek(delta: -1))
             item(MenuTitle.with("Later Week", key: "Shift-Right"), .stepStudyWeek(delta: 1))
         }

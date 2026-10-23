@@ -213,8 +213,7 @@ extension AppController {
         }
         sessionDraft = nil
         guard isStudyViewShown else { return }
-        let listed = store.studySessions(on: shownStudyDay).contains { $0.id == saved.id }
-        selectStudySession(saved.id, on: listed ? shownStudyDay : saved.startedAt)
+        selectStudySession(saved.id, on: saved.startedAt)
     }
 
     /// The editor's Delete Session: one undo step, and the editor closes.
@@ -266,7 +265,7 @@ extension SessionRefusal {
 /// Save, which waits while it cannot.
 ///
 /// The times are fields in the store's calendar and timezone, so they agree with the day
-/// list and the week graphic.
+/// list and the week's picture.
 struct SessionEditorSheet: View {
     let controller: AppController
 

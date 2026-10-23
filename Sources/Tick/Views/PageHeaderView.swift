@@ -62,10 +62,8 @@ struct PageStudyTime: View {
         let week = Self.week(of: tag, in: store)
         HStack(alignment: .firstTextBaseline, spacing: Theme.pageStudyButtonGap) {
             if let text = Self.weekText(week) {
-                Text(text)
-                    .font(.system(size: Theme.pageStudyFontSize))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                StudyFigure.text(text, size: Theme.pageStudyFontSize,
+                                 digits: HierarchicalShapeStyle.secondary, units: HierarchicalShapeStyle.tertiary)
                     .accessibilityLabel(SpokenTime.length(week) + " studied this week")
                     .accessibilityIdentifier("page-study-week")
             }

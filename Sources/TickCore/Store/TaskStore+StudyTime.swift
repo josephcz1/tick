@@ -33,7 +33,7 @@ extension TaskStore {
         StudyTime.sessions(of: sessions.values, on: day, now: now, calendar: calendar)
     }
 
-    /// The week graphic's layout for the week holding `date`.
+    /// The week's lines and calendar columns for the week holding `date`.
     public func studyWeek(containing date: Date) -> StudyWeek {
         StudyWeek(of: sessions.values, containing: date, now: now, calendar: calendar)
     }

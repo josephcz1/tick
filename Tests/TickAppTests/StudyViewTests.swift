@@ -4,9 +4,10 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// The Study view: its sidebar row, its totals against the day maths, its period picker,
-/// its day list, its week graphic's geometry and colours, hovering and clicking a block,
-/// and a beat that redraws only its live times.
+/// The Study view: its sidebar row, its totals against the day maths, what the main view
+/// shows and what waits in Details, its legible figures, its day list, the week's lines
+/// and calendar columns, hovering and clicking them, and a beat that redraws only its live
+/// times.
 ///
 /// Every clock is injected and every beat is run by hand; nothing waits for real time.
 @MainActor
@@ -62,8 +63,8 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(TaskStore(clock: AppFixtures.clock, session: remembered).destination, .inbox, "Tick opens on the Inbox")
 
         // Leaving and coming back opens on today and this week, with nothing picked.
-        controller.stepStudyDay(by: -3)
         controller.stepStudyWeek(by: -2)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 8))
         controller.selectStudySession(UUID(), on: AppFixtures.date(2026, 9, 1))
         controller.perform(.show(.today))
         controller.perform(.show(.study))
@@ -206,6 +207,7 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(totals.allTime, sessions.reduce(0) { $0 + (($1.endedAt ?? now).timeIntervalSince($1.startedAt)) })
         XCTAssertEqual(StudyTime.text(totals.today), "2h 30m")
         XCTAssertEqual(StudyTime.text(totals.week), "11h 25m")
+        XCTAssertEqual(store.studyWeek(containing: now).total, totals.week, "the week's lines add up to the same")
 
         // Tuesday night's session counts 30 minutes on Tuesday and 40 on Wednesday.
         let tuesday = try XCTUnwrap(calendar.dateInterval(of: .day, for: AppFixtures.date(2026, 9, 22, 12)))
@@ -238,133 +240,248 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(StudyClassTimes.emptyText(.week), "No study this week")
     }
 
-    // MARK: - The day list
+    // MARK: - The main view and Details
 
-    /// A day's sessions, newest first, each with its class, start time and length:
-    /// `2:20 PM · 1h 5m`, a session from the night before saying which night it began,
-    /// and the running one with its running clock. The arrows step through earlier days,
-    /// never past today, and Today comes back.
-    func testTheDayListAndItsArrows() throws {
+    /// The main view is the clock, the week's lines under one total, and a day's sessions;
+    /// the totals, the calendar columns, time by class and the week's sessions wait in
+    /// Details, closed until opened. Joseph: "keep the page more simple".
+    func testTheMainViewIsSimpleAndDetailsHoldTheRest() async throws {
         let store = fixture()
         let controller = makeController(store)
         controller.perform(.show(.study))
-        let today = try XCTUnwrap(calendar.dateInterval(of: .day, for: store.now))
-        let sessions = store.studySessions(on: controller.shownStudyDay)
-        XCTAssertEqual(sessions.map(\.startedAt), [AppFixtures.date(2026, 9, 24, 21), AppFixtures.date(2026, 9, 24, 14, 20),
-                                                   AppFixtures.date(2026, 9, 24, 10)], "newest first")
-        XCTAssertTrue(sessions[0].isRunning && sessions[0].timedHere)
-        XCTAssertEqual(StudyText.line(sessions[1], in: today, now: store.now, calendar: calendar), "2:20\u{202F}PM · 1h 5m")
-        XCTAssertEqual(StudyText.line(sessions[2], in: today, now: store.now, calendar: calendar), "10:00\u{202F}AM · 45m")
-        XCTAssertEqual(StudyTime.clock(sessions[0].length(now: store.now)), "40:00")
-        XCTAssertEqual(StudyClass.of(sessions[2].pageTag, pages: store.takenPageTags, in: store).name, "Spanish")
-        XCTAssertEqual(StudyText.day(store.now, now: store.now, calendar: calendar).title, "Today")
+        let (host, window) = mountForVoiceOver(controller)
+        defer { unmountForVoiceOver(window) }
+        await settle(host)
 
-        XCTAssertFalse(controller.canStepStudyDayForward)
-        controller.stepStudyDay(by: 1)
-        XCTAssertNil(controller.studyDay, "never past today")
-        controller.stepStudyDay(by: -1)
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
-        XCTAssertEqual(StudyText.day(controller.shownStudyDay, now: store.now, calendar: calendar).title, "Yesterday")
-        let wednesday = try XCTUnwrap(calendar.dateInterval(of: .day, for: controller.shownStudyDay))
-        let late = try XCTUnwrap(store.studySessions(on: controller.shownStudyDay).last)
-        XCTAssertEqual(StudyText.line(late, in: wednesday, now: store.now, calendar: calendar), "Tue 11:30\u{202F}PM · 1h 10m",
-                       "the part after midnight says which night it began, and the whole length")
-        controller.stepStudyDay(by: -2)
-        XCTAssertEqual(StudyText.day(controller.shownStudyDay, now: store.now, calendar: calendar).title, "Monday")
-        controller.stepStudyDay(by: 5)
-        XCTAssertNil(controller.studyDay, "a step past today lands on today")
-        controller.stepStudyDay(by: -1)
-        controller.showStudyToday()
-        XCTAssertNil(controller.studyDay)
+        func identifiers() -> Set<String> {
+            Set(accessibilityElements(under: host).compactMap { $0.accessibilityIdentifier?() })
+        }
+        let main = identifiers()
+        for part in ["study-lanes", "study-legend", "study-week-header", "study-day-header", "study-session", "study-details-header"] {
+            XCTAssertTrue(main.contains(part), "\(part) is on the main view: \(main)")
+        }
+        for part in ["study-totals", "study-week-graphic", "study-period", "study-week-sessions"] {
+            XCTAssertFalse(main.contains(part), "\(part) waits in Details")
+        }
+        let total = SpokenTime.length(store.studyWeek(containing: store.now).total)
+        XCTAssertTrue(accessibilityElements(under: host).contains { $0.accessibilityLabel?() == total },
+                      "the week's one total, \(total), is beside its name")
+
+        controller.toggleStudyDetails()
+        await settle(host)
+        let open = identifiers()
+        for part in ["study-totals", "study-week-graphic", "study-period", "study-week-sessions", "study-lanes"] {
+            XCTAssertTrue(open.contains(part), "\(part) shows with Details open: \(open)")
+        }
     }
 
-    /// A day steps by the calendar, so the day the clocks go back, 25 hours long, steps
-    /// to the day before it and not to its own last hour.
-    func testADayStepsByTheCalendarAcrossDST() throws {
+    /// Details start closed at every launch and are not remembered; Study ▸ Show Details
+    /// opens them while the Study view shows, and nowhere else.
+    func testDetailsStartClosedAndAreNotRemembered() {
+        let remembered = RememberedSession()
+        let store = TaskStore(clock: AppFixtures.clock, session: remembered)
+        let controller = makeController(store)
+        XCTAssertFalse(controller.isStudyDetailsOpen, "closed until opened")
+        XCTAssertFalse(controller.canPerform(.toggleStudyDetails), "only on the Study view")
+        controller.perform(.show(.study))
+        XCTAssertTrue(controller.canPerform(.toggleStudyDetails))
+        controller.perform(.toggleStudyDetails)
+        XCTAssertTrue(controller.isStudyDetailsOpen)
+        XCTAssertFalse(makeController(TaskStore(clock: AppFixtures.clock, session: remembered)).isStudyDetailsOpen,
+                       "closed again next launch")
+        controller.perform(.toggleStudyDetails)
+        XCTAssertFalse(controller.isStudyDetailsOpen)
+    }
+
+    /// VoiceOver opens and closes Details from its header, as a click does, and hears
+    /// whether they are open.
+    func testVoiceOverTogglesDetailsFromTheirHeader() async throws {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.study))
+        let (host, window) = mountForVoiceOver(controller)
+        defer { unmountForVoiceOver(window) }
+        await settle(host)
+
+        func header() throws -> AnyObject {
+            try XCTUnwrap(accessibilityElements(under: host).first { $0.accessibilityLabel?() == "Details" },
+                          "Details' header is one element")
+        }
+        XCTAssertFalse(controller.isStudyDetailsOpen)
+        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Collapsed")
+        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
+        await settle(host)
+        XCTAssertTrue(controller.isStudyDetailsOpen, "pressed, they opened")
+        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Expanded")
+        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
+        await settle(host)
+        XCTAssertFalse(controller.isStudyDetailsOpen, "and closed again")
+    }
+
+    // MARK: - Legible figures
+
+    /// A duration or a range is cut into its figures, digits and the colons between them,
+    /// drawn as numbers, and everything else, units and meridiems, drawn smaller.
+    func testFiguresAreCutFromTheirUnits() {
+        func cut(_ words: String) -> [String] {
+            StudyFigure.runs(of: words).map { ($0.isFigure ? "#" : "") + $0.text }
+        }
+        XCTAssertEqual(cut("1h 5m"), ["#1", "h ", "#5", "m"])
+        XCTAssertEqual(cut("11h 25m"), ["#11", "h ", "#25", "m"])
+        XCTAssertEqual(cut("<1m"), ["<", "#1", "m"])
+        XCTAssertEqual(cut("2:20 – 3:25\u{202F}PM"), ["#2:20", " – ", "#3:25", "\u{202F}PM"])
+        XCTAssertEqual(cut("9:00 – now"), ["#9:00", " – now"])
+        XCTAssertEqual(cut(":5"), [":", "#5"], "a colon is a figure only between digits")
+        XCTAssertEqual(cut(""), [])
+        XCTAssertLessThan(StudyFigure.unitScale, 1, "units are smaller than their digits")
+    }
+
+    /// A session's times as its row and its block's callout write them: the meridiem once
+    /// when both share it, twice when they do not, and `now` while it runs.
+    func testASessionsRangeSaysItsMeridiemOnce() {
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 24, 14, 20), AppFixtures.date(2026, 9, 24, 15, 25), calendar: calendar),
+                       "2:20 – 3:25\u{202F}PM")
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 24, 10), AppFixtures.date(2026, 9, 24, 10, 45), calendar: calendar),
+                       "10:00 – 10:45\u{202F}AM")
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 24, 11, 30), AppFixtures.date(2026, 9, 24, 12, 15), calendar: calendar),
+                       "11:30\u{202F}AM – 12:15\u{202F}PM")
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 22, 23, 30), AppFixtures.date(2026, 9, 23, 0, 40), calendar: calendar),
+                       "11:30\u{202F}PM – 12:40\u{202F}AM")
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 24, 21), nil, calendar: calendar), "9:00 – now")
+        var day = calendar
+        day.locale = Locale(identifier: "en_GB")
+        XCTAssertEqual(StudyText.range(AppFixtures.date(2026, 9, 24, 14, 20), AppFixtures.date(2026, 9, 24, 15, 25), calendar: day),
+                       "14:20 – 15:25", "no meridiem where the locale has none")
+    }
+
+    // MARK: - The day list
+
+    /// Today's sessions, newest first, each its from and to and its length; a click on a
+    /// day's line lists that day, never a day still to come; another week lists its latest
+    /// day with study; This Week comes back to today.
+    func testTheDayListAndTheDayItLists() throws {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.study))
+        func listed() throws -> [Date] {
+            let day = try XCTUnwrap(calendar.dateInterval(of: .day, for: controller.shownStudyDay))
+            return StudyDaySection.sessions(on: day, in: controller).map(\.startedAt)
+        }
+        XCTAssertEqual(try listed(), [AppFixtures.date(2026, 9, 24, 21), AppFixtures.date(2026, 9, 24, 14, 20),
+                                      AppFixtures.date(2026, 9, 24, 10)], "today's, newest first")
+        XCTAssertEqual(StudyText.day(controller.shownStudyDay, now: store.now, calendar: calendar).title, "Today")
+
+        controller.showStudyDay(AppFixtures.date(2026, 9, 23, 8))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
+        XCTAssertEqual(try listed(), [AppFixtures.date(2026, 9, 23, 20, 15), AppFixtures.date(2026, 9, 23, 18),
+                                      AppFixtures.date(2026, 9, 23, 13)], "Tuesday night's session is not Wednesday's")
+        controller.showStudyDay(AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(try listed().first, AppFixtures.date(2026, 9, 22, 23, 30), "it is Tuesday's, the night it began")
+        controller.showStudyDay(AppFixtures.date(2026, 9, 25))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22), "a day still to come lists nothing new")
+
+        controller.stepStudyWeek(by: -1)
+        XCTAssertNil(controller.studyDay)
+        XCTAssertEqual(controller.shownStudyDay, AppFixtures.date(2026, 9, 20), "last week's latest day with study, its Sunday")
+        controller.stepStudyWeek(by: -6)
+        XCTAssertEqual(try listed(), [], "an empty week lists its Sunday, empty")
+        controller.showThisStudyWeek()
+        XCTAssertEqual(controller.shownStudyDay, store.now)
+
+        let late = try XCTUnwrap(store.sessions.values.first { $0.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
+        controller.selectStudySession(late.id, on: AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22))
+        XCTAssertEqual(try listed().first, late.startedAt, "a picked session's day is the one listed")
+        controller.showStudyDay(AppFixtures.date(2026, 9, 21))
+        XCTAssertNil(controller.selectedSessionID, "another day lets the pick go")
+    }
+
+    /// A week steps by the calendar, across the week the clocks go back.
+    func testAWeekStepsByTheCalendarAcrossDST() throws {
         let clock = FixedClock(now: AppFixtures.date(2026, 11, 2, 9), calendar: calendar)
         let store = TaskStore(clock: clock)
         let controller = makeController(store)
-        controller.stepStudyDay(by: -1)
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 11, 1), "Sunday 1 November, 25 hours long")
-        controller.stepStudyDay(by: -1)
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 10, 31))
         controller.stepStudyWeek(by: -1)
         XCTAssertEqual(controller.studyWeek, AppFixtures.date(2026, 10, 26), "the week the clocks went back, from its Monday")
+        controller.stepStudyWeek(by: -1)
+        XCTAssertEqual(controller.studyWeek, AppFixtures.date(2026, 10, 19))
     }
 
-    // MARK: - The week graphic
+    // MARK: - The week's lines
 
-    /// Each block sits in its day's column from its start to its end; the session across
-    /// midnight is two blocks, Tuesday's ending at the bottom of the axis and Wednesday's
-    /// starting at its top; and the running block grows with the clock.
-    func testTheWeekGraphicPlacesEachSessionInItsDaysColumnFromStartToEnd() throws {
+    /// Each block sits on its day's line from its start to its end; Tuesday night's
+    /// session sits whole on Tuesday's, the line running on past midnight to 1 AM for it;
+    /// the running block grows with the clock; and the week's one total is its blocks'.
+    func testTheLinesPlaceEachSessionOnItsDayFromStartToEnd() throws {
         let store = fixture()
         let week = store.studyWeek(containing: store.now)
-        let hours = try XCTUnwrap(week.hours)
-        XCTAssertEqual(hours, 0..<24, "the session past midnight reaches both ends of the day")
-        for width: CGFloat in [420, 1_180] {
-            let layout = StudyWeekLayout(hours: hours, width: width)
-            XCTAssertEqual(layout.column(6).maxX, width - StudyWeekLayout.trailingInset, accuracy: 0.001)
+        XCTAssertEqual(week.hours, 6...25, "6 AM, and on past midnight for Tuesday night's session")
+        XCTAssertEqual(week.days.map(\.total), [175, 175, 185, 150, 0, 0, 0].map { Double($0) * 60 })
+        XCTAssertEqual(week.total, store.studyTotals().week, "the header's one total")
+        for width: CGFloat in [Theme.windowMinWidth, 1_180] {
+            let layout = StudyLaneLayout(hours: week.hours, width: width)
+            XCTAssertEqual(layout.x(hour: 6), layout.stripMinX, accuracy: 0.001)
+            XCTAssertEqual(layout.x(hour: 25), width - StudyLaneLayout.trailingInset, accuracy: 0.001)
             for placed in week.placedBlocks {
                 let frame = layout.frame(of: placed.block, day: placed.day)
-                let column = layout.column(placed.day)
-                let day = week.days[placed.day].interval
-                XCTAssertTrue(day.contains(placed.block.start), "in its own day's column")
-                XCTAssertGreaterThanOrEqual(frame.minX, column.minX)
-                XCTAssertLessThanOrEqual(frame.maxX, column.maxX)
-                let start = calendar.dateComponents([.hour, .minute], from: placed.block.start)
-                let startHour = Double(start.hour ?? 0) + Double(start.minute ?? 0) / 60
-                XCTAssertEqual(frame.minY, layout.y(hour: startHour), accuracy: 0.001, "from its start")
-                let endHour = placed.block.end >= day.end ? 24 : {
-                    let end = calendar.dateComponents([.hour, .minute], from: placed.block.end)
-                    return Double(end.hour ?? 0) + Double(end.minute ?? 0) / 60
-                }()
-                XCTAssertEqual(frame.maxY, max(layout.y(hour: endHour), frame.minY + StudyWeekLayout.blockMinHeight), accuracy: 0.001,
-                               "to its end")
+                let lane = layout.lane(placed.day)
+                XCTAssertTrue(week.days[placed.day].strip.contains(placed.block.start), "on its own day's line")
+                XCTAssertGreaterThanOrEqual(frame.minX, lane.minX - 0.001)
+                XCTAssertLessThanOrEqual(frame.maxX, lane.maxX + 0.001)
+                XCTAssertGreaterThanOrEqual(frame.minY, lane.minY + StudyLaneLayout.blockInsetY - 0.001)
+                XCTAssertLessThanOrEqual(frame.maxY, lane.maxY - StudyLaneLayout.blockInsetY + 0.001)
+                XCTAssertEqual(frame.minX, layout.x(hour: placed.block.startHour), accuracy: 0.001, "from its start")
+                XCTAssertEqual(frame.maxX, max(layout.x(hour: placed.block.endHour), frame.minX + StudyLaneLayout.blockMinWidth),
+                               accuracy: 0.001, "to its end")
             }
-            let late = try XCTUnwrap(store.sessions.values.first { $0.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
-            let halves = week.placedBlocks.filter { $0.session.id == late.id }
-            XCTAssertEqual(halves.map(\.day), [1, 2], "split at midnight into Tuesday and Wednesday")
-            XCTAssertEqual(layout.frame(of: halves[0].block, day: 1).maxY, layout.column(1).maxY, accuracy: 0.001)
-            XCTAssertEqual(layout.frame(of: halves[1].block, day: 2).minY, layout.column(2).minY, accuracy: 0.001)
+            let late = try XCTUnwrap(week.placedBlocks.first { $0.session.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
+            XCTAssertEqual(late.day, 1)
+            XCTAssertEqual(week.placedBlocks.filter { $0.session.id == late.session.id }.count, 1, "one block, not two")
+            XCTAssertGreaterThan(layout.frame(of: late.block, day: 1).maxX, layout.x(hour: 24), "past midnight")
         }
 
         let running = try XCTUnwrap(week.placedBlocks.first { $0.session.isRunning })
         XCTAssertEqual(running.day, 3)
         XCTAssertEqual(running.block.endHour, 21 + 40.0 / 60, accuracy: 0.0001)
         store.clock = FixedClock(now: store.now.addingTimeInterval(20 * 60), calendar: calendar)
-        let grown = try XCTUnwrap(store.studyWeek(containing: store.now).placedBlocks.first { $0.session.isRunning })
-        XCTAssertEqual(grown.block.endHour, 22, accuracy: 0.0001, "the running block grows with the clock")
+        let grown = store.studyWeek(containing: store.now)
+        XCTAssertEqual(try XCTUnwrap(grown.placedBlocks.first { $0.session.isRunning }).block.endHour, 22, accuracy: 0.0001,
+                       "the running block grows with the clock")
+        XCTAssertEqual(grown.total, week.total + 20 * 60, "and the week's total with it")
     }
 
-    /// The axis spans the week's earliest start to its latest end, rounded out to whole
-    /// hours, and the graphic is that many hours tall; an empty week has no axis at all.
-    func testTheWeekGraphicFitsItsHourAxisToTheWeek() throws {
-        let store = fixture()
-        let lastWeek = store.studyWeek(containing: AppFixtures.date(2026, 9, 16, 12))
-        let blocks = lastWeek.blocks
-        let earliest = try XCTUnwrap(blocks.map { calendar.component(.hour, from: $0.start) }.min())
-        let latest = try XCTUnwrap(blocks.map(\.endHour).max())
-        XCTAssertEqual(lastWeek.hours, earliest..<Int(latest.rounded(.up)))
-        XCTAssertEqual(lastWeek.hours, 14..<23, "a week of afternoons and evenings is drawn over them alone")
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(lastWeek.hours), width: 420)
-        XCTAssertEqual(layout.hourHeight, StudyWeekLayout.gridTargetHeight / 9, accuracy: 0.001)
-        XCTAssertEqual(layout.height, StudyWeekLayout.labelHeight + 2 * StudyWeekLayout.gridInsetY + 9 * layout.hourHeight, accuracy: 0.001)
-        XCTAssertEqual(layout.labelledHours, Array(14...23))
-        XCTAssertEqual(StudyWeekLayout(hours: 0..<24, width: 420).hourHeight, 12, "a whole day at its smallest")
-        XCTAssertEqual(StudyWeekLayout(hours: 0..<24, width: 420).labelledHours, Array(stride(from: 0, through: 24, by: 2)))
-        XCTAssertEqual(StudyWeekLayout(hours: 20..<21, width: 420).hourHeight, 40, "one hour at its largest")
-        XCTAssertNil(store.studyWeek(containing: AppFixtures.date(2026, 7, 1)).hours, "an empty week has no axis")
-        XCTAssertEqual(StudyText.week(try XCTUnwrap(StudyPeriod.week(containing: AppFixtures.date(2026, 9, 16)).interval(in: calendar)),
-                                      now: store.now, calendar: calendar).title, "Last Week")
+    /// The axis labels every third hour where there is room and every sixth where there is
+    /// not, always its two ends, and drops a label too close to an end; the lines are a
+    /// fixed height whatever the hours.
+    func testTheAxisLabelsItsHoursWithoutCrowding() {
+        XCTAssertEqual(StudyLaneLayout(hours: 6...24, width: 900).ticks, [6, 9, 12, 15, 18, 21, 24])
+        XCTAssertEqual(StudyLaneLayout(hours: 6...24, width: 300).ticks, [6, 12, 18, 24], "every sixth where narrow")
+        XCTAssertEqual(StudyLaneLayout(hours: 6...25, width: 900).ticks, [6, 9, 12, 15, 18, 21, 25], "midnight gives way to the end")
+        XCTAssertEqual(StudyLaneLayout(hours: 1...24, width: 900).ticks, [1, 3, 6, 9, 12, 15, 18, 21, 24])
+        XCTAssertEqual(StudyLaneLayout(hours: 5...24, width: 900).ticks, [5, 9, 12, 15, 18, 21, 24], "6 AM gives way to the start")
+        XCTAssertEqual(StudyLaneLayout.height,
+                       StudyLaneLayout.axisHeight + 7 * StudyLaneLayout.laneHeight + 6 * StudyLaneLayout.laneGap)
+        XCTAssertEqual(StudyText.hour(24, calendar: calendar), "12\u{202F}AM", "midnight")
         XCTAssertEqual(StudyText.column(AppFixtures.date(2026, 9, 21), calendar: calendar), "Mon 21")
-        XCTAssertEqual(StudyText.hour(18, calendar: calendar), "6\u{202F}PM")
+    }
+
+    /// The legend names the week's classes, each once, in the order their first block
+    /// appears, so every colour on the lines can be read.
+    func testTheLegendNamesTheWeeksClassesInOrder() {
+        let store = fixture()
+        let week = store.studyWeek(containing: store.now)
+        let pages = store.takenPageTags
+        let classes = Dictionary(week.blocks.map { ($0.session.pageTag ?? "", StudyClass.of($0.session.pageTag, pages: pages, in: store)) },
+                                 uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(StudyWeekLanes.legend(of: week, classes: classes).map(\.name),
+                       ["Calculus", "World History", "Organic Chemistry", "Spanish", "No class"])
+        XCTAssertEqual(StudyWeekLanes.legend(of: store.studyWeek(containing: AppFixtures.date(2026, 7, 1)), classes: classes), [])
     }
 
     /// Colour stays within the colour rule: a class wears its page's tag colour, time with
-    /// no class and time whose page is gone are grey, and every block the graphic draws
-    /// takes its class's colour and nothing else.
-    func testTheGraphicsColoursStayWithinTheColourRule() throws {
+    /// no class and time whose page is gone are grey, and every block takes its class's
+    /// colour and nothing else.
+    func testTheColoursStayWithinTheColourRule() throws {
         let store = fixture()
         let pages = store.takenPageTags
         for page in StudyFixtures.pages {
@@ -381,149 +498,228 @@ final class StudyViewTests: XCTestCase {
         XCTAssertEqual(Theme.tagColor(slot: nil), .secondary, "grey is the secondary colour")
     }
 
-    // MARK: - Hovering and clicking a block
+    // MARK: - Hovering and clicking the lines
 
-    /// A point finds the block under it, a hair's slack for a short one; a click picks the
-    /// session and shows its day in the list, today following the clock; a hovered block's
-    /// callout sits above it, below it when there is no room, and inside the graphic.
-    func testHoveringAndClickingABlock() throws {
+    /// A point finds the block under it, else the day's line, else nothing; a block's
+    /// callout and a day's sit inside the lines, never over the day labels.
+    func testHoveringFindsABlockOrADay() throws {
+        let store = fixture()
+        let week = store.studyWeek(containing: store.now)
+        let layout = StudyLaneLayout(hours: week.hours, width: 600)
+        let blocks = week.placedBlocks
+        for placed in blocks {
+            let frame = layout.frame(of: placed.block, day: placed.day)
+            XCTAssertEqual(StudyWeekLanes.spot(at: CGPoint(x: frame.midX, y: frame.midY), in: blocks, layout: layout), .block(placed.id))
+        }
+        let saturday = layout.lane(5)
+        XCTAssertEqual(StudyWeekLanes.spot(at: CGPoint(x: saturday.midX, y: saturday.midY), in: blocks, layout: layout), .day(5))
+        let wednesday = layout.lane(2)
+        XCTAssertEqual(StudyWeekLanes.spot(at: CGPoint(x: layout.x(hour: 8), y: wednesday.minY - 1), in: blocks, layout: layout),
+                       .day(2), "the gap between lines splits between them")
+        XCTAssertNil(StudyWeekLanes.spot(at: CGPoint(x: 300, y: 2), in: blocks, layout: layout), "the axis is nobody's")
+
+        let size = CGSize(width: 170, height: 36)
+        for placed in blocks {
+            let origin = StudyCalloutPlacement.origin(of: size, anchor: layout.frame(of: placed.block, day: placed.day), in: layout.calloutArea)
+            XCTAssertGreaterThanOrEqual(origin.x, layout.stripMinX, "clear of the day labels")
+            XCTAssertLessThanOrEqual(origin.x + size.width, layout.width + 0.001)
+        }
+        let bounds = CGRect(x: 0, y: 0, width: 600, height: 300)
+        let callout = CGSize(width: 160, height: 36)
+        XCTAssertEqual(StudyCalloutPlacement.origin(of: callout, anchor: CGRect(x: 200, y: 100, width: 80, height: 20), in: bounds),
+                       CGPoint(x: 160, y: 100 - StudyCalloutPlacement.gap - 36), "centred above")
+        XCTAssertEqual(StudyCalloutPlacement.origin(of: callout, anchor: CGRect(x: 200, y: 10, width: 80, height: 20), in: bounds).y,
+                       30 + StudyCalloutPlacement.gap, "below, with no room above")
+        XCTAssertEqual(StudyCalloutPlacement.origin(of: callout, anchor: CGRect(x: 560, y: 100, width: 40, height: 20), in: bounds).x,
+                       440, "slid along to stay whole")
+    }
+
+    /// A real click on a block of the mounted lines picks its session and lists its day;
+    /// a click on a day's line away from its blocks lists that day and lets the pick go.
+    func testAClickOnTheMountedLinesPicksASessionOrADay() async throws {
         let store = fixture()
         let controller = makeController(store)
         controller.perform(.show(.study))
+        let lanes = StudyWeekLanes(controller: controller, pages: store.takenPageTags, today: store.sectionDate)
+        let host = NSHostingView(rootView: lanes.frame(width: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.setContentSize(host.fittingSize)
+        await settle(host)
+
         let week = store.studyWeek(containing: store.now)
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: 600)
+        let layout = StudyLaneLayout(hours: week.hours, width: 600)
+        func click(_ at: CGPoint) async throws {
+            // The lines sit under a hair of padding.
+            let point = NSPoint(x: at.x, y: host.isFlipped ? at.y + 2 : host.bounds.height - at.y - 2)
+            let location = host.convert(point, to: nil)
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            let hit = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+            hit.mouseDown(with: try event(.leftMouseDown))
+            hit.mouseUp(with: try event(.leftMouseUp))
+            await settle(host)
+        }
+        let target = try XCTUnwrap(week.placedBlocks.first { $0.day == 0 && $0.session.pageTag == "chem" })
+        let frame = layout.frame(of: target.block, day: 0)
+        try await click(CGPoint(x: frame.midX, y: frame.midY))
+        XCTAssertEqual(controller.selectedSessionID, target.session.id, "the click picked Monday's Chemistry")
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 21), "and listed Monday")
+
+        try await click(CGPoint(x: layout.x(hour: 8), y: layout.lane(2).midY))
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23), "Wednesday's line lists Wednesday")
+        XCTAssertNil(controller.selectedSessionID)
+    }
+
+    // MARK: - The calendar columns, in Details
+
+    /// Each block sits in its day's column from its start to its end over the week's own
+    /// hours, 6 AM to 1 AM here, Tuesday night's session whole in Tuesday's column.
+    func testTheCalendarColumnsPlaceEachSessionInItsDaysColumn() throws {
+        let store = fixture()
+        let week = store.studyWeek(containing: store.now)
+        let hours = week.hours.lowerBound..<week.hours.upperBound
+        for width: CGFloat in [420, 1_180] {
+            let layout = StudyWeekLayout(hours: hours, width: width)
+            XCTAssertEqual(layout.column(6).maxX, width - StudyWeekLayout.trailingInset, accuracy: 0.001)
+            for placed in week.placedBlocks {
+                let frame = layout.frame(of: placed.block, day: placed.day)
+                let column = layout.column(placed.day)
+                XCTAssertGreaterThanOrEqual(frame.minX, column.minX)
+                XCTAssertLessThanOrEqual(frame.maxX, column.maxX)
+                XCTAssertEqual(frame.minY, layout.y(hour: placed.block.startHour), accuracy: 0.001, "from its start")
+                XCTAssertEqual(frame.maxY, max(layout.y(hour: placed.block.endHour), frame.minY + StudyWeekLayout.blockMinHeight),
+                               accuracy: 0.001, "to its end")
+            }
+            let late = try XCTUnwrap(week.placedBlocks.first { $0.session.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
+            XCTAssertEqual(layout.frame(of: late.block, day: 1).maxY, layout.y(hour: 24 + 40.0 / 60), accuracy: 0.001)
+        }
+        let layout = StudyWeekLayout(hours: 6..<24, width: 420)
+        XCTAssertEqual(layout.hourHeight, StudyWeekLayout.gridTargetHeight / 18, accuracy: 0.001)
+        XCTAssertEqual(StudyWeekLayout(hours: 0..<24, width: 420).hourHeight, 12, "a whole day at its smallest")
+        XCTAssertEqual(StudyWeekLayout(hours: 20..<21, width: 420).hourHeight, 40, "one hour at its largest")
+        XCTAssertEqual(StudyText.week(try XCTUnwrap(StudyPeriod.week(containing: AppFixtures.date(2026, 9, 16)).interval(in: calendar)),
+                                      now: store.now, calendar: calendar).title, "Last Week")
+    }
+
+    /// A point finds the block under it in the columns, a hair's slack for a short one.
+    func testAPointInTheColumnsFindsItsBlock() throws {
+        let store = fixture()
+        let week = store.studyWeek(containing: store.now)
+        let layout = StudyWeekLayout(hours: week.hours.lowerBound..<week.hours.upperBound, width: 600)
         let blocks = week.placedBlocks
         for placed in blocks {
             let frame = layout.frame(of: placed.block, day: placed.day)
             XCTAssertEqual(StudyWeekGraphic.block(at: CGPoint(x: frame.midX, y: frame.midY), in: blocks, layout: layout)?.id, placed.id)
         }
-        let empty = CGPoint(x: layout.column(5).midX, y: layout.column(5).midY)
-        XCTAssertNil(StudyWeekGraphic.block(at: empty, in: blocks, layout: layout), "Saturday has no study")
+        XCTAssertNil(StudyWeekGraphic.block(at: CGPoint(x: layout.column(5).midX, y: layout.column(5).midY), in: blocks, layout: layout),
+                     "Saturday has no study")
+        let size = CGSize(width: 170, height: 36)
+        for placed in blocks {
+            let origin = StudyCalloutPlacement.origin(of: size, anchor: layout.frame(of: placed.block, day: placed.day), in: layout.calloutArea)
+            XCTAssertGreaterThanOrEqual(origin.x, layout.columnsMinX, "clear of the hour labels")
+        }
+    }
 
-        let late = try XCTUnwrap(blocks.first { $0.day == 2 && $0.session.startedAt < week.days[2].interval.start })
-        controller.selectStudySession(late.session.id, on: week.days[2].interval.start)
-        XCTAssertEqual(controller.selectedSessionID, late.session.id)
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
-        XCTAssertTrue(store.studySessions(on: controller.shownStudyDay).contains { $0.id == late.session.id }, "it is in the list shown")
-        let running = try XCTUnwrap(blocks.first { $0.session.isRunning })
-        controller.selectStudySession(running.session.id, on: week.days[3].interval.start)
-        XCTAssertNil(controller.studyDay, "today's block shows today, which follows the clock")
-        controller.stepStudyDay(by: -1)
-        XCTAssertNil(controller.selectedSessionID, "stepping lets the pick go")
+    /// A real click on a block of the mounted columns picks its session and lists its day.
+    func testAClickOnAMountedColumnBlockPicksItsSession() async throws {
+        let store = fixture()
+        let controller = makeController(store)
+        controller.perform(.show(.study))
+        let graphic = StudyWeekGraphic(controller: controller, pages: store.takenPageTags, colors: store.tagColors, today: store.sectionDate)
+        let host = NSHostingView(rootView: graphic.frame(width: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        window.setContentSize(host.fittingSize)
+        await settle(host)
 
-        let bounds = CGRect(x: 0, y: 0, width: 600, height: 300)
-        let size = CGSize(width: 160, height: 36)
-        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 200, y: 100, width: 80, height: 20), in: bounds),
-                       CGPoint(x: 160, y: 100 - StudyCalloutPlacement.gap - 36), "centred above")
-        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 200, y: 10, width: 80, height: 20), in: bounds).y,
-                       30 + StudyCalloutPlacement.gap, "below, with no room above")
-        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 560, y: 100, width: 40, height: 20), in: bounds).x,
-                       440, "slid along to stay whole")
-        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: CGRect(x: 0, y: 100, width: 40, height: 20), in: bounds).x, 0)
+        let week = store.studyWeek(containing: store.now)
+        let layout = StudyWeekLayout(hours: week.hours.lowerBound..<week.hours.upperBound, width: 600)
+        XCTAssertEqual(host.fittingSize.height, layout.height, accuracy: 0.5, "the columns are their layout's height")
+        let target = try XCTUnwrap(week.placedBlocks.first { $0.day == 0 && $0.session.pageTag == "chem" })
+        let frame = layout.frame(of: target.block, day: target.day)
+        let point = NSPoint(x: frame.midX, y: host.isFlipped ? frame.midY : host.bounds.height - frame.midY)
+        let location = host.convert(point, to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        let hit = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+        hit.mouseDown(with: try event(.leftMouseDown))
+        hit.mouseUp(with: try event(.leftMouseUp))
+        await settle(host)
+        XCTAssertEqual(controller.selectedSessionID, target.session.id, "the click picked Monday's Chemistry")
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 21), "and listed Monday")
     }
 
     // MARK: - Sessions that share an hour
 
-    /// Two Macs timing at once: blocks that share an hour sit side by side in their day's
-    /// column, a cluster splitting it evenly, each whole and never under another, and a
-    /// point in each finds it, so every one can be hovered and clicked; the session inside
-    /// another is drawn too, and the running block takes a lane beside the other Mac's.
-    func testOverlappingBlocksSitSideBySideAndEachCanBePicked() throws {
+    /// Two Macs timing at once: blocks that share an hour stack in their day's line and sit
+    /// side by side in its column, each whole and never under another, and a point in each
+    /// finds it; the running block takes a row beside the other Mac's.
+    func testOverlappingBlocksShareTheirLineAndColumnAndEachCanBePicked() throws {
         let store = fixture()
         let overlaps = StudyFixtures.addOverlaps(to: store)
         let week = store.studyWeek(containing: store.now)
         let blocks = week.placedBlocks
+        let wednesday = blocks.filter { $0.day == 2 && $0.block.startHour >= 18 && $0.block.startHour < 19 }
+        XCTAssertEqual(wednesday.map { "\($0.session.pageTag ?? ""): \($0.block.row) of \($0.block.rows)" },
+                       ["chem: 0 of 3", "calc: 1 of 3", "spanish: 2 of 3"])
+        let running = try XCTUnwrap(blocks.first { $0.session.isRunning })
+        let beside = try XCTUnwrap(blocks.first { $0.session.id == overlaps[2].id })
+        XCTAssertEqual([beside.block.row, running.block.row], [0, 1])
+        XCTAssertEqual(running.block.rows, 2)
+
         for width: CGFloat in [Theme.windowMinWidth, 1_180] {
-            let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: width)
+            let lines = StudyLaneLayout(hours: week.hours, width: width)
+            let columns = StudyWeekLayout(hours: week.hours.lowerBound..<week.hours.upperBound, width: width)
             for placed in blocks {
-                let frame = layout.frame(of: placed.block, day: placed.day)
-                let column = layout.column(placed.day)
-                XCTAssertGreaterThanOrEqual(frame.minX, column.minX + StudyWeekLayout.blockInsetX - 0.001)
-                XCTAssertLessThanOrEqual(frame.maxX, column.maxX - StudyWeekLayout.blockInsetX + 0.001)
-                XCTAssertGreaterThan(frame.width, 0)
+                let line = lines.frame(of: placed.block, day: placed.day)
+                let column = columns.frame(of: placed.block, day: placed.day)
+                XCTAssertGreaterThan(line.height, 0)
+                XCTAssertGreaterThan(column.width, 0)
                 for other in blocks where other.id != placed.id && other.day == placed.day {
-                    XCTAssertFalse(frame.intersects(layout.frame(of: other.block, day: other.day)),
-                                   "\(placed.session.pageTag ?? "none") is never under \(other.session.pageTag ?? "none")")
+                    XCTAssertFalse(line.intersects(lines.frame(of: other.block, day: other.day)),
+                                   "\(placed.session.pageTag ?? "none") is never under \(other.session.pageTag ?? "none") on the line")
+                    XCTAssertFalse(column.intersects(columns.frame(of: other.block, day: other.day)), "nor in the column")
                 }
-                XCTAssertEqual(StudyWeekGraphic.block(at: CGPoint(x: frame.midX, y: frame.midY), in: blocks, layout: layout)?.id,
-                               placed.id, "every block can be hovered and clicked")
+                XCTAssertEqual(StudyWeekLanes.spot(at: CGPoint(x: line.midX, y: line.midY), in: blocks, layout: lines), .block(placed.id))
+                XCTAssertEqual(StudyWeekGraphic.block(at: CGPoint(x: column.midX, y: column.midY), in: blocks, layout: columns)?.id,
+                               placed.id)
             }
-
-            // Wednesday: Organic Chemistry, Calculus inside it and Spanish across both.
-            let wednesday = blocks.filter { $0.day == 2 && $0.block.startHour >= 18 && $0.block.startHour < 19 }
-            XCTAssertEqual(wednesday.map { "\($0.session.pageTag ?? ""): \($0.block.lane) of \($0.block.lanes)" },
-                           ["chem: 0 of 3", "calc: 1 of 3", "spanish: 2 of 3"])
-            let room = layout.column(2).width - 2 * StudyWeekLayout.blockInsetX - 2 * StudyWeekLayout.laneGap
-            for placed in wednesday {
-                XCTAssertEqual(layout.frame(of: placed.block, day: 2).width, room / 3, accuracy: 0.001, "the column split evenly")
-            }
-            let inside = try XCTUnwrap(wednesday.first { $0.session.id == overlaps[0].id })
-            XCTAssertEqual(layout.frame(of: inside.block, day: 2).height,
-                           layout.y(hour: 19) - layout.y(hour: 18 + 20.0 / 60), accuracy: 0.001, "the session inside is drawn whole")
             let alone = try XCTUnwrap(blocks.first { $0.day == 2 && $0.block.startHour == 20.25 })
-            XCTAssertEqual(layout.frame(of: alone.block, day: 2).width, layout.column(2).width - 2 * StudyWeekLayout.blockInsetX,
-                           accuracy: 0.001, "a block overlapping none keeps the whole column")
-
-            // Thursday: the session running here beside the other Mac's.
-            let running = try XCTUnwrap(blocks.first { $0.session.isRunning })
-            let beside = try XCTUnwrap(blocks.first { $0.session.id == overlaps[2].id })
-            XCTAssertEqual([beside.block.lane, running.block.lane], [0, 1])
-            XCTAssertEqual(running.block.lanes, 2)
-            XCTAssertLessThan(layout.frame(of: beside.block, day: 3).maxX, layout.frame(of: running.block, day: 3).minX)
+            let lane = lines.lane(2)
+            XCTAssertEqual(lines.frame(of: alone.block, day: 2).height, lane.height - 2 * StudyLaneLayout.blockInsetY, accuracy: 0.001,
+                           "a block overlapping none keeps the whole line")
+            XCTAssertLessThan(lines.frame(of: beside.block, day: 3).maxY, lines.frame(of: running.block, day: 3).minY)
         }
-    }
-
-    /// The hovered block's callout never covers the hour labels: over Monday's column it
-    /// reaches away from the axis, and it is kept inside the columns.
-    func testTheCalloutNeverCoversTheHourLabels() throws {
-        let store = fixture()
-        let week = store.studyWeek(containing: store.now)
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: Theme.windowMinWidth)
-        let size = CGSize(width: 170, height: 36)
-        for placed in week.placedBlocks {
-            let anchor = layout.frame(of: placed.block, day: placed.day)
-            let origin = StudyCalloutPlacement.origin(of: size, anchor: anchor, in: layout.calloutArea)
-            XCTAssertGreaterThanOrEqual(origin.x, layout.columnsMinX, "clear of the hour labels")
-            XCTAssertLessThanOrEqual(origin.x + size.width, layout.width + 0.001)
-        }
-        let monday = try XCTUnwrap(week.placedBlocks.first { $0.day == 0 })
-        let anchor = layout.frame(of: monday.block, day: 0)
-        XCTAssertLessThan(anchor.midX - size.width / 2, layout.columnsMinX, "centred, it would have reached over the axis")
-        XCTAssertEqual(StudyCalloutPlacement.origin(of: size, anchor: anchor, in: layout.calloutArea).x, layout.columnsMinX)
     }
 
     // MARK: - The keyboard and VoiceOver
 
-    /// Study ▸ Earlier Day and Later Day step the Study view's days, never past today, and
-    /// with the list's keyboard `Shift-Left` and `Shift-Right` its weeks while the graphic is
-    /// open; elsewhere, in the capture field or with the graphic closed, the keys go through
-    /// untouched. Study ▸ Show Week opens the graphic, and none of it acts outside the Study
-    /// view. Bare `Left` and `Right` are the clock's classes (`StudyClockTests`).
-    func testTheArrowsStepTheStudyViewsDaysAndWeeks() {
+    /// With the list's keyboard on the Study view, `Shift-Left` and `Shift-Right` step its
+    /// weeks, never past this one; elsewhere, or in the capture field, the keys go
+    /// through untouched. Bare `Left` and `Right` are the clock's classes (`StudyClockTests`).
+    func testShiftArrowsStepTheWeeks() {
         let store = fixture()
         let controller = makeController(store)
         controller.perform(.show(.today))
         controller.perform(.clearCaptureAndBrowse)
-        XCTAssertEqual(store.focus, .browsing)
-        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "Today has no days to step")
-        XCTAssertFalse(controller.canPerform(.stepStudyDay(delta: -1)))
-        XCTAssertFalse(controller.canPerform(.toggleStudyWeek))
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow, .shift)), "Today has no weeks to step")
+        XCTAssertFalse(controller.canPerform(.stepStudyWeek(delta: -1)))
 
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        XCTAssertFalse(controller.canPerform(.stepStudyDay(delta: 1)), "nothing after today")
-        controller.perform(.stepStudyDay(delta: -1))
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
-        controller.perform(.stepStudyDay(delta: -1))
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22))
-        controller.perform(.stepStudyDay(delta: 1))
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 23))
-
-        XCTAssertFalse(controller.isStudyWeekOpen)
-        XCTAssertFalse(controller.handle(KeyChord(.leftArrow, .shift)), "the weeks step only while the graphic shows")
-        XCTAssertTrue(controller.canPerform(.toggleStudyWeek))
-        controller.perform(.toggleStudyWeek)
-        XCTAssertTrue(controller.isStudyWeekOpen)
         XCTAssertFalse(controller.handle(KeyChord(.rightArrow, .shift)), "nothing after this week")
         XCTAssertTrue(controller.handle(KeyChord(.leftArrow, .shift)))
         XCTAssertTrue(controller.canStepStudyWeekForward)
@@ -532,38 +728,12 @@ final class StudyViewTests: XCTestCase {
         XCTAssertFalse(controller.canStepStudyWeekForward)
 
         controller.perform(.focusCapture)
-        let day = controller.studyDay
-        XCTAssertFalse(controller.handle(KeyChord(.leftArrow)), "the capture field's caret takes the arrows")
-        XCTAssertEqual(controller.studyDay, day)
-    }
-
-    /// VoiceOver opens and closes the week graphic from its header, as a click does, and
-    /// hears whether it is open.
-    func testVoiceOverTogglesTheWeekFromItsHeader() async throws {
-        let store = fixture()
-        let controller = makeController(store)
-        controller.perform(.show(.study))
-        let (host, window) = mountForVoiceOver(controller)
-        defer { unmountForVoiceOver(window) }
-        await settle(host)
-
-        func header() throws -> AnyObject {
-            try XCTUnwrap(accessibilityElements(under: host).first { $0.accessibilityLabel?()?.hasPrefix("This Week, ") == true },
-                          "the week's header, its name and dates, is one element")
-        }
-        XCTAssertFalse(controller.isStudyWeekOpen)
-        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Collapsed")
-        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
-        await settle(host)
-        XCTAssertTrue(controller.isStudyWeekOpen, "pressed, it opened")
-        XCTAssertEqual((try header() as? NSObject)?.value(forKey: "accessibilityValue") as? String, "Expanded")
-        XCTAssertEqual(try header().accessibilityPerformPress?(), true)
-        await settle(host)
-        XCTAssertFalse(controller.isStudyWeekOpen, "and closed again")
+        XCTAssertFalse(controller.handle(KeyChord(.leftArrow, .shift)), "the capture field's caret takes the arrows")
+        XCTAssertFalse(controller.canStepStudyWeekForward)
     }
 
     /// What VoiceOver hears of the running session's row keeps up with the minute, as the
-    /// header totals do, rather than the length it had when the row was drawn.
+    /// week's total does, rather than the length it had when the row was drawn.
     func testARunningRowsSpokenLengthKeepsUpWithTheMinute() async throws {
         let store = fixture()
         let clock = SteppingClock(now: store.now, calendar: calendar)
@@ -597,8 +767,8 @@ final class StudyViewTests: XCTestCase {
     /// enhanced user interface, so the test does the same until it unmounts.
     private func mountForVoiceOver(_ controller: AppController) -> (NSView, NSWindow) {
         NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
-        let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 600, height: 1_000))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 1_000), styleMask: [.titled],
+        let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 600, height: 2_000))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 2_000), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -623,62 +793,14 @@ final class StudyViewTests: XCTestCase {
         return found
     }
 
-    /// The graphic's open or closed state is remembered on this Mac, and starts closed.
-    func testTheWeekGraphicsOpenOrClosedIsRemembered() {
-        let remembered = RememberedSession()
-        let store = TaskStore(clock: AppFixtures.clock, session: remembered)
-        let controller = makeController(store)
-        XCTAssertFalse(controller.isStudyWeekOpen, "closed until opened")
-        controller.toggleStudyWeek()
-        XCTAssertTrue(remembered.isStudyWeekOpen, "remembered open")
-        XCTAssertTrue(makeController(TaskStore(clock: AppFixtures.clock, session: remembered)).isStudyWeekOpen, "and open next launch")
-        controller.toggleStudyWeek()
-        XCTAssertFalse(remembered.isStudyWeekOpen)
-    }
-
-    /// A real click on a block of the mounted graphic picks its session and shows its day,
-    /// and a real hover over it shows its callout.
-    func testAClickOnAMountedBlockPicksItsSession() async throws {
-        let store = fixture()
-        let controller = makeController(store)
-        controller.perform(.show(.study))
-        let graphic = StudyWeekGraphic(controller: controller, pages: store.takenPageTags, colors: store.tagColors, today: store.sectionDate)
-        let host = NSHostingView(rootView: graphic.frame(width: 600))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        window.setContentSize(host.fittingSize)
-        await settle(host)
-
-        let week = store.studyWeek(containing: store.now)
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: 600)
-        XCTAssertEqual(host.fittingSize.height, layout.height, accuracy: 0.5, "the graphic is its layout's height")
-        let target = try XCTUnwrap(week.placedBlocks.first { $0.day == 0 && $0.session.pageTag == "chem" })
-        let frame = layout.frame(of: target.block, day: target.day)
-        let point = NSPoint(x: frame.midX, y: host.isFlipped ? frame.midY : host.bounds.height - frame.midY)
-        let location = host.convert(point, to: nil)
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 1, clickCount: 1, pressure: 1))
-        }
-        let hit = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
-        hit.mouseDown(with: try event(.leftMouseDown))
-        hit.mouseUp(with: try event(.leftMouseUp))
-        await settle(host)
-        XCTAssertEqual(controller.selectedSessionID, target.session.id, "the click picked Monday's Chemistry")
-        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 21), "and showed Monday")
-    }
-
     // MARK: - Only the live times redraw with the clock
 
-    /// While this Mac's session runs, a minute of beats redraws the running row's clock
-    /// once a beat, the totals, the classes and the headers' totals only as a new minute
-    /// begins, and never the day list or the week graphic's grid; a second window on the
-    /// same store, keeping to a ticker that never beats, takes no layout pass at all, so a
-    /// beat writes nothing else.
+    /// While this Mac's session runs, with Details open, a minute of beats redraws the
+    /// clock's digits once a beat; the week's total, its lines, the totals, the classes and
+    /// each listed day's total only as a new minute begins; and never the day list, the
+    /// week's sessions or the columns' grid. A second window on the same store, keeping to
+    /// a ticker that never beats, takes no layout pass at all, so a beat writes nothing
+    /// else.
     func testOnlyTheLiveTimesRedrawWithTheClock() async throws {
         let store = fixture()
         let clock = SteppingClock(now: store.now, calendar: calendar)
@@ -688,15 +810,15 @@ final class StudyViewTests: XCTestCase {
         let still = makeController(store)
         for controller in [ticking, still] {
             controller.perform(.show(.study))
-            controller.isStudyWeekOpen = true
+            controller.isStudyDetailsOpen = true
             controller.isSidebarVisible = true
         }
         ticking.studyTicker.start()
 
         func mount(_ controller: AppController) -> (CountingHostingView<some View>, NSWindow) {
             let width = Theme.windowMinWidth(sidebar: true)
-            let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 1_000))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1_000), styleMask: [.titled],
+            let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 2_400))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
@@ -723,12 +845,14 @@ final class StudyViewTests: XCTestCase {
             await settle(list)
         }
         let counts = RedrawProbe.counts ?? [:]
-        XCTAssertGreaterThanOrEqual(counts["study.running-row"] ?? 0, 60, "the running clock redrew with every beat: \(counts)")
-        for minute in ["study.totals", "study.classes", "study.week-total", "study.day-total"] {
+        XCTAssertGreaterThanOrEqual(counts["study.card-dial"] ?? 0, 60, "the running clock redrew with every beat: \(counts)")
+        for minute in ["study.totals", "study.classes", "study.week-total", "study.lanes"] {
             XCTAssertEqual(counts[minute] ?? 0, 1, "\(minute) redrew once, as the session's 41st minute began: \(counts)")
         }
+        XCTAssertEqual(counts["study.day-total"] ?? 0, 4, "each of the four days' totals in Details, once: \(counts)")
         XCTAssertEqual(counts["study.day-list"] ?? 0, 0, "the day list never redrew for the clock: \(counts)")
-        XCTAssertEqual(counts["study.week-grid"] ?? 0, 0, "nor the graphic's grid and ended blocks: \(counts)")
+        XCTAssertEqual(counts["study.week-sessions"] ?? 0, 0, "nor the week's sessions: \(counts)")
+        XCTAssertEqual(counts["study.week-grid"] ?? 0, 0, "nor the columns' grid and ended blocks: \(counts)")
         XCTAssertEqual(list.layouts, listLayouts, "nothing but the beat changed")
 
         // A change the still parts read redraws them.
@@ -783,8 +907,9 @@ final class StudyViewTests: XCTestCase {
     }
 
     /// With the timer idle, nothing beats, so a new day must redraw by itself whatever
-    /// names it: Friday's midnight moves the totals, the classes, the graphic's
-    /// today and the sidebar's count for today, and nothing redraws before it.
+    /// names it: Friday's midnight moves the totals, the classes, the lines' and the
+    /// columns' today, the day listed and the sidebar's count for today, and nothing
+    /// redraws before it.
     func testANewDayRedrawsWhatNamesTheDay() async throws {
         let store = fixture(running: false)
         let clock = SteppingClock(now: AppFixtures.date(2026, 9, 24, 23, 59), calendar: calendar)
@@ -792,11 +917,11 @@ final class StudyViewTests: XCTestCase {
         store.rollDayForward()
         let controller = makeController(store)
         controller.perform(.show(.study))
-        controller.isStudyWeekOpen = true
+        controller.isStudyDetailsOpen = true
         controller.isSidebarVisible = true
         let width = Theme.windowMinWidth(sidebar: true)
-        let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 1_000))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 1_000), styleMask: [.titled],
+        let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 2_400))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -813,7 +938,7 @@ final class StudyViewTests: XCTestCase {
         store.rollDayForward()
         await settle(host)
         let counts = RedrawProbe.counts ?? [:]
-        for part in ["study.totals", "study.classes", "study.week-grid", "study.day-list", "study.sidebar-row"] {
+        for part in ["study.totals", "study.classes", "study.week-grid", "study.lanes", "study.day-list", "study.sidebar-row"] {
             XCTAssertGreaterThan(counts[part] ?? 0, 0, "\(part) redrew for the new day: \(counts)")
         }
         XCTAssertEqual(store.studyTotals().today, 0, "a new day")
@@ -824,11 +949,11 @@ final class StudyViewTests: XCTestCase {
     func testAPickedDayAfterTheClockIsSetBackIsTodayAgain() {
         let store = fixture(running: false)
         let controller = makeController(store)
-        controller.stepStudyDay(by: -1)
         controller.stepStudyWeek(by: -1)
-        XCTAssertTrue(controller.canStepStudyDayForward)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 15))
+        XCTAssertTrue(controller.canStepStudyWeekForward)
+        XCTAssertEqual(controller.shownStudyDay, AppFixtures.date(2026, 9, 15))
         store.clock = FixedClock(now: AppFixtures.date(2026, 9, 10, 9), calendar: calendar)
-        XCTAssertFalse(controller.canStepStudyDayForward, "no day after today")
         XCTAssertFalse(controller.canStepStudyWeekForward)
         XCTAssertEqual(controller.shownStudyDay, store.now)
         XCTAssertEqual(controller.shownStudyWeek, store.now)
@@ -844,7 +969,7 @@ final class StudyViewTests: XCTestCase {
         let scheduler = TickScheduler()
         let controller = makeController(store, scheduler: scheduler)
         controller.perform(.show(.study))
-        controller.isStudyWeekOpen = true
+        controller.isStudyDetailsOpen = true
         controller.studyTicker.start()
         let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 621, height: 1_000))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 621, height: 1_000), styleMask: [.titled],

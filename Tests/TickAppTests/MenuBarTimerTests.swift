@@ -118,11 +118,15 @@ final class MenuBarTimerTests: XCTestCase {
             put(store, in: state)
             let (timer, _) = makeTimer(store)
             let offered = MenuBarMenu.offered(timer.entries)
-            XCTAssertEqual(offered, allowed(store), "\(state)")
+            // Running, the menu offers no other class, though the store could switch to one:
+            // it says what runs and stops it, and a switch is the window's.
+            let switches = state == .running ? allowed(store).filter { if case .start = $0 { true } else { false } } : []
+            XCTAssertEqual(offered, allowed(store).subtracting(switches), "\(state)")
             XCTAssertEqual(offered.contains(.stop), state == .running, "Stop only while running: a stopped run is over")
             XCTAssertEqual(offered.contains(.startSetup), state != .running, "the remembered setup only while idle")
             XCTAssertTrue(offered.contains(.openStudy), "Open Study… always")
-            XCTAssertEqual(offered.subtracting([.stop, .startSetup, .openStudy]).count, 3, "every class, always")
+            XCTAssertEqual(offered.subtracting([.stop, .startSetup, .openStudy]).count, state == .running ? 0 : 3,
+                           "every class while idle, none while running")
         }
     }
 
@@ -207,6 +211,7 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(store.currentStudyRun?.countdown, 45 * 60)
         XCTAssertEqual(notifier.asks, 1, "asked as the card asks")
         XCTAssertFalse(MenuBarMenu.offered(timer.entries).contains(.startSetup), "running: Stop instead")
+        XCTAssertEqual(timer.entries.first, .status("Chem · 45 min timer"), "running: the class and the mode")
 
         advance(store, by: 46 * 60)
         timer.tick()
@@ -344,22 +349,23 @@ final class MenuBarTimerTests: XCTestCase {
         let store = makeStore()
         store.renamePage("history", to: "World History")
         let (timer, _) = makeTimer(store)
-        XCTAssertEqual(Array(timer.entries.prefix(3)), [
+        XCTAssertEqual(timer.entries, [
             .action("Start Stopwatch", .startSetup, enabled: true),
-            .separator,
             .submenu("Start", classes(store)),
-        ], "idle: the remembered setup, then Start")
-        XCTAssertEqual(timer.entries.last, .action("Open Study…", .openStudy, enabled: true))
+            .separator,
+            .action("Open Study…", .openStudy, enabled: true),
+        ], "idle: the remembered setup, Start, then Open Study…")
 
         store.startTimer(page: "history")
-        XCTAssertEqual(Array(timer.entries.prefix(3)), [
-            .status("World History"),
+        XCTAssertEqual(timer.entries, [
+            .status("World History · Stopwatch"),
             .action("Stop", .stop, enabled: true),
             .separator,
-        ])
+            .action("Open Study…", .openStudy, enabled: true),
+        ], "running: the class and the mode, Stop, Open Study…, and no Start")
         advance(store, by: 600)
         store.startTimer(page: nil)
-        XCTAssertEqual(timer.entries.first, .status("No class"))
+        XCTAssertEqual(timer.entries.first, .status("No class · Stopwatch"))
     }
 
     private func classes(_ store: TaskStore) -> [MenuBarMenu.Entry] {
@@ -764,9 +770,9 @@ final class MenuBarTimerTests: XCTestCase {
         study.performActionForItem(at: study.index(of: item))
         XCTAssertEqual(store.runningSession?.pageTag, "maths-history")
         timer.rebuildMenu()
-        let status = try XCTUnwrap(timer.menu.items.first { $0.toolTip == long })
+        let status = try XCTUnwrap(timer.menu.items.first { $0.toolTip == long + " · Stopwatch" })
         XCTAssertTrue(status.title.contains("…"), "the running class gives way too: \(status.title)")
-        XCTAssertTrue(status.title.hasSuffix("Science"), status.title)
+        XCTAssertTrue(status.title.hasPrefix("Introduction") && status.title.hasSuffix("Science · Stopwatch"), status.title)
     }
 
     /// The preview's item looks unlike Tick's at a glance, idle and running: a clock with a

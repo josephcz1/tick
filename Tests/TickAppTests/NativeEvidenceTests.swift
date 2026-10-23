@@ -1441,12 +1441,13 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(wide.contains("Introduction to Comparative Political Systems"), wide)
     }
 
-    /// The Study view over a month of varied study, with a session running: at the
-    /// narrowest window and a wide one, each with the week graphic closed and open, a
-    /// hovered block's callout, a block clicked to pick its session in the day list, last week's fitted
-    /// axis, an empty week, the period picker's month and all time, the sidebar's Study row
-    /// from Today, sessions from both Macs sharing an hour side by side, and a Study view
-    /// with no study at all. Light and dark.
+    /// The Study view over a month of varied study, with a session running, One Clock
+    /// slice 4: the main view, the clock, the week's lines and today's sessions, at the
+    /// narrowest window and a wide one, with Details closed and open; a hovered block's and
+    /// a hovered day's callouts on the lines; a block clicked to pick its session and list
+    /// its day; last week, an empty week, the period picker's month and all time, the
+    /// sidebar's Study row from Today, sessions from both Macs sharing an hour, and a Study
+    /// view with no study at all. Light and dark.
     func testTheStudyView() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -1460,7 +1461,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.studyTicker.start()
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        XCTAssertFalse(controller.isStudyWeekOpen, "the week starts closed")
+        XCTAssertFalse(controller.isStudyDetailsOpen, "Details start closed")
         _ = NSApplication.shared
         var width = Theme.windowMinWidth(sidebar: true)
         var height = Theme.windowMinHeight
@@ -1493,53 +1494,46 @@ final class NativeEvidenceTests: XCTestCase {
             return try recognizedText(light)
         }
 
-        let totals = store.studyTotals()
-        let closed = try await frames("01-narrowest-week-closed")
-        for text in ["Study", "TODAY", StudyTime.text(totals.today), StudyTime.text(totals.week), "World History",
-                     "Organic Chemistry", "No class", "THIS WEEK", "2:10 PM"].dropLast() {
-            XCTAssertTrue(closed.contains(text), "\(text) is on screen: \(closed)")
+        let main = try await frames("01-narrowest-main")
+        for text in ["Study", "THIS WEEK", "Mon 21", "Sun 27", "TODAY", "World History", "Spanish"] {
+            XCTAssertTrue(main.contains(text), "\(text) is on screen: \(main)")
         }
-        XCTAssertTrue(closed.contains("40:00"), "the running session's clock: \(closed)")
-
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
-        let open = try await frames("02-narrowest-week-open")
-        XCTAssertTrue(open.contains("Thu 24"), "the week's columns: \(open)")
-        height = 1_000
-        _ = try await frames("03-narrowest-week-open-tall")
+        XCTAssertFalse(main.contains("This month") || main.contains("CLASSES"), "the stats wait in Details: \(main)")
         width = 1_180
-        height = 1_240
-        controller.toggleStudyWeek()
-        XCTAssertFalse(controller.isStudyWeekOpen)
-        let wideClosed = try await frames("04-wide-week-closed")
-        XCTAssertTrue(wideClosed.contains("THIS WEEK") && wideClosed.contains("40:00"), wideClosed)
-        XCTAssertFalse(wideClosed.contains("Mon 21"), "the graphic is closed: \(wideClosed)")
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
-        let wide = try await frames("05-wide-week-open")
-        XCTAssertTrue(wide.contains("Mon 21") && wide.contains("Sun 27"), wide)
+        height = 900
+        let wide = try await frames("02-wide-main")
+        for text in ["THIS WEEK", "TODAY", "now", "2:20", "Add Time", "DETAILS"] {
+            XCTAssertTrue(wide.contains(text), "\(text) is on screen: \(wide)")
+        }
+        XCTAssertFalse(wide.contains("This month") || wide.contains("CLASSES"), "the stats wait in Details: \(wide)")
+        XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout: \(wide)")
 
-        // Where the graphic is: from its column labels, which OCR finds, and its layout.
+        controller.toggleStudyDetails()
+        height = 1_900
+        let details = try await frames("03-wide-details-open")
+        for text in ["This week", "This month", "All time", "Month", "Organic Chemistry", "Yesterday"] {
+            XCTAssertTrue(details.lowercased().contains(text.lowercased()), "\(text) is in Details: \(details)")
+        }
+        width = Theme.windowMinWidth(sidebar: true)
+        height = 1_900
+        _ = try await frames("04-narrowest-details-open")
+        controller.toggleStudyDetails()
+        width = 1_180
+        height = 900
+
+        // Where the lines are: from Thursday's label, which OCR finds, and their layout.
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let hours = try XCTUnwrap(week.hours)
-        let layout = StudyWeekLayout(hours: hours, width: mainWidth)
-        let probe = output.appendingPathComponent("probe.png")
-        try snapshot(host, to: probe)
-        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
-        try? FileManager.default.removeItem(at: probe)
-        let label = layout.label(3)
-        // Vision's boxes are normalised and bottom-up; the host is flipped or not.
-        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
-        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
-        func point(of block: StudyWeekBlock) -> NSPoint {
-            let frame = layout.frame(of: block.block, day: block.day)
-            let y = origin.y + frame.midY
-            return NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? y : host.bounds.height - y)
+        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        window.setContentSize(NSSize(width: width, height: height))
+        host.rootView = surface(dark: false)
+        await settle(host)
+        let origin = try laneOrigin(in: host, layout: layout, output: output)
+        func point(_ rect: CGRect) -> NSPoint {
+            let y = origin.y + rect.midY
+            return NSPoint(x: origin.x + rect.midX, y: host.isFlipped ? y : host.bounds.height - y)
         }
         let blocks = week.placedBlocks
-        // Monday's History, whose start is nowhere else on screen.
-        let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
@@ -1571,93 +1565,115 @@ final class NativeEvidenceTests: XCTestCase {
             await settle(host)
         }
 
-        try await hover(at: point(of: afternoon))
-        let hovered = try await frames("06-wide-hover-callout")
-        XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout")
-        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names the start and length: \(hovered)")
+        // Monday's History, whose times are nowhere else on screen.
+        let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
+        try await hover(at: point(layout.frame(of: afternoon.block, day: 0)))
+        let hovered = try await frames("05-wide-hover-a-block")
+        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names its times and length: \(hovered)")
         try await unhover()
 
-        // Wednesday's first block is the part of Tuesday night's session after midnight.
-        let pastMidnight = try XCTUnwrap(blocks.first { $0.day == 2 && $0.session.startedAt < week.days[2].interval.start })
-        try await click(at: point(of: pastMidnight))
-        XCTAssertEqual(controller.selectedSessionID, pastMidnight.session.id, "the click picked the session")
-        XCTAssertTrue(controller.canStepStudyDayForward, "and showed Wednesday")
+        // Wednesday's line at 8 AM, where nothing was timed: the day and its total.
+        let lane = layout.lane(2)
+        try await hover(at: point(CGRect(x: layout.x(hour: 8), y: lane.midY, width: 0, height: 0)))
+        let day = try await frames("06-wide-hover-a-day")
+        XCTAssertTrue(day.contains("Yesterday") && day.contains("3h 5m"), "the day's name and total: \(day)")
+        try await unhover()
+
+        // Tuesday night's session, whole on Tuesday's line past midnight.
+        let late = try XCTUnwrap(blocks.first { $0.day == 1 && $0.session.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
+        try await click(at: point(layout.frame(of: late.block, day: 1)))
+        XCTAssertEqual(controller.selectedSessionID, late.session.id, "the click picked the session")
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22), "and listed Tuesday")
         let picked = try await frames("07-wide-click-picks-the-session")
-        XCTAssertTrue(picked.contains("Tue 11:30"), "a session from the night before says so: \(picked)")
-        XCTAssertTrue(picked.contains("YESTERDAY"), picked)
+        XCTAssertTrue(picked.contains("TUESDAY") && picked.contains("11:30") && picked.contains("12:40"), picked)
 
         controller.stepStudyWeek(by: -1)
-        let lastWeek = try await frames("08-wide-last-week-fitted-axis")
+        let lastWeek = try await frames("08-wide-last-week")
         XCTAssertTrue(lastWeek.contains("LAST WEEK"), lastWeek)
         controller.stepStudyWeek(by: -6)
         let empty = try await frames("09-wide-empty-week")
-        XCTAssertTrue(empty.contains("No study that week"), empty)
+        XCTAssertTrue(empty.contains("Nothing timed that day"), empty)
         controller.showThisStudyWeek()
-        controller.showStudyToday()
 
         width = Theme.windowMinWidth(sidebar: true)
-        height = Theme.windowMinHeight
-        controller.toggleStudyWeek()
+        height = 1_900
+        controller.toggleStudyDetails()
         controller.studyRange = .month
         let month = try await frames("10-narrowest-this-month")
         let largest = try XCTUnwrap(store.studyTimeByClass(in: .month(containing: store.now)).first)
-        XCTAssertTrue(month.contains(StudyTime.text(largest.time)), "the month's largest class: \(month)")
+        XCTAssertTrue(month.contains(StudyClass.of(largest.pageTag, pages: store.takenPageTags, in: store).name), month)
         controller.studyRange = .allTime
         let allTime = try await frames("11-narrowest-all-time")
         XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
         controller.studyRange = .week
+        controller.toggleStudyDetails()
 
+        height = Theme.windowMinHeight
         controller.perform(.show(.today))
         let sidebar = try await frames("12-sidebar-study-row-from-today")
-        XCTAssertTrue(sidebar.contains(StudyTime.text(totals.today)), "the Study row counts today's time: \(sidebar)")
+        XCTAssertTrue(sidebar.contains("Study"), sidebar)
 
-        // Sessions from both Macs that share an hour sit side by side: three at once on
-        // Wednesday evening, and the session running here beside the other Mac's on
-        // Thursday. The axis and the columns are those measured above.
+        // Sessions from both Macs that share an hour: three at once on Wednesday evening,
+        // and the session running here beside the other Mac's on Thursday, each a row of
+        // its line.
         let overlaps = StudyFixtures.addOverlaps(to: store)
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
         width = 1_180
-        height = 1_240
+        height = 900
         let shared = store.studyWeek(containing: store.now)
-        XCTAssertEqual(shared.hours, hours, "the overlaps fit the axis measured above")
+        XCTAssertEqual(shared.hours, week.hours, "the overlaps fit the axis measured above")
         let inside = try XCTUnwrap(shared.placedBlocks.first { $0.session.id == overlaps[0].id })
-        XCTAssertEqual(inside.block.lanes, 3)
-        // At the width the columns were measured at, drawn, before the pointer comes in.
+        XCTAssertEqual(inside.block.rows, 3)
         window.setContentSize(NSSize(width: width, height: height))
         host.rootView = surface(dark: false)
         await settle(host)
-        try await hover(at: point(of: inside))
-        let overlapping = try await frames("14-wide-overlapping-sessions")
+        try await hover(at: point(layout.frame(of: inside.block, day: inside.day)))
+        let overlapping = try await frames("13-wide-overlapping-sessions")
         XCTAssertTrue(overlapping.contains("6:20") && overlapping.contains("40m"),
-                      "the session inside another is hovered by its own lane: \(overlapping)")
+                      "the session inside another is hovered by its own row: \(overlapping)")
         try await unhover()
-        width = Theme.windowMinWidth(sidebar: true)
-        height = 1_000
-        _ = try await frames("15-narrowest-overlapping-sessions")
-        controller.toggleStudyWeek()
+        controller.toggleStudyDetails()
+        height = 1_900
+        _ = try await frames("14-wide-overlapping-sessions-details")
+        controller.toggleStudyDetails()
 
-        // A Study view with no study at all, as on the first day.
+        // A Study view with no study at all, as on the first day, Details open.
         let (fresh, freshUndo) = AppFixtures.store()
         _ = freshUndo
         let first = AppController(store: fresh, studyTicker: StudyTicker(
             store: fresh, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
         first.perform(.show(.study))
         first.perform(.clearCaptureAndBrowse)
-        first.toggleStudyWeek()
-        host.rootView = EvidenceSurface(controller: first, sidebar: true)
+        first.toggleStudyDetails()
+        width = Theme.windowMinWidth(sidebar: true)
+        height = 1_000
+        window.setContentSize(NSSize(width: width, height: height))
+        host.rootView = EvidenceSurface(controller: first, height: height, width: width, sidebar: true)
         await settle(host)
-        let light = output.appendingPathComponent("13-no-study-yet-light.png")
+        let light = output.appendingPathComponent("15-no-study-yet-light.png")
         try snapshot(host, to: light)
         window.appearance = NSAppearance(named: .darkAqua)
-        host.rootView = EvidenceSurface(controller: first, dark: true, sidebar: true)
+        host.rootView = EvidenceSurface(controller: first, dark: true, height: height, width: width, sidebar: true)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("13-no-study-yet-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("15-no-study-yet-dark.png"))
         window.appearance = NSAppearance(named: .aqua)
         let nothing = try recognizedText(light)
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
+    }
+
+    /// Where the week's lines sit in `host`, as an offset to add to a ``StudyLaneLayout``
+    /// point: found from Thursday's label, which OCR reads, drawn from the lines' leading
+    /// inset at the middle of its line.
+    private func laneOrigin(in host: NSView, layout: StudyLaneLayout, output: URL) throws -> NSPoint {
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
+        let lane = layout.lane(3)
+        // Vision's boxes are normalised and bottom-up; the host is flipped or not.
+        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
+        return NSPoint(x: thursday.minX * host.bounds.width - StudyLaneLayout.leadingInset, y: labelMidY - lane.midY)
     }
 
     /// The clock, One Clock slice 3: idle as a stopwatch and as a timer, the class picker
@@ -1990,7 +2006,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
         XCTAssertTrue(adding.contains("Add Time") && either("8:00", "20:00", in: adding) && either("9:00", "21:00", in: adding) && adding.contains("1h"), adding)
 
-        controller.stepStudyDay(by: -1)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 23))
         let pastMidnight = try await sheetFrames("07-add-time-past-midnight", keepOpen: true) {
             controller.perform(.addStudyTime)
             controller.sessionDraft?.setStartTime(AppFixtures.date(2026, 9, 23, 23, 15), calendar: calendar)
@@ -2018,21 +2034,14 @@ final class NativeEvidenceTests: XCTestCase {
         let afterAdd = try await frames("08-wednesday-after-add-time")
         XCTAssertTrue(afterAdd.contains("11:15") && afterAdd.contains("1h 5m"), afterAdd)
 
-        // A block's right-click menu in the week graphic, for the block under the pointer.
-        controller.showStudyToday()
-        controller.toggleStudyWeek()
+        // A block's right-click menu on the week's lines, for the block under the pointer.
+        controller.showThisStudyWeek()
         width = 1_180
         await show(dark: false)
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: mainWidth)
-        let probe = output.appendingPathComponent("probe.png")
-        try snapshot(host, to: probe)
-        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
-        try? FileManager.default.removeItem(at: probe)
-        let label = layout.label(3)
-        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
-        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
+        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        let origin = try laneOrigin(in: host, layout: layout, output: output)
         let block = try XCTUnwrap(week.placedBlocks.first { $0.session.id == afternoon.id })
         let frame = layout.frame(of: block.block, day: block.day)
         let blockPoint = NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? origin.y + frame.midY : host.bounds.height - origin.y - frame.midY)
@@ -2049,14 +2058,13 @@ final class NativeEvidenceTests: XCTestCase {
         }
         let blockMenu = try await rightClickMenu("09-week-block-right-click-menu", at: { blockPoint }, before: hover)
         XCTAssertTrue(blockMenu.contains("Edit Session") && blockMenu.contains("Delete Session"), blockMenu)
-        controller.toggleStudyWeek()
         width = Theme.windowMinWidth(sidebar: true)
 
         // A session no Mac is timing: marked in the list, and its editor says so.
         let start = AppFixtures.date(2026, 9, 24, 19, 0)
         let orphan = StudySession(pageTag: "calc", startedAt: start, createdAt: start, updatedAt: start)
         store.upsertSession(orphan)
-        controller.showStudyToday()
+        controller.showThisStudyWeek()
         _ = try await frames("10-a-session-no-mac-is-timing")
         let lost = try await sheetFrames("11-its-editor") {
             controller.perform(.editStudySession, onSession: orphan.id, on: start)
@@ -2082,7 +2090,7 @@ final class NativeEvidenceTests: XCTestCase {
         let conflicted = StudySession(pageTag: "chem", startedAt: conflictStart,
                                       endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: conflictStart, updatedAt: conflictStart)
         store.upsertSession(conflicted)
-        controller.showStudyToday()
+        controller.showThisStudyWeek()
         let conflict = try await frames("14-a-session-whose-times-conflict")
         XCTAssertTrue(conflict.contains("times conflict") && conflict.contains("10:40"), conflict)
         let conflictEditor = try await sheetFrames("15-its-editor-says-the-times-conflict") {
@@ -3763,7 +3771,7 @@ final class NativeEvidenceTests: XCTestCase {
         store.startTimer(page: "history")
         advance(42)
         try await label("2-running", expect: "0:42")
-        try await menu("3-running", of: timer, expect: ["World History", "Stop", "Start"])
+        try await menu("3-running", of: timer, expect: ["World History", "Stopwatch", "Stop", "Open Study"])
         advance(3_600 + 5 * 60)
         try await label("3-running-over-an-hour", expect: "1:05:42")
         try await menu("4-preview-running", of: preview, expect: ["Tick Preview", "World History", "Stop"])

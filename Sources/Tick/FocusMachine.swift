@@ -316,20 +316,17 @@ enum AppAction: Hashable, Sendable {
     /// The card's Stop: end the running session. Not bound to a key of its own.
     case stopTimer
 
-    /// Study ▸ Earlier Day and Later Day: the day list's arrows. Never past today.
-    case stepStudyDay(delta: Int)
-
-    /// `Shift-Left` / `Shift-Right` in the Study view while its week graphic is open, or
-    /// Study ▸ Earlier Week and Later Week: the graphic's arrows. Never past this week.
+    /// `Shift-Left` / `Shift-Right` in the Study view, or Study ▸ Earlier Week and Later
+    /// Week: the week header's arrows. Never past this week.
     case stepStudyWeek(delta: Int)
 
-    /// Study ▸ Show Week or Hide Week: open or close the Study view's week graphic, as a
-    /// click on its header does. Not bound to a key.
-    case toggleStudyWeek
+    /// Study ▸ Show Details or Hide Details: open or close the Study view's Details, as a
+    /// click on their header does. Not bound to a key.
+    case toggleStudyDetails
 
     /// `Cmd-Delete` in the Study view, as for a task, Study ▸ Delete Session, or a
     /// session's right-click Delete Session: delete the session picked in the day list or
-    /// the week graphic. A bare `Delete` destroys nothing, here as in the list.
+    /// the week's picture. A bare `Delete` destroys nothing, here as in the list.
     case deleteStudySession
 
     /// Study ▸ Edit Session… or a session's right-click Edit Session…: open the session
@@ -365,7 +362,7 @@ enum AppAction: Hashable, Sendable {
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .toggleTimer, .stopTimer,
-             .stepStudyDay, .stepStudyWeek, .toggleStudyWeek, .editStudySession, .addStudyTime,
+             .stepStudyWeek, .toggleStudyDetails, .editStudySession, .addStudyTime,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }

@@ -2,7 +2,7 @@ import Foundation
 
 /// The facts about the app that have to outlive the process but are not task data: when
 /// it was last running, which colour each `#tag` wears, whether the sidebar is hidden,
-/// whether the Study view's week graphic is open, when the study timer was last seen
+/// when the study timer was last seen
 /// timing, and the quick start card's setup and run.
 ///
 /// None belongs in the task table, whose columns are the task and nothing else. They
@@ -26,10 +26,6 @@ public protocol SessionState: AnyObject {
     /// `true` once the user hid the sidebar.
     var isSidebarHidden: Bool { get set }
 
-    /// `true` while the Study view's `This Week` graphic is open. It starts closed, and
-    /// stays as it was left on this Mac.
-    var isStudyWeekOpen: Bool { get set }
-
     /// The last instant Tick was seen timing a session, or `nil`. This Mac's alone, so it
     /// lives here rather than in the synced tables. See ``TimerSeen``.
     var timerSeen: TimerSeen? { get set }
@@ -50,7 +46,6 @@ public final class UserDefaultsSessionState: SessionState {
     private let key: String
     private let tagColorsKey: String
     private let sidebarKey: String
-    private let studyWeekKey: String
     private let timerSeenKey: String
     private let studySetupKey: String
     private let studyRunKey: String
@@ -60,7 +55,6 @@ public final class UserDefaultsSessionState: SessionState {
         key: String = "tick.lastSeenAt",
         tagColorsKey: String = "tick.tagColors",
         sidebarKey: String = "tick.sidebarHidden",
-        studyWeekKey: String = "tick.studyWeekOpen",
         timerSeenKey: String = "tick.timerSeen",
         studySetupKey: String = "tick.studySetup",
         studyRunKey: String = "tick.studyRun"
@@ -69,7 +63,6 @@ public final class UserDefaultsSessionState: SessionState {
         self.key = key
         self.tagColorsKey = tagColorsKey
         self.sidebarKey = sidebarKey
-        self.studyWeekKey = studyWeekKey
         self.timerSeenKey = timerSeenKey
         self.studySetupKey = studySetupKey
         self.studyRunKey = studyRunKey
@@ -96,11 +89,6 @@ public final class UserDefaultsSessionState: SessionState {
     public var isSidebarHidden: Bool {
         get { defaults.bool(forKey: sidebarKey) }
         set { defaults.set(newValue, forKey: sidebarKey) }
-    }
-
-    public var isStudyWeekOpen: Bool {
-        get { defaults.bool(forKey: studyWeekKey) }
-        set { defaults.set(newValue, forKey: studyWeekKey) }
     }
 
     /// Kept as JSON. A value this build cannot read, such as one a later or an earlier Tick

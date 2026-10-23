@@ -91,7 +91,6 @@ final class RememberedSession: SessionState {
     var lastSeenAt: Date?
     var tagColorSlots: [String: Int] = [:]
     var isSidebarHidden = false
-    var isStudyWeekOpen = false
     var studySetup: StudySetup?
     var studyRun: StudyRun?
     var timerSeen: TimerSeen?

@@ -270,7 +270,7 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(store.undoManager?.undoActionName, "Add Time")
 
         // On an earlier day, the same hour of that day's clock.
-        controller.stepStudyDay(by: -2)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 22))
         controller.perform(.addStudyTime)
         XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 22, 20, 0))
         controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 22, 20, 0).addingTimeInterval(20), calendar: calendar)
@@ -295,7 +295,7 @@ final class SessionEditorTests: XCTestCase {
         controller.perform(.editStudySession)
         XCTAssertTrue(store.holdsRemoteChanges)
         for action: AppAction in [.deleteStudySession, .editStudySession, .addStudyTime, .undo, .toggleTimer,
-                                  .stepStudyDay(delta: -1), .show(.today), .showShortcutSheet] {
+                                  .stepStudyWeek(delta: -1), .show(.today), .showShortcutSheet] {
             XCTAssertFalse(controller.canPerform(action), "\(action)")
         }
         XCTAssertFalse(controller.handle(KeyChord(.delete, .command)))
@@ -369,8 +369,9 @@ final class SessionEditorTests: XCTestCase {
         store.upsertSession(conflicted)
         let listed = try XCTUnwrap(store.studySessions(on: start).first { $0.id == conflicted.id }, "listed on its day")
         let day = try XCTUnwrap(StudyPeriod.day(containing: start).interval(in: calendar))
-        XCTAssertEqual(StudyText.line(listed, in: day, now: store.now, calendar: calendar),
-                       StudyText.time(start, calendar: calendar) + " · times conflict")
+        XCTAssertEqual(StudyText.range(listed.startedAt, listed.endedAt, calendar: calendar), "10:40 – 10:20\u{202F}AM",
+                       "its row says its times as they are")
+        XCTAssertEqual(StudyText.conflict, "times conflict", "and this for its length")
         XCTAssertTrue(StudyText.spoken(listed, .of("chem", pages: store.takenPageTags, in: store), in: day, now: store.now,
                                        calendar: calendar).hasSuffix(", times conflict"))
         XCTAssertNotNil(StudySessionRow.warning(listed, isTimedByNoMac: false), "marked")

@@ -32,17 +32,6 @@ struct StudyClass: Equatable {
 /// its timezone and its locale, so they agree with the day maths they label.
 @MainActor
 enum StudyText {
-    /// A session as its row and its block's callout show it: its start time and its length,
-    /// `2:10 PM · 45m`. A session that started on an earlier day than `day` says which,
-    /// `Sun 11:30 PM · 1h`, so the part of it after midnight is not read as starting then.
-    ///
-    /// A session whose end is not after its start says so in place of a length,
-    /// `2:10 PM · times conflict`, since it counts for no time.
-    static func line(_ session: StudySession, in day: DateInterval, now: Date, calendar: Calendar) -> String {
-        start(of: session, in: day, calendar: calendar) + " · "
-            + (session.hasConflictingTimes ? conflict : StudyTime.text(session.length(now: now)))
-    }
-
     /// What a session whose end is not after its start shows for its length.
     static let conflict = "times conflict"
 
@@ -76,7 +65,7 @@ enum StudyText {
         return (formatter("EEEE", calendar).string(from: date), dateText)
     }
 
-    /// The week graphic's header: `This Week`, `Last Week` or `Week of 5 Oct`, and the
+    /// The week's header: `This Week`, `Last Week` or `Week of 5 Oct`, and the
     /// days it spans beside it, `19 – 25 Oct`.
     static func week(_ interval: DateInterval, now: Date, calendar: Calendar) -> (title: String, dates: String) {
         let last = interval.end.addingTimeInterval(-1)
@@ -89,19 +78,44 @@ enum StudyText {
         return ("Week of " + formatter(sameYear ? "dMMM" : "dMMMyyyy", calendar).string(from: interval.start), dates)
     }
 
-    /// A column's label in the week graphic: the weekday and the day of the month,
-    /// `Mon 19`.
+    /// A day's label on the week's lines and in its calendar columns: the weekday and the
+    /// day of the month, `Mon 19`.
     static func column(_ date: Date, calendar: Calendar) -> String {
         formatter("EEEd", calendar).string(from: date)
     }
 
-    /// An hour on the week graphic's axis, `6 PM`, or `18` where the locale has no AM/PM.
+    /// An hour on the week's axis, `6 PM`, or `18` where the locale has no AM/PM.
     /// 24 is the next midnight.
     static func hour(_ hour: Int, calendar: Calendar) -> String {
         var components = DateComponents()
         components.hour = hour % 24
         let date = calendar.date(from: components) ?? Date(timeIntervalSinceReferenceDate: 0)
         return formatter("j", calendar).string(from: date)
+    }
+
+    /// A session's from and to, `2:20 – 3:25 PM`, the meridiem said once when both share
+    /// it, `11:30 PM – 12:40 AM` when they do not, and `9:00 – now` while it runs.
+    static func range(_ start: Date, _ end: Date?, calendar: Calendar) -> String {
+        let from = time(start, calendar: calendar)
+        guard let end else { return withoutMeridiem(from, calendar: calendar).text + " – now" }
+        let to = time(end, calendar: calendar)
+        let first = withoutMeridiem(from, calendar: calendar)
+        let second = withoutMeridiem(to, calendar: calendar)
+        let shared = first.meridiem != nil && first.meridiem == second.meridiem
+        return (shared ? first.text : from) + " – " + to
+    }
+
+    /// `time` without its AM or PM, and that meridiem, where the locale writes one.
+    private static func withoutMeridiem(_ time: String, calendar: Calendar) -> (text: String, meridiem: String?) {
+        let formatter = formatter("jmm", calendar)
+        for symbol in [formatter.amSymbol, formatter.pmSymbol].compactMap({ $0 }) where !symbol.isEmpty {
+            if let range = time.range(of: symbol) {
+                var trimmed = time
+                trimmed.removeSubrange(range)
+                return (trimmed.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{202F}\u{00A0}"))), symbol)
+            }
+        }
+        return (time, nil)
     }
 
     /// What a timer says at zero: `45 min of Organic Chemistry done`, or with no class
@@ -150,9 +164,9 @@ enum StudyText {
     }
 }
 
-// MARK: - The week graphic's geometry
+// MARK: - The calendar columns' geometry
 
-/// Where the week graphic draws everything, for a width: seven columns, Monday first,
+/// Where the calendar columns draw everything, for a width: seven columns, Monday first,
 /// over an hour axis fitted to the week, and each block from its start to its end in its
 /// day's column.
 ///
@@ -232,18 +246,18 @@ struct StudyWeekLayout: Equatable {
     }
 
     /// A block in day `index`'s column, from its start to its end, at least
-    /// ``blockMinHeight`` tall and never past the axis; in its lane when it overlaps
-    /// another block of its day (``StudyWeek/Block/lane``), the lanes splitting the
-    /// column evenly, and across the whole column when it overlaps none.
+    /// ``blockMinHeight`` tall and never past the axis; side by side with the blocks of its
+    /// day it overlaps (``StudyWeek/Block/row``), splitting the column evenly, and across
+    /// the whole column when it overlaps none.
     func frame(of block: StudyWeek.Block, day index: Int) -> CGRect {
         let top = y(hour: block.startHour)
         let bottom = max(y(hour: block.endHour), top + Self.blockMinHeight)
         let column = column(index)
         let clampedTop = min(top, column.maxY - Self.blockMinHeight)
-        let lanes = CGFloat(max(1, block.lanes))
+        let lanes = CGFloat(max(1, block.rows))
         let room = max(0, column.width - Self.blockInsetX * 2 - Self.laneGap * (lanes - 1))
         let laneWidth = room / lanes
-        return CGRect(x: column.minX + Self.blockInsetX + CGFloat(block.lane) * (laneWidth + Self.laneGap), y: clampedTop,
+        return CGRect(x: column.minX + Self.blockInsetX + CGFloat(block.row) * (laneWidth + Self.laneGap), y: clampedTop,
                       width: laneWidth, height: min(bottom, column.maxY) - clampedTop)
     }
 
@@ -261,7 +275,7 @@ struct StudyWeekLayout: Equatable {
     }
 }
 
-/// One block as the week graphic draws it: which day's column, and the block.
+/// One block as the calendar columns draw it: which day's column, and the block.
 struct StudyWeekBlock: Equatable, Identifiable {
     var day: Int
     var block: StudyWeek.Block
@@ -306,5 +320,53 @@ struct StudyCalloutPlacement: Layout {
         let above = anchor.minY - gap - size.height
         let y = above >= bounds.minY ? above : min(anchor.maxY + gap, max(bounds.minY, bounds.maxY - size.height))
         return CGPoint(x: x, y: y)
+    }
+}
+
+// MARK: - Legible figures
+
+/// Durations and times as the Study view writes them, so a column of them reads as
+/// numbers: the digits in the text's own style with tabular figures, and the units and
+/// meridiems, `h`, `m`, `PM`, smaller and quieter, `1h 5m` written as `1` `h` `5` `m`.
+enum StudyFigure {
+    /// How much smaller a unit is than its digits.
+    static let unitScale: CGFloat = 0.8
+
+    /// `words`, a duration such as `1h 5m` or a range such as `2:20 – 3:25 PM`, with its
+    /// digits in `digits` at `size` and everything else in `units`, smaller.
+    static func text(_ words: String, size: CGFloat, weight: Font.Weight = .regular,
+                     digits: some ShapeStyle = HierarchicalShapeStyle.primary,
+                     units: some ShapeStyle = HierarchicalShapeStyle.secondary) -> Text {
+        var result = Text("")
+        for run in runs(of: words) {
+            if run.isFigure {
+                result = result + Text(run.text).font(.system(size: size, weight: weight)).monospacedDigit().foregroundStyle(digits)
+            } else {
+                result = result + Text(run.text).font(.system(size: (size * unitScale).rounded(), weight: weight)).foregroundStyle(units)
+            }
+        }
+        return result
+    }
+
+    /// A duration, `StudyTime.text`'s words, styled.
+    static func duration(_ time: TimeInterval, size: CGFloat, weight: Font.Weight = .regular,
+                         digits: some ShapeStyle = HierarchicalShapeStyle.primary,
+                         units: some ShapeStyle = HierarchicalShapeStyle.secondary) -> Text {
+        text(StudyTime.text(time), size: size, weight: weight, digits: digits, units: units)
+    }
+
+    /// `words` cut into runs of figures, digits and the colons between them, and runs of
+    /// everything else.
+    static func runs(of words: String) -> [(text: String, isFigure: Bool)] {
+        var runs: [(text: String, isFigure: Bool)] = []
+        for character in words {
+            let isFigure = character.isNumber || (character == ":" && runs.last?.isFigure == true)
+            if let last = runs.last, last.isFigure == isFigure {
+                runs[runs.count - 1].text.append(character)
+            } else {
+                runs.append((String(character), isFigure))
+            }
+        }
+        return runs
     }
 }

@@ -4,15 +4,15 @@ import TickCore
 
 // MARK: - The Study view
 
-/// The Study view, in place of the list: the quick start card, a classic clock; the
-/// totals for today, this week, this month and all time; time by class for the period
-/// picked; the week graphic, closed until opened; and a day's
-/// sessions, newest first.
+/// The Study view, in place of the list, kept simple: the clock; the week's picture, a
+/// line per day with a block for each session, under one total and its arrows; and the
+/// sessions of one day. Everything else, the totals, the week as calendar columns, time
+/// by class and every session of the week, is in Details, closed until asked for.
+/// Joseph: "keep the page more simple".
 ///
-/// Only the live times redraw with the study timer: the running session's clock once a
-/// second, and once a minute (``AppController/studyClock``) the totals, the classes, the
-/// headers' totals and the running block. The day list, the graphic's grid and
-/// every ended block redraw only when what they show changes.
+/// Only the live times redraw with the study timer: the clock's digits once a second, and
+/// once a minute (``AppController/studyClock``) the totals, the running block and the
+/// running session's length.
 struct StudyView: View {
     let controller: AppController
 
@@ -23,10 +23,9 @@ struct StudyView: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 StudyClockView(controller: controller)
-                StudyTotalsView(controller: controller, today: today)
-                StudyBreakdownView(controller: controller, today: today)
                 StudyWeekSection(controller: controller, today: today)
                 StudyDaySection(controller: controller, today: today)
+                StudyDetailsSection(controller: controller, today: today)
             }
             .padding(.bottom, Theme.studyBottomPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,31 +49,541 @@ enum RedrawProbe {
     }
 }
 
-/// A time that redraws with the study timer, and nothing around it does: once a minute,
-/// or once a second for a running clock.
-struct LiveStudyText: View {
-    let controller: AppController
-    /// What ``RedrawProbe`` counts it as.
-    let probe: String
-    /// `true` for a running clock, which counts seconds.
-    var everySecond = false
-    let text: @MainActor (TaskStore) -> String
+// MARK: - The week
+
+/// `THIS WEEK  Sep 21 – 27`, the week's one total and its arrows, then a line per day and
+/// the classes' colours.
+private struct StudyWeekSection: View {
+    @Bindable var controller: AppController
+    let today: Date
 
     var body: some View {
-        let _ = observeTheClock()
-        let _ = RedrawProbe.note(probe)
-        Text(text(controller.store))
-    }
-
-    private func observeTheClock() {
-        if everySecond { _ = controller.studyTicker.beat } else { controller.studyClock }
+        let store = controller.store
+        let shown = controller.shownStudyWeek
+        let interval = StudyPeriod.week(containing: shown).interval(in: store.calendar) ?? DateInterval(start: shown, duration: 0)
+        let words = StudyText.week(interval, now: store.now, calendar: store.calendar)
+        VStack(alignment: .leading, spacing: 0) {
+            StudySectionHeader(title: words.title, detail: words.dates) {
+                StudyLiveFigure(controller: controller, probe: "study.week-total", size: Theme.studyHeaderFigureSize) { store in
+                    store.studyWeek(containing: shown).total
+                }
+                StudyStepper(current: "This Week", isCurrent: !controller.canStepStudyWeekForward, unit: "week",
+                             back: { controller.stepStudyWeek(by: -1) }, toCurrent: { controller.showThisStudyWeek() },
+                             forward: { controller.stepStudyWeek(by: 1) })
+            }
+            .accessibilityIdentifier("study-week-header")
+            StudyWeekLanes(controller: controller, pages: store.takenPageTags, today: today)
+        }
     }
 }
 
-// MARK: - The totals
+/// A duration that redraws with the study timer's minute, written legibly
+/// (``StudyFigure``), and nothing at zero, as with every count.
+struct StudyLiveFigure: View {
+    let controller: AppController
+    let probe: String
+    var size: CGFloat = Theme.studyTimeFontSize
+    var weight: Font.Weight = .regular
+    var digits = AnyShapeStyle(.primary)
+    var units = AnyShapeStyle(.secondary)
+    let time: @MainActor (TaskStore) -> TimeInterval
 
-/// Today, this week, this month and all time, side by side, live.
-private struct StudyTotalsView: View {
+    var body: some View {
+        let _ = controller.studyClock
+        let _ = RedrawProbe.note(probe)
+        let total = time(controller.store)
+        Group {
+            if total > 0 {
+                StudyFigure.duration(total, size: size, weight: weight, digits: digits, units: units)
+            } else {
+                Text("")
+            }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(total > 0 ? SpokenTime.length(total) : "")
+    }
+}
+
+/// The week as a line per day, Monday to Sunday: each day's strip from 6 AM to midnight,
+/// widened for a session outside it, with a rounded block in its class's colour for every
+/// session on it, the running one growing each minute; today's label bold. No figures:
+/// hovering a block says its class, times and length, and hovering a day's line its
+/// total; a click on a block picks its session, and on a day's line lists that day.
+struct StudyWeekLanes: View {
+    let controller: AppController
+    let pages: Set<String>
+    /// The day the window is on, so a new day moves today's line.
+    let today: Date
+
+    @State private var hovered: StudyLaneSpot?
+
+    var body: some View {
+        let _ = controller.studyClock
+        let _ = RedrawProbe.note("study.lanes")
+        let store = controller.store
+        let week = store.studyWeek(containing: controller.shownStudyWeek)
+        let blocks = week.placedBlocks
+        let classes = Dictionary(blocks.map { ($0.session.pageTag ?? "", StudyClass.of($0.session.pageTag, pages: pages, in: store)) },
+                                 uniquingKeysWith: { first, _ in first })
+        let todayIndex = week.days.firstIndex { $0.interval.contains(store.now) }
+        let pickedDay = week.days.firstIndex { $0.interval.contains(controller.shownStudyDay) }
+        VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { proxy in
+                let layout = StudyLaneLayout(hours: week.hours, width: proxy.size.width)
+                ZStack(alignment: .topLeading) {
+                    Canvas { context, _ in
+                        for label in layout.ticks {
+                            let text = Text(StudyText.hour(label, calendar: store.calendar))
+                                .font(.system(size: Theme.studyAxisFontSize))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            let x = layout.x(hour: Double(label))
+                            let anchor: UnitPoint = label == layout.hours.lowerBound ? .leading
+                                : label == layout.hours.upperBound ? .trailing : .center
+                            context.draw(text, at: CGPoint(x: x, y: StudyLaneLayout.axisHeight / 2), anchor: anchor)
+                        }
+                        for (index, day) in week.days.enumerated() {
+                            let isToday = index == todayIndex
+                            let label = Text(StudyText.column(day.interval.start, calendar: store.calendar))
+                                .font(.system(size: Theme.studyColumnFontSize, weight: isToday ? .bold : .regular))
+                                .foregroundStyle(isToday ? .primary : .secondary)
+                            let lane = layout.lane(index)
+                            context.draw(label, at: CGPoint(x: StudyLaneLayout.leadingInset, y: lane.midY), anchor: .leading)
+                            let track = Path(roundedRect: lane, cornerRadius: Theme.studyLaneRadius, style: .continuous)
+                            context.fill(track, with: .color(.primary.opacity(index == pickedDay ? Theme.studyLanePickedOpacity
+                                                                                 : Theme.studyLaneTrackOpacity)))
+                            for tick in layout.ticks where tick > layout.hours.lowerBound && tick < layout.hours.upperBound {
+                                let x = layout.x(hour: Double(tick)).rounded() + 0.25
+                                var line = Path()
+                                line.move(to: CGPoint(x: x, y: lane.minY))
+                                line.addLine(to: CGPoint(x: x, y: lane.maxY))
+                                context.stroke(line, with: .color(.primary.opacity(Theme.studyGridLineOpacity)), lineWidth: 0.5)
+                            }
+                        }
+                        for placed in blocks {
+                            let frame = layout.frame(of: placed.block, day: placed.day)
+                            let color = Theme.tagColor(slot: classes[placed.session.pageTag ?? ""]?.colorSlot)
+                            let shape = Path(roundedRect: frame, cornerRadius: min(Theme.studyLaneBlockRadius, frame.height / 2), style: .continuous)
+                            var block = context
+                            if hovered == .block(placed.id) { block.opacity = Theme.studyHoverDim }
+                            block.fill(shape, with: .color(color))
+                            if placed.session.id == controller.selectedSessionID {
+                                let ring = frame.insetBy(dx: -1.5, dy: -1.5)
+                                context.stroke(Path(roundedRect: ring, cornerRadius: Theme.studyLaneBlockRadius + 1.5, style: .continuous),
+                                               with: .color(.primary), lineWidth: Theme.studyPickedRingWidth)
+                            }
+                        }
+                    }
+                    if let hovered {
+                        switch hovered {
+                        case .block(let id):
+                            if let placed = blocks.first(where: { $0.id == id }) {
+                                StudyCalloutPlacement(anchor: layout.frame(of: placed.block, day: placed.day), area: layout.calloutArea) {
+                                    StudyCallout(
+                                        title: (classes[placed.session.pageTag ?? ""] ?? .of(nil, pages: pages, in: store)).name,
+                                        line: StudyText.range(placed.session.startedAt, placed.session.endedAt, calendar: store.calendar)
+                                            + "  ·  " + StudyTime.text(placed.session.length(now: store.now)))
+                                }
+                                .allowsHitTesting(false)
+                            }
+                        case .day(let index):
+                            if week.days.indices.contains(index) {
+                                StudyCalloutPlacement(anchor: layout.lane(index), area: layout.calloutArea) {
+                                    StudyCallout(title: StudyText.day(week.days[index].interval.start, now: store.now, calendar: store.calendar).title,
+                                                 line: week.days[index].total > 0 ? StudyTime.text(week.days[index].total) : "No study")
+                                }
+                                .allowsHitTesting(false)
+                            }
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point): hovered = Self.spot(at: point, in: blocks, layout: layout)
+                    case .ended: hovered = nil
+                    }
+                }
+                .gesture(SpatialTapGesture().onEnded { value in
+                    switch Self.spot(at: value.location, in: blocks, layout: layout) {
+                    case .block(let id)?:
+                        if let placed = blocks.first(where: { $0.id == id }) {
+                            controller.selectStudySession(placed.session.id, on: week.days[placed.day].interval.start)
+                        }
+                    case .day(let index)?:
+                        controller.showStudyDay(week.days[index].interval.start)
+                    case nil:
+                        break
+                    }
+                })
+                .contextMenu {
+                    if case .block(let id)? = hovered, let placed = blocks.first(where: { $0.id == id }) {
+                        StudySessionMenu(controller: controller, session: placed.session.id, day: week.days[placed.day].interval.start)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityChildren {
+                    ForEach(Array(week.days.enumerated()), id: \.offset) { index, day in
+                        Rectangle()
+                            .accessibilityLabel(StudyText.day(day.interval.start, now: store.now, calendar: store.calendar).title + ", "
+                                                + (day.total > 0 ? SpokenTime.length(day.total) : "no study"))
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { controller.showStudyDay(day.interval.start) }
+                    }
+                }
+            }
+            .frame(height: StudyLaneLayout.height)
+            .accessibilityIdentifier("study-lanes")
+            StudyLaneLegend(classes: Self.legend(of: week, classes: classes))
+        }
+        .padding(.top, 2)
+    }
+
+    /// What is under `point`: a block, the topmost should two touch, else a day's line.
+    static func spot(at point: CGPoint, in blocks: [StudyWeekBlock], layout: StudyLaneLayout) -> StudyLaneSpot? {
+        if let placed = blocks.last(where: { layout.frame(of: $0.block, day: $0.day).insetBy(dx: -1, dy: -2).contains(point) }) {
+            return .block(placed.id)
+        }
+        return (0..<7).first { layout.lane($0).insetBy(dx: 0, dy: -StudyLaneLayout.laneGap / 2).contains(point) }.map(StudyLaneSpot.day)
+    }
+
+    /// The week's classes for the legend, in the order their first block appears.
+    static func legend(of week: StudyWeek, classes: [String: StudyClass]) -> [StudyClass] {
+        var seen: Set<String> = []
+        var result: [StudyClass] = []
+        for block in week.blocks.sorted(by: { $0.start < $1.start }) {
+            let key = block.session.pageTag ?? ""
+            guard seen.insert(key).inserted, let studyClass = classes[key] else { continue }
+            result.append(studyClass)
+        }
+        return result
+    }
+}
+
+/// What the pointer is over in the week's lines.
+enum StudyLaneSpot: Hashable {
+    case block(String)
+    case day(Int)
+}
+
+/// The week's classes under its lines, each its colour's swatch and its name, so a colour
+/// can be read; no figures.
+private struct StudyLaneLegend: View {
+    let classes: [StudyClass]
+
+    var body: some View {
+        if !classes.isEmpty {
+            StudyFlow(spacing: Theme.studyLegendSpacing, rowSpacing: 4) {
+                ForEach(Array(classes.enumerated()), id: \.offset) { _, studyClass in
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(Theme.tagColor(slot: studyClass.colorSlot))
+                            .frame(width: Theme.studyLegendSwatchWidth, height: Theme.studyLegendSwatchHeight)
+                        Text(studyClass.name)
+                            .font(.system(size: Theme.studyTimeFontSize))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+            }
+            .padding(.leading, StudyLaneLayout.leadingInset + StudyLaneLayout.labelWidth)
+            .padding(.trailing, Theme.rowTrailingPadding)
+            .padding(.top, 10)
+            .accessibilityIdentifier("study-legend")
+        }
+    }
+}
+
+/// Views in rows, left to right, wrapping to a new row where the next does not fit.
+struct StudyFlow: Layout {
+    var spacing: CGFloat
+    var rowSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(of: subviews, in: proposal.width ?? .infinity)
+        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width ?? (rows.map(\.width).max() ?? 0), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in rows(of: subviews, in: bounds.width) {
+            for item in row.items {
+                subviews[item.index].place(at: CGPoint(x: bounds.minX + item.x, y: y + (row.height - item.size.height) / 2),
+                                           proposal: ProposedViewSize(item.size))
+            }
+            y += row.height + rowSpacing
+        }
+    }
+
+    private struct Row {
+        var items: [(index: Int, x: CGFloat, size: CGSize)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(of subviews: Subviews, in width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for index in subviews.indices {
+            var size = subviews[index].sizeThatFits(.unspecified)
+            if size.width > width { size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            let gap = row.items.isEmpty ? 0 : spacing
+            if !row.items.isEmpty, row.width + gap + size.width > width {
+                rows.append(row)
+                row = Row()
+            }
+            let x = row.items.isEmpty ? 0 : row.width + spacing
+            row.items.append((index, x, size))
+            row.width = x + size.width
+            row.height = max(row.height, size.height)
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
+    }
+}
+
+/// Where the week's lines draw everything, for a width: the axis's hour labels on top,
+/// then seven lines, each a day's label and its strip, and each block from its start to
+/// its end along its day's strip.
+struct StudyLaneLayout: Equatable {
+    /// The hours the strips span: ``StudyWeek/hours``.
+    let hours: ClosedRange<Int>
+    let width: CGFloat
+
+    static let leadingInset: CGFloat = Theme.rowLeadingPadding
+    static let labelWidth: CGFloat = Theme.studyLaneLabelWidth
+    static let trailingInset: CGFloat = Theme.rowTrailingPadding
+    static let axisHeight: CGFloat = Theme.studyLaneAxisHeight
+    static let laneHeight: CGFloat = Theme.studyLaneHeight
+    static let laneGap: CGFloat = Theme.studyLaneGap
+    static let blockInsetY: CGFloat = Theme.studyLaneBlockInsetY
+    static let blockMinWidth: CGFloat = 3
+
+    /// The lines' whole height: the axis, then seven lines.
+    static var height: CGFloat { axisHeight + 7 * laneHeight + 6 * laneGap }
+
+    var stripMinX: CGFloat { Self.leadingInset + Self.labelWidth }
+    var stripWidth: CGFloat { max(0, width - stripMinX - Self.trailingInset) }
+
+    /// Day `index`'s strip, Monday 0.
+    func lane(_ index: Int) -> CGRect {
+        CGRect(x: stripMinX, y: Self.axisHeight + CGFloat(index) * (Self.laneHeight + Self.laneGap),
+               width: stripWidth, height: Self.laneHeight)
+    }
+
+    /// Where an hour from a day's midnight falls along a strip.
+    func x(hour: Double) -> CGFloat {
+        let span = Double(max(1, hours.upperBound - hours.lowerBound))
+        return stripMinX + CGFloat((hour - Double(hours.lowerBound)) / span) * stripWidth
+    }
+
+    /// A block on day `index`'s strip from its start to its end, at least
+    /// ``blockMinWidth`` wide and never past the strip; one above another with the blocks
+    /// of its day it overlaps (``StudyWeek/Block/row``), splitting the strip's height.
+    func frame(of block: StudyWeek.Block, day index: Int) -> CGRect {
+        let lane = lane(index)
+        let start = min(max(x(hour: block.startHour), lane.minX), lane.maxX - Self.blockMinWidth)
+        let end = min(max(x(hour: block.endHour), start + Self.blockMinWidth), lane.maxX)
+        let rows = CGFloat(max(1, block.rows))
+        let room = lane.height - Self.blockInsetY * 2
+        let rowHeight = (room - (rows - 1)) / rows
+        return CGRect(x: start, y: lane.minY + Self.blockInsetY + CGFloat(block.row) * (rowHeight + 1),
+                      width: end - start, height: rowHeight)
+    }
+
+    /// The hours that carry a label: every third from a multiple of 3, or every sixth
+    /// where the strips are narrow, and the axis's two ends.
+    var ticks: [Int] {
+        let span = max(1, hours.upperBound - hours.lowerBound)
+        let room = stripWidth / CGFloat(span)
+        let step = room * 3 >= Theme.studyLaneTickRoom ? 3 : 6
+        var marks = Array(stride(from: Int((Double(hours.lowerBound) / Double(step)).rounded(.up)) * step,
+                                 through: hours.upperBound, by: step))
+        if marks.first != hours.lowerBound { marks.insert(hours.lowerBound, at: 0) }
+        if marks.last != hours.upperBound { marks.append(hours.upperBound) }
+        // An end too close to its neighbour gives way, so no two labels touch.
+        let tooClose = Double(step) / 2
+        if marks.count > 2, Double(marks[1] - marks[0]) < tooClose { marks.remove(at: 1) }
+        if marks.count > 2, Double(marks[marks.count - 1] - marks[marks.count - 2]) < tooClose { marks.remove(at: marks.count - 2) }
+        return marks
+    }
+
+    /// Where a callout may go: over the strips, never over the day labels.
+    var calloutArea: CGRect {
+        CGRect(x: stripMinX, y: 0, width: stripWidth, height: Self.height)
+    }
+}
+
+// MARK: - A day's sessions
+
+/// The sessions of the day listed, newest first, under its name: today while the week
+/// shown is this one, a day picked from its line, or the latest day of an earlier week
+/// with study. Each row is its from and to, its class and its length.
+struct StudyDaySection: View {
+    let controller: AppController
+    let today: Date
+
+    var body: some View {
+        let _ = RedrawProbe.note("study.day-list")
+        let store = controller.store
+        let day = controller.shownStudyDay
+        let interval = StudyPeriod.day(containing: day).interval(in: store.calendar) ?? DateInterval(start: day, duration: 0)
+        let words = StudyText.day(day, now: store.now, calendar: store.calendar)
+        let sessions = StudyDaySection.sessions(on: interval, in: controller)
+        let pages = store.takenPageTags
+        VStack(alignment: .leading, spacing: 0) {
+            StudySectionHeader(title: words.title, detail: words.date) { EmptyView() }
+                .accessibilityIdentifier("study-day-header")
+            if sessions.isEmpty {
+                StudyQuietLine(text: store.calendar.isDate(day, inSameDayAs: store.now) ? "Nothing timed today" : "Nothing timed that day")
+            } else {
+                ForEach(sessions) { session in
+                    StudySessionRow(
+                        controller: controller, session: session, studyClass: .of(session.pageTag, pages: pages, in: store),
+                        day: interval, isPicked: controller.selectedSessionID == session.id,
+                        isTimedByNoMac: store.isTimedByNoMac(session))
+                }
+            }
+            StudyAddTimeRow(controller: controller)
+        }
+    }
+
+    /// The sessions that sit on `day`'s line of the week's picture, by their start, newest
+    /// first: the day's own, including a late one that runs past midnight.
+    @MainActor
+    static func sessions(on day: DateInterval, in controller: AppController) -> [StudySession] {
+        let store = controller.store
+        let week = store.studyWeek(containing: day.start)
+        guard let index = week.days.firstIndex(where: { $0.interval.start == day.start }) else { return [] }
+        var seen: Set<UUID> = []
+        let own = week.days[index].blocks.map(\.session).filter { session in
+            week.dayIndex(of: session) == index && seen.insert(session.id).inserted
+        }
+        // Sessions whose times conflict draw no block, and are listed on the day they start.
+        let conflicting = store.sessions.values.filter { $0.hasConflictingTimes && day.contains($0.startedAt) }
+        return (own + conflicting).sorted { a, b in
+            a.startedAt != b.startedAt ? a.startedAt > b.startedAt : a.id.uuidString < b.id.uuidString
+        }
+    }
+}
+
+/// One session: its from and to, `2:20 – 3:25 PM`, its class, and its length at the
+/// trailing edge, legibly; one running here reads `9:00 – now` and counts each minute, in
+/// the accent colour. A click picks it, a double-click opens its editor.
+struct StudySessionRow: View {
+    let controller: AppController
+    let session: StudySession
+    let studyClass: StudyClass
+    let day: DateInterval
+    let isPicked: Bool
+    /// `true` for a session running with no Mac timing it (``TaskStore/isTimedByNoMac(_:)``),
+    /// which is marked so it is found and given an end. A session whose times conflict
+    /// (``StudySession/hasConflictingTimes``) is marked too, and says so for its length.
+    var isTimedByNoMac = false
+
+    var body: some View {
+        let _ = session.isRunning ? controller.studyClock : ()
+        let store = controller.store
+        let isLive = session.isRunning && session.timedHere
+        HStack(spacing: 0) {
+            StudyFigure.text(StudyText.range(session.startedAt, session.isRunning ? nil : session.endedAt, calendar: store.calendar),
+                             size: Theme.rowTitleSize,
+                             digits: isLive ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary),
+                             units: isLive ? AnyShapeStyle(Theme.accent.opacity(0.75)) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+                .frame(width: Theme.studyRangeColumnWidth, alignment: .leading)
+                .padding(.leading, Theme.separatorInset)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Theme.tagColor(slot: studyClass.colorSlot))
+                    .frame(width: Theme.studyDotSize - 1, height: Theme.studyDotSize - 1)
+                Text(studyClass.name)
+                    .font(.system(size: Theme.rowTitleSize))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: Theme.carryTrailingGap)
+            if let warning = Self.warning(session, isTimedByNoMac: isTimedByNoMac) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: Theme.studyTimeFontSize))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 5)
+                    .help(warning)
+            }
+            Group {
+                if session.hasConflictingTimes {
+                    Text(StudyText.conflict)
+                        .font(.system(size: Theme.studyTimeFontSize))
+                        .foregroundStyle(.secondary)
+                } else {
+                    StudyFigure.duration(session.length(now: store.now), size: Theme.rowTitleSize,
+                                         digits: isLive ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.primary),
+                                         units: isLive ? AnyShapeStyle(Theme.accent.opacity(0.75)) : AnyShapeStyle(.secondary))
+                }
+            }
+            .lineLimit(1)
+            .fixedSize()
+        }
+        .padding(.trailing, Theme.rowTrailingPadding)
+        .frame(height: Theme.studySessionRowHeight)
+        // The task list's own selection, so a picked session sits in the same pill.
+        .background(alignment: .center) { RowSelection(isSelected: isPicked, leadingInset: 0) }
+        .contentShape(Rectangle())
+        .onTapGesture { controller.selectStudySession(session.id, on: day.start) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            controller.perform(.editStudySession, onSession: session.id, on: day.start)
+        })
+        .contextMenu { StudySessionMenu(controller: controller, session: session.id, day: day.start) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(StudyText.spoken(session, studyClass, in: day, now: store.now, calendar: store.calendar)
+                            + (isTimedByNoMac ? ", not running on any Mac" : ""))
+        .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { controller.selectStudySession(session.id, on: day.start) }
+        .accessibilityAction(named: "Edit Session…") { controller.perform(.editStudySession, onSession: session.id, on: day.start) }
+        .accessibilityIdentifier("study-session")
+    }
+
+    /// What the row's quiet mark says, or `nil` for a row with no mark: a session running
+    /// with no Mac timing it, or one whose end is not after its start.
+    static func warning(_ session: StudySession, isTimedByNoMac: Bool) -> String? {
+        if isTimedByNoMac { return "No Mac is timing this session. Edit it to give it an end." }
+        if session.hasConflictingTimes { return "Its end is not after its start, so it counts for no time. Edit its times, or delete it." }
+        return nil
+    }
+}
+
+// MARK: - Details
+
+/// Details, closed until opened: the totals, the week as calendar columns, time by class
+/// for a week, a month or all time, and every session of the week by day. Joseph: "Only
+/// when I expand expect to see more stats".
+private struct StudyDetailsSection: View {
+    @Bindable var controller: AppController
+    let today: Date
+
+    var body: some View {
+        let store = controller.store
+        VStack(alignment: .leading, spacing: 0) {
+            StudySectionHeader(title: "Details", isOpen: controller.isStudyDetailsOpen,
+                               toggle: { controller.toggleStudyDetails() }) { EmptyView() }
+                .accessibilityIdentifier("study-details-header")
+            if controller.isStudyDetailsOpen {
+                StudySummaryLine(controller: controller, today: today)
+                StudyWeekGraphic(controller: controller, pages: store.takenPageTags, colors: store.tagColors, today: today)
+                    .padding(.top, 14)
+                StudyBreakdownView(controller: controller, today: today)
+                StudyWeekSessions(controller: controller, today: today)
+            }
+        }
+    }
+}
+
+/// `Today 1h 50m   This week 9h 51m   This month 38h 12m   All time 94h`: each label
+/// quiet before its figure, wrapping where the window is narrow.
+private struct StudySummaryLine: View {
     let controller: AppController
     let today: Date
 
@@ -82,34 +591,164 @@ private struct StudyTotalsView: View {
         let _ = controller.studyClock
         let _ = RedrawProbe.note("study.totals")
         let totals = controller.store.studyTotals()
-        HStack(alignment: .top, spacing: Theme.studyTotalsSpacing) {
+        StudyFlow(spacing: Theme.studySummarySpacing, rowSpacing: 6) {
             figure("Today", totals.today)
-            figure("This Week", totals.week)
-            figure("This Month", totals.month)
-            figure("All Time", totals.allTime)
+            figure("This week", totals.week)
+            figure("This month", totals.month)
+            figure("All time", totals.allTime)
         }
         .padding(.leading, Theme.separatorInset)
         .padding(.trailing, Theme.rowTrailingPadding)
-        .padding(.top, Theme.studyTotalsTopPadding)
+        .padding(.top, 4)
         .accessibilityIdentifier("study-totals")
     }
 
     private func figure(_ title: String, _ time: TimeInterval) -> some View {
-        VStack(alignment: .leading, spacing: Theme.studyTotalsCaptionGap) {
-            Text(title.uppercased())
-                .font(.system(size: Theme.studyTotalsCaptionSize, weight: .bold))
-                .tracking(Theme.studyTotalsCaptionSize * 0.1)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .font(.system(size: Theme.studyTimeFontSize))
                 .foregroundStyle(.secondary)
-            Text(StudyTime.text(time))
-                .font(.system(size: Theme.studyTotalsFigureSize, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
+            StudyFigure.duration(time, size: Theme.studySummaryFigureSize, weight: .medium)
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(SpokenTime.length(time))")
+    }
+}
+
+/// Every session of the week shown, by day, newest day first, each day's header with its
+/// total; the rows are the day list's, so editing works here too.
+private struct StudyWeekSessions: View {
+    let controller: AppController
+    let today: Date
+
+    var body: some View {
+        let _ = RedrawProbe.note("study.week-sessions")
+        let store = controller.store
+        let week = store.studyWeek(containing: controller.shownStudyWeek)
+        let pages = store.takenPageTags
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(week.days.enumerated().reversed()), id: \.offset) { index, day in
+                let sessions = StudyDaySection.sessions(on: day.interval, in: controller)
+                if !sessions.isEmpty {
+                    let words = StudyText.day(day.interval.start, now: store.now, calendar: store.calendar)
+                    StudySectionHeader(title: words.title, detail: words.date) {
+                        StudyLiveFigure(controller: controller, probe: "study.day-total",
+                                        digits: AnyShapeStyle(.secondary), units: AnyShapeStyle(.tertiary)) { store in
+                            store.studyWeek(containing: day.interval.start).days[index].total
+                        }
+                    }
+                    ForEach(sessions) { session in
+                        StudySessionRow(
+                            controller: controller, session: session, studyClass: .of(session.pageTag, pages: pages, in: store),
+                            day: day.interval, isPicked: controller.selectedSessionID == session.id,
+                            isTimedByNoMac: store.isTimedByNoMac(session))
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("study-week-sessions")
+    }
+}
+
+// MARK: - Time by class
+
+/// The period picker over time by class, largest first, for the period picked.
+private struct StudyBreakdownView: View {
+    @Bindable var controller: AppController
+    let today: Date
+
+    var body: some View {
+        let store = controller.store
+        let pages = store.takenPageTags
+        VStack(alignment: .leading, spacing: 0) {
+            StudySectionHeader(title: "Classes") {
+                Picker("Period", selection: $controller.studyRange) {
+                    ForEach(AppController.StudyRange.allCases, id: \.self) { range in
+                        Text(range.title).tag(range)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .focusable(false)
+                .accessibilityIdentifier("study-period")
+            }
+            StudyClassTimes(controller: controller, pages: pages, colors: store.tagColors, today: today)
+        }
+    }
+}
+
+/// The classes, live: each its dot, its name, a bar in its colour as long as its share of
+/// the largest, and its time.
+struct StudyClassTimes: View {
+    let controller: AppController
+    let pages: Set<String>
+    let colors: TagColors
+    /// The day the window is on, so a new day or week redraws the periods.
+    let today: Date
+
+    var body: some View {
+        let _ = controller.studyClock
+        let _ = RedrawProbe.note("study.classes")
+        let store = controller.store
+        let range = controller.studyRange
+        let period = range.period(at: store.now)
+        let classes = store.studyTimeByClass(in: period)
+        if classes.isEmpty {
+            StudyQuietLine(text: Self.emptyText(range))
+        } else {
+            let largest = classes.map(\.time).max() ?? 1
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(classes, id: \.pageTag) { time in
+                    StudyClassRow(studyClass: .of(time.pageTag, pages: pages, in: store), time: time.time,
+                                  share: largest > 0 ? time.time / largest : 0)
+                }
+            }
+        }
+    }
+
+    /// What a period with no study says.
+    static func emptyText(_ range: AppController.StudyRange) -> String {
+        switch range {
+        case .week: "No study this week"
+        case .month: "No study this month"
+        case .allTime: "No study yet"
+        }
+    }
+}
+
+/// A class's dot, centred where a row's checkbox is, its name where a title starts, its
+/// bar, and its time at the trailing edge.
+private struct StudyClassRow: View {
+    let studyClass: StudyClass
+    let time: TimeInterval
+    /// Its time as a share of the largest class's, 0 to 1.
+    let share: Double
+
+    var body: some View {
+        HStack(spacing: 0) {
+            StudyDot(slot: studyClass.colorSlot)
+            Text(studyClass.name)
+                .font(.system(size: Theme.rowTitleSize))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: Theme.carryTrailingGap)
+            Capsule()
+                .fill(Theme.tagColor(slot: studyClass.colorSlot).opacity(0.85))
+                .frame(width: max(3, Theme.studyClassBarWidth * share), height: Theme.studyClassBarHeight)
+                .frame(width: Theme.studyClassBarWidth, alignment: .leading)
+                .background(Capsule().fill(Color.primary.opacity(Theme.studyLaneTrackOpacity)).frame(height: Theme.studyClassBarHeight))
+            StudyFigure.duration(time, size: Theme.rowTitleSize)
+                .lineLimit(1)
+                .frame(width: Theme.studyDurationColumnWidth, alignment: .trailing)
+        }
+        .padding(.trailing, Theme.rowTrailingPadding)
+        .frame(height: Theme.studyClassRowHeight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(studyClass.name), \(SpokenTime.length(time))")
     }
 }
 
@@ -186,20 +825,8 @@ private struct StudySectionHeader<Trailing: View>: View {
     }
 }
 
-/// A header's total, quiet and live: nothing at zero, as with every count.
-private func headerTotal(_ controller: AppController, probe: String, _ time: @escaping @MainActor (TaskStore) -> TimeInterval) -> some View {
-    LiveStudyText(controller: controller, probe: probe) { store in
-        let total = time(store)
-        return total > 0 ? StudyTime.text(total) : ""
-    }
-    .font(.system(size: Theme.sectionHeaderFontSize))
-    .monospacedDigit()
-    .foregroundStyle(.tertiary)
-    .lineLimit(1)
-}
-
-/// `‹ Today ›`: an earlier day or week, back to the current one, and a later one up to
-/// it. Never past the current one, which has nothing after it yet.
+/// `‹ This Week ›`: an earlier week, back to this one, and a later one up to it. Never
+/// past this week, which has nothing after it yet.
 private struct StudyStepper: View {
     /// `Today` or `This Week`.
     let current: String
@@ -273,97 +900,6 @@ private struct StudyStepperButton: View {
     }
 }
 
-// MARK: - Time by class
-
-/// The period picker over time by class, largest first, for the period picked.
-private struct StudyBreakdownView: View {
-    @Bindable var controller: AppController
-    let today: Date
-
-    var body: some View {
-        let store = controller.store
-        let pages = store.takenPageTags
-        VStack(alignment: .leading, spacing: 0) {
-            StudySectionHeader(title: "Classes") {
-                Picker("Period", selection: $controller.studyRange) {
-                    ForEach(AppController.StudyRange.allCases, id: \.self) { range in
-                        Text(range.title).tag(range)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .focusable(false)
-                .accessibilityIdentifier("study-period")
-            }
-            StudyClassTimes(controller: controller, pages: pages, colors: store.tagColors, today: today)
-        }
-    }
-}
-
-/// The classes, live.
-struct StudyClassTimes: View {
-    let controller: AppController
-    let pages: Set<String>
-    let colors: TagColors
-    /// The day the window is on, so a new day or week redraws the periods.
-    let today: Date
-
-    var body: some View {
-        let _ = controller.studyClock
-        let _ = RedrawProbe.note("study.classes")
-        let store = controller.store
-        let range = controller.studyRange
-        let period = range.period(at: store.now)
-        let classes = store.studyTimeByClass(in: period)
-        if classes.isEmpty {
-            StudyQuietLine(text: Self.emptyText(range))
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(classes, id: \.pageTag) { time in
-                    StudyClassRow(studyClass: .of(time.pageTag, pages: pages, in: store), time: time.time)
-                }
-            }
-        }
-    }
-
-    /// What a period with no study says.
-    static func emptyText(_ range: AppController.StudyRange) -> String {
-        switch range {
-        case .week: "No study this week"
-        case .month: "No study this month"
-        case .allTime: "No study yet"
-        }
-    }
-}
-
-/// A class's dot, centred where a row's checkbox is, its name where a title starts, and
-/// its time at the trailing edge.
-private struct StudyClassRow: View {
-    let studyClass: StudyClass
-    let time: TimeInterval
-
-    var body: some View {
-        HStack(spacing: 0) {
-            StudyDot(slot: studyClass.colorSlot)
-            Text(studyClass.name)
-                .font(.system(size: Theme.rowTitleSize))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: Theme.carryTrailingGap)
-            Text(StudyTime.text(time))
-                .font(.system(size: Theme.studyTimeFontSize))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .padding(.trailing, Theme.rowTrailingPadding)
-        .frame(height: Theme.studyClassRowHeight)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(studyClass.name), \(SpokenTime.length(time))")
-    }
-}
-
 /// A class's dot in its tag's colour, or grey, in the checkbox's column.
 private struct StudyDot: View {
     let slot: Int?
@@ -391,39 +927,12 @@ private struct StudyQuietLine: View {
     }
 }
 
-// MARK: - The week graphic
+// MARK: - The week as calendar columns
 
-/// `This Week`, folded until opened and remembered so: the week's total, arrows to earlier
-/// weeks and back, and the graphic.
-private struct StudyWeekSection: View {
-    @Bindable var controller: AppController
-    let today: Date
-
-    var body: some View {
-        let store = controller.store
-        let shown = controller.shownStudyWeek
-        let interval = StudyPeriod.week(containing: shown).interval(in: store.calendar) ?? DateInterval(start: shown, duration: 0)
-        let words = StudyText.week(interval, now: store.now, calendar: store.calendar)
-        VStack(alignment: .leading, spacing: 0) {
-            StudySectionHeader(title: words.title, detail: words.dates, isOpen: controller.isStudyWeekOpen,
-                               toggle: { controller.toggleStudyWeek() }) {
-                headerTotal(controller, probe: "study.week-total") { $0.studyTime(in: .week(containing: shown)) }
-                if controller.isStudyWeekOpen {
-                    StudyStepper(current: "This Week", isCurrent: !controller.canStepStudyWeekForward, unit: "week",
-                                 back: { controller.stepStudyWeek(by: -1) }, toCurrent: { controller.showThisStudyWeek() },
-                                 forward: { controller.stepStudyWeek(by: 1) })
-                }
-            }
-            .accessibilityIdentifier("study-week-header")
-            if controller.isStudyWeekOpen {
-                StudyWeekGraphic(controller: controller, pages: store.takenPageTags, colors: store.tagColors, today: today)
-            }
-        }
-    }
-}
-
-/// The week, Monday to Sunday, as seven columns over the hours: each session a block in
-/// its class's colour, the running one growing with the clock.
+/// The week, Monday to Sunday, as seven calendar columns over the hours, in Details: each
+/// session a block in its class's colour, the running one growing with the clock, over the
+/// hours the week's lines span, 6 AM to midnight unless a session falls outside them.
+/// Joseph, asked for it in Details: "yes I want that".
 ///
 /// The grid and the ended blocks are one drawing that redraws only when they change;
 /// this view re-reads the week once a minute of this Mac's running session
@@ -442,7 +951,8 @@ struct StudyWeekGraphic: View {
         let _ = controller.studyClock
         let store = controller.store
         let week = store.studyWeek(containing: controller.shownStudyWeek)
-        if let hours = week.hours {
+        if !week.blocks.isEmpty {
+            let hours = week.hours.lowerBound..<week.hours.upperBound
             let blocks = week.placedBlocks
             let classes = Dictionary(blocks.map { ($0.session.pageTag ?? "", StudyClass.of($0.session.pageTag, pages: pages, in: store)) },
                                      uniquingKeysWith: { first, _ in first })
@@ -474,7 +984,8 @@ struct StudyWeekGraphic: View {
                         StudyCalloutPlacement(anchor: layout.frame(of: block.block, day: block.day), area: layout.calloutArea) {
                             StudyCallout(
                                 title: (classes[block.session.pageTag ?? ""] ?? .of(nil, pages: pages, in: store)).name,
-                                line: StudyText.line(block.session, in: week.days[block.day].interval, now: store.now, calendar: store.calendar))
+                                line: StudyText.range(block.session.startedAt, block.session.endedAt, calendar: store.calendar)
+                                    + "  ·  " + StudyTime.text(block.session.length(now: store.now)))
                         }
                         .allowsHitTesting(false)
                     }
@@ -510,7 +1021,7 @@ struct StudyWeekGraphic: View {
                     }
                 }
             }
-            .frame(height: StudyWeekLayout(hours: hours, width: 0).height)
+            .frame(height: StudyWeekLayout(hours: week.hours.lowerBound..<week.hours.upperBound, width: 0).height)
             .accessibilityIdentifier("study-week-graphic")
         } else {
             StudyQuietLine(text: controller.canStepStudyWeekForward ? "No study that week" : "No study this week yet")
@@ -651,129 +1162,9 @@ struct StudyWeekGrid: View, Equatable {
     }
 }
 
-// MARK: - A day's sessions
-
-/// The sessions of the day picked, newest first, under a header naming the day with its
-/// total and arrows to step through the days.
-private struct StudyDaySection: View {
-    let controller: AppController
-    let today: Date
-
-    var body: some View {
-        let _ = RedrawProbe.note("study.day-list")
-        let store = controller.store
-        let day = controller.shownStudyDay
-        let interval = StudyPeriod.day(containing: day).interval(in: store.calendar) ?? DateInterval(start: day, duration: 0)
-        let words = StudyText.day(day, now: store.now, calendar: store.calendar)
-        let sessions = store.studySessions(on: day)
-        let pages = store.takenPageTags
-        VStack(alignment: .leading, spacing: 0) {
-            StudySectionHeader(title: words.title, detail: words.date) {
-                headerTotal(controller, probe: "study.day-total") { $0.studyTime(in: .day(containing: day)) }
-                StudyStepper(current: "Today", isCurrent: !controller.canStepStudyDayForward, unit: "day",
-                             back: { controller.stepStudyDay(by: -1) }, toCurrent: { controller.showStudyToday() },
-                             forward: { controller.stepStudyDay(by: 1) })
-            }
-            .accessibilityIdentifier("study-day-header")
-            if sessions.isEmpty {
-                StudyQuietLine(text: controller.canStepStudyDayForward ? "Nothing timed that day" : "Nothing timed today")
-            } else {
-                ForEach(sessions) { session in
-                    StudySessionRow(
-                        controller: controller, session: session, studyClass: .of(session.pageTag, pages: pages, in: store),
-                        day: interval, isPicked: controller.selectedSessionID == session.id,
-                        isTimedByNoMac: store.isTimedByNoMac(session))
-                }
-            }
-            StudyAddTimeRow(controller: controller)
-        }
-    }
-}
-
-/// One session: its class's dot, its class, and its start time and length,
-/// `2:10 PM · 45m`. While this Mac times it, its length is the running clock in the
-/// accent colour, the timer's mark, and redraws with the beat alone, while the row
-/// itself redraws once a minute, so what VoiceOver hears of its length keeps up.
-struct StudySessionRow: View {
-    let controller: AppController
-    let session: StudySession
-    let studyClass: StudyClass
-    let day: DateInterval
-    let isPicked: Bool
-    /// `true` for a session running with no Mac timing it (``TaskStore/isTimedByNoMac(_:)``),
-    /// which is marked so it is found and given an end. A session whose times conflict
-    /// (``StudySession/hasConflictingTimes``) is marked too, and says so for its length.
-    var isTimedByNoMac = false
-
-    var body: some View {
-        let _ = session.isRunning ? controller.studyClock : ()
-        let store = controller.store
-        Button {
-            controller.selectStudySession(session.id, on: day.start)
-        } label: {
-            HStack(spacing: 0) {
-                StudyDot(slot: studyClass.colorSlot)
-                Text(studyClass.name)
-                    .font(.system(size: Theme.rowTitleSize))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: Theme.carryTrailingGap)
-                if let warning = Self.warning(session, isTimedByNoMac: isTimedByNoMac) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: Theme.studyTimeFontSize))
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 5)
-                        .help(warning)
-                }
-                Group {
-                    if session.isRunning && session.timedHere {
-                        HStack(spacing: 0) {
-                            Text(StudyText.start(of: session, in: day, calendar: store.calendar) + " · ")
-                                .foregroundStyle(.secondary)
-                            LiveStudyText(controller: controller, probe: "study.running-row", everySecond: true) { store in
-                                StudyTime.clock(session.length(now: store.now))
-                            }
-                            .foregroundStyle(Theme.accent)
-                        }
-                    } else {
-                        Text(StudyText.line(session, in: day, now: store.now, calendar: store.calendar))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .font(.system(size: Theme.studyTimeFontSize))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-            }
-            .padding(.trailing, Theme.rowTrailingPadding)
-            .frame(height: Theme.studySessionRowHeight)
-            // The task list's own selection, so a picked session sits in the same pill.
-            .background(alignment: .center) { RowSelection(isSelected: isPicked, leadingInset: 0) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .focusEffectDisabled()
-        .contextMenu { StudySessionMenu(controller: controller, session: session.id, day: day.start) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(StudyText.spoken(session, studyClass, in: day, now: store.now, calendar: store.calendar)
-                            + (isTimedByNoMac ? ", not running on any Mac" : ""))
-        .accessibilityAddTraits(isPicked ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("study-session")
-    }
-
-    /// What the row's quiet mark says, or `nil` for a row with no mark: a session running
-    /// with no Mac timing it, or one whose end is not after its start.
-    static func warning(_ session: StudySession, isTimedByNoMac: Bool) -> String? {
-        if isTimedByNoMac { return "No Mac is timing this session. Edit it to give it an end." }
-        if session.hasConflictingTimes { return "Its end is not after its start, so it counts for no time. Edit its times, or delete it." }
-        return nil
-    }
-}
-
 // MARK: - Fixing the record
 
-/// A session's right-click menu, in the day list and the week graphic: Edit Session… and
+/// A session's right-click menu, on its row and on its block: Edit Session… and
 /// Delete Session, each picking the session first, as a click would, then running the
 /// Study menu's own action.
 struct StudySessionMenu: View {

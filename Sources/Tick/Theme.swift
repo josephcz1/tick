@@ -288,14 +288,9 @@ enum Theme {
 
     // MARK: - Study view
 
-    /// The Study view, on the list's background: four totals, time by class, the week
-    /// graphic, and a day's sessions, under headers
-    /// drawn as the list's are. Its text starts where row titles do.
-    static let studyTotalsTopPadding: CGFloat = 16
-    static let studyTotalsCaptionSize: CGFloat = 10.5
-    static let studyTotalsFigureSize: CGFloat = 18
-    static let studyTotalsCaptionGap: CGFloat = 2
-    static let studyTotalsSpacing: CGFloat = 8
+    /// The Study view, on the list's background: the clock, the week's lines, a day's
+    /// sessions and Details, under headers drawn as the list's are. Its text starts where
+    /// row titles do.
     /// A class's row and a session's row.
     static let studyClassRowHeight: CGFloat = 26
     static let studySessionRowHeight: CGFloat = 30
@@ -318,6 +313,35 @@ enum Theme {
     static let studyStepperGlyphSize: CGFloat = 9
     static let studyStepperRadius: CGFloat = 4
     static let studyBottomPadding: CGFloat = 20
+
+    /// The week's lines: a 16 pt axis of hour labels, then a 20 pt line a day, 4 pt apart,
+    /// each its day's label in a 52 pt column and its strip, a track of primary at 5 % with
+    /// a 5 pt radius, its picked day's at 9 %; a block is inset 4 pt top and bottom with a
+    /// 3 pt radius. An hour label wants about 40 pt to itself.
+    static let studyLaneAxisHeight: CGFloat = 16
+    static let studyLaneHeight: CGFloat = 20
+    static let studyLaneGap: CGFloat = 4
+    static let studyLaneLabelWidth: CGFloat = 52
+    static let studyLaneRadius: CGFloat = 5
+    static let studyLaneTrackOpacity: Double = 0.05
+    static let studyLanePickedOpacity: Double = 0.09
+    static let studyLaneBlockInsetY: CGFloat = 4
+    static let studyLaneBlockRadius: CGFloat = 3
+    static let studyLaneTickRoom: CGFloat = 40
+    /// The legend under the lines: a 14 x 6 pt swatch before each class's name.
+    static let studyLegendSpacing: CGFloat = 16
+    static let studyLegendSwatchWidth: CGFloat = 14
+    static let studyLegendSwatchHeight: CGFloat = 6
+    /// Figures: the week header's total, the Details' totals, and the columns a session's
+    /// from and to and a class's time take.
+    static let studyHeaderFigureSize: CGFloat = 13
+    static let studySummaryFigureSize: CGFloat = 15
+    static let studySummarySpacing: CGFloat = 22
+    static let studyRangeColumnWidth: CGFloat = 132
+    static let studyDurationColumnWidth: CGFloat = 64
+    /// A class's bar in Details: 5 pt high, up to 96 pt long.
+    static let studyClassBarWidth: CGFloat = 96
+    static let studyClassBarHeight: CGFloat = 5
 
     /// The plus of the day list's `Add Time…` row.
     static let studyAddTimeGlyphSize: CGFloat = 11

@@ -39,7 +39,7 @@ public enum StudyPeriod: Hashable, Sendable {
     case day(containing: Date)
 
     /// The week holding this instant, Monday to Sunday whatever the calendar's first
-    /// weekday, as the week graphic draws it.
+    /// weekday, as the week's picture draws it.
     case week(containing: Date)
 
     /// The calendar month holding this instant.

@@ -210,8 +210,10 @@ struct MenuBarLabel: Equatable {
 /// The menu bar item's menu, as plain values: what the running class is, then exactly the
 /// actions the timer's state allows.
 ///
-/// Idle: the card's remembered setup. While running: the class, then Stop. Always: Start
-/// with the classes, recent pages first, then the others, then No class, and Open Study.
+/// Idle: `Start` and the clock's remembered setup, then `Start ▸` with the classes,
+/// recent pages first, then the others, then No class, each a stopwatch. While running:
+/// the class and the mode, `Organic Chemistry · 45 min timer`, then Stop. Always, last,
+/// Open Study….
 /// Nothing acts while Tick cannot take input, as while its saved sessions load.
 enum MenuBarMenu {
     indirect enum Entry: Equatable {
@@ -229,6 +231,7 @@ enum MenuBarMenu {
     static func entries(
         timer: StudyTimer,
         setup: StudySetup = .standard,
+        mode: String = "Stopwatch",
         classes: StudyClasses,
         className: (String?) -> String,
         flavor: AppFlavor,
@@ -238,15 +241,16 @@ enum MenuBarMenu {
         if flavor == .preview { entries.append(.header(flavor.displayName)) }
         switch timer {
         case .idle:
-            entries += [.action(startTitle(setup, className: className), .startSetup, enabled: enabled), .separator]
+            entries += [
+                .action(startTitle(setup, className: className), .startSetup, enabled: enabled),
+                .submenu("Start", classEntries(classes, enabled: enabled)),
+            ]
         case .running(let session):
             entries += [
-                .status(className(session.pageTag)),
+                .status(className(session.pageTag) + " · " + mode),
                 .action("Stop", .stop, enabled: enabled),
-                .separator,
             ]
         }
-        entries.append(.submenu("Start", classEntries(classes, enabled: enabled)))
         entries += [.separator, .action("Open Study…", .openStudy, enabled: enabled)]
         return entries
     }
@@ -387,6 +391,7 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
         MenuBarMenu.entries(
             timer: store.studyTimer,
             setup: controller.studyCardSetup,
+            mode: controller.studyRunLine?.words ?? "Stopwatch",
             classes: store.studyClasses(),
             className: { [store] tag in tag.map { Page.displayName(title: store.page($0)?.title, tag: $0) } ?? "No class" },
             flavor: flavor,

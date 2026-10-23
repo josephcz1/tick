@@ -150,7 +150,6 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertNil(controller.sessionDraftRefusal)
 
         draft.pageTag = "calc"
-        draft.kind = .homework
         draft.setStartTime(AppFixtures.date(2026, 9, 24, 13, 50), calendar: calendar)
         draft.setEndTime(AppFixtures.date(2026, 9, 24, 15, 0), calendar: calendar)
         controller.sessionDraft = draft
@@ -159,7 +158,6 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertNil(controller.sessionDraft, "Save closes the editor")
         let saved = try XCTUnwrap(store.sessions[session.id])
         XCTAssertEqual(saved.pageTag, "calc")
-        XCTAssertEqual(saved.kind, .homework)
         XCTAssertEqual(saved.startedAt, AppFixtures.date(2026, 9, 24, 13, 50))
         XCTAssertEqual(saved.endedAt, AppFixtures.date(2026, 9, 24, 15, 0))
         XCTAssertEqual(controller.selectedSessionID, session.id)
@@ -210,7 +208,7 @@ final class SessionEditorTests: XCTestCase {
         let start = AppFixtures.date(2026, 9, 23, 23, 30)
         let end = SessionDraft.end(at: AppFixtures.date(2026, 9, 1, 0, 40), after: start, calendar: calendar)
         XCTAssertEqual(end, AppFixtures.date(2026, 9, 24, 0, 40))
-        let draft = SessionDraft(target: .newTime, pageTag: nil, kind: .study, start: start, end: end, running: nil)
+        let draft = SessionDraft(target: .newTime, pageTag: nil, start: start, end: end, running: nil)
         XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar), "1h 10m · ends the next day")
         XCTAssertEqual(SessionDraft.end(at: AppFixtures.date(2026, 9, 1, 23, 45), after: start, calendar: calendar),
                        AppFixtures.date(2026, 9, 23, 23, 45), "later the same evening")
@@ -241,7 +239,7 @@ final class SessionEditorTests: XCTestCase {
 
         let inTheSecondPass = SessionDraft.end(at: fortyPast, after: secondPass, calendar: calendar)
         XCTAssertEqual(inTheSecondPass, utc(9, 40), "1:10 to 1:40 AM PST, half an hour that night")
-        let draft = SessionDraft(target: .newTime, pageTag: nil, kind: .study, start: secondPass, end: inTheSecondPass, running: nil)
+        let draft = SessionDraft(target: .newTime, pageTag: nil, start: secondPass, end: inTheSecondPass, running: nil)
         XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar), "30m", "not the next day")
 
         XCTAssertEqual(SessionDraft.end(at: fortyPast, after: firstPass, calendar: calendar), utc(8, 40), "within the first pass")
@@ -272,7 +270,7 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(store.undoManager?.undoActionName, "Add Time")
 
         // On an earlier day, the same hour of that day's clock.
-        controller.stepStudyDay(by: -2)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 22))
         controller.perform(.addStudyTime)
         XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 22, 20, 0))
         controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 22, 20, 0).addingTimeInterval(20), calendar: calendar)
@@ -297,12 +295,12 @@ final class SessionEditorTests: XCTestCase {
         controller.perform(.editStudySession)
         XCTAssertTrue(store.holdsRemoteChanges)
         for action: AppAction in [.deleteStudySession, .editStudySession, .addStudyTime, .undo, .toggleTimer,
-                                  .stepStudyDay(delta: -1), .show(.today), .showShortcutSheet] {
+                                  .stepStudyWeek(delta: -1), .show(.today), .showShortcutSheet] {
             XCTAssertFalse(controller.canPerform(action), "\(action)")
         }
         XCTAssertFalse(controller.handle(KeyChord(.delete, .command)))
         XCTAssertNotNil(store.sessions[session.id])
-        controller.sessionDraft?.kind = .homework
+        controller.sessionDraft?.pageTag = "calc"
         XCTAssertTrue(store.holdsRemoteChanges, "still held while the fields change")
         controller.cancelSessionDraft()
         XCTAssertFalse(store.holdsRemoteChanges)
@@ -320,7 +318,7 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(draft.running, .here)
         XCTAssertNil(draft.end)
         XCTAssertEqual(SessionEditorSheet.runningWords(draft.running), "Running")
-        XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar), "Pause or Stop ends it.")
+        XCTAssertEqual(SessionEditorSheet.note(draft, calendar: calendar), "Stop ends it.")
         controller.sessionDraft?.setStartTime(AppFixtures.date(2026, 9, 24, 20, 45), calendar: calendar)
         XCTAssertNil(controller.sessionDraftRefusal)
 
@@ -366,13 +364,14 @@ final class SessionEditorTests: XCTestCase {
         let store = fixture()
         let controller = studyView(store)
         let start = AppFixtures.date(2026, 9, 24, 10, 40)
-        let conflicted = StudySession(pageTag: "chem", kind: .study, startedAt: start,
+        let conflicted = StudySession(pageTag: "chem", startedAt: start,
                                       endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: start, updatedAt: start)
         store.upsertSession(conflicted)
         let listed = try XCTUnwrap(store.studySessions(on: start).first { $0.id == conflicted.id }, "listed on its day")
         let day = try XCTUnwrap(StudyPeriod.day(containing: start).interval(in: calendar))
-        XCTAssertEqual(StudyText.line(listed, in: day, now: store.now, calendar: calendar),
-                       StudyText.time(start, calendar: calendar) + " · times conflict")
+        XCTAssertEqual(StudyText.range(listed.startedAt, listed.endedAt, calendar: calendar), "10:40 – 10:20\u{202F}AM",
+                       "its row says its times as they are")
+        XCTAssertEqual(StudyText.conflict, "times conflict", "and this for its length")
         XCTAssertTrue(StudyText.spoken(listed, .of("chem", pages: store.takenPageTags, in: store), in: day, now: store.now,
                                        calendar: calendar).hasSuffix(", times conflict"))
         XCTAssertNotNil(StudySessionRow.warning(listed, isTimedByNoMac: false), "marked")
@@ -443,13 +442,13 @@ final class SessionEditorTests: XCTestCase {
             let picker = try XCTUnwrap(window.firstResponder as? NSDatePicker, "\(name): a time field holds the keyboard")
             XCTAssertEqual(picker.datePickerElements, .hourMinute, "\(name): a time, not the day")
             XCTAssertEqual(picker.dateValue, session.startedAt, "\(name): the Start field")
+            controller.sessionDraft?.pageTag = "calc"
 
-            controller.sessionDraft?.kind = .homework
             await settle(host)
             window.sendEvent(try key(characters, code: keyCode, in: window))
             await settle(host)
             XCTAssertNil(controller.sessionDraft, "\(name) closed the editor")
-            XCTAssertEqual(store.sessions[session.id]?.kind, name == "Return" ? .homework : .study,
+            XCTAssertEqual(store.sessions[session.id]?.pageTag, name == "Return" ? "calc" : session.pageTag,
                            name == "Return" ? "Return saved" : "Esc changed nothing")
         }
     }
@@ -492,7 +491,7 @@ final class SessionEditorTests: XCTestCase {
         let store = fixture()
         let controller = studyView(store)
         let start = AppFixtures.date(2026, 9, 24, 19, 0)
-        let orphan = StudySession(pageTag: "calc", kind: .study, startedAt: start, createdAt: start, updatedAt: start)
+        let orphan = StudySession(pageTag: "calc", startedAt: start, createdAt: start, updatedAt: start)
         store.upsertSession(orphan)
         XCTAssertTrue(store.isTimedByNoMac(orphan))
         controller.perform(.editStudySession, onSession: orphan.id, on: start)

@@ -248,10 +248,9 @@ private struct SidebarRow<Leading: View>: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 if let count {
-                    Text(count)
-                        .font(.system(size: Theme.sidebarCountFontSize))
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                    // Digits as numbers and units, the Study row's `h` and `m`, quieter.
+                    StudyFigure.text(count, size: Theme.sidebarCountFontSize,
+                                     digits: HierarchicalShapeStyle.tertiary, units: HierarchicalShapeStyle.tertiary)
                 }
             }
             .padding(.horizontal, Theme.sidebarRowPaddingX)

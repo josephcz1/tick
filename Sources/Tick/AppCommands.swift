@@ -172,18 +172,19 @@ final class AppController {
 
     // MARK: The Study view's own state
 
-    /// What the Study view's time by class and Homework against Study cover.
+    /// What the Study view's time by class covers.
     var studyRange: StudyRange = .week
 
-    /// The day whose sessions the Study view lists, as the start of an earlier day, or
-    /// `nil` for today, which follows the clock past midnight.
+    /// The day whose sessions the Study view lists, picked by a click on its line in the
+    /// week's picture or on one of its sessions, or `nil` for the day it lists by itself
+    /// (``shownStudyDay``).
     private(set) var studyDay: Date?
 
     /// The week the Study view's graphic draws, as the start of an earlier week, or `nil`
     /// for this week, which follows the clock.
     private(set) var studyWeek: Date?
 
-    /// The session picked in the Study view's day list or week graphic, or `nil`.
+    /// The session picked in the Study view's day list or the week's picture, or `nil`.
     private(set) var selectedSessionID: UUID?
 
     /// `true` while the quick start card's own length field holds the keyboard, which it
@@ -195,8 +196,25 @@ final class AppController {
     var studyLengthDraft = ""
 
     /// `true` once `Return` in the length field met a length it cannot read, until the
-    /// text changes or the field closes, so the card can say what it reads.
+    /// text changes or the field closes, so the clock can say what it reads.
     var isStudyLengthRefused = false
+
+    /// `true` while the clock's class picker is open, its find field holding the keyboard
+    /// in a popover of its own, so no command runs on the window meanwhile.
+    var isClassPickerOpen = false
+
+    /// What is typed in the class picker's find field.
+    var classPickerQuery = ""
+
+    /// The classes the picker lists, worked out once as it opens.
+    var classPickerChoices: [StudyClassChoice] = []
+
+    /// One more each time the window's list should take the keyboard back from a popover
+    /// of the window's own, which the window observes.
+    var listKeyboardRequests = 0
+
+    /// Which of the picker's matches is highlighted, which `Return` picks.
+    var classPickerHighlight = 0
 
     /// Says a timer reached zero: the system's notifications in the app, and nothing in a
     /// test, which hands in its own.
@@ -227,11 +245,10 @@ final class AppController {
         AccessibilityNotification.Announcement(line).post()
     }
 
-    /// `true` while the Study view's `This Week` graphic is open. It starts closed and is
-    /// remembered on this Mac.
-    var isStudyWeekOpen: Bool {
-        didSet { store.session?.isStudyWeekOpen = isStudyWeekOpen }
-    }
+    /// `true` while the Study view's Details are open: the totals, the week's calendar
+    /// columns, time by class and every session of the week. They start closed, each
+    /// launch, so the view stays simple until asked for more.
+    var isStudyDetailsOpen = false
 
     init(store: TaskStore, flavor: AppFlavor = .standard, studyTicker: StudyTicker? = nil,
          studyNotifier: any StudyNotifier = QuietStudyNotifier(), studySound: any StudySound = QuietStudySound()) {
@@ -241,7 +258,6 @@ final class AppController {
         self.studyNotifier = studyNotifier
         self.studySound = studySound
         self.isSidebarVisible = !(store.session?.isSidebarHidden ?? false)
-        self.isStudyWeekOpen = store.session?.isStudyWeekOpen ?? false
         store.didFinishCountdown = { [weak self] done in self?.countdownDidFinish(done) }
     }
 
@@ -278,8 +294,10 @@ final class AppController {
     /// state, so a disabled item's key equivalent falls through to the focused field.
     func canPerform(_ action: AppAction) -> Bool {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
+        // `Cmd-K`, Choose Class…, also closes the picker it opened.
+        if action == .openClassPicker, isClassPickerOpen { return acceptsInput }
         guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
-              FocusMachine.allows(action, in: store.focus) else { return false }
+              !isClassPickerOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
         switch action {
@@ -299,13 +317,16 @@ final class AppController {
         // nothing runs, Space is its own button.
         case .startStudy: return isStudyViewShown && store.studyTimer == .idle
         case .toggleStudy: return isStudyViewShown
+        // The class picker and the arrows between classes, only while the clock takes
+        // choices; an arrow at either end of the classes lets the key through.
+        case .openClassPicker: return isStudyViewShown && studyCardFace.takesChoices
+        case .stepStudyClass(let delta): return isStudyViewShown && steppedStudyClass(by: delta) != nil
         // The Study view has no capture bar, so a letter typed there is nobody's.
         case .typeIntoCapture: return !isCaptureBarHidden
         // The Study view's arrows and fold, only while it is on screen, as its own
         // controls are; neither arrow steps past today or this week.
-        case .stepStudyDay(let delta): return isStudyViewShown && (delta < 0 || canStepStudyDayForward)
-        case .stepStudyWeek(let delta): return isStudyViewShown && isStudyWeekOpen && (delta < 0 || canStepStudyWeekForward)
-        case .toggleStudyWeek: return isStudyViewShown
+        case .stepStudyWeek(let delta): return isStudyViewShown && (delta < 0 || canStepStudyWeekForward)
+        case .toggleStudyDetails: return isStudyViewShown
         // The picked session, only while the Study view shows it; time can be added from
         // anywhere.
         case .deleteStudySession, .editStudySession: return isStudyViewShown && pickedSession != nil
@@ -503,18 +524,22 @@ final class AppController {
             touch()
             switch store.studyTimer {
             case .idle: startStudySetup()
-            case .running: store.pauseTimer()
-            case .onBreak: store.resumeTimer()
+            case .running: store.stopTimer()
             }
 
-        case .stepStudyDay(let delta):
-            stepStudyDay(by: delta)
+
+        case .openClassPicker:
+            toggleClassPicker()
+
+        case .stepStudyClass(let delta):
+            touch()
+            stepStudyClass(by: delta)
 
         case .stepStudyWeek(let delta):
             stepStudyWeek(by: delta)
 
-        case .toggleStudyWeek:
-            toggleStudyWeek()
+        case .toggleStudyDetails:
+            toggleStudyDetails()
 
         case .deleteStudySession:
             guard let session = pickedSession else { return }
@@ -718,6 +743,7 @@ final class AppController {
     private func show(_ destination: Destination) {
         dropPageNaming()
         dropStudyLength()
+        closeClassPicker()
         closeNotes()
         dismissDatePopover()
         finishInlineEdit()
@@ -736,74 +762,56 @@ final class AppController {
 
     // MARK: The study timer
 
-    /// `Shift-Cmd-T` and Study ▸ Start Timer…, Pause Timer or Resume Timer: while idle,
-    /// show the Study view with its quick start card ready, so `Return` starts the
-    /// remembered setup; pause the timer while it runs; resume it on a break.
+    /// `Shift-Cmd-T` and Study ▸ Start Timer… or Stop Timer: while idle, show the Study
+    /// view with its quick start card ready, so `Return` starts the remembered setup; stop
+    /// the timer while it runs.
     ///
-    /// Running or on a break, it leaves whatever the window is in the middle of as it is,
-    /// an edit or a capture draft included, since it changes nothing in the list. Idle, it
-    /// moves on as showing any list does.
+    /// Running, it leaves whatever the window is in the middle of as it is, an edit or a
+    /// capture draft included, since it changes nothing in the list. Idle, it moves on as
+    /// showing any list does.
     private func toggleTimer() {
         switch store.studyTimer {
         case .idle: show(.study)
-        case .running: store.pauseTimer()
-        case .onBreak: store.resumeTimer()
+        case .running: store.stopTimer()
         }
     }
 
-    /// The name Study ▸ Start Timer…, Pause Timer or Resume Timer has now, for what
-    /// `Shift-Cmd-T` does: idle, it opens the card, so it ends in an ellipsis.
+    /// The name Study ▸ Start Timer… or Stop Timer has now, for what `Shift-Cmd-T` does:
+    /// idle, it opens the card, so it ends in an ellipsis.
     var timerToggleTitle: String {
         switch store.studyTimer {
         case .idle: "Start Timer…"
-        case .running: "Pause Timer"
-        case .onBreak: "Resume Timer"
+        case .running: "Stop Timer"
         }
     }
 
     /// What a page header's timer button does for `tag` now.
     enum PageTimerButton: Equatable {
-        /// Start the page's class, as Study, or as Homework with Option held.
+        /// Start a stopwatch on the page's class.
         case start
-        /// Pause the page's session, which is running.
-        case pause
-        /// Resume the break the page's session left, with its kind.
-        case resume
+        /// Stop the page's session, which is running.
+        case stop
     }
 
-    /// What `tag`'s header button does now: pause while this Mac times the page, resume on
-    /// the page's own break, and start it otherwise, even while another class runs, which
-    /// Start ends first.
+    /// What `tag`'s header button does now: stop while this Mac times the page, and start
+    /// it otherwise, even while another class runs, which Start ends first.
     func pageTimerButton(for tag: String) -> PageTimerButton {
         switch store.studyTimer {
-        case .running(let session) where session.pageTag == tag: .pause
-        case .onBreak(let studyBreak) where studyBreak.pageTag == tag: .resume
+        case .running(let session) where session.pageTag == tag: .stop
         default: .start
         }
     }
 
-    /// A click on a page header's timer button: Pause or Resume when the timer is on the
-    /// page, else a stopwatch on the page with the last kind started (``pageTimerKind``), or
-    /// with Option held (`option`) the other kind. Option-click on the page's own break
-    /// starts the kind the break does not have.
-    /// One undo step, as from the menu bar; nothing happens while Tick cannot take input.
-    func pressPageTimer(_ tag: String, option: Bool) {
+    /// A click on a page header's timer button: Stop when the timer is on the page, else a
+    /// stopwatch on the page. One undo step, as from the menu bar; nothing happens while
+    /// Tick cannot take input.
+    func pressPageTimer(_ tag: String) {
         guard acceptsInput, !isShowingShortcuts, Tags.isName(tag) else { return }
         touch()
         switch pageTimerButton(for: tag) {
-        case .pause: store.pauseTimer()
-        case .resume where !option: store.resumeTimer()
-        case .resume, .start: startStopwatch(page: tag, kind: pageTimerKind(for: tag, option: option))
+        case .stop: store.stopTimer()
+        case .start: startStopwatch(page: tag)
         }
-    }
-
-    /// The kind a page's play button starts: the last kind started, or on the page's own
-    /// break the break's, and the other one with Option held.
-    func pageTimerKind(for tag: String, option: Bool) -> StudySession.Kind {
-        var kind = store.studySetup.kind
-        if case .onBreak(let studyBreak) = store.studyTimer, studyBreak.pageTag == tag { kind = studyBreak.kind }
-        guard option else { return kind }
-        return kind == .study ? .homework : .study
     }
 
     /// `Open Study…` in the menu bar: the Study view with its card ready and the list
@@ -822,8 +830,7 @@ final class AppController {
 
     // MARK: The Study view
 
-    /// What the Study view's time by class and Homework against Study cover: this week,
-    /// this month or all time.
+    /// What the Study view's time by class covers: this week, this month or all time.
     enum StudyRange: CaseIterable, Hashable {
         case week, month, allTime
 
@@ -848,7 +855,7 @@ final class AppController {
 
     /// Read by a view that shows a live study time to the minute, so it redraws once a
     /// minute of this Mac's running session (``StudyTicker/minute``), and with nothing
-    /// else: a break or an idle timer changes no total, so nothing redraws for them.
+    /// else: an idle timer changes no total, so nothing redraws for it.
     var studyClock: Void {
         if store.runningSession != nil { _ = studyTicker.minute }
     }
@@ -859,25 +866,25 @@ final class AppController {
         store.destination == .study && !store.isSearching
     }
 
-    /// An instant in the day the Study view lists: today, or the earlier day chosen. A day
-    /// chosen that is no longer earlier, because the clock was set back, is today again.
-    var shownStudyDay: Date { earlierStudyDay ?? store.now }
+    /// An instant in the day the Study view lists under the week's picture: the day picked
+    /// in the week shown, else today while the week shown is this one, else the latest day
+    /// of the week shown with study, else its Sunday.
+    var shownStudyDay: Date {
+        let calendar = store.calendar
+        let week = StudyPeriod.week(containing: shownStudyWeek).interval(in: calendar)
+            ?? DateInterval(start: shownStudyWeek, duration: 0)
+        if let studyDay, week.contains(studyDay), studyDay <= store.now { return studyDay }
+        if week.contains(store.now) { return store.now }
+        let latest = store.studyWeek(containing: shownStudyWeek).days.last { !$0.blocks.isEmpty }
+        return latest?.interval.start ?? week.end.addingTimeInterval(-1)
+    }
 
     /// An instant in the week the graphic draws: this week, or the earlier one chosen,
     /// which is this week again once the clock was set back past it.
     var shownStudyWeek: Date { earlierStudyWeek ?? store.now }
 
-    /// `true` while the day list shows an earlier day, so it can step forward towards
-    /// today; it never steps past today, which has nothing after it yet.
-    var canStepStudyDayForward: Bool { earlierStudyDay != nil }
-
     /// `true` while the graphic draws an earlier week.
     var canStepStudyWeekForward: Bool { earlierStudyWeek != nil }
-
-    /// ``studyDay`` while it is before today.
-    private var earlierStudyDay: Date? {
-        studyDay.flatMap { $0 < store.calendar.startOfDay(for: store.now) ? $0 : nil }
-    }
 
     /// ``studyWeek`` while it is before this week.
     private var earlierStudyWeek: Date? {
@@ -885,39 +892,41 @@ final class AppController {
         return studyWeek < thisWeek.start ? studyWeek : nil
     }
 
-    /// Step the day list `delta` days, never past today; reaching today follows the clock
-    /// again. A picked session is let go, since the list it was in is gone.
-    func stepStudyDay(by delta: Int) {
-        studyDay = Self.studyStep(from: shownStudyDay, by: delta, of: .day, now: store.now, calendar: store.calendar)
-        selectedSessionID = nil
+    /// A click on a day's line in the week's picture: its sessions are the ones listed
+    /// under it. A picked session is let go, since the list it was in is gone.
+    func showStudyDay(_ day: Date) {
+        let start = store.calendar.startOfDay(for: day)
+        guard start <= store.now else { return }
+        if studyDay != start { selectedSessionID = nil }
+        studyDay = start
     }
 
-    /// The day list's Today.
-    func showStudyToday() {
-        guard studyDay != nil else { return }
+    /// Step the week shown `delta` weeks, Monday to Sunday, never past this week. The day
+    /// listed goes back to the week's own.
+    func stepStudyWeek(by delta: Int) {
+        studyWeek = Self.studyStep(from: shownStudyWeek, by: delta, of: .weekOfYear, now: store.now, calendar: store.calendar)
         studyDay = nil
         selectedSessionID = nil
     }
 
-    /// Step the week graphic `delta` weeks, Monday to Sunday, never past this week.
-    func stepStudyWeek(by delta: Int) {
-        studyWeek = Self.studyStep(from: shownStudyWeek, by: delta, of: .weekOfYear, now: store.now, calendar: store.calendar)
-    }
-
-    /// The week graphic's This Week.
+    /// The week header's This Week.
     func showThisStudyWeek() {
         studyWeek = nil
+        studyDay = nil
+        selectedSessionID = nil
     }
 
-    /// A click on a session's block in the week graphic, or on its row in the day list:
-    /// the day list shows the day the block is in and the session is picked there.
+    /// A click on a session's block or its row: the week holding `day`, the day it sits
+    /// on, is shown, its day listed, and the session picked there.
     func selectStudySession(_ id: UUID, on day: Date) {
         let calendar = store.calendar
-        studyDay = calendar.isDate(day, inSameDayAs: store.now) ? nil : calendar.startOfDay(for: day)
+        let thisWeek = StudyPeriod.week(containing: store.now).interval(in: calendar)
+        studyWeek = thisWeek?.contains(day) == true ? nil : day
+        studyDay = calendar.startOfDay(for: day)
         selectedSessionID = id
     }
 
-    /// The session picked in the day list or the week graphic, while it is still here.
+    /// The session picked in the day list or the week's picture, while it is still here.
     var pickedSession: StudySession? {
         selectedSessionID.flatMap { store.sessions[$0] }
     }
@@ -928,7 +937,7 @@ final class AppController {
     }
 
     /// A session's right-click Edit Session… or Delete Session, in the day list or the
-    /// week graphic: pick the session on `day`, as a click would, then run the ordinary
+    /// week's picture: pick the session on `day`, as a click would, then run the ordinary
     /// action, so the menu and the key share one path. A capture draft is kept and the
     /// list takes the keyboard, as a row's menu does.
     func perform(_ action: AppAction, onSession id: UUID, on day: Date) {
@@ -941,9 +950,9 @@ final class AppController {
         perform(action)
     }
 
-    /// Open or close the `This Week` graphic.
-    func toggleStudyWeek() {
-        isStudyWeekOpen.toggle()
+    /// Open or close the Study view's Details.
+    func toggleStudyDetails() {
+        isStudyDetailsOpen.toggle()
     }
 
     /// Today, this week and nothing picked, as the Study view opens.
@@ -1683,16 +1692,17 @@ struct TickCommands: Commands {
 
         CommandMenu("Study") {
             item(controller.timerToggleTitle, .toggleTimer, key: "t", modifiers: [.command, .shift])
-            item(MenuTitle.with("Start", key: "Return"), .startStudy)
-            item("Stop Timer", .stopTimer)
+            item(MenuTitle.with(controller.store.studyTimer == .idle ? "Start" : "Stop", key: "Return"), .toggleStudy)
+            Divider()
+            item("Choose Class…", .openClassPicker, key: "k")
+            item(MenuTitle.with("Previous Class", key: "Left"), .stepStudyClass(delta: -1))
+            item(MenuTitle.with("Next Class", key: "Right"), .stepStudyClass(delta: 1))
             Divider()
             item("Add Time…", .addStudyTime)
             item("Edit Session…", .editStudySession)
             item("Delete Session", .deleteStudySession, key: .delete)
             Divider()
-            item(controller.isStudyWeekOpen ? "Hide Week" : "Show Week", .toggleStudyWeek)
-            item(MenuTitle.with("Earlier Day", key: "Left"), .stepStudyDay(delta: -1))
-            item(MenuTitle.with("Later Day", key: "Right"), .stepStudyDay(delta: 1))
+            item(controller.isStudyDetailsOpen ? "Hide Details" : "Show Details", .toggleStudyDetails)
             item(MenuTitle.with("Earlier Week", key: "Shift-Left"), .stepStudyWeek(delta: -1))
             item(MenuTitle.with("Later Week", key: "Shift-Right"), .stepStudyWeek(delta: 1))
         }

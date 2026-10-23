@@ -214,7 +214,6 @@ public enum PageField: String, SyncFieldKind {
 public enum SessionField: String, SyncFieldKind {
     /// The class: a page's tag, or `null` for none.
     case page
-    case kind
     case startedAt
     /// `null` while the session runs.
     case endedAt
@@ -241,8 +240,6 @@ public enum SessionField: String, SyncFieldKind {
             return Tags.isName(tag)
         case (.page, .null):
             return true
-        case (.kind, .text(let raw)):
-            return StudySession.Kind(rawValue: raw) != nil
         case (.startedAt, .number), (.createdAt, .number),
              (.endedAt, .number), (.endedAt, .null):
             return true
@@ -255,7 +252,6 @@ public enum SessionField: String, SyncFieldKind {
     public func value(of session: StudySession) -> SyncValue {
         switch self {
         case .page: session.pageTag.map(SyncValue.text) ?? .null
-        case .kind: .text(session.kind.rawValue)
         case .startedAt: .number(session.startedAt.timeIntervalSince1970)
         case .endedAt: SyncValue(date: session.endedAt)
         case .createdAt: .number(session.createdAt.timeIntervalSince1970)
@@ -267,7 +263,6 @@ public enum SessionField: String, SyncFieldKind {
         guard accepts(value) else { return }
         switch self {
         case .page: session.pageTag = value.text
-        case .kind: session.kind = value.text.flatMap(StudySession.Kind.init(rawValue:)) ?? session.kind
         case .startedAt: session.startedAt = value.date ?? session.startedAt
         case .endedAt: session.endedAt = value.date
         case .createdAt: session.createdAt = value.date ?? session.createdAt

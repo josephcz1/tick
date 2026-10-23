@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// The quick start card's runs: a stopwatch that shows its run's total across breaks, and a
-/// timer that counts down only the time worked and ends its session at the very instant it
+/// The quick start card's runs, each one session: a stopwatch that counts it up, and a
+/// timer that counts down from its length and ends its session at the very instant it
 /// reaches zero, however late that is noticed; the setup remembered on this Mac; and
 /// nothing about either reaching the other Mac. Every clock is injected; nothing waits.
 @MainActor
@@ -36,56 +36,46 @@ final class StudyRunTests: XCTestCase {
 
     private func minutes(_ count: Double) -> TimeInterval { count * 60 }
 
-    private func timer(_ length: Double, page: String? = "history", kind: StudySession.Kind = .homework) -> StudySetup {
-        StudySetup(pageTag: page, kind: kind, mode: .timer, length: minutes(length))
+    private func timer(_ length: Double, page: String? = "history") -> StudySetup {
+        StudySetup(pageTag: page, mode: .timer, length: minutes(length))
     }
 
     // MARK: - The stopwatch
 
-    /// The stopwatch shows its run's total: every stretch so far, the running one up to
-    /// now, and on a break it holds still, as no time is worked.
-    func testTheStopwatchShowsTheRunsTotalAndHoldsStillOnABreak() async throws {
+    /// The stopwatch counts its session up from its start, and Stop ends the run.
+    func testTheStopwatchCountsItsSessionUp() async throws {
         let store = try await makeStore()
-        let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history", kind: .study)))
-        XCTAssertEqual(store.currentStudyRun, StudyRun(sessionIDs: [first.id]))
-        advance(store, by: minutes(20))
-        XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), minutes(20))
+        let session = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history")))
+        XCTAssertEqual(store.currentStudyRun, StudyRun(sessionID: session.id))
+        advance(store, by: minutes(27.5))
+        XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), minutes(27.5))
         XCTAssertNil(store.timeLeft(in: try XCTUnwrap(store.currentStudyRun)), "a stopwatch has no end")
-
-        store.pauseTimer()
-        for _ in 0..<3 {
-            advance(store, by: minutes(5))
-            XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), minutes(20), "held on the break")
-        }
-        let second = try XCTUnwrap(store.resumeTimer())
-        XCTAssertEqual(store.currentStudyRun?.sessionIDs, [first.id, second.id], "one run across the break")
-        advance(store, by: minutes(7.5))
-        XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), minutes(27.5), "the run's total")
-        XCTAssertEqual(store.studyTime(in: .allTime), minutes(27.5), "as the sessions record it")
+        XCTAssertEqual(store.studyTime(in: .allTime), minutes(27.5), "as the session records it")
 
         store.stopTimer()
         XCTAssertNil(store.currentStudyRun, "Stop ends the run")
         XCTAssertNil(store.studyRun)
         store.undo()
-        XCTAssertEqual(store.currentStudyRun?.sessionIDs, [first.id, second.id], "undo brings the run back")
+        XCTAssertEqual(store.currentStudyRun, StudyRun(sessionID: session.id), "undo brings the run back")
     }
 
-    /// The run's total is read from its sessions, so a stretch since deleted or discarded
-    /// counts for nothing, and the run cannot disagree with the record.
-    func testTheRunsTotalIsItsSessionsAsTheyAre() async throws {
+    /// The run's time is read from its session, so a session since deleted counts for
+    /// nothing, and the run cannot disagree with the record.
+    func testTheRunsTimeIsItsSessionAsItIs() async throws {
         let store = try await makeStore()
-        let first = try XCTUnwrap(store.startStudy(StudySetup(kind: .study)))
+        let session = try XCTUnwrap(store.startStudy(StudySetup()))
+        let run = try XCTUnwrap(store.currentStudyRun)
         advance(store, by: minutes(10))
-        store.pauseTimer()
-        store.resumeTimer()
-        advance(store, by: minutes(5))
-        store.deleteSession(first.id)
-        XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), minutes(5))
+        XCTAssertEqual(store.timeWorked(in: run), minutes(10))
+        store.deleteSession(session.id)
+        XCTAssertEqual(store.timeWorked(in: run), 0)
+        store.undo()
+        XCTAssertEqual(store.timeWorked(in: run), minutes(10))
     }
 
     // MARK: - The timer
 
-    /// A timer counts down the time worked, and its session ends at its start plus its
+    /// A timer counts down from its length, and its session ends at its start plus its
     /// length, at the very instant of zero, though the beat that notices comes later; the
     /// run is done, and what was done is told once.
     func testATimersSessionEndsAtItsStartPlusItsLength() async throws {
@@ -105,50 +95,28 @@ final class StudyRunTests: XCTestCase {
         XCTAssertEqual(store.sessions[session.id]?.endedAt, Fixtures.now + minutes(45), "ended at zero, not when noticed")
         XCTAssertEqual(store.studyTimer, .idle)
         XCTAssertEqual(store.currentStudyRun?.isDone, true, "the card says Done")
-        XCTAssertEqual(done, StudyCountdownDone(length: minutes(45), pageTag: "history", kind: .homework, at: Fixtures.now + minutes(45)))
+        XCTAssertEqual(done, StudyCountdownDone(length: minutes(45), pageTag: "history", at: Fixtures.now + minutes(45)))
         XCTAssertEqual(told, [done])
         XCTAssertNil(store.finishCountdownIfDue(), "once")
         XCTAssertEqual(told.count, 1)
 
         // The next start is a run of its own.
         let next = try XCTUnwrap(store.startStudy(timer(25)))
-        XCTAssertEqual(store.currentStudyRun, StudyRun(countdown: minutes(25), sessionIDs: [next.id]))
-    }
-
-    /// A break uses none of a timer's length: the countdown holds still on it, and the run
-    /// ends once the stretches add up to the length, at the start of the last plus what was
-    /// left when it began.
-    func testABreakUsesNoneOfATimersLength() async throws {
-        let store = try await makeStore()
-        store.startStudy(timer(45))
-        advance(store, by: minutes(20))
-        store.pauseTimer()
-        let left = try XCTUnwrap(store.timeLeft(in: try XCTUnwrap(store.currentStudyRun)))
-        XCTAssertEqual(left, minutes(25))
-        advance(store, by: minutes(90))
-        XCTAssertEqual(store.timeLeft(in: try XCTUnwrap(store.currentStudyRun)), minutes(25), "the break used none of it")
-        XCTAssertNil(store.finishCountdownIfDue())
-
-        let resumed = try XCTUnwrap(store.resumeTimer())
-        XCTAssertEqual(store.countdownZero(of: try XCTUnwrap(store.currentStudyRun)), resumed.startedAt + minutes(25))
-        advance(store, by: minutes(26))
-        store.finishCountdownIfDue()
-        XCTAssertEqual(store.sessions[resumed.id]?.endedAt, resumed.startedAt + minutes(25))
-        XCTAssertEqual(store.studyTime(in: .allTime), minutes(45), "exactly the timer's length was worked")
+        XCTAssertEqual(store.currentStudyRun, StudyRun(countdown: minutes(25), sessionID: next.id))
     }
 
     /// The Mac slept through zero: on waking, the first beat or timer action ends the
-    /// session at zero, and an action meant for the running session, here Pause, finds it
+    /// session at zero, and an action meant for the running session, here Stop, finds it
     /// already done rather than recording the night.
     func testZeroPassedWhileTheMacSlept() async throws {
         let store = try await makeStore()
-        let session = try XCTUnwrap(store.startStudy(timer(60, kind: .study)))
+        let session = try XCTUnwrap(store.startStudy(timer(60)))
         advance(store, by: minutes(10))
         // Asleep for eight hours; the clock that counts sleep moves with the wall clock.
         advance(store, by: 8 * 3_600)
-        store.pauseTimer()
+        store.stopTimer()
         XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + minutes(60))
-        XCTAssertEqual(store.studyTimer, .idle, "no break: the run was over before the Pause")
+        XCTAssertEqual(store.studyTimer, .idle, "the run was over before the Stop")
         XCTAssertEqual(store.currentStudyRun?.isDone, true)
         XCTAssertEqual(store.studyTime(in: .allTime), minutes(60))
     }
@@ -159,11 +127,11 @@ final class StudyRunTests: XCTestCase {
         let remembered = RememberedSession()
         let database = try TaskDatabase.inMemory()
         var store = try await makeStore(database: database, session: remembered)
-        let session = try XCTUnwrap(store.startStudy(timer(25, page: nil, kind: .study)))
+        let session = try XCTUnwrap(store.startStudy(timer(25, page: nil)))
         advance(store, by: minutes(5))
         store.markSeen()
         try await store.flush()
-        XCTAssertEqual(remembered.studyRun, StudyRun(countdown: minutes(25), sessionIDs: [session.id]), "written through")
+        XCTAssertEqual(remembered.studyRun, StudyRun(countdown: minutes(25), sessionID: session.id), "written through")
 
         // Tick quits, and opens again three hours later.
         store = TaskStore(clock: Fixtures.clock.advanced(by: 3 * 3_600), database: database,
@@ -180,8 +148,8 @@ final class StudyRunTests: XCTestCase {
         XCTAssertEqual(try database.loadSessions().first?.endedAt, Fixtures.now + minutes(25), "saved")
     }
 
-    /// A clock set while a timer runs moves its start, so the zero stays the time worked
-    /// away, and the session still lasts exactly its length.
+    /// A clock set while a timer runs moves its start, so the zero stays its length after
+    /// the real start, and the session still lasts exactly its length.
     func testAClockSetWhileATimerRunsKeepsItsLength() async throws {
         let store = try await makeStore()
         let session = try XCTUnwrap(store.startStudy(timer(45)))
@@ -196,7 +164,7 @@ final class StudyRunTests: XCTestCase {
     }
 
     /// A finished timer is a record: zero is no undo step, and it takes the run's own steps,
-    /// its Start, Pause and Resume, off both stacks, so no `Cmd-Z` deletes the time it
+    /// its Start and an undone Stop, off both stacks, so no `Cmd-Z` deletes the time it
     /// recorded and no redo brings it back running past zero, to end and be told again.
     /// What was done before the run stays undoable, and `Cmd-Z` reaches it next.
     func testAFinishedTimerIsARecordNoUndoOrRedoTouches() async throws {
@@ -205,14 +173,10 @@ final class StudyRunTests: XCTestCase {
         store.didFinishCountdown = { _ in told += 1 }
         let task = store.add(title: "read chapter 5")
         let undoBefore = undo.undoActionName
-        let first = try XCTUnwrap(store.startStudy(timer(25)))
+        let session = try XCTUnwrap(store.startStudy(timer(25)))
+        // A step undone during the run waits on the redo stack: an undone Stop.
         advance(store, by: minutes(10))
-        store.pauseTimer()
-        advance(store, by: minutes(5))
-        let second = try XCTUnwrap(store.resumeTimer())
-        // A step undone during the run waits on the redo stack: an undone Pause.
-        advance(store, by: minutes(5))
-        store.pauseTimer()
+        store.stopTimer()
         store.undo()
         XCTAssertTrue(undo.canRedo)
         advance(store, by: minutes(20))
@@ -235,27 +199,25 @@ final class StudyRunTests: XCTestCase {
         advance(store, by: minutes(60))
         store.finishCountdownIfDue()
         XCTAssertEqual(store.sessions, recorded)
-        XCTAssertEqual(store.sessions[first.id]?.endedAt, Fixtures.now + minutes(10))
-        XCTAssertEqual(store.sessions[second.id]?.endedAt, Fixtures.now + minutes(30))
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, Fixtures.now + minutes(25))
         XCTAssertEqual(told, 1, "told once per run")
     }
 
     /// The run before a timer's is no more within reach of `Cmd-Z` after zero than the
-    /// timer's own, however it ended: replaced by the timer's Start while it ran, stopped by
-    /// hand, or left on a break. `Cmd-Z` after zero keeps both runs' sessions and the timer's
+    /// timer's own, however it ended: replaced by the timer's Start while it ran, or stopped
+    /// by hand. `Cmd-Z` after zero keeps both runs' sessions and the timer's
     /// `Done`, and undoes the task edit made before them.
     func testCmdZAfterZeroTouchesNoRunBeforeIt() async throws {
-        enum Before: CaseIterable { case replaced, stopped, paused }
+        enum Before: CaseIterable { case replaced, stopped }
         for before in Before.allCases {
             let store = try await makeStore()
             undo.removeAllActions()
             let task = store.add(title: "read chapter 5")
-            let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history", kind: .study)))
+            let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history")))
             advance(store, by: minutes(20))
             switch before {
             case .replaced: break
             case .stopped: store.stopTimer()
-            case .paused: store.pauseTimer()
             }
             let second = try XCTUnwrap(store.startStudy(timer(25)))
             advance(store, by: minutes(30))
@@ -339,7 +301,7 @@ final class StudyRunTests: XCTestCase {
         let store = try await makeStore()
         undo.removeAllActions()
         let task = store.add(title: "read chapter 5")
-        let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history", kind: .study)))
+        let first = try XCTUnwrap(store.startStudy(StudySetup(pageTag: "history")))
         advance(store, by: minutes(20))
         store.deleteSession(first.id)
         store.startStudy(timer(25))
@@ -360,7 +322,7 @@ final class StudyRunTests: XCTestCase {
     func testAfterZeroUndoingASetEndReopensNothing() async throws {
         let store = try await makeStore()
         undo.removeAllActions()
-        let orphan = StudySession(pageTag: "math", kind: .study, startedAt: Fixtures.now - minutes(90),
+        let orphan = StudySession(pageTag: "math", startedAt: Fixtures.now - minutes(90),
                                   createdAt: Fixtures.now - minutes(90), updatedAt: Fixtures.now - minutes(90))
         store.upsertSession(orphan)
         let task = store.add(title: "read chapter 5")
@@ -388,18 +350,14 @@ final class StudyRunTests: XCTestCase {
         XCTAssertEqual(store.currentStudyRun?.countdown, minutes(25))
     }
 
-    /// The last stretch is kept at zero however short, so a timer paused with ten seconds
-    /// left and resumed records the whole length its notification names.
-    func testTheLastStretchIsKeptAtZeroHoweverShort() async throws {
+    /// A timer's session is kept at zero however short, so it records the whole length its
+    /// notification names, where Stop discards a session under 30 seconds.
+    func testATimersSessionIsKeptAtZeroHoweverShort() async throws {
         let store = try await makeStore()
-        store.startStudy(timer(25))
-        advance(store, by: minutes(25) - 10)
-        store.pauseTimer()
-        let last = try XCTUnwrap(store.resumeTimer())
+        let session = try XCTUnwrap(store.startStudy(StudySetup(mode: .timer, length: 10)))
         advance(store, by: 60)
         store.finishCountdownIfDue()
-        XCTAssertEqual(store.sessions[last.id]?.length(now: store.now), 10, "ten seconds, kept")
-        XCTAssertEqual(store.studyTime(in: .allTime), minutes(25))
+        XCTAssertEqual(store.sessions[session.id]?.length(now: store.now), 10, "ten seconds, kept")
         XCTAssertEqual(store.currentStudyRun?.isDone, true)
     }
 
@@ -414,18 +372,18 @@ final class StudyRunTests: XCTestCase {
 
     // MARK: - The setup is remembered on this Mac
 
-    /// Every start records its class, kind and mode, and a timer its length; a stopwatch
+    /// Every start records its class and mode, and a timer its length; a stopwatch
     /// started from a page keeps the timer's length for the next timer.
     func testTheSetupRemembersTheLastStart() async throws {
         let remembered = RememberedSession()
         let store = try await makeStore(session: remembered)
         XCTAssertEqual(store.studySetup, .standard)
-        store.startStudy(timer(50, page: "chem", kind: .homework))
-        XCTAssertEqual(store.studySetup, timer(50, page: "chem", kind: .homework))
+        store.startStudy(timer(50, page: "chem"))
+        XCTAssertEqual(store.studySetup, timer(50, page: "chem"))
         XCTAssertEqual(remembered.studySetup, store.studySetup, "written through")
         store.stopTimer()
-        store.startTimer(page: "history", kind: .study)
-        XCTAssertEqual(store.studySetup, StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: minutes(50)))
+        store.startTimer(page: "history")
+        XCTAssertEqual(store.studySetup, StudySetup(pageTag: "history", mode: .stopwatch, length: minutes(50)))
 
         let relaunched = TaskStore(clock: Fixtures.clock, session: remembered)
         XCTAssertEqual(relaunched.studySetup, store.studySetup, "and read back at launch")
@@ -435,8 +393,8 @@ final class StudyRunTests: XCTestCase {
         let suite = "tick.tests.studyRun.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let setup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: minutes(75))
-        let run = StudyRun(countdown: minutes(75), sessionIDs: [UUID(), UUID()], isDone: false)
+        let setup = StudySetup(pageTag: "chem", mode: .timer, length: minutes(75))
+        let run = StudyRun(countdown: minutes(75), sessionID: UUID(), isDone: false)
 
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studySetup)
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyRun)
@@ -447,6 +405,12 @@ final class StudyRunTests: XCTestCase {
         UserDefaultsSessionState(defaults: defaults).studyRun = nil
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyRun)
 
+        // An earlier build of this branch wrote a kind into the setup; it still reads, the
+        // kind ignored, so the remembered class and length survive the update.
+        defaults.set(Data(#"{"pageTag":"chem","kind":"homework","mode":"timer","length":2700}"#.utf8), forKey: "tick.studySetup")
+        XCTAssertEqual(UserDefaultsSessionState(defaults: defaults).studySetup,
+                       StudySetup(pageTag: "chem", mode: .timer, length: minutes(45)))
+
         defaults.set(Data("not a setup".utf8), forKey: "tick.studySetup")
         XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studySetup, "unreadable reads as none")
     }
@@ -454,7 +418,7 @@ final class StudyRunTests: XCTestCase {
     // MARK: - Nothing about the countdown reaches the other Mac
 
     /// A timer run to zero sends the other Mac exactly what a stopwatch stopped at the same
-    /// instants sends: the sessions, and nothing of the length or the run. The format is
+    /// instant sends: the session, and nothing of the length or the run. The format is
     /// still 3, and the other Mac shows the sessions as before.
     func testNothingAboutTheCountdownReachesTheOutbox() async throws {
         func run(_ setup: StudySetup, endingBy stop: Bool) async throws -> (ops: [String], macs: TwoMacs) {
@@ -462,11 +426,7 @@ final class StudyRunTests: XCTestCase {
             let mac = macs.a
             try await mac.publish()
             XCTAssertNotNil(mac.store.startStudy(setup))
-            mac.advance(by: minutes(20))
-            mac.store.pauseTimer()
-            mac.advance(by: minutes(10))
-            mac.store.resumeTimer()
-            mac.advance(by: minutes(25))
+            mac.advance(by: minutes(45))
             if stop {
                 mac.store.stopTimer()
             } else {
@@ -484,7 +444,7 @@ final class StudyRunTests: XCTestCase {
             return (ops, macs)
         }
         let (countdown, macs) = try await run(timer(45), endingBy: false)
-        let (stopwatch, _) = try await run(StudySetup(pageTag: "history", kind: .homework, mode: .stopwatch), endingBy: true)
+        let (stopwatch, _) = try await run(StudySetup(pageTag: "history", mode: .stopwatch), endingBy: true)
         XCTAssertFalse(countdown.isEmpty)
         XCTAssertEqual(countdown, stopwatch, "the same ops, field for field")
         XCTAssertFalse(countdown.contains { $0.hasPrefix("not a session") })

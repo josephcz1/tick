@@ -5,22 +5,30 @@ import GRDB
 ///
 /// Only reachable if the file was edited outside Tick, since every write goes through
 /// ``TaskDatabase/apply(_:)``.
-enum TaskDatabaseError: Error, CustomStringConvertible {
+enum TaskDatabaseError: LocalizedError, Equatable, CustomStringConvertible {
     /// A stored `id` or `parent_id` is not a UUID string.
     case malformedIdentifier(String)
 
     /// A stored page's tag is not a tag.
     case malformedPage(String)
 
-    /// A stored study session's id is not a UUID, its class is not a tag, or its kind is
-    /// not one Tick knows.
+    /// A stored study session's id is not a UUID, or its class is not a tag.
     case malformedSession(String)
+
+    /// The `study_session` table has the `kind` column an earlier, unreleased build of
+    /// Tick gave it, which this build never fills, so it could save no session there.
+    case staleStudySessions
+
+    /// What the window says after `Task storage is unavailable.`: the description itself.
+    var errorDescription: String? { description }
 
     var description: String {
         switch self {
         case .malformedIdentifier(let raw): "a task id is not a UUID: \(raw)"
         case .malformedPage(let tag): "page \(tag) cannot be read"
         case .malformedSession(let id): "study session \(id) cannot be read"
+        case .staleStudySessions:
+            "the database was written by an earlier build of Tick whose study sessions had a kind, which this build cannot save; reseed Tick Preview with a fresh copy to replace it"
         }
     }
 }
@@ -83,11 +91,20 @@ public struct TaskDatabase: Sendable {
     /// `tasks-backup-pre-v4-<day>.sqlite` when `v4_sessions` is the first to run, `day`
     /// being `now`'s date here: that copy is the way back to the older Tick, which refuses
     /// a database after `v3_pages`. The copy is skipped when that file already exists.
+    ///
+    /// A database whose `study_session` table still has the `kind` column an earlier,
+    /// unreleased build gave it is refused with ``TaskDatabaseError/staleStudySessions``
+    /// before anything is written to it, since this build could save no session there and
+    /// a failed write would take the task edits saved beside it down too.
     public static func open(at url: URL, now: Date = Date()) throws -> TaskDatabase {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
         let pool = try DatabasePool(path: url.path, configuration: configuration())
+        if try pool.read(Migrations.hasStaleStudySessions) {
+            TickLog.database.error("refused a database whose study sessions have a kind")
+            throw TaskDatabaseError.staleStudySessions
+        }
         try pool.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode = WAL")
         }
@@ -270,14 +287,12 @@ public struct TaskDatabase: Sendable {
     private static func session(from row: Row) throws -> StudySession {
         let rawID: String = row["id"]
         let pageTag: String? = row["page_tag"]
-        let rawKind: String = row["kind"]
-        guard let id = UUID(uuidString: rawID), pageTag.map(Tags.isName) ?? true, let kind = StudySession.Kind(rawValue: rawKind) else {
+        guard let id = UUID(uuidString: rawID), pageTag.map(Tags.isName) ?? true else {
             throw TaskDatabaseError.malformedSession(rawID)
         }
         return StudySession(
             id: id,
             pageTag: pageTag,
-            kind: kind,
             startedAt: date(row["started_at"]) ?? Date(timeIntervalSince1970: 0),
             endedAt: date(row["ended_at"]),
             createdAt: date(row["created_at"]) ?? Date(timeIntervalSince1970: 0),
@@ -291,11 +306,11 @@ public struct TaskDatabase: Sendable {
         try db.execute(
             sql: """
                 INSERT OR REPLACE INTO \(Migrations.sessionTableName)
-                (id, page_tag, kind, started_at, ended_at, created_at, updated_at, timed_here)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, page_tag, started_at, ended_at, created_at, updated_at, timed_here)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
-                session.id.uuidString, session.pageTag, session.kind.rawValue,
+                session.id.uuidString, session.pageTag,
                 session.startedAt.timeIntervalSince1970, session.endedAt?.timeIntervalSince1970,
                 session.createdAt.timeIntervalSince1970, session.updatedAt.timeIntervalSince1970,
                 session.timedHere,

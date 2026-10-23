@@ -1,7 +1,6 @@
 import Foundation
 
-/// One stretch of timed study: a class or none, a kind, a start and, once it is over, an
-/// end.
+/// One stretch of timed study: a class or none, a start and, once it is over, an end.
 ///
 /// A session's class is a page's tag, so renaming the page keeps its time, and deleting
 /// the page leaves its sessions as they are, unfiled while no page has that tag, rather
@@ -12,12 +11,6 @@ import Foundation
 ///
 /// Mirrors the `study_session` table one-for-one.
 public struct StudySession: Identifiable, Hashable, Sendable {
-    /// What the time was spent on.
-    public enum Kind: String, CaseIterable, Hashable, Sendable {
-        case homework
-        case study
-    }
-
     /// A session shorter than this when it ends is discarded rather than kept, so a
     /// mis-click leaves no trace.
     public static let shortest: TimeInterval = 30
@@ -28,9 +21,6 @@ public struct StudySession: Identifiable, Hashable, Sendable {
     /// `study_session.page_tag` - the tag of the page the time belongs to, or `nil` for
     /// no class.
     public var pageTag: String?
-
-    /// `study_session.kind`.
-    public var kind: Kind
 
     /// `study_session.started_at`.
     public var startedAt: Date
@@ -52,7 +42,6 @@ public struct StudySession: Identifiable, Hashable, Sendable {
     public init(
         id: UUID = UUID(),
         pageTag: String? = nil,
-        kind: Kind,
         startedAt: Date,
         endedAt: Date? = nil,
         createdAt: Date,
@@ -61,7 +50,6 @@ public struct StudySession: Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.pageTag = pageTag
-        self.kind = kind
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.createdAt = createdAt

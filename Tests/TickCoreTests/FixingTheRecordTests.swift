@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// Fixing the record on one Mac: a session's class, kind, start and end changed, a session
+/// Fixing the record on one Mac: a session's class, start and end changed, a session
 /// deleted, and time added after the fact, each one undo step, and the rules every one of
 /// them keeps (``TaskStore`` `+FixingTheRecord`). Every clock is injected.
 @MainActor
@@ -32,7 +32,7 @@ final class FixingTheRecordTests: XCTestCase {
     private func ended(_ store: TaskStore, from start: Double, minutes: Double, page: String? = "history",
                        timedHere: Bool = true) -> StudySession {
         let begin = store.now.addingTimeInterval(start * 60)
-        let session = StudySession(pageTag: page, kind: .study, startedAt: begin, endedAt: begin.addingTimeInterval(minutes * 60),
+        let session = StudySession(pageTag: page, startedAt: begin, endedAt: begin.addingTimeInterval(minutes * 60),
                                    createdAt: begin, updatedAt: begin, timedHere: timedHere)
         store.upsertSession(session)
         return session
@@ -41,7 +41,7 @@ final class FixingTheRecordTests: XCTestCase {
     /// The timer started `minutesAgo` minutes ago and running now, with the history cleared.
     private func running(_ store: TaskStore, since minutesAgo: Double) throws -> StudySession {
         advance(store, by: -minutesAgo * 60)
-        let session = try XCTUnwrap(store.startTimer(page: "math", kind: .homework))
+        let session = try XCTUnwrap(store.startTimer(page: "math"))
         advance(store, by: minutesAgo * 60)
         undo.removeAllActions()
         return session
@@ -61,7 +61,7 @@ final class FixingTheRecordTests: XCTestCase {
         XCTAssertEqual(store.editSession(late), .endsBeforeStart, "nor by moving its start past its end")
         XCTAssertEqual(store.sessions[session.id], session, "nothing changed")
         XCTAssertFalse(store.canUndo, "and nothing was recorded")
-        XCTAssertEqual(store.addSession(page: nil, kind: .study, start: store.now.addingTimeInterval(-60),
+        XCTAssertEqual(store.addSession(page: nil, start: store.now.addingTimeInterval(-60),
                                         end: store.now.addingTimeInterval(-120)), .failure(.endsBeforeStart))
         XCTAssertEqual(store.sessions.count, 1)
     }
@@ -76,9 +76,9 @@ final class FixingTheRecordTests: XCTestCase {
     func testASessionWhoseTimesConflictIsListedCountsNothingAndCanBeFixedOrDeleted() async throws {
         let database = try TaskDatabase.inMemory()
         let tenForty = Fixtures.now.addingTimeInterval(-3 * 3_600)
-        let inverted = StudySession(pageTag: "history", kind: .study, startedAt: tenForty,
+        let inverted = StudySession(pageTag: "history", startedAt: tenForty,
                                     endedAt: tenForty.addingTimeInterval(-20 * 60), createdAt: tenForty, updatedAt: tenForty)
-        let noLength = StudySession(pageTag: "math", kind: .homework, startedAt: tenForty.addingTimeInterval(-3_600),
+        let noLength = StudySession(pageTag: "math", startedAt: tenForty.addingTimeInterval(-3_600),
                                     endedAt: tenForty.addingTimeInterval(-3_600), createdAt: tenForty, updatedAt: tenForty)
         try database.apply([.upsertSession(inverted, .local), .upsertSession(noLength, .local)])
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
@@ -138,18 +138,18 @@ final class FixingTheRecordTests: XCTestCase {
         moved.startedAt = store.now.addingTimeInterval(-30 * 60)
         moved.endedAt = store.now.addingTimeInterval(-10 * 60)
         XCTAssertEqual(store.editSession(moved), .overlaps(timer), "nor moved inside it")
-        XCTAssertEqual(store.addSession(page: nil, kind: .study, start: timer.startedAt.addingTimeInterval(-600),
+        XCTAssertEqual(store.addSession(page: nil, start: timer.startedAt.addingTimeInterval(-600),
                                         end: timer.startedAt.addingTimeInterval(300)), .failure(.overlaps(timer)))
         XCTAssertEqual(store.sessions[earlier.id], earlier)
         XCTAssertEqual(store.sessions.count, 2)
         XCTAssertFalse(store.canUndo)
 
-        // Ending as it starts is no overlap, as a Pause and a Resume meet.
+        // Ending as it starts is no overlap, as a Stop and the next Start meet.
         var meets = earlier
         meets.endedAt = timer.startedAt
         XCTAssertNil(store.editSession(meets))
         XCTAssertEqual(store.sessions[earlier.id]?.endedAt, timer.startedAt)
-        if case .failure(let refusal) = store.addSession(page: nil, kind: .study, start: timer.startedAt.addingTimeInterval(-3 * 3_600),
+        if case .failure(let refusal) = store.addSession(page: nil, start: timer.startedAt.addingTimeInterval(-3 * 3_600),
                                                          end: timer.startedAt.addingTimeInterval(-2 * 3_600)) {
             XCTFail("time before the running session is added: \(refusal)")
         }
@@ -171,7 +171,7 @@ final class FixingTheRecordTests: XCTestCase {
     }
 
     /// Sessions that already overlap, as when both Macs timed at once, which the plan
-    /// allows, may keep doing so: their class and kind change, and they may overlap less,
+    /// allows, may keep doing so: their class changes, and they may overlap less,
     /// but an edit never makes them overlap more.
     func testSessionsThatAlreadyOverlapMayStaySoButNeverOverlapMore() async throws {
         let (store, _) = try await makeStore()
@@ -180,7 +180,6 @@ final class FixingTheRecordTests: XCTestCase {
 
         var renamed = otherMac
         renamed.pageTag = "biology"
-        renamed.kind = .homework
         XCTAssertNil(store.editSession(renamed))
         var more = try XCTUnwrap(store.sessions[otherMac.id])
         more.endedAt = timer.startedAt.addingTimeInterval(20 * 60)
@@ -193,12 +192,11 @@ final class FixingTheRecordTests: XCTestCase {
 
     // MARK: - The running session
 
-    func testTheRunningSessionsStartClassAndKindChangeButOnlyTheTimerEndsIt() async throws {
+    func testTheRunningSessionsStartAndClassChangeButOnlyTheTimerEndsIt() async throws {
         let (store, _) = try await makeStore()
         let timer = try running(store, since: 40)
         var edited = timer
         edited.pageTag = "history"
-        edited.kind = .study
         edited.startedAt = store.now.addingTimeInterval(-55 * 60)
         XCTAssertNil(store.editSession(edited))
         let shown = try XCTUnwrap(store.runningSession, "still running here")
@@ -234,7 +232,7 @@ final class FixingTheRecordTests: XCTestCase {
         short.endedAt = session.startedAt.addingTimeInterval(StudySession.shortest)
         XCTAssertNil(store.editSession(short), "30 seconds is kept, as when the timer ends one")
         let start = store.now.addingTimeInterval(-600)
-        XCTAssertEqual(store.addSession(page: nil, kind: .study, start: start, end: start.addingTimeInterval(29)), .failure(.tooShort))
+        XCTAssertEqual(store.addSession(page: nil, start: start, end: start.addingTimeInterval(29)), .failure(.tooShort))
     }
 
     func testOnlyTimeThatHasPassedIsRecorded() async throws {
@@ -243,27 +241,26 @@ final class FixingTheRecordTests: XCTestCase {
         var future = session
         future.endedAt = store.now.addingTimeInterval(60)
         XCTAssertEqual(store.editSession(future), .endsAfterNow)
-        XCTAssertEqual(store.addSession(page: nil, kind: .study, start: store.now.addingTimeInterval(-600),
+        XCTAssertEqual(store.addSession(page: nil, start: store.now.addingTimeInterval(-600),
                                         end: store.now.addingTimeInterval(60)), .failure(.endsAfterNow))
         future.endedAt = store.now
         XCTAssertNil(store.editSession(future), "up to now is fine")
     }
 
-    /// A session's class and kind can always be changed: the time rules look only at a
+    /// A session's class can always be changed: the time rules look only at a
     /// start or an end that changes, so one the other Mac recorded with its clock ahead
     /// takes a new class.
-    func testAClassOrKindChangeIsNeverRefusedForTheTimesItLeavesAlone() async throws {
+    func testAClassChangeIsNeverRefusedForTheTimesItLeavesAlone() async throws {
         let (store, _) = try await makeStore()
         let ahead = ended(store, from: 10, minutes: 0.25, timedHere: false)
         var renamed = ahead
         renamed.pageTag = "math"
-        renamed.kind = .homework
         XCTAssertNil(store.editSession(renamed))
         XCTAssertEqual(store.sessions[ahead.id]?.pageTag, "math")
         var notATag = ahead
         notATag.pageTag = "Not a tag"
         XCTAssertEqual(store.editSession(notATag), .notAClass)
-        let missing = StudySession(kind: .study, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        let missing = StudySession(startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
         XCTAssertEqual(store.editSession(missing), .gone)
     }
 
@@ -274,7 +271,6 @@ final class FixingTheRecordTests: XCTestCase {
         let session = ended(store, from: -120, minutes: 45)
         var edited = session
         edited.pageTag = "math"
-        edited.kind = .homework
         edited.startedAt = session.startedAt.addingTimeInterval(-15 * 60)
         edited.endedAt = session.endedAt?.addingTimeInterval(10 * 60)
         XCTAssertNil(store.editSession(edited))
@@ -287,7 +283,7 @@ final class FixingTheRecordTests: XCTestCase {
         XCTAssertEqual(store.sessions[session.id]?.pageTag, "math")
 
         let start = store.now.addingTimeInterval(-6 * 3_600)
-        let added = try store.addSession(page: "chem", kind: .study, start: start, end: start.addingTimeInterval(50 * 60)).get()
+        let added = try store.addSession(page: "chem", start: start, end: start.addingTimeInterval(50 * 60)).get()
         XCTAssertEqual(undo.undoActionName, "Add Time")
         XCTAssertFalse(added.timedHere, "no Mac's timer timed it")
         XCTAssertNil(store.runningSession)
@@ -310,7 +306,7 @@ final class FixingTheRecordTests: XCTestCase {
         let calendar = Fixtures.calendar
         let monday = calendar.startOfDay(for: Fixtures.date(2026, 9, 21))
         let start = monday.addingTimeInterval(-30 * 60)
-        guard case .success = store.addSession(page: "history", kind: .homework, start: start, end: monday.addingTimeInterval(40 * 60))
+        guard case .success = store.addSession(page: "history", start: start, end: monday.addingTimeInterval(40 * 60))
         else { return XCTFail("Sunday 11:30 PM to Monday 12:40 AM is added") }
         XCTAssertEqual(store.studyTime(in: .day(containing: start)), 30 * 60)
         XCTAssertEqual(store.studyTime(in: .day(containing: monday)), 40 * 60)
@@ -336,11 +332,11 @@ final class FixingTheRecordTests: XCTestCase {
     func testWithoutSyncARunningSessionThisMacIsNotTimingIsTimedByNoMacAndCanBeEnded() async throws {
         let (store, _) = try await makeStore()
         let start = store.now.addingTimeInterval(-3 * 3_600)
-        let orphan = StudySession(pageTag: "history", kind: .study, startedAt: start, createdAt: start, updatedAt: start)
+        let orphan = StudySession(pageTag: "history", startedAt: start, createdAt: start, updatedAt: start)
         store.upsertSession(orphan)
         XCTAssertTrue(store.isTimedByNoMac(orphan))
         XCTAssertEqual(store.studyTimer, .idle, "no timer here is running it")
-        let timer = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
+        let timer = try XCTUnwrap(store.startTimer(page: nil))
         XCTAssertFalse(store.isTimedByNoMac(timer), "this Mac's timer times its own")
         XCTAssertTrue(store.isTimedByNoMac(orphan))
 

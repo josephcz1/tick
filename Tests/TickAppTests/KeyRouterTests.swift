@@ -120,9 +120,9 @@ final class KeyRouterTests: XCTestCase {
         // `Cmd-Delete` turns to the Study view's picked session, which only the controller
         // can tell is there, and goes through when it is not (`SessionEditorTests`).
         XCTAssertEqual(action(KeyChord(.delete, .command), .browsing, selection: false), .deleteStudySession)
-        // `Return` and `Space` turn to the Study view's quick start card in the same way, and
-        // go through elsewhere (`StudyCardTests`).
-        XCTAssertEqual(action(KeyChord(.return), .browsing, selection: false), .startStudy)
+        // `Return` and `Space` turn to the Study view's clock in the same way, its Start or
+        // Stop, and go through elsewhere (`StudyCardTests`).
+        XCTAssertEqual(action(KeyChord(.return), .browsing, selection: false), .toggleStudy)
         XCTAssertEqual(action(KeyChord(.space), .browsing, selection: false), .toggleStudy)
         // Moving the selection still works: it picks the first row.
         XCTAssertEqual(action(KeyChord(.downArrow), .browsing, selection: false), .moveSelection(delta: 1))

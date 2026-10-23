@@ -37,9 +37,8 @@ final class StudySessionTests: XCTestCase {
     func testStartingRecordsASessionRunningFromNowAsThisMacs() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         XCTAssertEqual(started.pageTag, "history")
-        XCTAssertEqual(started.kind, .homework)
         XCTAssertEqual(started.startedAt, Fixtures.now)
         XCTAssertNil(started.endedAt)
         XCTAssertTrue(started.timedHere)
@@ -48,10 +47,10 @@ final class StudySessionTests: XCTestCase {
         try await store.flush()
         XCTAssertEqual(try onDisk(database), [started.id: started])
 
-        XCTAssertNil(store.startTimer(page: "History", kind: .study), "a class is a page's tag")
-        XCTAssertNil(store.startTimer(page: "#history", kind: .study))
+        XCTAssertNil(store.startTimer(page: "History"), "a class is a page's tag")
+        XCTAssertNil(store.startTimer(page: "#history"))
         XCTAssertEqual(store.sessions.count, 1)
-        let unfiled = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
+        let unfiled = try XCTUnwrap(store.startTimer(page: nil))
         XCTAssertNil(unfiled.pageTag, "no class")
     }
 
@@ -60,9 +59,9 @@ final class StudySessionTests: XCTestCase {
     func testStartingWhileOneRunsEndsItFirstAsOneUndoStep() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let first = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let first = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 25 * 60)
-        let second = try XCTUnwrap(store.startTimer(page: "math", kind: .homework))
+        let second = try XCTUnwrap(store.startTimer(page: "math"))
 
         XCTAssertEqual(store.sessions[first.id]?.endedAt, Fixtures.now.addingTimeInterval(25 * 60), "ended where the next began")
         XCTAssertEqual(store.runningSession?.id, second.id)
@@ -84,15 +83,15 @@ final class StudySessionTests: XCTestCase {
 
     func testNothingStartsBeforeTheSessionRunningSinceLastLaunchHasLoaded() async throws {
         let database = try TaskDatabase.inMemory()
-        let earlier = StudySession(pageTag: "history", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-3_600),
+        let earlier = StudySession(pageTag: "history", startedAt: Fixtures.now.addingTimeInterval(-3_600),
                                    createdAt: Fixtures.now.addingTimeInterval(-3_600), updatedAt: Fixtures.now.addingTimeInterval(-3_600),
                                    timedHere: true)
         try database.apply([.upsertSession(earlier, .local)])
         let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
-        XCTAssertNil(store.startTimer(page: "math", kind: .study), "the running session is not in memory yet")
+        XCTAssertNil(store.startTimer(page: "math"), "the running session is not in memory yet")
 
         try await store.load()
-        let next = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
+        let next = try XCTUnwrap(store.startTimer(page: "math"))
         XCTAssertEqual(store.sessions[earlier.id]?.endedAt, Fixtures.now, "the one running since last launch ends first")
         XCTAssertEqual(store.sessions.values.filter(\.isRunning).map(\.id), [next.id])
     }
@@ -100,12 +99,12 @@ final class StudySessionTests: XCTestCase {
     func testAnotherMacsRunningSessionIsNeverEndedHere() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let theirs = StudySession(pageTag: "history", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-3_600),
+        let theirs = StudySession(pageTag: "history", startedAt: Fixtures.now.addingTimeInterval(-3_600),
                                   createdAt: Fixtures.now.addingTimeInterval(-3_600), updatedAt: Fixtures.now)
         store.upsertSession(theirs)
         XCTAssertNil(store.runningSession, "the other Mac's timer, not this one's")
 
-        let mine = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
+        let mine = try XCTUnwrap(store.startTimer(page: "math"))
         advance(store, by: 600)
         XCTAssertEqual(store.sessions[theirs.id], theirs, "both run: each Mac times its own work")
         store.stopTimer()
@@ -118,7 +117,7 @@ final class StudySessionTests: XCTestCase {
     func testAViewReadingTheRunningSessionHearsItStartAndStop() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        XCTAssertTrue(heardChange(to: store) { _ = store.startTimer(page: "history", kind: .study) }, "a start")
+        XCTAssertTrue(heardChange(to: store) { _ = store.startTimer(page: "history") }, "a start")
         advance(store, by: 600)
         XCTAssertTrue(heardChange(to: store) { store.stopTimer() }, "an end")
     }
@@ -140,7 +139,7 @@ final class StudySessionTests: XCTestCase {
     func testASessionShorterThanThirtySecondsIsDiscardedWhenItEnds() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let misClick = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let misClick = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 29.9)
         store.stopTimer()
         XCTAssertEqual(store.sessions, [:], "no trace")
@@ -157,7 +156,7 @@ final class StudySessionTests: XCTestCase {
     func testASessionOfThirtySecondsIsKept() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let session = try XCTUnwrap(store.startTimer(page: nil, kind: .homework))
+        let session = try XCTUnwrap(store.startTimer(page: nil))
         advance(store, by: StudySession.shortest)
         store.stopTimer()
         XCTAssertEqual(store.sessions[session.id]?.endedAt, Fixtures.now.addingTimeInterval(30))
@@ -168,9 +167,9 @@ final class StudySessionTests: XCTestCase {
     func testStartingAgainWithinSecondsDiscardsTheSessionItEnds() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let misClick = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let misClick = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 5)
-        let meant = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
+        let meant = try XCTUnwrap(store.startTimer(page: "history"))
         XCTAssertEqual(Array(store.sessions.keys), [meant.id])
         store.undo()
         XCTAssertEqual(store.sessions, [misClick.id: misClick])
@@ -189,7 +188,7 @@ final class StudySessionTests: XCTestCase {
         var store = TaskStore(clock: FixedClock(now: evening, calendar: Fixtures.calendar), database: database,
                               writeQueue: WriteQueue(database: database))
         try await store.load()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         try await store.flush()
         try database.close()
 
@@ -216,19 +215,17 @@ final class StudySessionTests: XCTestCase {
     func testAnEditChangesOnlyWhatChangedAsOneUndoStep() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 45 * 60)
         store.stopTimer()
         let ended = try XCTUnwrap(store.sessions[started.id])
 
         var edited = ended
         edited.pageTag = "math"
-        edited.kind = .homework
         edited.startedAt = ended.startedAt.addingTimeInterval(-15 * 60)
         XCTAssertNil(store.editSession(edited))
         let shown = try XCTUnwrap(store.sessions[started.id])
         XCTAssertEqual(shown.pageTag, "math")
-        XCTAssertEqual(shown.kind, .homework)
         XCTAssertEqual(shown.startedAt, ended.startedAt.addingTimeInterval(-15 * 60))
         XCTAssertEqual(shown.endedAt, ended.endedAt)
         XCTAssertTrue(shown.timedHere, "an edit never changes whose timer it was")
@@ -236,7 +233,6 @@ final class StudySessionTests: XCTestCase {
 
         store.undo()
         XCTAssertEqual(store.sessions[started.id]?.pageTag, "history")
-        XCTAssertEqual(store.sessions[started.id]?.kind, .study)
         XCTAssertEqual(store.sessions[started.id]?.startedAt, ended.startedAt)
         try await store.flush()
         XCTAssertEqual(try onDisk(database), store.sessions)
@@ -245,11 +241,11 @@ final class StudySessionTests: XCTestCase {
     func testAnEditCannotEndBeforeItStartsNorStartOrEndASession() async throws {
         let (store, _) = try makeStore()
         try await store.load()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 3_600)
         store.stopTimer()
         let ended = try XCTUnwrap(store.sessions[started.id])
-        let running = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
+        let running = try XCTUnwrap(store.startTimer(page: nil))
 
         var backwards = ended
         backwards.endedAt = ended.startedAt.addingTimeInterval(-60)
@@ -259,7 +255,7 @@ final class StudySessionTests: XCTestCase {
         stopped.endedAt = Fixtures.now.addingTimeInterval(3_600 + 60)
         var notATag = ended
         notATag.pageTag = "Not a tag"
-        let missing = StudySession(kind: .study, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        let missing = StudySession(startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
         for edit in [backwards, reopened, stopped, notATag, missing] {
             XCTAssertNotNil(store.editSession(edit))
         }
@@ -271,7 +267,7 @@ final class StudySessionTests: XCTestCase {
     func testDeletingASessionIsOneUndoStepAndTheRunningOneComesBackRunning() async throws {
         let (store, database) = try makeStore()
         try await store.load()
-        let running = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let running = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 600)
         store.deleteSession(running.id)
         XCTAssertNil(store.runningSession)
@@ -290,10 +286,10 @@ final class StudySessionTests: XCTestCase {
 
     func testEverySessionColumnSurvivesTheDatabase() throws {
         let database = try TaskDatabase.inMemory()
-        let ended = StudySession(pageTag: "japan-trip", kind: .homework, startedAt: Date(timeIntervalSince1970: 1_790_000_000.25),
+        let ended = StudySession(pageTag: "japan-trip", startedAt: Date(timeIntervalSince1970: 1_790_000_000.25),
                                  endedAt: Date(timeIntervalSince1970: 1_790_002_700.5), createdAt: Date(timeIntervalSince1970: 1_790_000_000.25),
                                  updatedAt: Date(timeIntervalSince1970: 1_790_002_701), timedHere: true)
-        let running = StudySession(kind: .study, startedAt: Date(timeIntervalSince1970: 1_790_009_000),
+        let running = StudySession(startedAt: Date(timeIntervalSince1970: 1_790_009_000),
                                    createdAt: Date(timeIntervalSince1970: 1_790_009_000), updatedAt: Date(timeIntervalSince1970: 1_790_009_000))
         try database.apply([.upsertSession(ended, .created), .upsertSession(running, .local)])
         XCTAssertEqual(Set(try database.loadSessions()), [ended, running])
@@ -301,11 +297,73 @@ final class StudySessionTests: XCTestCase {
         XCTAssertEqual(try database.loadSessions(), [running])
     }
 
+    /// Joseph: "it'll just be a timer for length of time spent on a class". A session is a
+    /// class, a start and an end: no kind in the model, the table or the sync fields, beside
+    /// only the bookkeeping every row has.
+    func testASessionHoldsOnlyAClassAStartAndAnEnd() throws {
+        let session = StudySession(pageTag: "history", startedAt: Fixtures.now, endedAt: Fixtures.now.addingTimeInterval(600),
+                                   createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        XCTAssertEqual(Mirror(reflecting: session).children.map(\.label),
+                       ["id", "pageTag", "startedAt", "endedAt", "createdAt", "updatedAt", "timedHere"])
+        XCTAssertEqual(SessionField.allCases, [.page, .startedAt, .endedAt, .createdAt], "what syncs")
+
+        let database = try TaskDatabase.inMemory()
+        let columns = try database.writer.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM pragma_table_info('study_session') ORDER BY cid")
+        }
+        XCTAssertEqual(columns, ["id", "page_tag", "started_at", "ended_at", "created_at", "updated_at", "timed_here"])
+    }
+
+    /// A database an earlier, unreleased build of this branch wrote has `v4_sessions`
+    /// applied with a `kind TEXT NOT NULL` column this build never fills, so every session
+    /// it saved would fail, and take the task edits written beside it down with it. Such a
+    /// database is refused at open, with a reason, and nothing is written to it: no
+    /// migration, no backup, no row.
+    func testADatabaseWhoseSessionsHaveAKindIsRefusedAndLeftUntouched() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tick-stale-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("tasks.sqlite")
+        do {
+            let database = try TaskDatabase.open(at: url, now: Fixtures.now)
+            try database.apply([.upsert(Fixtures.task(title: "read chapter 5"), .created)])
+            // The shape the earlier build wrote, with a session in it.
+            try database.writer.write { db in
+                try db.execute(sql: "DROP TABLE study_session")
+                try db.execute(sql: """
+                    CREATE TABLE study_session (
+                        id TEXT PRIMARY KEY NOT NULL, page_tag TEXT, kind TEXT NOT NULL, started_at REAL NOT NULL,
+                        ended_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL, timed_here INTEGER NOT NULL DEFAULT 0
+                    ) STRICT
+                    """)
+                try db.execute(sql: "INSERT INTO study_session VALUES ('x', NULL, 'homework', 1, 2, 1, 2, 0)")
+            }
+        }
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        func schema() throws -> [String] {
+            try DatabaseQueue(path: url.path).read {
+                try String.fetchAll($0, sql: "SELECT type || ' ' || name FROM sqlite_master ORDER BY name")
+                    + String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+            }
+        }
+        let schemaBefore = try schema()
+
+        XCTAssertThrowsError(try TaskDatabase.open(at: url, now: Fixtures.now)) { error in
+            XCTAssertEqual(error as? TaskDatabaseError, .staleStudySessions)
+            XCTAssertTrue("\(error)".contains("earlier build"), "\(error)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), before, "no backup or other file")
+        XCTAssertEqual(try schema(), schemaBefore, "no table, index or migration changed")
+        let queue = try DatabaseQueue(path: url.path)
+        let kinds = try queue.read { try String.fetchAll($0, sql: "SELECT kind FROM study_session") }
+        XCTAssertEqual(kinds, ["homework"], "the session is left as it was")
+        XCTAssertEqual(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM tasks") }, 1, "and the tasks too")
+    }
+
     func testTheSessionTableIsStrict() throws {
         let database = try TaskDatabase.inMemory()
         XCTAssertThrowsError(try database.writer.write { db in
             try db.execute(sql: """
-                INSERT INTO study_session (id, kind, started_at, created_at, updated_at) VALUES ('x', 'study', 'noon', 1, 1)
+                INSERT INTO study_session (id, started_at, created_at, updated_at) VALUES ('x', 'noon', 1, 1)
                 """)
         })
     }

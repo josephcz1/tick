@@ -4,7 +4,7 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// The study timer in the menu bar: its label idle, running and on a break; a menu that
+/// The study timer in the menu bar: its label idle and running; a menu that
 /// offers exactly the actions the timer's state allows, each through the timer's intents
 /// with no window open; and a label that ticks once a second without redrawing the window.
 ///
@@ -61,7 +61,7 @@ final class MenuBarTimerTests: XCTestCase {
     // MARK: - The menu offers exactly the actions the state allows
 
     private enum State: CaseIterable {
-        case idle, running, onBreak
+        case idle, running, stopped
     }
 
     private func put(_ store: TaskStore, in state: State) {
@@ -69,12 +69,12 @@ final class MenuBarTimerTests: XCTestCase {
         case .idle:
             break
         case .running:
-            store.startTimer(page: "history", kind: .study)
+            store.startTimer(page: "history")
             advance(store, by: 600)
-        case .onBreak:
-            store.startTimer(page: "math", kind: .homework)
+        case .stopped:
+            store.startTimer(page: "math")
             advance(store, by: 600)
-            store.pauseTimer()
+            store.stopTimer()
             advance(store, by: 120)
         }
         undo.removeAllActions()
@@ -83,9 +83,7 @@ final class MenuBarTimerTests: XCTestCase {
     /// Every action the menu could ever hold, for the pages there are.
     private func candidates(_ store: TaskStore) -> [MenuBarAction] {
         let classes = store.sidebarPages().map { Optional($0.tag) } + [nil]
-        return [.pause, .resume, .stop, .startSetup] + classes.flatMap { page in
-            StudySession.Kind.allCases.map { MenuBarAction.start(page: page, kind: $0) }
-        }
+        return [.stop, .startSetup] + classes.map { MenuBarAction.start(page: $0) }
     }
 
     /// The oracle, independent of the menu: an action is allowed when its intent, run on
@@ -98,10 +96,8 @@ final class MenuBarTimerTests: XCTestCase {
             let before = store.studyTimer
             let setup = store.studySetup
             switch action {
-            case .pause: store.pauseTimer()
-            case .resume: store.resumeTimer()
             case .stop: store.stopTimer()
-            case .start(let page, let kind): store.startTimer(page: page, kind: kind)
+            case .start(let page): store.startTimer(page: page)
             // The card's setup starts only while nothing runs, as `Return` on the card.
             case .startSetup: if store.studyTimer == .idle { store.startStudy(store.studySetup) }
             case .openStudy: break
@@ -122,14 +118,15 @@ final class MenuBarTimerTests: XCTestCase {
             put(store, in: state)
             let (timer, _) = makeTimer(store)
             let offered = MenuBarMenu.offered(timer.entries)
-            XCTAssertEqual(offered, allowed(store), "\(state)")
-            XCTAssertEqual(offered.contains(.pause), state == .running, "Pause only while running")
-            XCTAssertEqual(offered.contains(.resume), state == .onBreak, "Resume only on a break")
-            XCTAssertEqual(offered.contains(.stop), state != .idle, "Stop while running or on a break")
-            XCTAssertEqual(offered.contains(.startSetup), state == .idle, "the remembered setup only while idle")
+            // Running, the menu offers no other class, though the store could switch to one:
+            // it says what runs and stops it, and a switch is the window's.
+            let switches = state == .running ? allowed(store).filter { if case .start = $0 { true } else { false } } : []
+            XCTAssertEqual(offered, allowed(store).subtracting(switches), "\(state)")
+            XCTAssertEqual(offered.contains(.stop), state == .running, "Stop only while running: a stopped run is over")
+            XCTAssertEqual(offered.contains(.startSetup), state != .running, "the remembered setup only while idle")
             XCTAssertTrue(offered.contains(.openStudy), "Open Study… always")
-            XCTAssertEqual(offered.subtracting([.pause, .resume, .stop, .startSetup, .openStudy]).count, 3 * 2,
-                           "every class, as both kinds, always")
+            XCTAssertEqual(offered.subtracting([.stop, .startSetup, .openStudy]).count, state == .running ? 0 : 3,
+                           "every class while idle, none while running")
         }
     }
 
@@ -176,28 +173,20 @@ final class MenuBarTimerTests: XCTestCase {
             }
         }
 
-        try choose("Start Study", "History")
+        try choose("Start", "History")
         guard case .running(let history) = store.studyTimer else { return XCTFail("running") }
         XCTAssertEqual(history.pageTag, "history")
-        XCTAssertEqual(history.kind, .study)
         XCTAssertEqual(undo.undoActionName, "Start Timer", "one undo step, as from the window")
         advance(store, by: 600)
 
-        try choose("Pause")
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
-        advance(store, by: 60)
-        try choose("Resume")
-        guard case .running(let resumed) = store.studyTimer else { return XCTFail("running again") }
-        XCTAssertEqual(resumed.pageTag, "history")
-        advance(store, by: 600)
         try choose("Stop")
         XCTAssertEqual(store.studyTimer, .idle)
-        XCTAssertEqual(store.sessions.count, 2)
+        XCTAssertEqual(store.sessions[history.id]?.endedAt, store.now)
+        XCTAssertEqual(store.sessions.count, 1)
 
-        try choose("Start Homework", "No class")
+        try choose("Start", "No class")
         guard case .running(let unfiled) = store.studyTimer else { return XCTFail("running with no class") }
         XCTAssertNil(unfiled.pageTag)
-        XCTAssertEqual(unfiled.kind, .homework)
     }
 
     // MARK: - The quick start card from the menu bar
@@ -211,55 +200,51 @@ final class MenuBarTimerTests: XCTestCase {
         store.renamePage("math", to: "Chem")
         let notifier = RecordingNotifier()
         let (timer, _) = makeTimer(store, notifier: notifier)
-        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 45 * 60)
-        XCTAssertEqual(timer.entries.first, .action("Start Chem Homework · 45 min", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: "math", mode: .timer, length: 45 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start Chem · 45 min", .startSetup, enabled: true))
 
         timer.rebuildMenu()
-        XCTAssertEqual(timer.menu.items.first?.title, "Start Chem Homework · 45 min")
+        XCTAssertEqual(timer.menu.items.first?.title, "Start Chem · 45 min")
         timer.menu.performActionForItem(at: 0)
         guard case .running(let session) = store.studyTimer else { return XCTFail("started from the menu") }
         XCTAssertEqual(session.pageTag, "math")
-        XCTAssertEqual(session.kind, .homework)
         XCTAssertEqual(store.currentStudyRun?.countdown, 45 * 60)
         XCTAssertEqual(notifier.asks, 1, "asked as the card asks")
-        XCTAssertFalse(MenuBarMenu.offered(timer.entries).contains(.startSetup), "running: Pause and Stop instead")
+        XCTAssertFalse(MenuBarMenu.offered(timer.entries).contains(.startSetup), "running: Stop instead")
+        XCTAssertEqual(timer.entries.first, .status("Chem · 45 min timer"), "running: the class and the mode")
 
         advance(store, by: 46 * 60)
         timer.tick()
         XCTAssertEqual(store.sessions[session.id]?.endedAt, session.startedAt + 45 * 60)
-        XCTAssertEqual(timer.entries.first, .action("Start Chem Homework · 45 min", .startSetup, enabled: true), "Done: ready again")
+        XCTAssertEqual(timer.entries.first, .action("Start Chem · 45 min", .startSetup, enabled: true), "Done: ready again")
         timer.perform(.startSetup)
         XCTAssertEqual(notifier.asks, 1, "asked once a launch")
         store.stopTimer()
 
-        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: 45 * 60)
-        XCTAssertEqual(timer.entries.first, .action("Start History Study · Stopwatch", .startSetup, enabled: true))
-        store.studySetup = StudySetup(pageTag: "gone", kind: .homework, mode: .timer, length: 75 * 60)
-        XCTAssertEqual(timer.entries.first, .action("Start Homework · 1 hr 15 min", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: "history", mode: .stopwatch, length: 45 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start History · Stopwatch", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: "gone", mode: .timer, length: 75 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start 1 hr 15 min", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: nil, mode: .stopwatch, length: 75 * 60)
+        XCTAssertEqual(timer.entries.first, .action("Start Stopwatch", .startSetup, enabled: true))
+        store.studySetup = StudySetup(pageTag: "gone", mode: .timer, length: 75 * 60)
         timer.perform(.startSetup)
         XCTAssertNil(store.runningSession?.pageTag)
     }
 
     /// The label counts a timer down, its time left whole seconds rounded up, and a
-    /// stopwatch up, the run's total across its breaks, as the card does; a page's running
-    /// capsule shows the same time.
-    func testTheClockShowsTheTimeLeftForATimerAndTheRunTotalForAStopwatch() {
+    /// stopwatch up, as the card does; a page's running capsule shows the same time.
+    func testTheClockShowsTheTimeLeftForATimerAndTheTimeForAStopwatch() {
         let store = makeStore()
         let (timer, controller) = makeTimer(store)
-        controller.startStopwatch(page: "history", kind: .study)
-        advance(store, by: 10 * 60 + 5)
-        store.pauseTimer()
-        advance(store, by: 3 * 60)
+        controller.startStopwatch(page: "history")
+        advance(store, by: 12 * 60 + 5)
         timer.tick()
-        XCTAssertEqual(timer.label?.text, "Break 3:00")
-        store.resumeTimer()
-        advance(store, by: 2 * 60)
-        timer.tick()
-        XCTAssertEqual(timer.label?.text, "12:05", "the stopwatch's run total")
+        XCTAssertEqual(timer.label?.text, "12:05", "the stopwatch's time")
         XCTAssertEqual(MenuBarLabel.running(in: store)?.time, 12 * 60 + 5, "as a page's capsule shows it")
         store.stopTimer()
 
-        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 45 * 60)
+        store.studySetup = StudySetup(pageTag: "math", mode: .timer, length: 45 * 60)
         controller.startStudySetup()
         advance(store, by: 0.4)
         timer.tick()
@@ -269,12 +254,6 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(timer.label?.text, "27:39", "the time left")
         XCTAssertEqual(timer.label?.countsDown, true)
         XCTAssertEqual(timer.button.accessibilityLabel(), "Tick study timer, timing, 27 minutes left")
-        store.pauseTimer()
-        advance(store, by: 5 * 60)
-        store.resumeTimer()
-        advance(store, by: 60)
-        timer.tick()
-        XCTAssertEqual(timer.label?.text, "26:39", "a break uses none of it")
     }
 
     /// A timer reaching zero with the window closed, the menu bar's beat alone running,
@@ -287,7 +266,7 @@ final class MenuBarTimerTests: XCTestCase {
         let sound = RecordingSound()
         let notifier = RecordingNotifier()
         let (timer, _) = makeTimer(store, scheduler: scheduler, notifier: notifier, sound: sound)
-        store.studySetup = StudySetup(pageTag: nil, kind: .study, mode: .timer, length: 25 * 60)
+        store.studySetup = StudySetup(pageTag: nil, mode: .timer, length: 25 * 60)
         timer.perform(.startSetup)
         let session = try XCTUnwrap(store.runningSession)
         await settle()
@@ -312,11 +291,11 @@ final class MenuBarTimerTests: XCTestCase {
         let store = makeStore()
         let (timer, controller) = makeTimer(store)
         let task = store.add(title: "read chapter 5")
-        controller.startStopwatch(page: "history", kind: .study)
+        controller.startStopwatch(page: "history")
         let first = try XCTUnwrap(store.runningSession)
         advance(store, by: 20 * 60)
         timer.perform(.stop)
-        store.studySetup = StudySetup(pageTag: "math", kind: .homework, mode: .timer, length: 25 * 60)
+        store.studySetup = StudySetup(pageTag: "math", mode: .timer, length: 25 * 60)
         timer.perform(.startSetup)
         let second = try XCTUnwrap(store.runningSession)
         advance(store, by: 30 * 60)
@@ -366,46 +345,40 @@ final class MenuBarTimerTests: XCTestCase {
 
     // MARK: - What the menu says
 
-    func testTheMenuNamesTheRunningClassAndKind() {
+    func testTheMenuNamesTheRunningClass() {
         let store = makeStore()
         store.renamePage("history", to: "World History")
         let (timer, _) = makeTimer(store)
-        XCTAssertEqual(Array(timer.entries.prefix(3)), [
-            .action("Start Study · Stopwatch", .startSetup, enabled: true),
+        XCTAssertEqual(timer.entries, [
+            .action("Start Stopwatch", .startSetup, enabled: true),
+            .submenu("Start", classes(store)),
             .separator,
-            .submenu("Start Study", classes(store, .study)),
-        ], "idle: the remembered setup, then Start")
-        XCTAssertEqual(timer.entries.last, .action("Open Study…", .openStudy, enabled: true))
+            .action("Open Study…", .openStudy, enabled: true),
+        ], "idle: the remembered setup, Start, then Open Study…")
 
-        store.startTimer(page: "history", kind: .study)
-        XCTAssertEqual(Array(timer.entries.prefix(4)), [
-            .status("World History · Study"),
-            .action("Pause", .pause, enabled: true),
+        store.startTimer(page: "history")
+        XCTAssertEqual(timer.entries, [
+            .status("World History · Stopwatch"),
             .action("Stop", .stop, enabled: true),
             .separator,
-        ])
+            .action("Open Study…", .openStudy, enabled: true),
+        ], "running: the class and the mode, Stop, Open Study…, and no Start")
         advance(store, by: 600)
-        store.pauseTimer()
-        XCTAssertEqual(Array(timer.entries.prefix(3)), [
-            .status("World History · Study"),
-            .action("Resume", .resume, enabled: true),
-            .action("Stop", .stop, enabled: true),
-        ])
-        store.startTimer(page: nil, kind: .homework)
-        XCTAssertEqual(timer.entries.first, .status("No class · Homework"))
+        store.startTimer(page: nil)
+        XCTAssertEqual(timer.entries.first, .status("No class · Stopwatch"))
     }
 
-    private func classes(_ store: TaskStore, _ kind: StudySession.Kind) -> [MenuBarMenu.Entry] {
-        store.sidebarPages().map { .action($0.displayName, .start(page: $0.tag, kind: kind), enabled: true) }
-            + [.separator, .action("No class", .start(page: nil, kind: kind), enabled: true)]
+    private func classes(_ store: TaskStore) -> [MenuBarMenu.Entry] {
+        store.sidebarPages().map { .action($0.displayName, .start(page: $0.tag), enabled: true) }
+            + [.separator, .action("No class", .start(page: nil), enabled: true)]
     }
 
     /// Start lists the pages timed most recently first, then all the others, then No class.
     func testStartListsRecentClassesFirstThenTheOthersThenNoClass() {
         let store = makeStore(pages: ["art", "chem", "history", "math"])
-        store.startTimer(page: "math", kind: .study)
+        store.startTimer(page: "math")
         advance(store, by: 600)
-        store.startTimer(page: "chem", kind: .homework)
+        store.startTimer(page: "chem")
         advance(store, by: 600)
         store.stopTimer()
         let (timer, _) = makeTimer(store)
@@ -413,7 +386,7 @@ final class MenuBarTimerTests: XCTestCase {
             guard case .submenu(let title, let entries) = entry else { return nil }
             return (title, entries)
         }
-        XCTAssertEqual(submenus.map(\.0), ["Start Study", "Start Homework"])
+        XCTAssertEqual(submenus.map(\.0), ["Start"])
         XCTAssertEqual(submenus.first?.1.map(\.title), ["Chem", "Math", "-", "Art", "History", "-", "No class"])
     }
 
@@ -434,7 +407,7 @@ final class MenuBarTimerTests: XCTestCase {
 
     // MARK: - The label
 
-    func testTheLabelIsAQuietClockWhileIdleTheTimeWhileRunningAndTheBreakOnABreak() {
+    func testTheLabelIsAQuietClockWhileIdleAndTheTimeWhileRunning() {
         let store = makeStore()
         let scheduler = TickScheduler()
         let (timer, _) = makeTimer(store, scheduler: scheduler)
@@ -443,7 +416,7 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(timer.button.image?.isTemplate, true, "the menu bar draws it in its own quiet colour")
         XCTAssertFalse(scheduler.hasPending, "nothing ticks while idle")
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         timer.tick()
         XCTAssertEqual(timer.button.title, "0:00")
         XCTAssertTrue(timer.button.image === MenuBarLabel.dot, "the accent dot leads the time")
@@ -457,12 +430,6 @@ final class MenuBarTimerTests: XCTestCase {
         advance(store, by: 3_900)
         timer.tick()
         XCTAssertEqual(timer.button.title, "1:05:42")
-
-        store.pauseTimer()
-        advance(store, by: 310)
-        timer.tick()
-        XCTAssertEqual(timer.button.title, "Break 5:10")
-        XCTAssertNil(timer.button.image)
 
         store.stopTimer()
         timer.tick()
@@ -479,12 +446,10 @@ final class MenuBarTimerTests: XCTestCase {
     /// The next tick lands just past the next whole second, so the clock never skips one.
     func testTheNextTickLandsJustPastTheNextSecond() throws {
         let start = AppFixtures.now
-        let session = StudySession(kind: .study, startedAt: start, createdAt: start, updatedAt: start, timedHere: true)
+        let session = StudySession(startedAt: start, createdAt: start, updatedAt: start, timedHere: true)
         XCTAssertNil(StudyTicker.untilNextBeat(of: .idle, now: start))
         XCTAssertEqual(try XCTUnwrap(StudyTicker.untilNextBeat(of: .running(session), now: start)), 1.01, accuracy: 1e-6)
         XCTAssertEqual(try XCTUnwrap(StudyTicker.untilNextBeat(of: .running(session), now: start + 41.75)), 0.26, accuracy: 1e-6)
-        let onBreak = StudyBreak(pageTag: nil, kind: .study, since: start)
-        XCTAssertEqual(try XCTUnwrap(StudyTicker.untilNextBeat(of: .onBreak(onBreak), now: start + 0.5)), 0.51, accuracy: 1e-6)
     }
 
     /// The slice's rule: over a simulated minute the label changes once a second, and the
@@ -502,7 +467,7 @@ final class MenuBarTimerTests: XCTestCase {
         store.add(title: "read chapter 5 #history", dueAt: AppFixtures.date(2026, 9, 22))
         let scheduler = TickScheduler()
         let (timer, controller) = makeTimer(store, scheduler: scheduler)
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         await settle()
         XCTAssertEqual(timer.button.title, "0:00")
 
@@ -560,7 +525,7 @@ final class MenuBarTimerTests: XCTestCase {
         let store = makeStore()
         let scheduler = TickScheduler()
         let (timer, _) = makeTimer(store, scheduler: scheduler)
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         await settle()
         XCTAssertEqual(timer.label, MenuBarLabel(store.studyTimer, now: store.now))
         XCTAssertEqual(timer.button.title, "0:00")
@@ -580,7 +545,7 @@ final class MenuBarTimerTests: XCTestCase {
         let store = makeStore(clock: clock)
         let scheduler = TickScheduler()
         let (timer, _) = makeTimer(store, scheduler: scheduler)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         clock.advance(by: 600)
         timer.tick()
         XCTAssertEqual(timer.button.title, "10:00")
@@ -596,7 +561,7 @@ final class MenuBarTimerTests: XCTestCase {
         // Set forward a day; before any notification, the other Mac's session arrives,
         // and the label hears the sessions change.
         clock.setTime(by: 86_400)
-        let theirs = StudySession(pageTag: "math", kind: .homework, startedAt: clock.now, createdAt: clock.now, updatedAt: clock.now)
+        let theirs = StudySession(pageTag: "math", startedAt: clock.now, createdAt: clock.now, updatedAt: clock.now)
         store.upsertSession(theirs)
         await settle()
         XCTAssertEqual(timer.button.title, "10:01", "not a day more")
@@ -615,7 +580,7 @@ final class MenuBarTimerTests: XCTestCase {
         let store = TaskStore(clock: clock, session: remembered)
         let scheduler = TickScheduler()
         let (timer, _) = makeTimer(store, scheduler: scheduler)
-        let started = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: nil))
         for _ in 0..<125 {
             clock.advance(by: 1)
             timer.tick()
@@ -626,9 +591,9 @@ final class MenuBarTimerTests: XCTestCase {
     // MARK: - The slice 2 review
 
     /// macOS may nap a Tick with no window in front and gather its tick into a wake-up
-    /// seconds later; the timer holds a process activity against both exactly while it runs
-    /// or is on a break, and lets go while idle.
-    func testTheActivityIsHeldExactlyWhileRunningOrOnABreak() async throws {
+    /// seconds later; the timer holds a process activity against both exactly while it
+    /// runs, and lets go while idle.
+    func testTheActivityIsHeldExactlyWhileRunning() async throws {
         let store = makeStore()
         let activity = RecordingActivity()
         let scheduler = TickScheduler()
@@ -642,18 +607,13 @@ final class MenuBarTimerTests: XCTestCase {
         }
         await expect(held: false, begins: 0, "idle: nothing held")
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         await expect(held: true, begins: 1, "running")
         for _ in 0..<5 {
             advance(store, by: 1)
             timer.tick()
         }
         await expect(held: true, begins: 1, "held once, not once a tick")
-        advance(store, by: 600)
-        store.pauseTimer()
-        await expect(held: true, begins: 1, "on a break the label still ticks")
-        store.resumeTimer()
-        await expect(held: true, begins: 1, "running again")
         advance(store, by: 600)
         store.stopTimer()
         await expect(held: false, begins: 1, "idle again")
@@ -662,26 +622,9 @@ final class MenuBarTimerTests: XCTestCase {
         await expect(held: true, begins: 2, "an undo of Stop runs the timer again")
         // The other Mac's session never makes this Mac's timer run.
         store.stopTimer()
-        let theirs = StudySession(pageTag: "math", kind: .study, startedAt: store.now, createdAt: store.now, updatedAt: store.now)
+        let theirs = StudySession(pageTag: "math", startedAt: store.now, createdAt: store.now, updatedAt: store.now)
         store.upsertSession(theirs)
         await expect(held: false, begins: 2, "the other Mac's session is that Mac's")
-    }
-
-    /// Stopping from a break lets the activity go, as stopping a running session does.
-    func testStoppingABreakLetsTheActivityGo() async throws {
-        let store = makeStore()
-        let activity = RecordingActivity()
-        let (_, controller) = makeTimer(store, activity: activity)
-        store.startTimer(page: "history", kind: .study)
-        advance(store, by: 600)
-        store.pauseTimer()
-        await settle()
-        XCTAssertTrue(activity.isHeld, "held on the break")
-        store.stopTimer()
-        await settle()
-        XCTAssertFalse(activity.isHeld, "let go once the break is stopped")
-        XCTAssertFalse(controller.studyTicker.holdsActivity)
-        XCTAssertEqual(activity.ends, 1)
     }
 
     /// The other Mac deleting the session this Mac is timing leaves the timer idle here,
@@ -695,7 +638,7 @@ final class MenuBarTimerTests: XCTestCase {
         let ticker = StudyTicker(store: a.environment.store, scheduler: TickScheduler(), activity: activity,
                                  notifications: NotificationCenter())
         ticker.start()
-        let session = try XCTUnwrap(a.environment.store.startTimer(page: nil, kind: .study))
+        let session = try XCTUnwrap(a.environment.store.startTimer(page: nil))
         await settle()
         XCTAssertTrue(activity.isHeld)
         await a.publish()
@@ -710,29 +653,6 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(a.environment.store.studyTimer, .idle)
         XCTAssertFalse(activity.isHeld, "and let the activity go")
         XCTAssertFalse(ticker.holdsActivity)
-    }
-
-    /// A break kept from before a quit is recovered at launch, holds the activity as soon
-    /// as the ticker starts, and lets it go when stopped.
-    func testABreakRecoveredAtLaunchHoldsTheActivityUntilStopped() async throws {
-        let remembered = RememberedSession()
-        remembered.studyBreak = StudyBreak(pageTag: "history", kind: .homework, since: AppFixtures.now.addingTimeInterval(-300))
-        let database = try TaskDatabase.inMemory()
-        let store = TaskStore(clock: AppFixtures.clock, database: database, writeQueue: WriteQueue(database: database),
-                              session: remembered)
-        store.undoManager = undo
-        try await store.load()
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .homework,
-                                                             since: AppFixtures.now.addingTimeInterval(-300))))
-        let activity = RecordingActivity()
-        let ticker = StudyTicker(store: store, scheduler: TickScheduler(), activity: activity, notifications: NotificationCenter())
-        ticker.start()
-        await settle()
-        XCTAssertTrue(activity.isHeld, "the recovered break holds it")
-        store.stopTimer()
-        await settle()
-        XCTAssertFalse(activity.isHeld, "and Stop lets it go")
-        XCTAssertNil(remembered.studyBreak)
     }
 
     /// One Mac running the real app wiring over a shared sync folder, for a change that
@@ -781,7 +701,7 @@ final class MenuBarTimerTests: XCTestCase {
         let scheduler = TickScheduler()
         let notifications = NotificationCenter()
         let (timer, _) = makeTimer(store, scheduler: scheduler, notifications: notifications)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         await settle()
         clock.advance(by: 600)
         timer.tick()
@@ -804,7 +724,7 @@ final class MenuBarTimerTests: XCTestCase {
         let (timer, _) = makeTimer(store, button: button)
         XCTAssertEqual(button.spoken, ["Tick study timer, not timing"])
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         await settle()
         for _ in 0..<125 {
             clock.advance(by: 1)
@@ -817,13 +737,13 @@ final class MenuBarTimerTests: XCTestCase {
             "Tick study timer, timing, " + SpokenTime.length(minutes: 1),
             "Tick study timer, timing, " + SpokenTime.length(minutes: 2),
         ])
-        store.pauseTimer()
+        store.stopTimer()
         await settle()
-        XCTAssertEqual(button.spoken.last, "Tick study timer, on a break, under a minute")
+        XCTAssertEqual(button.spoken.last, "Tick study timer, not timing")
         XCTAssertEqual(button.spoken.count, 5)
     }
 
-    /// A page with a very long name gives way in its middle in Start's submenus and in the
+    /// A page with a very long name gives way in its middle in Start's submenu and in the
     /// running class's line, so the menu never stretches across the screen; its tooltip
     /// says it whole, and choosing it still starts that page.
     func testAVeryLongClassNameGivesWayInItsMiddle() throws {
@@ -832,7 +752,7 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertNotNil(store.createPage(tag: "maths-history", title: long))
         let (timer, _) = makeTimer(store)
         timer.rebuildMenu()
-        let study = try XCTUnwrap(timer.menu.item(withTitle: "Start Study")?.submenu)
+        let study = try XCTUnwrap(timer.menu.item(withTitle: "Start")?.submenu)
         let item = try XCTUnwrap(study.items.first { $0.toolTip == long })
         XCTAssertTrue(item.title.contains("…"), item.title)
         XCTAssertTrue(item.title.hasPrefix("Introduction"), item.title)
@@ -850,12 +770,13 @@ final class MenuBarTimerTests: XCTestCase {
         study.performActionForItem(at: study.index(of: item))
         XCTAssertEqual(store.runningSession?.pageTag, "maths-history")
         timer.rebuildMenu()
-        let status = try XCTUnwrap(timer.menu.items.first { $0.toolTip == long + " · Study" })
-        XCTAssertTrue(status.title.hasSuffix("· Study"), "the kind stays readable: \(status.title)")
+        let status = try XCTUnwrap(timer.menu.items.first { $0.toolTip == long + " · Stopwatch" })
+        XCTAssertTrue(status.title.contains("…"), "the running class gives way too: \(status.title)")
+        XCTAssertTrue(status.title.hasPrefix("Introduction") && status.title.hasSuffix("Science · Stopwatch"), status.title)
     }
 
-    /// The preview's item looks unlike Tick's at a glance, idle, running and on a break:
-    /// a clock with a badge, a ring for the dot, and a ring before the break.
+    /// The preview's item looks unlike Tick's at a glance, idle and running: a clock with a
+    /// badge, and a ring for the dot.
     func testThePreviewsItemLooksUnlikeTicksInEveryState() throws {
         let store = makeStore()
         let (tick, controller) = makeTimer(store)
@@ -867,19 +788,11 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertNotNil(NSImage(systemSymbolName: MenuBarLabel.idleSymbolName(.preview), accessibilityDescription: nil))
         XCTAssertNotEqual(tick.button.image?.tiffRepresentation, preview.button.image?.tiffRepresentation, "idle")
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         tick.tick()
         XCTAssertTrue(tick.button.image === MenuBarLabel.dot)
         XCTAssertTrue(preview.button.image === MenuBarLabel.ring)
         XCTAssertEqual(preview.button.image?.isTemplate, false, "the ring keeps the accent colour")
-        XCTAssertEqual(tick.button.title, preview.button.title)
-
-        advance(store, by: 600)
-        store.pauseTimer()
-        tick.tick()
-        XCTAssertNil(tick.button.image)
-        XCTAssertTrue(preview.button.image === MenuBarLabel.breakRing)
-        XCTAssertEqual(preview.button.image?.isTemplate, true, "a quiet ring, in the menu bar's own colour")
         XCTAssertEqual(tick.button.title, preview.button.title)
     }
 

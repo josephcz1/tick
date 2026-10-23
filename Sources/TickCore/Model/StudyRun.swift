@@ -5,21 +5,19 @@ public enum StudyMode: String, CaseIterable, Hashable, Sendable, Codable {
     /// Counts up, with no end of its own: Stop ends it.
     case stopwatch
 
-    /// Counts down a length of time worked, and ends the run at zero by itself.
+    /// Counts down from a length, and ends the run at zero by itself.
     case timer
 }
 
-/// What the Study view's quick start card starts: a class, a kind, a mode and, for a
-/// timer, a length.
+/// What the Study view's quick start card starts: a class, a mode and, for a timer, a
+/// length.
 ///
 /// Remembered on this Mac alone (``SessionState/studySetup``), so opening Study and pressing
-/// `Return` starts the last one again. Never synced: the other Mac sees only the sessions a
+/// `Return` starts the last one again. Never synced: the other Mac sees only the session a
 /// run records.
 public struct StudySetup: Hashable, Sendable, Codable {
     /// A page's tag, or `nil` for no class.
     public var pageTag: String?
-
-    public var kind: StudySession.Kind
 
     public var mode: StudyMode
 
@@ -27,50 +25,46 @@ public struct StudySetup: Hashable, Sendable, Codable {
     /// timer is picked again.
     public var length: TimeInterval
 
-    public init(pageTag: String? = nil, kind: StudySession.Kind = .study, mode: StudyMode = .stopwatch,
-                length: TimeInterval = StudySetup.defaultLength) {
+    public init(pageTag: String? = nil, mode: StudyMode = .stopwatch, length: TimeInterval = StudySetup.defaultLength) {
         self.pageTag = pageTag
-        self.kind = kind
         self.mode = mode
         self.length = length
     }
 
-    /// The lengths the card offers by name: 25 and 45 minutes, an hour and two.
-    public static let lengths: [TimeInterval] = [25 * 60, 45 * 60, 60 * 60, 120 * 60]
+    /// What one press of the length stepper's `-` or `+` moves a timer's length by.
+    public static let lengthStep: TimeInterval = 5 * 60
 
     /// The length a timer has before one is picked.
     public static let defaultLength: TimeInterval = 45 * 60
 
-    /// What the card shows before anything was ever started: no class, Study, the
-    /// stopwatch, and 45 minutes ready for the timer.
+    /// What the clock shows before anything was ever started: no class, the stopwatch, and
+    /// 45 minutes ready for the timer.
     public static let standard = StudySetup()
 }
 
-/// A run of the study clock: from a Start to its Stop, across its breaks, as the card
-/// counts it.
+/// A run of the study clock: from a Start to its Stop, one session, as the card counts it.
 ///
-/// The timer's sessions are still one per stretch, as Pause and Resume make them; the run
-/// is what ties a stretch to the ones before it, so the stopwatch shows the run's total
-/// across its breaks and a timer counts down only the time worked.
+/// What it adds to its session is how the clock counts it: up, or down from a timer's
+/// length, and whether a timer reached zero.
 ///
-/// This Mac's alone, like the break (``SessionState/studyRun``): never synced, so the other
-/// Mac sees the sessions as it always has. It holds no time of its own: its total is the
-/// length of its sessions, read from the sessions themselves, so an edit, a delete or an
-/// undo of one of them is counted at once, and the run can never disagree with them.
+/// This Mac's alone (``SessionState/studyRun``): never synced, so the other Mac sees only
+/// the session. It holds no time of its own: its time is its session's length, read from
+/// the session itself, so an edit, a delete or an undo of it is counted at once, and the
+/// run can never disagree with it.
 public struct StudyRun: Hashable, Sendable, Codable {
-    /// The timer's length of time worked, or `nil` for the stopwatch.
+    /// The timer's length, or `nil` for the stopwatch.
     public var countdown: TimeInterval?
 
-    /// Every session the run started, oldest first: one per stretch.
-    public var sessionIDs: [UUID]
+    /// The session the run started.
+    public var sessionID: UUID
 
     /// `true` once a timer reached zero and ended the run by itself. The card says `Done`
     /// until the next start.
     public var isDone: Bool
 
-    public init(countdown: TimeInterval? = nil, sessionIDs: [UUID] = [], isDone: Bool = false) {
+    public init(countdown: TimeInterval? = nil, sessionID: UUID, isDone: Bool = false) {
         self.countdown = countdown
-        self.sessionIDs = sessionIDs
+        self.sessionID = sessionID
         self.isDone = isDone
     }
 
@@ -87,18 +81,15 @@ public struct StudyCountdownDone: Hashable, Sendable {
     /// The timer's length.
     public var length: TimeInterval
 
-    /// The class of the stretch that ended at zero: a page's tag, or `nil`.
+    /// The class of the session that ended at zero: a page's tag, or `nil`.
     public var pageTag: String?
 
-    public var kind: StudySession.Kind
-
-    /// The instant the timer reached zero, where its last session ends.
+    /// The instant the timer reached zero, where its session ends.
     public var at: Date
 
-    public init(length: TimeInterval, pageTag: String?, kind: StudySession.Kind, at: Date) {
+    public init(length: TimeInterval, pageTag: String?, at: Date) {
         self.length = length
         self.pageTag = pageTag
-        self.kind = kind
         self.at = at
     }
 }

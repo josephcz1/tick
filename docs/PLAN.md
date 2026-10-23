@@ -80,16 +80,18 @@ A page is its tag, so its row is keyed by the tag, lowercased; a tag with no row
 A page row exists once the page has a name of its own or was made with New Page, and its first rename makes one.
 Page changes are `Command`s with undo like task changes, and a command that changes a page and tasks saves them in one transaction with their sync bookkeeping.
 
-The `study_session` table holds every stretch of timed study (see [Study Timer](plans/2026-10-21-study-timer.md)): its id, its class as a page's tag or none, its kind (`homework` or `study`), when it started and when it ended, with no end while it runs, `created_at`, `updated_at`, and `timed_here`, which says this Mac's timer started it.
+The `study_session` table holds every stretch of timed study (see [Study Timer](plans/2026-10-21-study-timer.md)): its id, its class as a page's tag or none, when it started and when it ended, with no end while it runs, `created_at`, `updated_at`, and `timed_here`, which says this Mac's timer started it.
+A session is a class, a start and an end, and nothing more: "a timer for length of time spent on a class" ([One Clock](plans/2026-10-22-one-clock.md)).
+A database whose `study_session` table still has the `kind` column an earlier, unreleased build gave it is refused when it is opened, before anything is written to it, and the window says storage is unavailable, since this build could save no session there.
 The running session is a row like any other, so a quit, a crash or a relaunch keeps it running from the same start.
 At most one session runs on a Mac: starting one first ends the one this Mac is running, in the same undo step, and a session shorter than 30 seconds is discarded when it ends, so a mis-click leaves no trace.
 A session the other Mac is timing runs beside it, since each Mac times its own work, and both count; `timed_here` is never synced, so only the Mac that timed a session ends it with its timer, while giving a session an end in its editor reaches the Mac timing it (see [Fixing the record](#fixing-the-record)).
 A session's class is its page's tag, so renaming the page keeps its time, and Delete Page leaves its sessions as they are: unfiled time while no page has that tag.
-A session's start and end sync as one unit, its interval: every change to either sends both under one stamp, so where the two Macs change one session's times at once the later change's whole interval wins, and the merge never puts one Mac's start with the other's end, which could end a session before it starts though each Mac's own edit was valid; its class and kind still merge field by field.
+A session's start and end sync as one unit, its interval: every change to either sends both under one stamp, so where the two Macs change one session's times at once the later change's whole interval wins, and the merge never puts one Mac's start with the other's end, which could end a session before it starts though each Mac's own edit was valid; its class still merges on its own.
 The two go to the other Mac in one append, since a publish never ends between two ops that share a stamp.
 That holds within one append: should iCloud deliver only part of the file, a pull can read the start's line without the end's after it and show one Mac's start with the other Mac's end for a moment, marked `times conflict` when that end comes first (see [Fixing the record](#fixing-the-record)), until the next pull reads the rest and both Macs converge.
 Starting, ending, editing, adding and deleting a session are `Command`s with undo, like page changes; the rules an edit keeps are under [Fixing the record](#fixing-the-record).
-The timer, its break and the totals are under [The study timer](#the-study-timer).
+The timer and the totals are under [The study timer](#the-study-timer).
 
 The `v3_pages` migration added those columns and the `page` table, and renamed the table from `task` to `tasks`.
 The rename is what makes a Tick from before it refuse the migrated database: its first read, `SELECT * FROM task`, fails, so it loads nothing, disables editing and writes nothing, rather than rewriting rows without the new columns.
@@ -445,9 +447,9 @@ Task mutations use undoable commands; navigation and text editing are routed by 
 Capture: `Cmd-N` or a non-shortcut letter from the list focuses the field; `Return` adds and keeps focus; `Option-Return` adds verbatim with no parsing; `Esc` clears then hands focus to the list; `Cmd-F` searches every task (see [Search](#search)).
 The field has no hint line under it; `Option-Return` is listed in the shortcut sheet.
 Lists: `Cmd-1` shows the Inbox, `Cmd-2` Today and `Cmd-3` Study, `Cmd-4` through `Cmd-9` the numbered pages, from any focus, and the View menu lists the first three; `Shift-Cmd-N` makes a new page; `Control-Command-S` shows or hides the sidebar.
-The study timer: `Shift-Cmd-T` shows the Study view's quick start card while it is idle, and pauses and resumes it from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
-The quick start card: while the Study view shows it, `Return` starts its remembered setup and `Space` presses its button, Start, Pause or Resume (see [The quick start card](#the-quick-start-card)).
-The Study view: while the list holds the keyboard, `Left` and `Right` step its days and, while its week graphic is open, `Shift-Left` and `Shift-Right` its weeks, and `Cmd-Delete` deletes the picked session; elsewhere the keys do nothing (see [The Study view](#the-study-view) and [Fixing the record](#fixing-the-record)).
+The study timer: `Shift-Cmd-T` shows the Study view's clock while it is idle, and stops the timer while it runs, from any focus (see [The study timer in the window](#the-study-timer-in-the-window)).
+The clock: while the Study view shows it, `Return` and `Space` press its button, Start or Stop, `Cmd-K` opens its class picker, and `Left` and `Right` step its class (see [The clock](#the-clock)).
+The Study view: while the list holds the keyboard, `Shift-Left` and `Shift-Right` step its weeks, and `Cmd-Delete` deletes the picked session; elsewhere the keys do nothing (see [The Study view](#the-study-view) and [Fixing the record](#fixing-the-record)).
 Showing another list commits an open inline edit, saves an open notes box, ends a search and keeps a capture draft; the selection moves to the new list's first row when the list does not show it.
 `Cmd-N`, `Cmd-F`, typing into the capture field after clicking it, and a click on a date cell or on a checkbox commit an open inline edit too, as a click on another row does, so typed work is never thrown away; a checkbox's tick is then an undo step of its own.
 Showing the list already on screen keeps the search.
@@ -616,29 +618,25 @@ A tag is never read as a date: `call mom #tomorrow` stays exactly that.
 ## The study timer
 
 The timer times study as sessions (see [Data model](#data-model) and [Study Timer](plans/2026-10-21-study-timer.md)).
-It is idle, running a session this Mac started, or on a break, and `TaskStore.studyTimer` works that out from the session running here and the break, never storing it as itself.
+It is idle or running a session this Mac started, and `TaskStore.studyTimer` works that out from the session running here, never storing it as itself.
 A session the other Mac is timing is that Mac's, and never makes this Mac's timer run.
 
-- Start takes a class (a page's tag, or none) and a kind, Homework or Study, and starts a session now, as a stopwatch or a timer of a length (see [The quick start card](#the-quick-start-card)); a session running here ends first, as Stop ends it, and a break is over.
-- Pause ends the running session and begins a break that keeps its class and kind.
-- Resume ends the break and starts a new session now with the break's class and kind, so the time on the break counts for nothing.
-- Stop ends the running session, or the break, and the timer is idle.
+- Start takes a class (a page's tag, or none) and starts a session now, as a stopwatch or a timer of a length (see [The clock](#the-clock)); a session running here ends first, as Stop ends it.
+- Stop ends the running session, and the timer is idle.
 
-Each is one undo step, named `Start Timer`, `Pause Timer`, `Resume Timer` and `Stop Timer`, and each does nothing where the timer cannot take it, such as Pause while idle, recording nothing, nor before the saved sessions have loaded.
-Every one that ends a session discards it when it ran less than 30 seconds, and Pause still begins its break.
-They are the only way a session starts running, and the only way the session this Mac is timing ends; time studied without the timer is added afterwards (see [Fixing the record](#fixing-the-record)).
+Stop ends the run, and the next Start begins a new session, so a run is one session, and it records from when to when, and for how long.
+Each is one undo step, named `Start Timer` and `Stop Timer`, and each does nothing where the timer cannot take it, such as Stop while idle, recording nothing, nor before the saved sessions have loaded.
+Stop discards a session that ran less than 30 seconds, as does Start ending the one running here.
+They are the only way a session starts running, and the only way the session this Mac is timing ends, apart from a timer reaching zero; time studied without the timer is added afterwards (see [Fixing the record](#fixing-the-record)).
 
-A break is this Mac's alone: it is never synced, and lives in `UserDefaults` beside whether the sidebar is hidden (`tick.studyBreak`, through `SessionState`), so a break taken before a quit is still there to resume after it.
-Should a crash leave a break beside a session running here, the running session is what shows, and the next Start, Pause or Stop replaces or clears the break.
-
-The timer never pauses or stops by itself: not on sleep, idle, a new day, or after any time at all.
+The timer never stops by itself, unless it is a countdown reaching zero: not on sleep, idle, a new day, or after any time at all.
 Its sessions keep the time that really passed when the Mac's clock is set.
 `TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action, before the menu bar shows the time, and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
 `CLOCK_MONOTONIC` keeps the wall clock's corrected rate, so the clock being kept in time never reads as it being set.
-When the two disagree by 2 seconds or more, the clock was set, and the running session's start and the break's start move by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
+When the two disagree by 2 seconds or more, the clock was set, and the running session's start moves by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
 The move is no undo step, and it is not sent on its own, since a clock being set is no decision of the user's: sent alone, it would carry the session's interval as this Mac last saw it, running, under a new stamp, and bring back running a session the other Mac had just given an end that this Mac had not heard of yet.
-It is saved in the row, so a relaunch keeps it, and the session's next start and end this Mac sends, its Pause, its Stop or an edit of its times, carry it; until then the other Mac shows the start it last heard.
-A change of class or kind from the other Mac meanwhile leaves the moved start alone, while a start or an end from the other Mac, such as its Set End, wins whole, as the later interval always does.
+It is saved in the row, so a relaunch keeps it, and the session's next start and end this Mac sends, its Stop or an edit of its times, carry it; until then the other Mac shows the start it last heard.
+A change of class from the other Mac meanwhile leaves the moved start alone, while a start or an end from the other Mac, such as its Set End, wins whole, as the later interval always does.
 Undoing the delete of the running session brings it back from the moved start, while no start or end from the other Mac has come since.
 Sessions already ended stay where they were recorded.
 So a clock set back past a running session's start no longer has its end come before its start: Stop keeps it with the time that passed.
@@ -648,7 +646,7 @@ Tick was last seen at the later of `lastSeenAt`, which a quit writes, and the ti
 
 ### The menu bar
 
-The timer lives in the menu bar as well as the window, so it starts, pauses and stops with Tick's window closed.
+The timer lives in the menu bar as well as the window, so it starts and stops with Tick's window closed.
 Closing the window therefore leaves Tick running, in the Dock and the menu bar, and a click on the Dock icon or Quick Capture opens the window again; Tick quits only when asked to.
 `NSSupportsAutomaticTermination` is off, so macOS never quits a Tick with no window open as idle.
 
@@ -656,28 +654,26 @@ The item is an `NSStatusItem`, driven by `MenuBarTimer`, not SwiftUI's `MenuBarE
 Its label (`MenuBarLabel`) is:
 
 - idle, a quiet clock symbol, a template the menu bar draws in its own colour;
-- running, `● 0:42`, the dot in the accent colour, then the run's clock as the quick start card counts it: a stopwatch's total across the run's breaks, or a timer's time left, counting down, whole seconds rounded up so it reads `0:01` in its last second and goes idle at zero;
-- on a break, `Break 5:10`, the break's length.
+- running, `● 0:42`, the dot in the accent colour, then the run's clock as the Study view's clock counts it: a stopwatch's time, or a timer's time left, counting down, whole seconds rounded up so it reads `0:01` in its last second and goes idle at zero.
 
-The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, a ring in the accent colour where Tick has its dot while running, and a ring in the menu bar's own colour before `Break 5:10`.
+The preview's item has marks Tick's never has, so the two tell apart at a glance side by side, and stays as quiet: a clock with a badge (`clock.badge`) while idle, and a ring in the accent colour where Tick has its dot while running.
 
 A clock counts whole seconds, `0:42` and `42:05` under an hour and `1:05:42` from an hour on (`StudyTime.clock`), in the menu bar's font with monospaced digits, so it never jiggles as it ticks.
 
-The label keeps to the study timer's one beat, `StudyTicker`, which the window's live times keep to as well: just past each whole second while a session or a break runs, at once when the timer changes or the Mac's clock is set (`NSSystemClockDidChange`), and not at all while idle.
+The label keeps to the study timer's one beat, `StudyTicker`, which the window's live times keep to as well: just past each whole second while a session runs, at once when the timer changes or the Mac's clock is set (`NSSystemClockDidChange`), and not at all while idle.
 A beat writes the item's button and the beat itself, which only the window's running clocks read, and once a minute of the running session the ticker's minute, which the window's times to the minute read, such as the Study row's count; nothing else in the window redraws for it.
 Before every beat the store follows a clock that was set, so no time shows that the follow has yet to put right, whether the beat or the clock-change notification comes first.
 The ticker hears the timer change from anywhere, the menu, the window, an undo or a session from the other Mac, by observing `TaskStore.studyTimer` alone.
-While a session or a break runs, Tick holds a process activity, `userInitiatedAllowingIdleSystemSleep`, so with its window closed macOS neither naps it nor gathers its beat into a wake-up seconds later, while the Mac still sleeps when idle; a beat may come at most 50 ms late.
+While a session runs, Tick holds a process activity, `userInitiatedAllowingIdleSystemSleep`, so with its window closed macOS neither naps it nor gathers its beat into a wake-up seconds later, while the Mac still sleeps when idle; a beat may come at most 50 ms late.
 Idle, it holds nothing.
 VoiceOver hears the item's state and its time to the minute, such as `Tick study timer, timing, 42 minutes`, or for a timer `timing, 27 minutes left`, and those words are written only when they change, never once a second.
 
 Its menu is built afresh each time it opens and offers exactly the actions the timer's state allows:
 
-- while idle, first `Start` and the quick start card's remembered setup, `Start Chemistry Homework · 45 min`, `Start World History Study · Stopwatch` or with no class `Start Homework · 1 hr 15 min`, which starts it as `Return` on the card does, asking to post notifications the first time a timer starts, and once a timer is done it is there again for the next;
-- while running, the session's class (its page's name, or `No class`) and kind, such as `World History · Study`, then Pause and Stop;
-- on a break, the break's class and kind, then Resume and Stop;
-- always, Start Study and Start Homework, each listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`), each starting a stopwatch;
-- always, last, `Open Study…`, which brings the window forward, opening it again when it was closed, on the Study view with its card ready.
+- while idle, first `Start` and the clock's remembered setup, `Start Chemistry · 45 min`, `Start World History · Stopwatch`, or with no class `Start 1 hr 15 min` or `Start Stopwatch`, which starts it as `Return` on the clock does, asking to post notifications the first time a timer starts, and once a timer is done it is there again for the next;
+  then `Start`, listing the three pages timed most recently, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`TaskStore.studyClasses`), each starting a stopwatch;
+- while running, the session's class and the clock's mode, `Organic Chemistry · 45 min timer` or `World History · Stopwatch`, then Stop, and no other class: switching is the window's;
+- always, last, `Open Study…`, which brings the window forward, opening it again when it was closed, on the Study view with its clock ready.
 
 Every choice runs the timer's own intent, as the window would, each one undo step, and nothing in the menu acts while Tick cannot take input, as while its saved sessions load.
 A line wider than 280 pt, a page with a very long name, gives way in its middle, `Introduction to the His…pplications in Science`, so the menu never stretches across the screen, and its tooltip says it whole.
@@ -686,18 +682,18 @@ The preview's item is told apart by its name: its tooltip and VoiceOver call it 
 ### The study timer in the window
 
 `Shift-Cmd-T` works from any focus, the capture field and an inline edit included.
-Idle, it shows the Study view with its quick start card ready, the list holding the keyboard, so `Return` then starts the remembered setup; it starts nothing itself.
-Running, it pauses; on a break, it resumes with the break's class and kind.
-The Study menu holds the same command, named for what it will do, Start Timer…, Pause Timer or Resume Timer, then Start (Return), enabled only on the card while nothing runs, then Stop Timer, which has no key and is enabled only while a session or a break runs.
+Idle, it shows the Study view with its clock ready, the list holding the keyboard, so `Return` then starts the remembered setup; it starts nothing itself.
+Running, it stops the timer.
+The Study menu holds the same command, named for what it will do, Start Timer… or Stop Timer, then Start or Stop (Return), enabled while the Study view shows the clock, then Choose Class… (`Cmd-K`), Previous Class and Next Class (`Left` and `Right`), enabled while the clock takes choices.
 They wait where every command waits: while saved tasks load, under the shortcut sheet and under a row's popover; a key they cannot take is not swallowed.
-Running or on a break, they leave what the window was in the middle of as it was: a capture draft stays, and an open edit or the sidebar's name field stays open; idle, showing the card moves on as showing any list does, a capture draft kept for the lists.
+Running, they leave what the window was in the middle of as it was: a capture draft stays, and an open edit or the sidebar's name field stays open; idle, showing the clock moves on as showing any list does, a capture draft kept for the lists.
 Tick has one window and offers no window tabs, `NSWindow.allowsAutomaticWindowTabbing` being off from launch, so View ▸ Show Tab Bar can never take the key.
 
 A page's header shows, after its name, the page's study this week, `3h 20m this week` (`StudyTime.text`), in quiet secondary text on the name's baseline: the page's own sessions only, the other Mac's included, Monday to Sunday, a running one up to now.
 A page with no study this week shows no total.
-Then comes its timer button, a play glyph that starts a stopwatch on the page's class with the kind last started, or the other kind with Option held, even while another class runs, which Start ends first in the same undo step; the quick start card's timer length is kept for next time.
-While this Mac times the page, the button is a capsule in the accent colour holding a pause glyph and the run's clock, as the menu bar shows it, `0:42`, and a click pauses it; VoiceOver hears that clock, to the minute, as the button's value.
-On the page's own break the button is the play glyph again, ringed so a break reads apart from idle, and a click resumes the break with its kind, or with Option held starts the other kind; VoiceOver offers `Start Homework` or `Start Study` as an action for what Option-click does.
+Then comes its timer button, a play glyph that starts a stopwatch on the page's class, even while another class runs, which Start ends first in the same undo step; the clock's timer length is kept for next time.
+While this Mac times the page, the button is a capsule in the accent colour holding a stop glyph and the run's clock, as the menu bar shows it, `0:42`, and a click stops it; VoiceOver hears that clock, to the minute, as the button's value.
+Option-click means nothing more than a click.
 Its tooltip says what a click does, and VoiceOver hears it with the page's name.
 The week's total and the clock redraw with the study timer's beat, which nothing else in the window reads, so the list never redraws for the clock.
 The total counts on live while this Mac's timer runs; a session only the other Mac is timing is counted up to the header's last redraw.
@@ -706,81 +702,97 @@ The total counts on live while this Mac's timer runs; a session only the other M
 
 The sidebar's Study row, under Today and before the pages, and `Cmd-3`, show the Study view in place of the list; its count is today's study time, `2h 30m`, nothing at zero.
 It has no capture bar; the footer stays, and counts no tasks there.
-Entering it hands the keyboard to the list, so `Return` and `Space` reach the quick start card, and a capture draft waits for the lists.
+Entering it hands the keyboard to the list, so `Return`, `Space`, `Cmd-K`, `Left` and `Right` reach the clock, and a capture draft waits for the lists.
 A letter typed there is nobody's and goes through; `Cmd-N` shows the Inbox with its capture field ready, as Quick Capture does; `Cmd-F` shows the bar with its search field over the Study view, and the search's matches in its place, and closing the search hides the bar again.
 The Study view lists no task, so a key that acts on a row finds none.
 
-Top to bottom it shows:
+Top to bottom it shows, kept simple, since Joseph found the numbers "stuff the app very full":
 
-- The quick start card (see [The quick start card](#the-quick-start-card)).
-
-- The totals: today, this week, this month and all time.
-- `Classes`: time by class, largest first, each its page's dot in its tag's colour, its name and its time; time with no class is `No class`, and time whose page is gone keeps its tag's name, both in grey.
-  Under them, Homework against Study, one bar split in proportion, Homework hatched and Study solid, both grey, over a legend with both times.
-  A picker beside the header, `Week`, `Month` or `All Time`, starting on Week, says what both cover; it says `Week` rather than `This Week` so it never reads as the `This Week` section under it.
-- `This Week`: the week graphic, folded until opened and remembered open or closed on this Mac (`tick.studyWeekOpen`, through `SessionState`).
-  Its header names the week (`This Week`, `Last Week` or `Week of 5 Oct`) with its days and total, and while open, arrows step to earlier weeks and back, never past this one, with `This Week` between them.
-- The sessions of one day, newest first, each with its class's dot, its class and kind, and its start time and length, `2:10 PM · 45m`; a session from the night before says so, `Tue 11:30 PM · 1h 10m`.
-  Its header names the day (`Today`, `Yesterday` or the weekday) with its date and total, and arrows step through earlier days, never past today, with `Today` between them.
-  The session this Mac is timing shows its running clock, `9:00 PM · 40:00`, in the accent colour.
-  Clicking a row picks it, as the selection is drawn.
-  A session running with no Mac timing it carries a quiet `exclamationmark.circle` before its time (see [Fixing the record](#fixing-the-record)).
-  So does a session whose end is not after its start, listed on the day of its start with `times conflict` in place of its length, `10:40 AM · times conflict`.
+- The clock (see [The clock](#the-clock)).
+- The week: its header names it (`This Week`, `Last Week` or `Week of 5 Oct`) with its days, then its one total, written legibly (see [Study time](#study-time)), and arrows that step to earlier weeks and back, never past this one, with `This Week` between them.
+  Under it, the week as a line per day, Monday to Sunday, each day's label on the left, today's bold, and its strip across an hour axis from 6 AM to midnight, widened to the whole hour before a session that starts earlier and the whole hour after one that ends later.
+  Each session is a rounded block on its day's strip from its start to its end, solid in its class's tag colour, grey for no class, and the running one grows each minute; the day listed below has a slightly darker strip.
+  No figures sit on the lines: hovering a block shows a callout with its class, its from and to, and its length, `5:10 – 6:30 PM · 1h 20m`, and hovering a day's strip its name and total; clicking a block picks its session and lists its day, and clicking a day's strip lists that day.
+  Under the lines, a legend names the week's classes, each its colour's swatch, in the order their first block appears.
+- The sessions of one day, newest first, under the day's name and date: today while the week shown is this one, a day picked from its strip, or the latest day of an earlier week with study.
+  Each row is its from and to, `2:20 – 3:25 PM`, its meridiem said once when both share it, then its class's dot and name, then its length at the trailing edge, `1h 5m`.
+  The session this Mac is timing reads `9:00 – now` and its length counts each minute, both in the accent colour.
+  Clicking a row picks it, as the selection is drawn, and double-clicking it opens its editor.
+  A session running with no Mac timing it carries a quiet `exclamationmark.circle` before its length (see [Fixing the record](#fixing-the-record)).
+  So does a session whose end is not after its start, listed on the day of its start with `times conflict` in place of its length.
   Under the sessions, or under the line saying the day has none, a quiet `Add Time…` row, a plus in the dots' column, records time studied without the timer on the day listed.
+- `Details`, closed at every launch until opened, for when Joseph wants "more stats": the totals in one line, `Today 2h 30m   This week 11h 25m   This month 72h 12m   All time 94h 37m`, wrapping where the window is narrow; the week as calendar columns; `Classes`, time by class for `Week`, `Month` or `All Time`, starting on Week, each its dot, its name, a bar as long as its share of the largest and its time; and every session of the week shown, by day, newest first, each day's header with its total.
 
-The week graphic draws Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, under an hour axis fitted to the week (see [Study time](#study-time)): every hour a hairline, labelled every hour, or every second when the axis is long.
-Each session is a rounded block in its day's column from its start to its end, in its class's tag colour, grey for no class; Homework is hatched in that colour over a faint fill of it, Study solid.
-The running block grows each minute; a week with no study says so in one quiet line instead of a grid.
-Sessions that share an hour, as when both Macs time at once, sit side by side in their day's column as a calendar's events do: a cluster of overlapping sessions splits the column evenly, each taking the first lane free when it starts, and a session that overlaps none has the whole column, so no block ever hides another (`StudyWeek.lanes(of:)`).
-Hovering a block shows a callout naming its class and kind and its start time and length, above the block, or below it when there is no room, and always over the columns, so it never covers the hour labels; clicking one picks its session and shows its day in the list below, where its row is picked too, and both of a session's blocks across midnight are ringed.
+A session sits on the day it starts, so one past midnight is drawn whole on that night's strip, which runs on past midnight for it, and listed under that day.
+Sessions that share an hour, as when both Macs time at once, split their day's strip into rows, a cluster of overlapping sessions splitting it evenly, each taking the first row free when it starts, and a session that overlaps none has the whole strip, so no block ever hides another (`StudyWeek.rows(of:)`).
+
+The calendar columns in Details draw Monday to Sunday as seven columns, each labelled with its weekday and date, `Mon 21`, today's in bold over a faint column, over the same hours as the lines: every hour a hairline, labelled every hour, or every second when the axis is long.
+Each session is a block in its day's column from its start to its end; sessions that share an hour sit side by side, as on the lines; hovering a block shows the same callout, above the block, or below it when there is no room, always over the columns, and clicking it picks its session; a week with no study says so in one quiet line instead of the grid.
+Joseph asked for them in Details: "yes I want that".
+
 The Study view opens on today and this week with nothing picked.
-The Study menu steps its days and weeks too, Earlier Day and Later Day, Earlier Week and Later Week, and Show Week or Hide Week opens and closes the graphic; to VoiceOver the week's header is one button that opens and closes it, saying whether it is expanded.
+The Study menu steps its weeks, Earlier Week and Later Week, and Show Details or Hide Details opens and closes Details; to VoiceOver the Details header is one button that opens and closes them, saying whether they are expanded, the week's total is heard as a length, and each day's strip is a button that lists its day.
 
-Only its live times redraw with the clock: the running session's clock once a second, and the totals, the classes and the bar, the headers' totals, the Study row's count and the running block once a minute, as the ticker's minute changes; the day list, the graphic's grid and every ended block never.
-Nothing redraws for a break, which changes no total.
+Only its live times redraw with the clock: the clock's digits once a second, and the week's total, the lines, the totals, the classes, the days' totals in Details, the Study row's count and the running session's length once a minute, as the ticker's minute changes; the day list, the week's sessions, the columns' grid and every ended block in them never.
+Nothing redraws with the clock while the timer is idle.
 
-### The quick start card
+### The clock
 
-The top of the Study view is a classic clock that starts in two or three seconds: pick what, pick how, go.
-Ready, it offers in rows of chips, each one click: the class, the pages in the sidebar's order, then No class; Homework or Study; and Stopwatch or Timer, the timer with its lengths, `25m`, `45m`, `1h` and `2h`, and a field for any other.
-The field reads `50` or `50m` for minutes, `1h`, `1h 15m` and `1:15`, up to a day (`StudyLength`); `Return` in it starts that timer, `Esc` keeps the length there was, and a length it cannot read keeps it open and says what it reads.
-While it is typed in, the focus machine is capturing, as for the sidebar's name field, so no letter acts on the window.
-Under the chips, large light digits with every digit the same width, hours, minutes and seconds, `0:00:00`, then Start.
+The top of the Study view is one clock, centred and alone above a hairline, that starts in two or three seconds: pick what, pick how, go ([One Clock](plans/2026-10-22-one-clock.md)).
 
-The setup, the class, kind, mode and length, is remembered on this Mac (`tick.studySetup`, through `SessionState`) and never synced; the chips show it picked, so opening Study and pressing `Return` starts it again.
-Every start records it: the card's, and a page's play button or the menu bar's Start, which start a stopwatch and keep the timer's length for next time.
+1. **The class**: a pop-up button naming the class, `Organic Chemistry`, its name giving way at its end past 230 pt, then the double chevron in an accent square.
+   A click on it, `Cmd-K` on the Study view, or Study ▸ Choose Class… opens the class picker in a popover under it.
+2. **Stopwatch | Timer**: the system's segmented control; with Timer, its length beside it, a stepper whose `-` and `+` move it to the 5 minutes before or after (`50` to 45 and 55, `52` to 50 and 55), never under 5 minutes or over a day.
+   A click on the length makes it a field that reads `50` or `50m` for minutes, `1h`, `1h 15m` and `1:15`, up to a day (`StudyLength`); `Return` in it starts that timer, `Esc` keeps the length there was, and a length it cannot read keeps it open and says what it reads.
+   While it is typed in, the focus machine is capturing, as for the sidebar's name field, so no letter acts on the window.
+3. **The digits**: large, light, every digit the same width, hours, minutes and seconds, `0:00:00`, counting up for a stopwatch and down for a timer.
+4. **Start or Stop**: one round button, accent with `Start` while idle and red with `Stop` while running.
+   `Return` or `Space` on the Study view presses it, and Study ▸ Start or Stop does too.
+   Under it, one quiet line: `Return starts · ⌘K picks a class` while idle, `Return or Space stops` while running.
+
+Where the window is too narrow for the class, the switch and the length on one row, the class takes a row of its own above the other two; the decision counts the length's room while the stopwatch is picked, so switching between them never moves the clock.
+While a run goes on the controls give way to one line of text, `Organic Chemistry · 45 min timer` or `Organic Chemistry · Stopwatch`, where their last row was, so the digits and the button never move between idle and running.
+
+The class picker has a `Find a class` field that holds the keyboard as it opens, then, under no header, every class with this week's time on it: the pages timed most recently first, the other Mac's sessions included, then every other page in the sidebar's order, then No class (`AppController.studyClassChoices`).
+The class picked now is ticked and highlighted as the picker opens.
+Typing filters by any part of a name, or of a page's tag, ignoring case, and highlights the first match; `Up` and `Down` move the highlight, stopping at either end; `Return` picks the highlighted class and closes the picker; `Esc` or a click outside closes it and changes nothing; a click on a row picks it, and the pointer over a row highlights it, as a menu's.
+A long name gives way at its end in a row, its time kept, and the list scrolls past ten rows.
+While the picker is open no command runs on the window but `Cmd-K`, which closes it; showing another list, or a timer starting from the menu bar, closes it, and the window's list takes the keyboard back, so `Return` then starts.
+With the picker closed and no session picked in the list, `Left` and `Right` on the Study view, and Study ▸ Previous Class and Next Class, step to the class before or after the one picked in the sidebar's order, then No class, stopping at either end, where the key goes through; the sidebar's order, not the picker's, since a start moves a class to the top of the picker and `Right` from a class should mean the same class tomorrow.
+
+The setup, the class, mode and length, is remembered on this Mac (`tick.studySetup`, through `SessionState`) and never synced, so opening Study and pressing `Return` starts it again.
+Every start records it: the clock's, and a page's play button or the menu bar's Start, which start a stopwatch and keep the timer's length for next time.
 A remembered class whose page has gone shows and starts as No class.
+Nothing about the setup changes while a run goes on.
 
-A run is a start to its Stop, across its breaks; each stretch is still one session, as Pause and Resume make them (see [The study timer](#the-study-timer)).
-The run is this Mac's alone (`tick.studyRun`, through `SessionState`), like the break, and never synced: it holds the timer's length and the ids of the sessions it started, so its total is always the length of those sessions as they now are, and an edit, a delete or an undo of one counts at once.
-Starting and resuming change it in the same undo step as the session, and Stop ends it.
-A session or a break the run does not hold, such as one started before runs were kept, counts as a stopwatch of its own.
+A run is a start to its Stop, and it is one session (see [The study timer](#the-study-timer)).
+The run is this Mac's alone (`tick.studyRun`, through `SessionState`) and never synced: it holds the timer's length and the id of its session, so its time is always that session's length as it now is, and an edit, a delete or an undo of it counts at once.
+Start changes it in the same undo step as the session, and Stop ends it.
+A running session the run does not hold, such as one started before runs were kept, or with a run an earlier build wrote, counts as a stopwatch of its own.
 
-- **Ready:** the chips, and the digits at `0:00:00` for the stopwatch, or the timer's length, `0:45:00`.
-- **Running:** the setup as one line of text, the class's dot and name then its kind and mode, `Organic Chemistry · Homework · 45m timer`, which cannot change until the run ends; the digits in the accent colour, the stopwatch's counting up the run's total across its breaks and the timer's counting down the time it has left, whole seconds rounded up, so it reads `0:00:00` only at zero; then Pause and Stop.
-- **On a break:** the digits hold still in secondary, as no time is worked, with `On a break · 5:10` under them; then Resume and Stop.
-- **Done:** when a timer reaches zero, `Done` at `0:00:00` under the chips, until the next start.
+- **Ready:** the controls, and the digits at `0:00:00` for the stopwatch, or the timer's length, `0:45:00`, in the text's colour.
+- **Running:** the setup as one line of text, which cannot change until the run ends; the digits in the accent colour, the stopwatch's counting up its session and the timer's counting down the time it has left, whole seconds rounded up, so it reads `0:00:00` only at zero; then Stop.
+- **Done:** when a timer reaches zero, the digits read `0:00:00` in secondary and the line under the button begins with `Done`, until the next start or a change of the setup, which shows what the clock will start; a choice that changes nothing, such as the class already picked, keeps `Done`.
 
-A timer counts only time worked, so a break uses none of its length.
-It reaches zero at the start of the stretch running then plus what was left when that stretch began, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
-A finished timer is a record: the end is no undo step, since the user did not make it, and it takes every study timer step off both undo stacks, this run's Start, Pauses, Resumes and Stop, every earlier run's, and every edit, Set End or delete of a session made while it ran, which are all filed under one target of their own (`TaskStore.timerUndo`), so no `Cmd-Z` deletes time a run recorded and no undo or redo brings a session back running past zero; `Cmd-Z` then reaches the last task edit, or fix to a session already ended, before it, which keep their undo.
-The last stretch is kept at zero however short, so the run records the whole length the notification names, where a stretch under 30 seconds that Pause or Stop ends is discarded.
+It reaches zero at its session's start plus its length, and its session ends at exactly that instant, however late it is noticed: the study clock's beat, any timer action and the launch each end a countdown whose zero has passed first, so a Mac asleep through it, or a Tick not running, records the length and not the night.
+A finished timer is a record: the end is no undo step, since the user did not make it, and it takes every study timer step off both undo stacks, this run's Start and Stop, every earlier run's, and every edit, Set End or delete of a session made while it ran, which are all filed under one target of their own (`TaskStore.timerUndo`), so no `Cmd-Z` deletes time a run recorded and no undo or redo brings a session back running past zero; `Cmd-Z` then reaches the last task edit, or fix to a session already ended, before it, which keep their undo.
+Its session is kept at zero however short, so the run records the whole length the notification names, where a session under 30 seconds that Stop ends is discarded.
 The sound and the notification come at most once a run.
-Then Tick plays the system's `Glass` and posts a notification naming the length, the class and the kind, `45 min of Organic Chemistry homework done`, shown as a banner even while Tick is in front, when the user allowed notifications; Tick asks the first time a timer starts in a launch, and the system asks the user only once.
-A clock set while a timer runs moves its start, as for any running session, so its zero stays the time worked away.
+Then Tick plays the system's `Glass` and posts a notification naming the length and the class, `45 min of Organic Chemistry done`, or `45 min of study done` with no class, shown as a banner even while Tick is in front, when the user allowed notifications; Tick asks the first time a timer starts in a launch, and the system asks the user only once.
+A clock set while a timer runs moves its start, as for any running session, so its zero stays its length after the real start.
 
-The beat comes just past each whole second of the run's time worked, which a timer's whole minutes keep in step with its zero; only the digits redraw with it, and on a break only the break's own clock.
-The countdown is this Mac's alone: what reaches the other Mac is the sessions, exactly as a stopwatch stopped at the same instants sends them, and the sync format is unchanged.
+The beat comes just past each whole second of the running session, which a timer's whole minutes keep in step with its zero; only the digits redraw with it.
+The countdown is this Mac's alone: what reaches the other Mac is the session, exactly as a stopwatch stopped at the same instant sends it, and the sync format is unchanged.
 
 ### Fixing the record
 
 A session is changed or deleted from the Study view, and time studied without the timer is added there, each one undo step sent to the other Mac (`TaskStore` `+FixingTheRecord`).
 
-- A session's right-click menu, on its row in the day list or its block in the week graphic, offers Edit Session… and Delete Session (`Cmd-Delete`); each picks the session first, as a click would, and runs the Study menu's own action.
+- A session's right-click menu, on its row or on its block, offers Edit Session… and Delete Session (`Cmd-Delete`); each picks the session first, as a click would, and runs the Study menu's own action.
 - `Cmd-Delete` deletes the picked session while the Study view shows it, as it deletes a selected task; a bare `Delete` destroys nothing, here as in the list.
   Deleting the session this Mac's timer is running leaves the timer idle and lets its process activity go; undo brings it back running from the same start.
 - The Study menu holds Add Time…, Edit Session… and Delete Session; Add Time… works from any list, the others while the Study view shows a picked session.
-- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Kind (Study or Homework), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
+- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
   The end is a time of day: before the start's, it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
   Moving the start keeps the end's time of day after the new start; a field left alone keeps its instant to the second, so changing only the class never moves a session.
   A start left as the editor opened on it is no change, so a start the clock follow moved while the editor was open is kept (see [The study timer](#the-study-timer)).
@@ -789,7 +801,7 @@ A session is changed or deleted from the Study view, and time studied without th
   While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
   It opens with the keyboard in its Start field, the time a correction most often moves; Return saves and Esc cancels from there as from anywhere in it.
   On the night the clocks go back, an end's time of day that happens twice is the first of the two not before the start, so a session inside the repeated hour ends that night.
-- The running session's End reads `Running`, `Pause or Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
+- The running session's End reads `Running`, `Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
 
 The rules, which `TaskStore` keeps however the change is asked for, refusing with a reason (`SessionRefusal`) and changing nothing:
 
@@ -798,23 +810,23 @@ The rules, which `TaskStore` keeps however the change is asked for, refusing wit
 - a session never comes to overlap the session this Mac's timer is running, or overlap it more than it already did, and the running session's start never moves onto another session, so no time counts twice on this Mac; sessions that already overlap, as when both Macs timed at once, keep doing so, and an edit may make the overlap smaller;
 - only the timer ends the session this Mac is timing, and no edit gives an ended session its running back.
 
-The time rules look only at a start or an end that changes, so a session's class and kind can always be changed.
+The time rules look only at a start or an end that changes, so a session's class can always be changed.
 The editor says why it cannot save as the fields change, such as `Overlaps the session the timer is running, since 9:00 PM.`, and its Save waits; it never moves a time by itself to fit.
 VoiceOver hears that line the moment the reason changes, and nothing while it can save.
 
 A session whose end is not after its start is one no edit makes, since a session's start and end sync as one unit (see [Data model](#data-model)).
-It can still be found in a database written before they did, where two Macs' edits once merged into one, or from a damaged line, and it is never hidden: it counts for no time, has no block in the week graphic, and is listed on the day of its start, marked, with `times conflict` for its length.
-It can be picked, given a class or a kind as it is, and deleted; its editor says `The times conflict: the end is not after the start. Set its end, or delete it.`, and setting its end, or its start, gives it times that fit.
+It can still be found in a database written before they did, where two Macs' edits once merged into one, or from a damaged line, and it is never hidden: it counts for no time, has no block, and is listed on the day of its start, marked, with `times conflict` for its length.
+It can be picked, given a class as it is, and deleted; its editor says `The times conflict: the end is not after the start. Set its end, or delete it.`, and setting its end, or its start, gives it times that fit.
 
 A session left running with no Mac timing it happens when the other Mac deletes the session this Mac is timing, which stops this Mac's timer, and then undoes the delete after this Mac has moved on: the session comes back running, and no timer will ever end it.
 The Mac whose timer made it knows, since it stamped the session's `createdAt` and is not timing it (`TaskStore.isTimedByNoMac`), and without sync every session was made here, so any running session this Mac is not timing is such a one, as after a database is put back from a copy.
-That Mac marks it in the day list and its editor says `Not running on any Mac`; the other Mac cannot tell it from a session the first is timing.
+That Mac marks it in its day's list and its editor says `Not running on any Mac`; the other Mac cannot tell it from a session the first is timing.
 Either Mac ends it by giving it an end in its editor, which reaches the other; the same gives a timer left running on the other Mac an end, and stops that Mac's timer.
 The other Mac's later interval can bring back running a session this Mac's timer timed and has since ended, such as an edit of its start made there before it heard of the Stop, or the undo of an end it gave.
 While this Mac's timer runs no other session it takes the session back, so the menu bar shows it running and Stop ends it; once the timer has moved on to another, the session runs with no Mac timing it, marked so it is given an end, and no Mac ever runs two sessions of its own.
 Should one batch from the other Mac bring back several, the timer takes the one that started last.
 Undoing the Stop of such a session, once the timer is free again, gives it back to the timer.
-No other undo or redo does: undoing or redoing a change of its class or kind leaves a session running with no Mac timing it as it is, marked so it is given an end.
+No other undo or redo does: undoing or redoing a change of its class leaves a session running with no Mac timing it as it is, marked so it is given an end.
 An undo or a redo never ends a session before it starts: when the other Mac has moved the other end meanwhile, as when it moved the start of a session whose Stop is then redone here past that start, the interval the command saw goes back whole.
 
 ### Study time
@@ -830,14 +842,15 @@ A week runs Monday to Sunday, whatever the calendar's first weekday, and a month
 - `studyTime(in:)` for a day, a week, a month or all time, and `studyTotals()` for today, this week, this month and all time at once.
 - `studyTime(ofPage:in:)`, a page's own sessions only: what its header shows for its week.
 - `studyTimeByClass(in:)`, largest first, equal times by tag with unfiled time last, and classes with no time left out.
-- `studyTimeByKind(in:)`, Homework against Study.
 - `studySessions(on:)`, the sessions with time in a day, and one running that started in it this very second, newest start first.
-- `studyWeek(containing:)`, the week graphic's layout.
+- `studyWeek(containing:)`, the week's lines and calendar columns.
 
-The week graphic's layout has the seven days, Monday first, each with a block for every session's part inside it, so a session across midnight is two blocks clipped at midnight.
+`StudyWeek` has the seven days, Monday first, and the hours every day's strip spans, 6 AM to midnight (`StudyWeek.defaultHours`, `6...24`), widened to the floor of the earliest start and the ceiling of the latest end of the week's sessions, never past a whole day.
+Each day's strip runs those hours from its own midnight, so a session sits on the strip where it starts, which is its start's day, and a session past midnight sits whole on that night's strip, which reaches past 24 for it; a session longer than its strip continues on the next day's, the strips tiling time.
+A block names its whole session and places its start and end at hours on the clock from its day's midnight, 0 at midnight, 24 at the next and 25 at 1 AM after it, so 3 AM is at 3 on the days DST starts and ends; on the night the clocks go back, the repeated hour is drawn once, and a block inside it never ends before it starts.
 A session started this very second is already a block, with no length yet, and grows with the clock.
-A block names its whole session and places its start and end at hours of the day on the clock, 0 at midnight and 24 at the next, so 3 AM is at 3 on the days DST starts and ends; on the night the clocks go back, the repeated hour is drawn once, and a block inside it never ends before it starts.
-The hour axis spans the earliest start to the latest end of the week's blocks, rounded out to whole hours and at least one hour long, and a week with no study has none.
+A day's total, and the week's one total, are their blocks' time, so a Sunday session past midnight counts in the week it began; Details' `This week` is the calendar week's, the overlap with Monday to Sunday, which only such a session can make differ.
+A session whose times conflict has no block.
 
 A time is written `1h 25m`, `2h` on the hour, `25m` under an hour, and `<1m` under a minute, so a session kept for being 30 seconds or more never reads `0m`; only no time at all reads `0m` (`StudyTime.text`).
 Whole minutes are counted down, as a running clock counts, so a time never claims study that has not happened yet.
@@ -852,23 +865,24 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   The selected row is a neutral fill, not the accent, which stays the list's selection.
 - Page header: on the list's background, 14 pt above and 10 pt below; a 10 pt dot in the page's colour centred on the rows' checkboxes, and the name in 20 pt bold starting where row titles do.
   10 pt after the name, the page's study this week in 12 pt secondary text with tabular figures on the name's baseline; 6 pt after that, the timer button, 20 pt high and centred on the week's figures, so the header's height never changes with it.
-  Idle, the button is a 9 pt bold play glyph in secondary in a 20 pt circle that tints primary at 7 % when hovered; running, a capsule in accent at 9 % (15 % hovered), 7 pt either side of a 9 pt pause glyph and the clock in 12 pt medium tabular figures, both in accent.
+  Idle, the button is a 9 pt bold play glyph in secondary in a 20 pt circle that tints primary at 7 % when hovered; running, a capsule in accent at 9 % (15 % hovered), 7 pt either side of a 9 pt stop glyph and the clock in 12 pt medium tabular figures, both in accent.
   The name gives way before them, so they stay whole at the narrowest window.
-  On the page's own break the play glyph's circle carries a 1.25 pt ring in secondary at 45 %, drawn inside it, so the header keeps its size.
 - Study view: on the list's background, its text starting where row titles do and its dots centred on the rows' checkboxes.
-  The totals are four equal columns, each a 10.5 pt bold uppercase caption in secondary over an 18 pt semibold figure with tabular figures.
-  Headers are the list's section headers, with their controls at the trailing edge: a small segmented picker, or 18 pt arrows and a `Today` or `This Week` that tint primary at 7 % when hovered and go tertiary when they cannot step.
-  Class rows are 26 pt with an 8 pt dot, a 13 pt name and a 12 pt secondary time; session rows are 30 pt, the class in 13 pt, its kind and its time in secondary, a picked row drawn as the selection is.
-  Homework against Study is an 8 pt bar with 3 pt corners and 2 pt between its parts, Study primary at 30 %, Homework 1.25 pt hatching 4 pt apart in primary at 30 % over primary at 7 %.
-  The week graphic has a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
-  A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a Homework block is its colour at 22 % under hatching in its colour with a 1 pt edge; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
+  A figure, a duration or a time, is written legibly (`StudyFigure`): its digits, and the colons between them, in the text's size with tabular figures, its units and meridiems, `h`, `m`, `PM`, at 80 % of it and quieter, `1h 5m` read as `1` `h` `5` `m`.
+  Headers are the list's section headers, with their controls at the trailing edge: the week's total in 13 pt, then 18 pt arrows and `This Week` that tint primary at 7 % when hovered and go tertiary when they cannot step, or a small segmented picker.
+  The week's lines: a 16 pt axis of 10 pt secondary hour labels, every third hour where an hour has 13 pt or more and every sixth where not, always both ends, a label too close to an end giving way; then seven 20 pt lines 4 pt apart, each a 52 pt day label in 10.5 pt and its strip with 5 pt corners in primary at 5 %, the day listed at 9 %, a 0.5 pt hairline at each labelled hour; a block inset 4 pt top and bottom with 3 pt corners, at least 3 pt wide, rows of a shared hour 1 pt apart; the legend 10 pt under them, 14 x 6 pt swatches and 12 pt secondary names, 16 pt apart.
+  Session rows are 30 pt: a 132 pt column of from and to in 13 pt, then the class's 7 pt dot and its 13 pt name, then its length at the trailing edge, a picked row drawn as the selection is.
+  In Details, the totals' line has 12 pt secondary labels before 15 pt medium figures, 22 pt between pairs; class rows are 26 pt with an 8 pt dot, a 13 pt name, a 96 pt by 5 pt bar in the class's colour at 85 % over a track at 5 %, and a 64 pt column for its time.
+  The calendar columns have a 38 pt hour gutter of 10 pt tertiary labels, 20 pt of day labels in 10.5 pt, and about 240 pt of hours, 12 to 40 pt an hour; its hour lines are one device pixel in primary at 9 %, today's column primary at 4 %.
+  A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
   The `Add Time…` row is a session row's 30 pt, an 11 pt medium plus centred on the checkboxes' column and its words in 13 pt, both secondary, primary while hovered.
-- Quick start card: a panel 12 pt in from the window's edges and top, as the section headers are, with 14 pt of padding, a 10 pt radius, a fill of primary at 3 % and a hairline border at the separator's 5.5 %.
-  Its rows are centred, 8 pt apart: chips 22 pt high with a 6 pt radius, 9 pt either side of 12 pt words, 6 pt apart, a hairline border of primary at 12 %, picked by a fill of primary at 9 % and semibold primary words, never by colour, hovered at 4.5 %; a class's chip leads with its tag's 7 pt dot, grey for No class, and gives way at 170 pt.
-  The lengths follow the mode's chips 14 pt on, and wrap to a row of their own, together with their 58 pt field, when they do not fit; the field's border turns accent while it holds the keyboard, as the capture field's does.
-  The digits are 52 pt light with every digit the same width, primary when ready, accent while running, secondary on a break and at `Done`; a 16 pt line under them says `Done` in 12 pt semibold or `On a break · 5:10` in 12 pt, both secondary; then the system's large buttons, at least 92 pt wide and 10 pt apart, Start and Resume prominent, Pause and Stop bordered.
-  While a run goes on, the chips give way to one line, the class's 8 pt dot, its name in 13 pt semibold and its kind and mode in secondary.
-- Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, a segmented Study and Homework, and stepper date and time fields.
+- Clock: 22 pt above and below, centred, over a hairline at the separator's 5.5 % inset as the rows' are; 16 pt between the controls, the digits and the button, and 14 pt before the line of keys.
+  The class button and the length stepper share one bezel, 22 pt high as the segmented switch between them, with a 6 pt radius, white over a hairline at 16 % black in light and #3a3a3d over 13 % white in dark, and the faintest shadow; the class button has 11 pt before its 13 pt name and ends 4 pt after a 16 pt accent square holding a white 8.5 pt bold double chevron, 8 pt after the name; the stepper is a 10 pt semibold `-` and `+` in secondary, primary when hovered, 24 pt wide either side of an 86 pt value in 13 pt, its border the accent while it is typed in; controls are 10 pt apart, and 8 pt between their rows when they wrap.
+  The digits are 64 pt light with every digit the same width, primary when ready, accent while running, secondary at `Done`.
+  The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt secondary keys under it, its `Done` semibold primary.
+  While a run goes on, the controls give way to one 22 pt line, the class's name in 13 pt semibold and its mode in secondary.
+- Class picker: a popover 260 pt wide with 6 pt of padding; a 26 pt find field on the text background with a 6 pt radius and an accent border, 6 pt above the rows; rows 26 pt high, a 12 pt column for an accent tick, the name in 13 pt and this week's time in 11.5 pt secondary tabular figures at the trailing edge, the highlighted row filled with the accent in a 5 pt radius with white words.
+- Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, and stepper date and time fields.
   Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
 - Row height 34 pt.
   Selection is a 5 pt rounded rect in accent at 9 % opacity, shown and hidden at once, never faded, while it moves with its row.
@@ -902,8 +916,9 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown and marks the running timer, in the menu bar, in a page's header, in the Study view's running clock and in the quick start card's digits while they run), red for a time that has already passed today or a missed deadline, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, and in the Study view each class's dot and its blocks in the week graphic, and the quick start card's class dots).
-  Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's; Homework is told from Study by hatching, never by a colour, and the bar of Homework against Study is grey.
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown, marks the running timer, in the menu bar, in a page's header, in the Study view's running session and in the clock's digits while they run, and fills the clock's Start, its pop-up mark and the picker's highlighted row), red for a time that has already passed today or a missed deadline and for the clock's Stop, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, and in the Study view each class's dot, its swatch and its blocks).
+  The clock itself carries no tag colour.
+  Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's.
   Nothing else is ever coloured.
 
 A ticked-off row fades out where it is over 0.25 s, `easeOut`, whole, its hairline with it, while the rows below wait; once it is drawn at about 4 % they close up over its place in 0.2 s, so nothing is ever seen sliding over it and nothing piles up below; a ticked-off subtask's row does the same under its task (see [Ticking off](#ticking-off)).

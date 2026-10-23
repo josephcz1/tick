@@ -319,15 +319,15 @@ final class PerformanceBudgetTests: XCTestCase {
         let store = Fixtures.store()
         for index in 0..<4_997 {
             let start = Fixtures.now.addingTimeInterval(Double(index - 5_000) * 3_600)
-            store.upsertSession(StudySession(kind: .study, startedAt: start, endedAt: start.addingTimeInterval(1_800),
+            store.upsertSession(StudySession(startedAt: start, endedAt: start.addingTimeInterval(1_800),
                                              createdAt: start, updatedAt: start, timedHere: index.isMultiple(of: 2)))
         }
         // Two running here, the newest the one, and a newer one the other Mac is timing.
-        let older = StudySession(kind: .study, startedAt: Fixtures.now.addingTimeInterval(-600), createdAt: Fixtures.now,
+        let older = StudySession(startedAt: Fixtures.now.addingTimeInterval(-600), createdAt: Fixtures.now,
                                  updatedAt: Fixtures.now, timedHere: true)
-        let newest = StudySession(kind: .homework, startedAt: Fixtures.now.addingTimeInterval(-300), createdAt: Fixtures.now,
+        let newest = StudySession(startedAt: Fixtures.now.addingTimeInterval(-300), createdAt: Fixtures.now,
                                   updatedAt: Fixtures.now, timedHere: true)
-        let elsewhere = StudySession(kind: .study, startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
+        let elsewhere = StudySession(startedAt: Fixtures.now, createdAt: Fixtures.now, updatedAt: Fixtures.now)
         for session in [older, newest, elsewhere] {
             store.upsertSession(session)
         }
@@ -347,7 +347,7 @@ final class PerformanceBudgetTests: XCTestCase {
     // MARK: - The Study view at 5,000 sessions
 
     /// Five thousand sessions, seven a day back from today for about two years, in twenty
-    /// classes and none, both kinds, the latest of each day running past midnight, and one
+    /// classes and none, the latest of each day running past midnight, and one
     /// running now: far more than anyone times.
     private func studySeeds() -> TaskStore {
         let store = Fixtures.store()
@@ -356,11 +356,11 @@ final class PerformanceBudgetTests: XCTestCase {
             let day = index / hours.count
             let start = Fixtures.date(2026, 9, 21).addingTimeInterval(Double(-day) * 86_400 + hours[index % hours.count] * 3_600)
             let tag = index % 21 == 0 ? nil : "course\(index % 21)"
-            store.upsertSession(StudySession(pageTag: tag, kind: index.isMultiple(of: 3) ? .homework : .study, startedAt: start,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start,
                                              endedAt: start.addingTimeInterval(Double(25 + index % 70) * 60), createdAt: start,
                                              updatedAt: start, timedHere: true))
         }
-        store.upsertSession(StudySession(pageTag: "course1", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-1_800),
+        store.upsertSession(StudySession(pageTag: "course1", startedAt: Fixtures.now.addingTimeInterval(-1_800),
                                          createdAt: Fixtures.now, updatedAt: Fixtures.now, timedHere: true))
         XCTAssertEqual(store.sessions.count, 5_000)
         return store
@@ -379,7 +379,7 @@ final class PerformanceBudgetTests: XCTestCase {
     }
 
     /// Done means 7: everything the Study view reads at 5,000 sessions - its four totals,
-    /// time by class and by kind, a page's week, and the selected day's sessions - is a few
+    /// time by class, a page's week, and the selected day's sessions - is a few
     /// walks of the sessions with a handful of comparisons each, never a calendar call per
     /// session.
     /// It costs about 0.4 sorts of the sessions; held under 1.5.
@@ -393,8 +393,6 @@ final class PerformanceBudgetTests: XCTestCase {
             totals = store.studyTotals()
             classes = store.studyTimeByClass(in: .allTime).count
             _ = store.studyTimeByClass(in: week)
-            _ = store.studyTimeByKind(in: .allTime)
-            _ = store.studyTimeByKind(in: week)
             _ = store.studyTime(ofPage: "course1", in: week)
             day = store.studySessions(on: Fixtures.now).count
         }
@@ -412,7 +410,7 @@ final class PerformanceBudgetTests: XCTestCase {
         var week: StudyWeek?
         let cost = costInSessionSorts(of: store) { week = store.studyWeek(containing: Fixtures.now) }
         XCTAssertEqual(week?.days.count, 7)
-        XCTAssertEqual(week?.hours, Optional(0..<24))
+        XCTAssertEqual(week?.hours, 6...25, "6 AM to the 1 AM a session past midnight reaches")
         XCTAssertLessThan(cost.sorts, 0.5, "the week graphic took \(cost.elapsed), \(cost.sorts) sorts")
     }
 

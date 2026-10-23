@@ -51,6 +51,14 @@ public enum Migrations {
     /// `v2_sync` came before Tick took backups, and only added empty tables.
     static let backedUpMigrations = [pagesMigration, sessionsMigration]
 
+    /// `true` when `db` holds a `study_session` table with a `kind` column, as an earlier,
+    /// unreleased build of this branch wrote it before a session's kind was removed and
+    /// `v4_sessions` edited in place. Reads only.
+    static func hasStaleStudySessions(_ db: GRDB.Database) throws -> Bool {
+        guard try db.tableExists(sessionTableName) else { return false }
+        return try db.columns(in: sessionTableName).contains { $0.name == "kind" }
+    }
+
     /// The index over open tasks by due date.
     static let openByDueIndexName = "task_open_by_due"
 
@@ -180,7 +188,6 @@ public enum Migrations {
                 CREATE TABLE \(sessionTableName) (
                     id         TEXT    PRIMARY KEY NOT NULL,
                     page_tag   TEXT,
-                    kind       TEXT    NOT NULL,
                     started_at REAL    NOT NULL,
                     ended_at   REAL,
                     created_at REAL    NOT NULL,

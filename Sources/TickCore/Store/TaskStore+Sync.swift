@@ -239,7 +239,7 @@ extension TaskStore {
     ///
     /// The session this Mac's timer runs keeps its start when the clock follow has moved
     /// it here and not sent it yet (``followClockSetting()``), as long as no newer interval
-    /// for it came with these changes: a change of its class or kind leaves the start this
+    /// for it came with these changes: a change of its class leaves the start this
     /// Mac keeps, while the other Mac's start or end, such as its Set End, wins whole.
     ///
     /// - Parameter newIntervals: The sessions among `ids` whose interval the merged state

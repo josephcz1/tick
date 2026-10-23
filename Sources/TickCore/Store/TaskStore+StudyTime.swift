@@ -28,17 +28,12 @@ extension TaskStore {
         StudyTime.byClass(of: sessions.values, in: period, now: now, calendar: calendar)
     }
 
-    /// Homework against Study inside `period`.
-    public func studyTimeByKind(in period: StudyPeriod) -> KindTime {
-        StudyTime.byKind(of: sessions.values, in: period, now: now, calendar: calendar)
-    }
-
     /// The sessions with time in the day holding `day`, newest first.
     public func studySessions(on day: Date) -> [StudySession] {
         StudyTime.sessions(of: sessions.values, on: day, now: now, calendar: calendar)
     }
 
-    /// The week graphic's layout for the week holding `date`.
+    /// The week's lines and calendar columns for the week holding `date`.
     public func studyWeek(containing date: Date) -> StudyWeek {
         StudyWeek(of: sessions.values, containing: date, now: now, calendar: calendar)
     }

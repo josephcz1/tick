@@ -7,8 +7,8 @@ import Foundation
 ///  "task":"6F9A…","v":3,"value":"buy milk","wall":1791234567123}
 /// {"count":0,"device":"9f2c…","field":"title","gen":"4b1e…","op":"set","page":"school",
 ///  "seq":18,"subject":"page","v":3,"value":"School","wall":1791234567456}
-/// {"count":0,"device":"9f2c…","field":"kind","gen":"4b1e…","op":"set","seq":19,
-///  "session":"3C1D…","subject":"session","v":3,"value":"homework","wall":1791234567789}
+/// {"count":0,"device":"9f2c…","field":"page","gen":"4b1e…","op":"set","seq":19,
+///  "session":"3C1D…","subject":"session","v":3,"value":"history","wall":1791234567789}
 /// ```
 ///
 /// A line with no `subject` is about a task, named by `task`; format 1 wrote only those.

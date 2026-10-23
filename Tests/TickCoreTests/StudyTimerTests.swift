@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import TickCore
 
-/// The study timer: Start, Pause, Resume and Stop, each one undo step; a break that keeps
-/// the class and kind for Resume, counts for nothing, survives a relaunch and is this
-/// Mac's alone; a timer that never pauses or stops by itself; and a running session that
-/// keeps its true length when the Mac's clock is set. Every clock is injected; nothing
+/// The study timer: Start and Stop, each one undo step; Stop ends the run and the next
+/// Start makes a new session, with no break to resume, before or after a relaunch; a timer
+/// that never stops by itself; and a running session that keeps its true length when the
+/// Mac's clock is set. Every clock is injected; nothing
 /// waits for real time to pass.
 @MainActor
 final class StudyTimerTests: XCTestCase {
@@ -19,7 +19,7 @@ final class StudyTimerTests: XCTestCase {
     private func makeStore(
         clock: FixedClock = Fixtures.clock,
         database: TaskDatabase? = nil,
-        session: RememberedSession? = nil
+        session: (any SessionState)? = nil
     ) async throws -> TaskStore {
         let database = try database ?? TaskDatabase.inMemory()
         let store = TaskStore(clock: clock, database: database, writeQueue: WriteQueue(database: database), session: session)
@@ -45,13 +45,12 @@ final class StudyTimerTests: XCTestCase {
 
     // MARK: - Start
 
-    func testStartRunsTheTimerInItsClassAndKind() async throws {
+    func testStartRunsTheTimerInItsClass() async throws {
         let store = try await makeStore()
         XCTAssertEqual(store.studyTimer, .idle)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         XCTAssertEqual(store.studyTimer, .running(started))
         XCTAssertEqual(started.pageTag, "history")
-        XCTAssertEqual(started.kind, .homework)
         XCTAssertEqual(started.startedAt, Fixtures.now)
         XCTAssertEqual(store.undoManager?.undoActionName, "Start Timer")
         store.undo()
@@ -59,255 +58,143 @@ final class StudyTimerTests: XCTestCase {
         XCTAssertEqual(store.sessions, [:])
     }
 
-    // MARK: - Pause and Resume
+    // MARK: - Stop ends the run, Start makes a new session
 
-    func testPauseEndsTheSessionAndResumeStartsANewOneWithTheSameClassAndKind() async throws {
+    /// Joseph: "When it stops it should just stop ... Just simple start and stop and then it
+    /// logs from what time to what time and then for how long." A run is one session.
+    func testStopEndsTheRunAndStartMakesANewSession() async throws {
         let store = try await makeStore()
-        let first = try XCTUnwrap(store.startTimer(page: "history", kind: .homework))
+        let first = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(45))
-        store.pauseTimer()
+        store.stopTimer()
 
-        let pausedAt = Fixtures.now.addingTimeInterval(minutes(45))
-        let onBreak = StudyBreak(pageTag: "history", kind: .homework, since: pausedAt)
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak))
+        let stoppedAt = Fixtures.now.addingTimeInterval(minutes(45))
+        XCTAssertEqual(store.studyTimer, .idle, "Stop ends the run: nothing is left to resume")
         XCTAssertNil(store.runningSession)
-        XCTAssertEqual(store.sessions[first.id]?.endedAt, pausedAt, "Pause ends the session")
-        XCTAssertEqual(store.undoManager?.undoActionName, "Pause Timer")
+        XCTAssertNil(store.currentStudyRun)
+        XCTAssertEqual(store.sessions[first.id]?.startedAt, Fixtures.now)
+        XCTAssertEqual(store.sessions[first.id]?.endedAt, stoppedAt, "logged from when to when")
+        XCTAssertEqual(store.sessions[first.id]?.length(now: store.now), minutes(45), "and for how long")
+        XCTAssertEqual(store.undoManager?.undoActionName, "Stop Timer")
 
         advance(store, by: minutes(15))
-        let second = try XCTUnwrap(store.resumeTimer())
+        let second = try XCTUnwrap(store.startTimer(page: "history"))
         XCTAssertNotEqual(second.id, first.id, "a new session")
-        XCTAssertEqual(second.pageTag, "history")
-        XCTAssertEqual(second.kind, .homework)
-        XCTAssertEqual(second.startedAt, pausedAt.addingTimeInterval(minutes(15)))
+        XCTAssertEqual(second.startedAt, stoppedAt.addingTimeInterval(minutes(15)))
         XCTAssertEqual(store.studyTimer, .running(second))
-        XCTAssertNil(store.studyBreak)
-        XCTAssertEqual(store.undoManager?.undoActionName, "Resume Timer")
+        XCTAssertEqual(store.currentStudyRun?.sessionID, second.id, "the run is the new session alone")
+        XCTAssertEqual(store.timeWorked(in: try XCTUnwrap(store.currentStudyRun)), 0, "counting from nothing")
+        XCTAssertEqual(store.sessions[first.id]?.endedAt, stoppedAt, "the first session is left as it was")
+        XCTAssertEqual(store.sessions.count, 2)
+
+        advance(store, by: minutes(10))
+        XCTAssertEqual(store.studyTime(in: today), minutes(55), "the time between the two counts for nothing")
 
         // Each is one undo step.
         store.undo()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak), "back on the same break")
+        XCTAssertEqual(store.studyTimer, .idle)
         XCTAssertNil(store.sessions[second.id])
         store.undo()
         XCTAssertEqual(store.studyTimer, .running(first), "running again, from its own start")
-        XCTAssertNil(store.studyBreak)
         store.redo()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak))
+        XCTAssertEqual(store.studyTimer, .idle)
         store.redo()
         XCTAssertEqual(store.runningSession?.id, second.id)
-        XCTAssertNil(store.studyBreak)
     }
 
-    func testABreakCountsForNothing() async throws {
+    func testStopWithinSecondsDiscardsTheSession() async throws {
         let store = try await makeStore()
-        store.startTimer(page: "history", kind: .study)
-        advance(store, by: minutes(45))
-        store.pauseTimer()
-        XCTAssertEqual(store.studyTime(in: today), minutes(45))
-
-        advance(store, by: minutes(10))
-        XCTAssertEqual(store.studyTime(in: today), minutes(45), "the break adds nothing as it goes on")
-        advance(store, by: minutes(5))
-        store.resumeTimer()
-        advance(store, by: minutes(10))
-        XCTAssertEqual(store.studyTime(in: today), minutes(55), "the running session counts live")
-        advance(store, by: minutes(20))
-        store.stopTimer()
-
-        XCTAssertEqual(store.sessions.count, 2)
-        XCTAssertEqual(store.studyTime(in: today), minutes(75), "45 + 30, not the 90 on the clock")
-        XCTAssertEqual(store.studyTotals().allTime, minutes(75))
-    }
-
-    func testPausingWithinSecondsDiscardsTheSessionAndStillBreaks() async throws {
-        let store = try await makeStore()
-        store.startTimer(page: "math", kind: .study)
+        store.startTimer(page: "math")
         advance(store, by: 10)
-        store.pauseTimer()
+        store.stopTimer()
         XCTAssertEqual(store.sessions, [:], "a mis-click leaves no trace")
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "math", kind: .study, since: Fixtures.now.addingTimeInterval(10))))
-        let resumed = try XCTUnwrap(store.resumeTimer())
-        XCTAssertEqual(resumed.pageTag, "math")
+        XCTAssertEqual(store.studyTimer, .idle)
     }
 
-    // MARK: - Stop
-
-    func testStopEndsTheSessionOrTheBreakAndGoesIdle() async throws {
+    func testStopEndsTheSessionAndGoesIdle() async throws {
         let store = try await makeStore()
-        let running = try XCTUnwrap(store.startTimer(page: nil, kind: .study))
+        let running = try XCTUnwrap(store.startTimer(page: nil))
         advance(store, by: minutes(30))
         store.stopTimer()
         XCTAssertEqual(store.studyTimer, .idle)
         XCTAssertEqual(store.sessions[running.id]?.endedAt, Fixtures.now.addingTimeInterval(minutes(30)))
         XCTAssertEqual(store.undoManager?.undoActionName, "Stop Timer")
 
-        store.startTimer(page: "history", kind: .homework)
-        advance(store, by: minutes(30))
-        store.pauseTimer()
-        let onBreak = try XCTUnwrap(store.studyBreak)
-        advance(store, by: minutes(5))
-        store.stopTimer()
-        XCTAssertEqual(store.studyTimer, .idle, "Stop from a break clears it")
-        XCTAssertNil(store.resumeTimer(), "nothing to resume")
-        XCTAssertEqual(store.undoManager?.undoActionName, "Stop Timer")
-        store.undo()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak))
-        store.redo()
-        XCTAssertEqual(store.studyTimer, .idle)
-
         let sessions = store.sessions
         store.stopTimer()
         XCTAssertEqual(store.sessions, sessions, "Stop while idle does nothing")
         store.undo()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak), "and records nothing: the undo is still the last Stop's")
+        XCTAssertEqual(store.studyTimer, .running(running), "and records nothing: the undo is still the last Stop's")
     }
 
-    func testEachIntentDoesNothingWhereTheTimerCannotTakeIt() async throws {
+    func testStopDoesNothingWhileIdle() async throws {
         let store = try await makeStore()
-        store.pauseTimer()
-        XCTAssertNil(store.resumeTimer())
+        store.stopTimer()
         XCTAssertEqual(store.studyTimer, .idle)
+        XCTAssertEqual(store.sessions, [:])
         XCTAssertNil(store.undoManager?.undoActionName.nilIfEmpty, "nothing recorded while idle")
-
-        let running = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
-        XCTAssertNil(store.resumeTimer(), "Resume while running")
-        XCTAssertEqual(store.studyTimer, .running(running))
-
-        advance(store, by: minutes(40))
-        store.pauseTimer()
-        let onBreak = try XCTUnwrap(store.studyBreak)
-        advance(store, by: minutes(1))
-        store.pauseTimer()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak), "Pause on a break")
-        XCTAssertEqual(store.sessions.count, 1)
     }
 
-    func testStartOnABreakStartsAfreshAndEndsTheBreakInOneStep() async throws {
+    func testStartWhileRunningEndsTheRunningSessionInOneStep() async throws {
         let store = try await makeStore()
-        store.startTimer(page: "history", kind: .study)
+        let history = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(40))
-        store.pauseTimer()
-        let onBreak = try XCTUnwrap(store.studyBreak)
-        advance(store, by: minutes(5))
-        let math = try XCTUnwrap(store.startTimer(page: "math", kind: .homework))
+        let math = try XCTUnwrap(store.startTimer(page: "math"))
         XCTAssertEqual(store.studyTimer, .running(math))
-        XCTAssertNil(store.studyBreak)
+        XCTAssertEqual(store.sessions[history.id]?.endedAt, math.startedAt)
         store.undo()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak))
+        XCTAssertEqual(store.studyTimer, .running(history))
         XCTAssertNil(store.sessions[math.id])
     }
 
-    /// Should a crash keep a break beside a running session, the running one is what shows,
-    /// and the break never comes back once the session ends.
-    func testARunningSessionWinsOverABreakLeftBesideIt() async throws {
-        let remembered = RememberedSession()
-        remembered.studyBreak = StudyBreak(pageTag: "math", kind: .study, since: Fixtures.now.addingTimeInterval(-60))
+    func testNothingStopsBeforeTheSavedSessionsHaveLoaded() async throws {
         let database = try TaskDatabase.inMemory()
-        let running = StudySession(pageTag: "history", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-3_600),
+        let running = StudySession(pageTag: "history", startedAt: Fixtures.now.addingTimeInterval(-3_600),
                                    createdAt: Fixtures.now, updatedAt: Fixtures.now, timedHere: true)
         try database.apply([.upsertSession(running, .local)])
-        let store = try await makeStore(database: database, session: remembered)
-        XCTAssertEqual(store.studyTimer, .running(running))
+        let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database), session: RememberedSession())
+        store.stopTimer()
+        try await store.load()
+        XCTAssertEqual(store.studyTimer, .running(running), "Stop waited for the running session to be in sight")
         store.stopTimer()
         XCTAssertEqual(store.studyTimer, .idle)
-        XCTAssertNil(remembered.studyBreak)
+        XCTAssertEqual(store.sessions[running.id]?.endedAt, Fixtures.now)
     }
 
-    func testNothingStopsOrPausesBeforeTheSavedSessionsHaveLoaded() async throws {
-        let remembered = RememberedSession()
-        let onBreak = StudyBreak(pageTag: "math", kind: .study, since: Fixtures.now.addingTimeInterval(-600))
-        remembered.studyBreak = onBreak
-        let database = try TaskDatabase.inMemory()
-        let running = StudySession(pageTag: "history", kind: .study, startedAt: Fixtures.now.addingTimeInterval(-3_600),
-                                   createdAt: Fixtures.now, updatedAt: Fixtures.now, timedHere: true)
-        try database.apply([.upsertSession(running, .local)])
-        let store = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database), session: remembered)
-        store.stopTimer()
-        store.pauseTimer()
-        XCTAssertEqual(store.studyBreak, onBreak, "the break is not cleared while the running session is out of sight")
-        try await store.load()
-        XCTAssertEqual(store.studyTimer, .running(running))
-        store.pauseTimer()
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: Fixtures.now)))
-    }
+    // MARK: - No break survives a relaunch
 
-    // MARK: - The break survives a relaunch, and is this Mac's alone
-
-    func testABreakSurvivesARelaunch() async throws {
-        let remembered = RememberedSession()
-        let database = try TaskDatabase.inMemory()
-        var store = try await makeStore(database: database, session: remembered)
-        store.startTimer(page: "history", kind: .homework)
-        advance(store, by: minutes(50))
-        store.pauseTimer()
-        let onBreak = try XCTUnwrap(store.studyBreak)
-        XCTAssertEqual(remembered.studyBreak, onBreak, "written through as it begins")
-        try await store.flush()
-
-        // Tick quits and opens again, later.
-        let later = Fixtures.clock.advanced(by: minutes(70))
-        store = TaskStore(clock: later, database: database, writeQueue: WriteQueue(database: database), session: remembered)
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak))
-        try await store.load()
-        XCTAssertEqual(store.studyTimer, .onBreak(onBreak), "still on the same break, from the same moment")
-        XCTAssertEqual(onBreak.length(now: store.now), minutes(20))
-        let resumed = try XCTUnwrap(store.resumeTimer())
-        XCTAssertEqual(resumed.pageTag, "history")
-        XCTAssertEqual(resumed.kind, .homework)
-        XCTAssertNil(remembered.studyBreak)
-    }
-
-    func testTheBreakIsRememberedInUserDefaults() throws {
-        let suite = "tick.tests.studyBreak.\(UUID().uuidString)"
+    /// An earlier build of this branch kept a break, `tick.studyBreak`, and a run of several
+    /// sessions, `tick.studyRun`, in the defaults. This build reads neither: Tick opens
+    /// idle, with nothing to resume, and the next Start is a session of its own.
+    func testNoBreakSurvivesARelaunch() async throws {
+        let suite = "tick.tests.noBreak.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let onBreak = StudyBreak(pageTag: nil, kind: .study, since: Date(timeIntervalSinceReferenceDate: 812_345_678.25))
+        let earlier = UUID()
+        defaults.set(Data(#"{"pageTag":"history","kind":"homework","since":812345678.25}"#.utf8), forKey: "tick.studyBreak")
+        defaults.set(Data(#"{"countdown":2700,"sessionIDs":["\#(earlier.uuidString)"],"isDone":false}"#.utf8), forKey: "tick.studyRun")
 
-        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyBreak)
-        UserDefaultsSessionState(defaults: defaults).studyBreak = onBreak
-        XCTAssertEqual(UserDefaultsSessionState(defaults: defaults).studyBreak, onBreak)
-        UserDefaultsSessionState(defaults: defaults).studyBreak = nil
-        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyBreak)
+        let store = try await makeStore(session: UserDefaultsSessionState(defaults: defaults))
+        XCTAssertEqual(store.studyTimer, .idle, "no break to resume")
+        XCTAssertNil(store.currentStudyRun, "and no run left over")
 
-        defaults.set(Data("not a break".utf8), forKey: "tick.studyBreak")
-        XCTAssertNil(UserDefaultsSessionState(defaults: defaults).studyBreak, "unreadable reads as no break")
-    }
-
-    func testABreakIsThisMacsAlone() async throws {
-        let macs = try await TwoMacs.make()
-        let history = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
-        macs.a.advance(by: minutes(40))
-        macs.a.store.pauseTimer()
-        try await macs.sync()
-
-        XCTAssertEqual(macs.b.store.sessions[history.id]?.endedAt, Fixtures.now.addingTimeInterval(minutes(40)), "the session syncs")
-        XCTAssertEqual(macs.b.store.studyTimer, .idle, "the break does not")
-        XCTAssertNil(macs.b.store.resumeTimer())
-
-        // The other Mac timing its own work leaves this Mac's break as it is.
-        let math = try XCTUnwrap(macs.b.store.startTimer(page: "math", kind: .homework))
-        try await macs.sync()
-        XCTAssertTrue(macs.a.store.sessions[math.id]?.isRunning ?? false)
-        guard case .onBreak = macs.a.store.studyTimer else { return XCTFail("A is still on its break") }
-        XCTAssertEqual(macs.b.store.studyTimer, .running(math))
+        let started = try XCTUnwrap(store.startTimer(page: "math"))
+        XCTAssertEqual(store.studyTimer, .running(started))
+        XCTAssertEqual(store.currentStudyRun, StudyRun(sessionID: started.id), "a stopwatch of its own")
+        XCTAssertEqual(store.sessions.count, 1)
     }
 
     // MARK: - Never by itself
 
-    func testTheTimerNeverPausesOrStopsByItself() async throws {
+    func testTheTimerNeverStopsByItself() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         // The Mac sleeps through the night and wakes, crossing midnight: the wake and the
         // new day both ask for the roll.
         advance(store, by: 30 * 3_600)
         store.rollDayForwardIfNeeded()
         XCTAssertEqual(store.studyTimer, .running(started), "running from the same start")
         XCTAssertEqual(store.runningSession?.length(now: store.now), 30 * 3_600, "sleep counts")
-
-        store.pauseTimer()
-        advance(store, by: 3 * 24 * 3_600)
-        store.rollDayForwardIfNeeded()
-        guard case .onBreak = store.studyTimer else { return XCTFail("a break never ends by itself") }
     }
 
     // MARK: - The clock being set
@@ -316,7 +203,7 @@ final class StudyTimerTests: XCTestCase {
     /// used to have Stop discard it as shorter than 30 seconds.
     func testAClockSetBackPastTheStartKeepsTheTimeThatReallyPassed() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(45))
         setTime(store, by: -2 * 3_600)
         XCTAssertLessThan(store.now, started.startedAt, "the clock now reads before the start")
@@ -334,7 +221,7 @@ final class StudyTimerTests: XCTestCase {
 
     func testTheRunningSessionFollowsTheClockAsSoonAsItIsSet() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(45))
         setTime(store, by: -3_600)
         // The app hears the clock change and asks for the roll.
@@ -352,7 +239,7 @@ final class StudyTimerTests: XCTestCase {
 
     func testAClockSetForwardAddsNoTime() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(45))
         setTime(store, by: 24 * 3_600)
         advance(store, by: minutes(10))
@@ -362,7 +249,7 @@ final class StudyTimerTests: XCTestCase {
 
     func testAClockSetBackAndForwardAgainLeavesTheSessionWhereItWas() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(20))
         setTime(store, by: -24 * 3_600)
         store.rollDayForwardIfNeeded()
@@ -381,7 +268,7 @@ final class StudyTimerTests: XCTestCase {
     func testDSTAndATimezoneHopAreNotTheClockBeingSet() async throws {
         let spring = FixedClock(now: Fixtures.date(2026, 3, 8, 1, 30), calendar: Fixtures.calendar)
         let store = try await makeStore(clock: spring)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: 3_600)
         store.rollDayForwardIfNeeded()
         XCTAssertEqual(store.runningSession?.startedAt, started.startedAt, "1:30 to 3:30 on the clock is one hour")
@@ -398,24 +285,13 @@ final class StudyTimerTests: XCTestCase {
         XCTAssertEqual(store.sessions[started.id]?.length(now: store.now), 3_600 + 600)
     }
 
-    func testABreakFollowsTheClockToo() async throws {
-        let store = try await makeStore()
-        store.startTimer(page: "history", kind: .study)
-        advance(store, by: minutes(45))
-        store.pauseTimer()
-        advance(store, by: minutes(5))
-        setTime(store, by: -3_600)
-        store.rollDayForwardIfNeeded()
-        XCTAssertEqual(store.studyBreak?.length(now: store.now), minutes(5))
-    }
-
     /// The clock changed while Tick was not running, so no reading saw it: only a start
     /// after now gives it away. The session keeps what it had run when Tick was last seen.
     func testAClockSetBackPastTheStartWhileTickWasAwayKeepsTheTimeSeenBefore() async throws {
         let remembered = RememberedSession()
         let database = try TaskDatabase.inMemory()
         var store = try await makeStore(database: database, session: remembered)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(30))
         store.markSeen()
         try await store.flush()
@@ -439,7 +315,7 @@ final class StudyTimerTests: XCTestCase {
     /// or more away from the time that passed is the clock being set.
     func testAClockWobbleOfASecondLeavesTheStartAndTwoSecondsMoveIt() async throws {
         let store = try await makeStore()
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         advance(store, by: minutes(10))
         setTime(store, by: -1)
         store.rollDayForwardIfNeeded()
@@ -460,9 +336,9 @@ final class StudyTimerTests: XCTestCase {
     /// Mac's timer runs, never the one the other Mac is timing, which that Mac follows.
     func testTheFollowLeavesASessionTheOtherMacIsTimingAlone() async throws {
         let macs = try await TwoMacs.make()
-        let theirs = try XCTUnwrap(macs.b.store.startTimer(page: "math", kind: .homework))
+        let theirs = try XCTUnwrap(macs.b.store.startTimer(page: "math"))
         try await macs.sync()
-        let ours = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+        let ours = try XCTUnwrap(macs.a.store.startTimer(page: "history"))
         XCTAssertTrue(macs.a.store.sessions[theirs.id]?.isRunning ?? false, "B's session runs on A too")
 
         macs.a.advance(by: minutes(30))
@@ -484,7 +360,7 @@ final class StudyTimerTests: XCTestCase {
         let remembered = RememberedSession()
         let database = try TaskDatabase.inMemory()
         var store = try await makeStore(database: database, session: remembered)
-        let started = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(store.startTimer(page: "history"))
         let writesBefore = remembered.timerSeenWrites
         // The menu bar's clock ticks once a second for a minute and a half.
         for _ in 0..<90 {
@@ -511,11 +387,11 @@ final class StudyTimerTests: XCTestCase {
         let store = try await makeStore(session: remembered)
         store.noteTimerSeen()
         XCTAssertNil(remembered.timerSeen, "nothing runs, so nothing is seen")
-        let first = try XCTUnwrap(store.startTimer(page: "history", kind: .study))
+        let first = try XCTUnwrap(store.startTimer(page: "history"))
         store.noteTimerSeen()
         XCTAssertEqual(remembered.timerSeen?.sessionID, first.id)
         advance(store, by: 10)
-        let second = try XCTUnwrap(store.startTimer(page: "math", kind: .study))
+        let second = try XCTUnwrap(store.startTimer(page: "math"))
         store.noteTimerSeen()
         XCTAssertEqual(remembered.timerSeen, TimerSeen(sessionID: second.id, at: store.now), "a new session is seen at once")
         setTime(store, by: -3_600)
@@ -563,7 +439,7 @@ final class StudyTimerTests: XCTestCase {
     /// the other Mac shows the start it heard until the Stop, which carries the moved one.
     func testTheMovedStartReachesTheOtherMacWithTheStop() async throws {
         let macs = try await TwoMacs.make()
-        let started = try XCTUnwrap(macs.a.store.startTimer(page: "history", kind: .study))
+        let started = try XCTUnwrap(macs.a.store.startTimer(page: "history"))
         macs.a.advance(by: minutes(30))
         guard let clock = macs.a.store.clock as? FixedClock else { return XCTFail("a fixed clock") }
         macs.a.store.clock = clock.settingTime(by: -3_600)

@@ -135,10 +135,10 @@ extension SessionRecord {
     }
 
     /// The session with every field this record holds, deleted or not; a field it lacks
-    /// keeps a placeholder: no class, Study, and `updatedAt` for its dates.
+    /// keeps a placeholder: no class, and `updatedAt` for its dates.
     public func session(id: UUID, updatedAt: Date, timedHere: Bool) -> StudySession {
         var session = StudySession(
-            id: id, kind: .study, startedAt: updatedAt, createdAt: updatedAt, updatedAt: updatedAt, timedHere: timedHere)
+            id: id, startedAt: updatedAt, createdAt: updatedAt, updatedAt: updatedAt, timedHere: timedHere)
         for (field, stamped) in fields {
             field.assign(stamped.value, to: &session)
         }

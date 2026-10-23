@@ -315,8 +315,6 @@ struct MergeHistory {
         switch field {
         case .page:
             return Bool.random(using: &random) ? .null : .text(classes[Int.random(in: 0..<classes.count, using: &random)])
-        case .kind:
-            return .text(StudySession.Kind.allCases[Int.random(in: 0..<StudySession.Kind.allCases.count, using: &random)].rawValue)
         case .endedAt:
             // Running, or ended.
             return Bool.random(using: &random) ? .null : someDate(using: &random)

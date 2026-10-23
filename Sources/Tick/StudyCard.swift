@@ -1,33 +1,54 @@
 import Foundation
 import TickCore
 
-// MARK: - What the card shows
+// MARK: - What the clock shows
 
-/// The quick start card's face: which of its four looks it has, and its large digits.
+/// The Study view's clock: which of its three looks it has, and its large digits.
 ///
 /// Worked out from the timer, the run and the remembered setup alone, so a test reads what
-/// the card shows without drawing it.
+/// the clock shows without drawing it.
 struct StudyCardFace: Equatable {
     enum Phase: Equatable {
-        /// Nothing runs: the setup's chips, the digits ready, and Start.
+        /// Nothing runs: the class picker, the switch, the digits ready, and Start.
         case ready
-        /// A session runs: the setup as text, the digits counting, Pause and Stop.
+        /// A session runs: the setup as one line of text, the digits counting, and Stop.
         case running
-        /// On a break: the setup as text, the digits held, Resume and Stop.
-        case onBreak
-        /// A timer reached zero: `Done` at `0:00:00`, with the chips and Start for the next.
+        /// A timer reached zero: `Done` at `0:00:00`, with the setup and Start for the next.
         case done
     }
 
     var phase: Phase
 
-    /// The run's clock, hours, minutes and seconds: the stopwatch's total across breaks,
-    /// a countdown's time left, or, ready, `0:00:00` for the stopwatch and the length for
+    /// The run's clock, hours, minutes and seconds: the stopwatch's time, a countdown's
+    /// time left, or, ready, `0:00:00` for the stopwatch and the length for
     /// a timer.
     var digits: String
 
-    /// `true` while the setup can change: nothing runs, and no break waits.
+    /// `true` while the setup can change: nothing runs.
     var takesChoices: Bool { phase == .ready || phase == .done }
+}
+
+/// A class the clock offers: a page's tag and name, or No class, with this week's time.
+struct StudyClassChoice: Equatable, Identifiable {
+    /// The page's tag, or `nil` for No class.
+    let tag: String?
+    let name: String
+    /// This week's time on the class, Monday to Sunday, the running session up to now.
+    let week: TimeInterval
+
+    var id: String { tag ?? "" }
+
+    static let noClassName = "No class"
+
+    /// `choices` whose name or tag holds `query` anywhere, ignoring case and the spaces
+    /// around it, in their order; all of them for an empty query.
+    static func matching(_ query: String, in choices: [StudyClassChoice]) -> [StudyClassChoice] {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return choices }
+        return choices.filter {
+            $0.name.localizedCaseInsensitiveContains(words) || ($0.tag?.localizedCaseInsensitiveContains(words) ?? false)
+        }
+    }
 }
 
 extension AppController {
@@ -62,7 +83,6 @@ extension AppController {
     var studyCardPhase: StudyCardFace.Phase {
         switch store.studyTimer {
         case .running: .running
-        case .onBreak: .onBreak
         case .idle: store.studyRun?.isDone == true ? .done : .ready
         }
     }
@@ -77,7 +97,7 @@ extension AppController {
             return StudyCardFace(phase: phase, digits: StudyTime.dial(setup.mode == .timer ? setup.length : 0))
         case .done:
             return StudyCardFace(phase: phase, digits: StudyTime.dial(0))
-        case .running, .onBreak:
+        case .running:
             guard let run else { return StudyCardFace(phase: phase, digits: StudyTime.dial(0)) }
             if let left = store.timeLeft(in: run) {
                 return StudyCardFace(phase: phase, digits: StudyTime.dial(left, roundingUp: true))
@@ -86,23 +106,129 @@ extension AppController {
         }
     }
 
-    /// While a run goes on, what it is as one line of text: `World History · Homework ·
-    /// 45m timer`, or `· Stopwatch`; `nil` while the card takes choices.
+    /// While a run goes on, what it is as one line of text: `World History · 45 min timer`,
+    /// or `World History · Stopwatch`; `nil` while the clock takes choices.
     var studyRunLine: (studyClass: StudyClass, words: String)? {
-        let pageTag: String?
-        let kind: StudySession.Kind
-        switch store.studyTimer {
-        case .idle: return nil
-        case .running(let session): (pageTag, kind) = (session.pageTag, session.kind)
-        case .onBreak(let onBreak): (pageTag, kind) = (onBreak.pageTag, onBreak.kind)
-        }
-        let studyClass = StudyClass.of(pageTag, pages: store.takenPageTags, in: store)
-        let mode = store.currentStudyRun?.countdown.map { StudyTime.text($0) + " timer" } ?? "Stopwatch"
-        return (studyClass, kind.title + " · " + mode)
+        guard case .running(let session) = store.studyTimer else { return nil }
+        let studyClass = StudyClass.of(session.pageTag, pages: store.takenPageTags, in: store)
+        let mode = store.currentStudyRun?.countdown.map { StudyText.minutes($0) + " timer" } ?? "Stopwatch"
+        return (studyClass, mode)
     }
 
-    /// The classes the card offers, in the sidebar's order, so a chip never moves.
-    var studyCardClasses: [SidebarPage] { store.sidebarPages() }
+    // MARK: The classes
+
+    /// Every class the clock offers, in the order its picker lists them and `Left` and
+    /// `Right` step through them: the pages timed most recently first, the other Mac's
+    /// sessions included, then every other page in the sidebar's order, then No class.
+    /// Each carries this week's time on it.
+    var studyClassChoices: [StudyClassChoice] {
+        let classes = store.studyClasses(recent: .max)
+        var week: [String: TimeInterval] = [:]
+        for time in store.studyTimeByClass(in: .week(containing: store.now)) {
+            week[time.pageTag ?? "", default: 0] += time.time
+        }
+        return (classes.recent + classes.others).map { page in
+            StudyClassChoice(tag: page.tag, name: page.displayName, week: week[page.tag] ?? 0)
+        } + [StudyClassChoice(tag: nil, name: StudyClassChoice.noClassName, week: week[""] ?? 0)]
+    }
+
+    /// The classes the picker lists for what is typed in its find field: every class
+    /// whose name, or tag, holds the words anywhere in it, ignoring case, in the picker's
+    /// order; all of them while nothing is typed. Read from the classes the picker took as
+    /// it opened, so typing and moving the highlight work them out no more.
+    var classPickerMatches: [StudyClassChoice] {
+        StudyClassChoice.matching(classPickerQuery, in: classPickerChoices)
+    }
+
+    /// The order `Left` and `Right` step the class in: the sidebar's, then No class. Not
+    /// the picker's, which moves with every start, so `Right` from a class means the same
+    /// class tomorrow as today.
+    var studyClassStepOrder: [String?] {
+        store.sidebarPages().map { Optional($0.tag) } + [nil]
+    }
+
+    // MARK: The class picker
+
+    /// A click on the class button, or `Cmd-K` on the Study view: open the picker, its find
+    /// field holding the keyboard and the class picked now highlighted; or close it when
+    /// it is open. Only while the clock takes choices.
+    func toggleClassPicker() {
+        if isClassPickerOpen { return closeClassPicker() }
+        guard acceptsInput, !isShowingShortcuts, isStudyViewShown, studyCardFace.takesChoices else { return }
+        settleStudyLength()
+        classPickerQuery = ""
+        classPickerChoices = studyClassChoices
+        let picked = studyCardSetup.pageTag
+        classPickerHighlight = classPickerChoices.firstIndex { $0.tag == picked } ?? 0
+        isClassPickerOpen = true
+    }
+
+    /// `Esc` in the picker, a click outside it, or the window moving on: it closes, the
+    /// class as it was.
+    func closeClassPicker() {
+        guard isClassPickerOpen else { return }
+        isClassPickerOpen = false
+        classPickerQuery = ""
+        classPickerHighlight = 0
+        classPickerChoices = []
+        // The window's list takes the keyboard back from the popover's find field, so
+        // `Return` and `Space` reach the clock at once.
+        listKeyboardRequests &+= 1
+    }
+
+    /// The find field's text changed: the list filters, and the first match is highlighted.
+    func typeInClassPicker(_ query: String) {
+        guard query != classPickerQuery else { return }
+        classPickerQuery = query
+        classPickerHighlight = 0
+    }
+
+    /// `Up` or `Down` in the picker: the highlight moves, stopping at either end.
+    func moveClassPickerHighlight(by delta: Int) {
+        let count = classPickerMatches.count
+        guard count > 0 else { return }
+        classPickerHighlight = min(max(0, classPickerHighlight + delta), count - 1)
+    }
+
+    /// The pointer over a row of the picker highlights it, as a menu does.
+    func highlightClassPickerRow(_ index: Int) {
+        guard classPickerMatches.indices.contains(index) else { return }
+        classPickerHighlight = index
+    }
+
+    /// `Return` in the picker: the highlighted class is picked and the picker closes. With
+    /// nothing matching, `Return` does nothing and the picker stays open.
+    func chooseHighlightedClass() {
+        let matches = classPickerMatches
+        guard matches.indices.contains(classPickerHighlight) else { return }
+        chooseClass(matches[classPickerHighlight].tag)
+    }
+
+    /// A click on a row of the picker: that class is picked and the picker closes.
+    func chooseClass(_ tag: String?) {
+        pickStudyClass(tag)
+        closeClassPicker()
+    }
+
+    /// `Left` or `Right` on the Study view while the picker is closed and nothing in the
+    /// list is picked: the class before or after the one picked, in
+    /// ``studyClassStepOrder``, stopping at either end.
+    func stepStudyClass(by delta: Int) {
+        guard let next = steppedStudyClass(by: delta) else { return }
+        pickStudyClass(studyClassStepOrder[next])
+    }
+
+    /// Where in ``studyClassStepOrder`` `Left` or `Right` would land, or `nil` at that end,
+    /// while the clock takes no choices, or while a session in the list is picked, whose
+    /// keys they would otherwise steal.
+    func steppedStudyClass(by delta: Int) -> Int? {
+        guard studyCardFace.takesChoices, selectedSessionID == nil, store.selectedTaskID == nil else { return nil }
+        let order = studyClassStepOrder
+        let picked = studyCardSetup.pageTag
+        let index = order.firstIndex { $0 == picked } ?? 0
+        let next = index + delta
+        return order.indices.contains(next) && next != index ? next : nil
+    }
 
     // MARK: Choosing
 
@@ -111,10 +237,6 @@ extension AppController {
     func pickStudyClass(_ tag: String?) {
         if let tag, !store.takenPageTags.contains(tag) { return }
         changeStudySetup { $0.pageTag = tag }
-    }
-
-    func pickStudyKind(_ kind: StudySession.Kind) {
-        changeStudySetup { $0.kind = kind }
     }
 
     func pickStudyMode(_ mode: StudyMode) {
@@ -130,29 +252,53 @@ extension AppController {
         }
     }
 
+    /// The length stepper's `-` and `+`: the timer's length to the 5 minutes before or after
+    /// it, so `50` steps to 45 and 55, and `52` to 50 and 55; never under 5 minutes or over
+    /// a day.
+    func stepStudyLength(by delta: Int) {
+        settleStudyLength()
+        guard let length = Self.steppedStudyLength(studyCardSetup.length, by: delta) else { return }
+        pickStudyLength(length)
+    }
+
+    /// `length` stepped by `delta` steps of 5 minutes, landing on a multiple of 5, or `nil`
+    /// past either end.
+    static func steppedStudyLength(_ length: TimeInterval, by delta: Int) -> TimeInterval? {
+        let step = StudySetup.lengthStep
+        let minutes = (length / step).rounded(.towardZero) * step
+        let snapped = delta > 0 ? minutes : (length > minutes ? minutes + step : minutes)
+        let next = snapped + Double(delta) * step
+        guard next >= step, next <= StudyLength.longest, next != length else { return nil }
+        return next
+    }
+
     /// Change the remembered setup, while the card takes choices. The length field moves
     /// on first, keeping a length it can read.
     private func changeStudySetup(_ change: (inout StudySetup) -> Void) {
         guard acceptsInput, !isShowingShortcuts, studyCardFace.takesChoices else { return }
         settleStudyLength()
-        var setup = studyCardSetup
+        let before = studyCardSetup
+        var setup = before
         change(&setup)
+        guard setup != before else { return }
         store.studySetup = setup
+        // A choice after a timer reached zero is for the next run: the clock shows it.
+        store.clearFinishedRun()
     }
 
     // MARK: Starting
 
-    /// `Return` on the card, its Start button, or the menu bar's `Start <setup>`: start the
+    /// `Return` on the clock, its Start button, or the menu bar's `Start <setup>`: start the
     /// remembered setup, while nothing runs.
     func startStudySetup() {
         guard store.studyTimer == .idle else { return }
         startStudy(studyCardSetup)
     }
 
-    /// Start a stopwatch on `page` as `kind`, keeping the timer's remembered length: the
-    /// menu bar's Start Study and Start Homework, and a page's play button.
-    func startStopwatch(page: String?, kind: StudySession.Kind) {
-        startStudy(StudySetup(pageTag: page, kind: kind, mode: .stopwatch, length: store.studySetup.length))
+    /// Start a stopwatch on `page`, keeping the timer's remembered length: the menu bar's
+    /// Start, and a page's play button.
+    func startStopwatch(page: String?) {
+        startStudy(StudySetup(pageTag: page, mode: .stopwatch, length: store.studySetup.length))
     }
 
     /// Every start from the window and the menu bar comes through here. The first time a
@@ -161,6 +307,7 @@ extension AppController {
     @discardableResult
     func startStudy(_ setup: StudySetup) -> StudySession? {
         guard acceptsInput, let session = store.startStudy(setup) else { return nil }
+        closeClassPicker()
         if setup.mode == .timer, !hasAskedToNotify {
             hasAskedToNotify = true
             studyNotifier.askPermission()
@@ -179,25 +326,14 @@ extension AppController {
         }
     }
 
-    /// A click on the card's Pause or Resume, as `Space`.
-    func pressStudyPause() {
-        guard acceptsInput, !isShowingShortcuts else { return }
-        touch()
-        switch store.studyTimer {
-        case .running: store.pauseTimer()
-        case .onBreak: store.resumeTimer()
-        case .idle: break
-        }
-    }
-
     // MARK: The length field
 
-    /// A click in the card's length field: it takes the keyboard, holding the length
-    /// picked when it is not one of the four named ones.
+    /// A click in the length stepper's value: it takes the keyboard, empty, with the length
+    /// there is as its placeholder, so what is typed replaces it.
     func beginStudyLength() {
         guard acceptsInput, !isShowingShortcuts, !isEditingStudyLength, studyCardFace.takesChoices else { return }
-        let setup = studyCardSetup
-        studyLengthDraft = StudySetup.lengths.contains(setup.length) ? "" : StudyTime.text(setup.length)
+        closeClassPicker()
+        studyLengthDraft = ""
         isStudyLengthRefused = false
         isEditingStudyLength = true
         transitionToCapture()
@@ -266,7 +402,7 @@ extension AppController {
     // MARK: Zero
 
     /// A timer reached zero: the system's `Glass`, and a notification naming what was done,
-    /// `45 min of Organic Chemistry homework done`, which the system shows when the user
+    /// `45 min of Organic Chemistry done`, which the system shows when the user
     /// allowed it.
     func countdownDidFinish(_ done: StudyCountdownDone) {
         studySound.play()

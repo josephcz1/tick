@@ -293,36 +293,40 @@ enum AppAction: Hashable, Sendable {
     /// The menu item that forces a day roll. Not bound to a key.
     case rollDayForward
 
-    /// `Shift-Cmd-T` or Study ▸ Start Timer…, Pause Timer or Resume Timer, from any focus:
-    /// while idle, show the Study view with its quick start card ready for `Return`; pause
-    /// the timer while it runs, resume it on a break.
+    /// `Shift-Cmd-T` or Study ▸ Start Timer… or Stop Timer, from any focus: while idle,
+    /// show the Study view with its quick start card ready for `Return`; stop the timer
+    /// while it runs.
     case toggleTimer
 
-    /// `Return` on the Study view, which lists no task, or the card's Start button: start
-    /// the card's remembered setup. Only while the timer is idle.
+    /// The clock's Start button: start the remembered setup. Only while the timer is idle.
     case startStudy
 
-    /// `Space` on the Study view: the card's own button, Start, Pause or Resume.
+    /// `Return` or `Space` on the Study view, which lists no task, or Study ▸ Start or Stop:
+    /// the clock's own button, Start while idle and Stop while running.
     case toggleStudy
 
-    /// Study ▸ Stop Timer: end the running session, or the break. Not bound to a key.
+    /// `Cmd-K` on the Study view, Study ▸ Choose Class…, or a click on the class button:
+    /// open the clock's class picker, its find field holding the keyboard.
+    case openClassPicker
+
+    /// `Left` / `Right` on the Study view, or Study ▸ Previous Class and Next Class: the
+    /// class before or after the one picked, in the picker's order, while it is closed.
+    case stepStudyClass(delta: Int)
+
+    /// The card's Stop: end the running session. Not bound to a key of its own.
     case stopTimer
 
-    /// `Left` / `Right` in the Study view, or Study ▸ Earlier Day and Later Day: the day
-    /// list's arrows. Never past today.
-    case stepStudyDay(delta: Int)
-
-    /// `Shift-Left` / `Shift-Right` in the Study view while its week graphic is open, or
-    /// Study ▸ Earlier Week and Later Week: the graphic's arrows. Never past this week.
+    /// `Shift-Left` / `Shift-Right` in the Study view, or Study ▸ Earlier Week and Later
+    /// Week: the week header's arrows. Never past this week.
     case stepStudyWeek(delta: Int)
 
-    /// Study ▸ Show Week or Hide Week: open or close the Study view's week graphic, as a
-    /// click on its header does. Not bound to a key.
-    case toggleStudyWeek
+    /// Study ▸ Show Details or Hide Details: open or close the Study view's Details, as a
+    /// click on their header does. Not bound to a key.
+    case toggleStudyDetails
 
     /// `Cmd-Delete` in the Study view, as for a task, Study ▸ Delete Session, or a
     /// session's right-click Delete Session: delete the session picked in the day list or
-    /// the week graphic. A bare `Delete` destroys nothing, here as in the list.
+    /// the week's picture. A bare `Delete` destroys nothing, here as in the list.
     case deleteStudySession
 
     /// Study ▸ Edit Session… or a session's right-click Edit Session…: open the session
@@ -352,13 +356,13 @@ enum AppAction: Hashable, Sendable {
         switch self {
         case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
              .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
-             .toggleShortcutSheet, .deleteStudySession, .startStudy, .toggleStudy:
+             .toggleShortcutSheet, .deleteStudySession, .startStudy, .toggleStudy, .openClassPicker, .stepStudyClass:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
              .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
              .commitInlineEdit, .cancelInlineEdit,
              .undo, .redo, .rollDayForward, .toggleTimer, .stopTimer,
-             .stepStudyDay, .stepStudyWeek, .toggleStudyWeek, .editStudySession, .addStudyTime,
+             .stepStudyWeek, .toggleStudyDetails, .editStudySession, .addStudyTime,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }
@@ -409,12 +413,12 @@ enum KeyRouter {
         let resolved = showingShortcuts ? shortcutSheet(chord) : unchecked(chord, mode)
         guard var action = resolved else { return nil }
         // `Cmd-Delete`, `Return` and `Space` with no task selected are the Study view's,
-        // which lists no task: its picked session, and its quick start card's Start and its
-        // Start, Pause or Resume. Elsewhere `AppController.canPerform` lets the key through.
+        // which lists no task: its picked session, and its clock's Start or Stop. Elsewhere
+        // `AppController.canPerform` lets the key through.
         if !hasSelection {
             switch action {
             case .deleteSelection: action = .deleteStudySession
-            case .beginInlineEdit: action = .startStudy
+            case .beginInlineEdit: action = .toggleStudy
             case .toggleComplete: action = .toggleStudy
             default: break
             }
@@ -495,6 +499,7 @@ enum KeyRouter {
             case .rightArrow: return .nudge(days: chord.modifiers.contains(.shift) ? 7 : 1)
             case .delete: return .deleteSelection
             case .character("i") where chord.modifiers == .command: return .openNotes
+            case .character("k") where chord.modifiers == .command: return .openClassPicker
             default: return nil
             }
         }
@@ -503,10 +508,10 @@ enum KeyRouter {
         switch chord.key {
         case .upArrow: return .moveSelection(delta: -1)
         case .downArrow: return .moveSelection(delta: 1)
-        // The Study view's days, and with Shift its weeks; elsewhere nothing, and
+        // The Study view's classes, and with Shift its weeks; elsewhere nothing, and
         // `AppController.canPerform` lets the key through.
-        case .leftArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: -1) : .stepStudyDay(delta: -1)
-        case .rightArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: 1) : .stepStudyDay(delta: 1)
+        case .leftArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: -1) : .stepStudyClass(delta: -1)
+        case .rightArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: 1) : .stepStudyClass(delta: 1)
         case .space: return .toggleComplete
         case .return: return .beginInlineEdit
         case .escape: return .clearFilter

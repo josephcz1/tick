@@ -310,16 +310,16 @@ final class FormatCompatibilityTests: XCTestCase {
         for field in PageField.sendOrder {
             ops.append(.page(PageOp(tag: page.tag, action: .set(field, field.value(of: page)), stamp: stamp())))
         }
-        let homework = StudySession(id: fixtureID(41), pageTag: "school", kind: .homework,
+        let ended = StudySession(id: fixtureID(41), pageTag: "school",
                                     startedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 10 * 60),
                                     endedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 55 * 60),
                                     createdAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 10 * 60),
                                     updatedAt: Date(timeIntervalSince1970: day + 14 * 3_600 + 55 * 60))
-        let running = StudySession(id: fixtureID(42), kind: .study,
+        let running = StudySession(id: fixtureID(42),
                                    startedAt: Date(timeIntervalSince1970: day + 20 * 3_600),
                                    createdAt: Date(timeIntervalSince1970: day + 20 * 3_600),
                                    updatedAt: Date(timeIntervalSince1970: day + 20 * 3_600))
-        for session in [homework, running] {
+        for session in [ended, running] {
             for field in SessionField.sendOrder {
                 ops.append(.session(SessionOp(sessionID: session.id, action: .set(field, field.value(of: session)), stamp: stamp())))
             }
@@ -349,6 +349,9 @@ final class FormatCompatibilityTests: XCTestCase {
         }
         for (name, data) in files {
             XCTAssertEqual(try Data(contentsOf: formatThree.appendingPathComponent(name)), data, name)
+            // A session is a class, a start and an end: format 3 was edited in place to drop
+            // the kind an earlier build of this branch wrote.
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(#""kind""#), "\(name) names no kind")
         }
         guard case .value(let snapshot) = SyncFiles.decodeSnapshot(try XCTUnwrap(files["snapshot.json"])) else {
             return XCTFail("this build cannot read its own snapshot")
@@ -359,13 +362,11 @@ final class FormatCompatibilityTests: XCTestCase {
         XCTAssertNotNil(parent.deadlineAt)
         XCTAssertTrue(parent.deadlineHasTime)
         XCTAssertEqual(snapshot.pages["school"]?.syncedPage(tag: "school", updatedAt: Fixtures.now)?.title, "School")
-        let homework = try XCTUnwrap(snapshot.sessions[fixtureID(41)]?.syncedSession(id: fixtureID(41), updatedAt: Fixtures.now, timedHere: false))
-        XCTAssertEqual(homework.pageTag, "school")
-        XCTAssertEqual(homework.kind, .homework)
-        XCTAssertEqual(homework.endedAt?.timeIntervalSince(homework.startedAt), 45 * 60)
+        let ended = try XCTUnwrap(snapshot.sessions[fixtureID(41)]?.syncedSession(id: fixtureID(41), updatedAt: Fixtures.now, timedHere: false))
+        XCTAssertEqual(ended.pageTag, "school")
+        XCTAssertEqual(ended.endedAt?.timeIntervalSince(ended.startedAt), 45 * 60)
         let running = try XCTUnwrap(snapshot.sessions[fixtureID(42)]?.syncedSession(id: fixtureID(42), updatedAt: Fixtures.now, timedHere: false))
         XCTAssertNil(running.pageTag)
-        XCTAssertEqual(running.kind, .study)
         XCTAssertTrue(running.isRunning)
     }
 
@@ -383,7 +384,7 @@ final class FormatCompatibilityTests: XCTestCase {
             let root = try temporaryFolder().appendingPathComponent("Tick Sync", isDirectory: true)
             let mac = try await SimulatedMac("0123456789abcdef", folder: root)
             let ten = Fixtures.now.addingTimeInterval(-3 * 3_600)
-            var session = try mac.store.addSession(page: "school", kind: .study, start: ten, end: ten.addingTimeInterval(3_600)).get()
+            var session = try mac.store.addSession(page: "school", start: ten, end: ten.addingTimeInterval(3_600)).get()
             session.endedAt = ten.addingTimeInterval(20 * 60)
             XCTAssertNil(mac.store.editSession(session), label)
             try await mac.store.flush()

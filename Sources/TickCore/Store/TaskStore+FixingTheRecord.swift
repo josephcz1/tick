@@ -27,7 +27,7 @@ public enum SessionRefusal: Error, Hashable, Sendable {
     case endsAfterNow
 
     /// The edit would end the session this Mac's timer is running, which only the timer
-    /// ends, with Pause or Stop.
+    /// ends, with Stop.
     case endsTheRunningSession
 
     /// The edit would take an ended session's end away and set it running again, which only
@@ -39,7 +39,7 @@ public enum SessionRefusal: Error, Hashable, Sendable {
     case overlaps(StudySession)
 }
 
-/// Fixing the record: a session's class, kind, start and end changed, a session deleted,
+/// Fixing the record: a session's class, start and end changed, a session deleted,
 /// and time added after the fact, each one undo step sent to the other Mac.
 ///
 /// The rules, which hold however the change is asked for:
@@ -56,8 +56,8 @@ public enum SessionRefusal: Error, Hashable, Sendable {
 ///   there, or one no Mac is timing (``isTimedByNoMac(_:)``), and an end is how either is
 ///   put right.
 ///
-/// The time rules apply only when the start or the end changes, so a session's class or
-/// kind can always be changed, whatever its times.
+/// The time rules apply only when the start or the end changes, so a session's class can
+/// always be changed, whatever its times.
 extension TaskStore {
     /// Why `edited`, a change to a session here, would be refused, or `nil` when
     /// ``editSession(_:undoName:)`` would make it. Changes nothing.
@@ -68,7 +68,7 @@ extension TaskStore {
     }
 
     /// Why `session`, time to add after the fact, would be refused, or `nil` when
-    /// ``addSession(page:kind:start:end:)`` would record it. Changes nothing.
+    /// ``addSession(page:start:end:)`` would record it. Changes nothing.
     public func refusal(forAdding session: StudySession) -> SessionRefusal? {
         guard !isHydrating else { return .loading }
         // Only time that has passed is added, so a session added has an end.
@@ -76,7 +76,7 @@ extension TaskStore {
         return refusal(session, replacing: nil)
     }
 
-    /// Change a session's class, kind, start or end, as one undo step that sends only the
+    /// Change a session's class, start or end, as one undo step that sends only the
     /// fields that changed, a start or an end sending both (``SessionField/interval``), and
     /// return `nil`; or return why not, changing nothing.
     ///
@@ -115,14 +115,14 @@ extension TaskStore {
     }
 
     /// Record time studied without the timer, `Add Time…`: a session in `page`'s class (a
-    /// page's tag, or `nil` for none) as `kind`, from `start` to `end`, as one undo step,
+    /// page's tag, or `nil` for none), from `start` to `end`, as one undo step,
     /// `Add Time`, sent to the other Mac whole. Returns the session, or why it was refused.
     ///
     /// No Mac's timer timed it, so it is never this Mac's running session.
     @discardableResult
-    public func addSession(page: String?, kind: StudySession.Kind, start: Date, end: Date) -> Result<StudySession, SessionRefusal> {
+    public func addSession(page: String?, start: Date, end: Date) -> Result<StudySession, SessionRefusal> {
         followClockSetting()
-        let session = StudySession(pageTag: page, kind: kind, startedAt: start, endedAt: end,
+        let session = StudySession(pageTag: page, startedAt: start, endedAt: end,
                                    createdAt: now, updatedAt: now, timedHere: false)
         if let refusal = refusal(forAdding: session) { return .failure(refusal) }
         perform(EditSession(id: session.id, previous: nil, new: session, fields: Set(SessionField.allCases), undoName: "Add Time"))

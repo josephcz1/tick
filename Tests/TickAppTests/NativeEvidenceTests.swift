@@ -1266,8 +1266,7 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// A page's header with its study this week and its timer button: idle, running after
-    /// a real click on the button, on a break after another, and Homework after an
-    /// Option-click; a page with no study this week, which shows only the button; and a
+    /// a real click on the button, and stopped after another; a page with no study this week, which shows only the button; and a
     /// long name at the narrowest window, which gives way before the time and the button
     /// do. Light and dark, with the sidebar.
     func testAPageHeaderTimesItsClass() async throws {
@@ -1297,7 +1296,7 @@ final class NativeEvidenceTests: XCTestCase {
             ("history", AppFixtures.date(2026, 9, 15, 19), 90.0),
             ("intro", AppFixtures.date(2026, 9, 21, 14), 45.0),
         ] {
-            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + minutes * 60,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start, endedAt: start + minutes * 60,
                                              createdAt: start, updatedAt: start, timedHere: true))
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
@@ -1359,14 +1358,14 @@ final class NativeEvidenceTests: XCTestCase {
             return NSRect(x: found.minX * host.bounds.width, y: minY,
                           width: found.width * host.bounds.width, height: found.height * host.bounds.height)
         }
-        /// A real click on the timer button just after `text`, Option held when `option`.
+        /// A real click on the timer button just after `text`.
         ///
-        /// The button reads Option from the event the app is handling, so the click is put
-        /// on the app's queue and taken off it, as the event loop does, before it is sent.
-        func clickButton(after text: String, option: Bool = false) async throws {
+        /// The click is put on the app's queue and taken off it, as the event loop does,
+        /// before it is sent.
+        func clickButton(after text: String) async throws {
             let found = try box(of: text)
             let point = NSPoint(x: found.maxX + Theme.pageStudyButtonGap + Theme.pageTimerHeight / 2, y: found.midY)
-            let flags: NSEvent.ModifierFlags = option ? [.option] : []
+            let flags: NSEvent.ModifierFlags = []
             let target = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
             // Both on the queue before the press, so a control that tracks the mouse finds its
             // release there rather than waiting for one forever.
@@ -1402,7 +1401,6 @@ final class NativeEvidenceTests: XCTestCase {
         try await clickButton(after: "this week")
         guard case .running(let session) = store.studyTimer else { return XCTFail("the play button started the timer") }
         XCTAssertEqual(session.pageTag, "history")
-        XCTAssertEqual(session.kind, .study)
         advance(42)
         let moved = try await live()
         XCTAssertTrue(moved.contains("0:42"), "the clock moves with the beat alone: \(moved)")
@@ -1417,15 +1415,11 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(later.contains("3h 32m this week"), "the week's total grows with the session: \(later)")
 
         try await clickButton(after: "this week")
-        XCTAssertEqual(store.studyTimer, .onBreak(StudyBreak(pageTag: "history", kind: .study, since: store.now)))
-        let onBreak = try await frames("04-on-a-break")
-        XCTAssertTrue(onBreak.contains("3h 32m this week"), onBreak)
-        XCTAssertFalse(onBreak.contains("12:42"), "no clock on a break: \(onBreak)")
-
-        try await clickButton(after: "this week", option: true)
-        XCTAssertEqual(store.runningSession?.kind, .homework, "Option-click is Homework")
-        XCTAssertEqual(store.runningSession?.pageTag, "history")
-        controller.perform(.stopTimer)
+        XCTAssertEqual(store.studyTimer, .idle, "the button stops its page's session")
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, store.now)
+        let stopped = try await frames("04-stopped")
+        XCTAssertTrue(stopped.contains("3h 32m this week"), stopped)
+        XCTAssertFalse(stopped.contains("12:42"), "no clock once stopped: \(stopped)")
 
         controller.perform(.show(.page("japan-trip")))
         let noTime = try await frames("05-no-study-this-week")
@@ -1447,12 +1441,13 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(wide.contains("Introduction to Comparative Political Systems"), wide)
     }
 
-    /// The Study view over a month of varied study, with a session running: at the
-    /// narrowest window and a wide one, each with the week graphic closed and open, a
-    /// hovered block's callout, a block clicked to pick its session in the day list, last week's fitted
-    /// axis, an empty week, the period picker's month and all time, the sidebar's Study row
-    /// from Today, sessions from both Macs sharing an hour side by side, and a Study view
-    /// with no study at all. Light and dark.
+    /// The Study view over a month of varied study, with a session running, One Clock
+    /// slice 4: the main view, the clock, the week's lines and today's sessions, at the
+    /// narrowest window and a wide one, with Details closed and open; a hovered block's and
+    /// a hovered day's callouts on the lines; a block clicked to pick its session and list
+    /// its day; last week, an empty week, the period picker's month and all time, the
+    /// sidebar's Study row from Today, sessions from both Macs sharing an hour, and a Study
+    /// view with no study at all. Light and dark.
     func testTheStudyView() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -1466,7 +1461,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.studyTicker.start()
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        XCTAssertFalse(controller.isStudyWeekOpen, "the week starts closed")
+        XCTAssertFalse(controller.isStudyDetailsOpen, "Details start closed")
         _ = NSApplication.shared
         var width = Theme.windowMinWidth(sidebar: true)
         var height = Theme.windowMinHeight
@@ -1499,53 +1494,46 @@ final class NativeEvidenceTests: XCTestCase {
             return try recognizedText(light)
         }
 
-        let totals = store.studyTotals()
-        let closed = try await frames("01-narrowest-week-closed")
-        for text in ["Study", "TODAY", StudyTime.text(totals.today), StudyTime.text(totals.week), "World History",
-                     "Organic Chemistry", "No class", "Homework", "THIS WEEK", "2:10 PM"].dropLast() {
-            XCTAssertTrue(closed.contains(text), "\(text) is on screen: \(closed)")
+        let main = try await frames("01-narrowest-main")
+        for text in ["Study", "THIS WEEK", "Mon 21", "Sun 27", "TODAY", "World History", "Spanish"] {
+            XCTAssertTrue(main.contains(text), "\(text) is on screen: \(main)")
         }
-        XCTAssertTrue(closed.contains("40:00"), "the running session's clock: \(closed)")
-
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
-        let open = try await frames("02-narrowest-week-open")
-        XCTAssertTrue(open.contains("Thu 24"), "the week's columns: \(open)")
-        height = 1_000
-        _ = try await frames("03-narrowest-week-open-tall")
+        XCTAssertFalse(main.contains("This month") || main.contains("CLASSES"), "the stats wait in Details: \(main)")
         width = 1_180
-        height = 1_240
-        controller.toggleStudyWeek()
-        XCTAssertFalse(controller.isStudyWeekOpen)
-        let wideClosed = try await frames("04-wide-week-closed")
-        XCTAssertTrue(wideClosed.contains("THIS WEEK") && wideClosed.contains("40:00"), wideClosed)
-        XCTAssertFalse(wideClosed.contains("Mon 21"), "the graphic is closed: \(wideClosed)")
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
-        let wide = try await frames("05-wide-week-open")
-        XCTAssertTrue(wide.contains("Mon 21") && wide.contains("Sun 27"), wide)
+        height = 900
+        let wide = try await frames("02-wide-main")
+        for text in ["THIS WEEK", "TODAY", "now", "2:20", "Add Time", "DETAILS"] {
+            XCTAssertTrue(wide.contains(text), "\(text) is on screen: \(wide)")
+        }
+        XCTAssertFalse(wide.contains("This month") || wide.contains("CLASSES"), "the stats wait in Details: \(wide)")
+        XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout: \(wide)")
 
-        // Where the graphic is: from its column labels, which OCR finds, and its layout.
+        controller.toggleStudyDetails()
+        height = 1_900
+        let details = try await frames("03-wide-details-open")
+        for text in ["This week", "This month", "All time", "Month", "Organic Chemistry", "Yesterday"] {
+            XCTAssertTrue(details.lowercased().contains(text.lowercased()), "\(text) is in Details: \(details)")
+        }
+        width = Theme.windowMinWidth(sidebar: true)
+        height = 1_900
+        _ = try await frames("04-narrowest-details-open")
+        controller.toggleStudyDetails()
+        width = 1_180
+        height = 900
+
+        // Where the lines are: from Thursday's label, which OCR finds, and their layout.
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let hours = try XCTUnwrap(week.hours)
-        let layout = StudyWeekLayout(hours: hours, width: mainWidth)
-        let probe = output.appendingPathComponent("probe.png")
-        try snapshot(host, to: probe)
-        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
-        try? FileManager.default.removeItem(at: probe)
-        let label = layout.label(3)
-        // Vision's boxes are normalised and bottom-up; the host is flipped or not.
-        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
-        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
-        func point(of block: StudyWeekBlock) -> NSPoint {
-            let frame = layout.frame(of: block.block, day: block.day)
-            let y = origin.y + frame.midY
-            return NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? y : host.bounds.height - y)
+        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        window.setContentSize(NSSize(width: width, height: height))
+        host.rootView = surface(dark: false)
+        await settle(host)
+        let origin = try laneOrigin(in: host, layout: layout, output: output)
+        func point(_ rect: CGRect) -> NSPoint {
+            let y = origin.y + rect.midY
+            return NSPoint(x: origin.x + rect.midX, y: host.isFlipped ? y : host.bounds.height - y)
         }
         let blocks = week.placedBlocks
-        // Monday's History, whose start is nowhere else on screen.
-        let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
@@ -1577,103 +1565,128 @@ final class NativeEvidenceTests: XCTestCase {
             await settle(host)
         }
 
-        try await hover(at: point(of: afternoon))
-        let hovered = try await frames("06-wide-hover-callout")
-        XCTAssertFalse(wide.contains("5:10"), "Monday's start shows only in its callout")
-        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names the start and length: \(hovered)")
+        // Monday's History, whose times are nowhere else on screen.
+        let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
+        try await hover(at: point(layout.frame(of: afternoon.block, day: 0)))
+        let hovered = try await frames("05-wide-hover-a-block")
+        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names its times and length: \(hovered)")
         try await unhover()
 
-        // Wednesday's first block is the part of Tuesday night's session after midnight.
-        let pastMidnight = try XCTUnwrap(blocks.first { $0.day == 2 && $0.session.startedAt < week.days[2].interval.start })
-        try await click(at: point(of: pastMidnight))
-        XCTAssertEqual(controller.selectedSessionID, pastMidnight.session.id, "the click picked the session")
-        XCTAssertTrue(controller.canStepStudyDayForward, "and showed Wednesday")
+        // Wednesday's line at 8 AM, where nothing was timed: the day and its total.
+        let lane = layout.lane(2)
+        try await hover(at: point(CGRect(x: layout.x(hour: 8), y: lane.midY, width: 0, height: 0)))
+        let day = try await frames("06-wide-hover-a-day")
+        XCTAssertTrue(day.contains("Yesterday") && day.contains("3h 5m"), "the day's name and total: \(day)")
+        try await unhover()
+
+        // Tuesday night's session, whole on Tuesday's line past midnight.
+        let late = try XCTUnwrap(blocks.first { $0.day == 1 && $0.session.startedAt == AppFixtures.date(2026, 9, 22, 23, 30) })
+        try await click(at: point(layout.frame(of: late.block, day: 1)))
+        XCTAssertEqual(controller.selectedSessionID, late.session.id, "the click picked the session")
+        XCTAssertEqual(controller.studyDay, AppFixtures.date(2026, 9, 22), "and listed Tuesday")
         let picked = try await frames("07-wide-click-picks-the-session")
-        XCTAssertTrue(picked.contains("Tue 11:30"), "a session from the night before says so: \(picked)")
-        XCTAssertTrue(picked.contains("YESTERDAY"), picked)
+        XCTAssertTrue(picked.contains("TUESDAY") && picked.contains("11:30") && picked.contains("12:40"), picked)
 
         controller.stepStudyWeek(by: -1)
-        let lastWeek = try await frames("08-wide-last-week-fitted-axis")
+        let lastWeek = try await frames("08-wide-last-week")
         XCTAssertTrue(lastWeek.contains("LAST WEEK"), lastWeek)
         controller.stepStudyWeek(by: -6)
         let empty = try await frames("09-wide-empty-week")
-        XCTAssertTrue(empty.contains("No study that week"), empty)
+        XCTAssertTrue(empty.contains("Nothing timed that day"), empty)
         controller.showThisStudyWeek()
-        controller.showStudyToday()
 
         width = Theme.windowMinWidth(sidebar: true)
-        height = Theme.windowMinHeight
-        controller.toggleStudyWeek()
+        height = 1_900
+        controller.toggleStudyDetails()
         controller.studyRange = .month
         let month = try await frames("10-narrowest-this-month")
-        XCTAssertTrue(month.contains(StudyTime.text(store.studyTimeByKind(in: .month(containing: store.now)).homework)), month)
+        let largest = try XCTUnwrap(store.studyTimeByClass(in: .month(containing: store.now)).first)
+        XCTAssertTrue(month.contains(StudyClass.of(largest.pageTag, pages: store.takenPageTags, in: store).name), month)
         controller.studyRange = .allTime
         let allTime = try await frames("11-narrowest-all-time")
         XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
         controller.studyRange = .week
+        controller.toggleStudyDetails()
 
+        height = Theme.windowMinHeight
         controller.perform(.show(.today))
         let sidebar = try await frames("12-sidebar-study-row-from-today")
-        XCTAssertTrue(sidebar.contains(StudyTime.text(totals.today)), "the Study row counts today's time: \(sidebar)")
+        XCTAssertTrue(sidebar.contains("Study"), sidebar)
 
-        // Sessions from both Macs that share an hour sit side by side: three at once on
-        // Wednesday evening, and the session running here beside the other Mac's on
-        // Thursday. The axis and the columns are those measured above.
+        // Sessions from both Macs that share an hour: three at once on Wednesday evening,
+        // and the session running here beside the other Mac's on Thursday, each a row of
+        // its line.
         let overlaps = StudyFixtures.addOverlaps(to: store)
         controller.perform(.show(.study))
         controller.perform(.clearCaptureAndBrowse)
-        controller.toggleStudyWeek()
-        XCTAssertTrue(store.session == nil || controller.isStudyWeekOpen)
         width = 1_180
-        height = 1_240
+        height = 900
         let shared = store.studyWeek(containing: store.now)
-        XCTAssertEqual(shared.hours, hours, "the overlaps fit the axis measured above")
+        XCTAssertEqual(shared.hours, week.hours, "the overlaps fit the axis measured above")
         let inside = try XCTUnwrap(shared.placedBlocks.first { $0.session.id == overlaps[0].id })
-        XCTAssertEqual(inside.block.lanes, 3)
-        // At the width the columns were measured at, drawn, before the pointer comes in.
+        XCTAssertEqual(inside.block.rows, 3)
         window.setContentSize(NSSize(width: width, height: height))
         host.rootView = surface(dark: false)
         await settle(host)
-        try await hover(at: point(of: inside))
-        let overlapping = try await frames("14-wide-overlapping-sessions")
+        try await hover(at: point(layout.frame(of: inside.block, day: inside.day)))
+        let overlapping = try await frames("13-wide-overlapping-sessions")
         XCTAssertTrue(overlapping.contains("6:20") && overlapping.contains("40m"),
-                      "the session inside another is hovered by its own lane: \(overlapping)")
+                      "the session inside another is hovered by its own row: \(overlapping)")
         try await unhover()
-        width = Theme.windowMinWidth(sidebar: true)
-        height = 1_000
-        _ = try await frames("15-narrowest-overlapping-sessions")
-        controller.toggleStudyWeek()
+        controller.toggleStudyDetails()
+        height = 1_900
+        _ = try await frames("14-wide-overlapping-sessions-details")
+        controller.toggleStudyDetails()
 
-        // A Study view with no study at all, as on the first day.
+        // A Study view with no study at all, as on the first day, Details open.
         let (fresh, freshUndo) = AppFixtures.store()
         _ = freshUndo
         let first = AppController(store: fresh, studyTicker: StudyTicker(
             store: fresh, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
         first.perform(.show(.study))
         first.perform(.clearCaptureAndBrowse)
-        first.toggleStudyWeek()
-        host.rootView = EvidenceSurface(controller: first, sidebar: true)
+        first.toggleStudyDetails()
+        width = Theme.windowMinWidth(sidebar: true)
+        height = 1_000
+        window.setContentSize(NSSize(width: width, height: height))
+        host.rootView = EvidenceSurface(controller: first, height: height, width: width, sidebar: true)
         await settle(host)
-        let light = output.appendingPathComponent("13-no-study-yet-light.png")
+        let light = output.appendingPathComponent("15-no-study-yet-light.png")
         try snapshot(host, to: light)
         window.appearance = NSAppearance(named: .darkAqua)
-        host.rootView = EvidenceSurface(controller: first, dark: true, sidebar: true)
+        host.rootView = EvidenceSurface(controller: first, dark: true, height: height, width: width, sidebar: true)
         await settle(host)
-        try snapshot(host, to: output.appendingPathComponent("13-no-study-yet-dark.png"))
+        try snapshot(host, to: output.appendingPathComponent("15-no-study-yet-dark.png"))
         window.appearance = NSAppearance(named: .aqua)
         let nothing = try recognizedText(light)
         XCTAssertTrue(nothing.contains("No study this week") && nothing.contains("Nothing timed today"), nothing)
     }
 
-    /// The quick start card, two lists and quick study slice 3: ready as a stopwatch and as a
-    /// timer, a length being typed and one picked, a running stopwatch, a running timer, a
-    /// break and `Done`, at the narrowest window with the sidebar and wide, light and dark.
-    /// The window says it is key, as Tick's is when used, so Start is drawn as it is there.
-    func testTheQuickStartCard() async throws {
+    /// Where the week's lines sit in `host`, as an offset to add to a ``StudyLaneLayout``
+    /// point: found from Thursday's label, which OCR reads, drawn from the lines' leading
+    /// inset at the middle of its line.
+    private func laneOrigin(in host: NSView, layout: StudyLaneLayout, output: URL) throws -> NSPoint {
+        let probe = output.appendingPathComponent("probe.png")
+        try snapshot(host, to: probe)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
+        let lane = layout.lane(3)
+        // Vision's boxes are normalised and bottom-up; the host is flipped or not.
+        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
+        return NSPoint(x: thursday.minX * host.bounds.width - StudyLaneLayout.leadingInset, y: labelMidY - lane.midY)
+    }
+
+    /// The clock, One Clock slice 3: idle as a stopwatch and as a timer, the class picker
+    /// open and filtered, a running stopwatch and a running timer, and a very long class
+    /// name in the button, the picker and the running line, at the narrowest window with
+    /// the sidebar and wide, light and dark. The window says it is key, as Tick's is when
+    /// used. The picker is a popover, a window of its own, so its frames lay it over the
+    /// main window where it opens.
+    func testTheClock() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
-        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("quick-start-card")
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("clock")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let (store, undo) = StudyFixtures.store(running: false)
         _ = undo
@@ -1683,9 +1696,8 @@ final class NativeEvidenceTests: XCTestCase {
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
             store: store, scheduler: TickScheduler(), activity: RecordingActivity(), notifications: NotificationCenter()))
-        store.studySetup = StudySetup(pageTag: "history", kind: .study, mode: .stopwatch, length: 45 * 60)
+        store.studySetup = StudySetup(pageTag: "chem", mode: .stopwatch, length: 45 * 60)
         controller.perform(.show(.study))
-        XCTAssertTrue(controller.isCaptureBarHidden)
         _ = NSApplication.shared
         var width = Theme.windowMinWidth(sidebar: true)
         let height = Theme.windowMinHeight
@@ -1699,81 +1711,138 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        func frames(_ name: String) async throws -> String {
+        func show(dark: Bool) async {
             window.setContentSize(NSSize(width: width, height: height))
-            let light = output.appendingPathComponent("\(name)-light.png")
-            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: dark, height: height, width: width, sidebar: true)
             await settle(host)
-            try snapshot(host, to: light)
-            window.appearance = NSAppearance(named: .darkAqua)
-            host.rootView = EvidenceSurface(controller: controller, dark: true, height: height, width: width, sidebar: true)
-            await settle(host)
+        }
+        func frames(_ name: String) async throws -> String {
+            await show(dark: true)
             try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
-            window.appearance = NSAppearance(named: .aqua)
-            host.rootView = EvidenceSurface(controller: controller, height: height, width: width, sidebar: true)
-            await settle(host)
+            await show(dark: false)
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
             return try recognizedText(light)
         }
-
-        let ready = try await frames("01-ready-stopwatch")
-        for text in ["World History", "Organic Chemistry", "No class", "Homework", "Stopwatch", "Timer", "0:00:00", "Start"] {
-            XCTAssertTrue(ready.contains(text), "\(text) is on the card: \(ready)")
+        /// The popover's window, once it has opened.
+        func pickerWindow() async throws -> NSWindow {
+            for _ in 0..<40 {
+                await settle(host)
+                for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+                    let fields = descendants(candidate.contentView ?? NSView()).compactMap { $0 as? NSTextField }
+                    if fields.contains(where: { $0.placeholderString == "Find a class" }) { return candidate }
+                }
+                try await _Concurrency.Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("the class picker never opened")
+            throw CancellationError()
         }
-        XCTAssertFalse(ready.contains("What needs doing?"), "no capture bar: \(ready)")
+        /// The main window with the picker laid over it where it opened, as on screen.
+        func pickerFrames(_ name: String, typing query: String? = nil) async throws -> String {
+            var text = ""
+            for dark in [true, false] {
+                controller.closeClassPicker()
+                await show(dark: dark)
+                let base = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: base)
+                controller.perform(.openClassPicker)
+                if let query { controller.typeInClassPicker(query) }
+                let popover = try await pickerWindow()
+                try await _Concurrency.Task.sleep(for: .milliseconds(300))
+                await settle(host)
+                let file = output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
+                try composite(base, of: host, with: popover, to: file)
+                if !dark { text = try recognizedText(file) }
+            }
+            return text
+        }
 
-        controller.pickStudyClass("chem")
-        controller.pickStudyKind(.homework)
+        let idle = try await frames("01-idle-stopwatch")
+        for text in ["Organic Chemistry", "Stopwatch", "Timer", "0:00:00", "Start", "Return starts"] {
+            XCTAssertTrue(idle.contains(text), "\(text) is on the clock: \(idle)")
+        }
+        XCTAssertFalse(idle.contains("What needs doing?"), "no capture bar: \(idle)")
+
         controller.pickStudyMode(.timer)
-        let timer = try await frames("02-ready-timer")
-        for text in ["25m", "45m", "1h", "2h", "0:45:00"] {
-            XCTAssertTrue(timer.contains(text), "\(text): \(timer)")
+        let timer = try await frames("02-idle-timer")
+        XCTAssertTrue(timer.contains("0:45:00") && timer.contains("45 min"), timer)
+
+        let open = try await pickerFrames("03-picker-open")
+        for text in ["Find a class", "World History", "Calculus", "Spanish", "No class"] {
+            XCTAssertTrue(open.contains(text), "\(text) is in the picker: \(open)")
         }
+        let filtered = try await pickerFrames("04-picker-filtered", typing: "is")
+        XCTAssertTrue(filtered.contains("World History"), filtered)
+        XCTAssertEqual(controller.classPickerMatches.map(\.name), ["World History", "Spanish", "Organic Chemistry"],
+                       "any part of a name: hIStory, SpanISh, ChemIStry")
+        controller.closeClassPicker()
 
-        controller.beginStudyLength()
-        controller.studyLengthDraft = "1h 15m"
-        let typing = try await frames("03-typing-a-length")
-        XCTAssertTrue(typing.contains("1h 15m"), typing)
-        controller.commitStudyLength(andStart: false)
-        let custom = try await frames("04-ready-custom-length")
-        XCTAssertTrue(custom.contains("1:15:00") && custom.contains("1h 15m"), custom)
-        controller.pickStudyLength(45 * 60)
-
-        // A stopwatch: World History as Study, twelve minutes in, then a break and on again.
         controller.pickStudyClass("history")
-        controller.pickStudyKind(.study)
         controller.pickStudyMode(.stopwatch)
-        controller.perform(.startStudy)
-        at(TimeInterval(754))
+        controller.perform(.toggleStudy)
+        at(754)
         let stopwatch = try await frames("05-running-stopwatch")
-        XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Pause") && stopwatch.contains("Stop"), stopwatch)
+        XCTAssertTrue(stopwatch.contains("0:12:34") && stopwatch.contains("Stop"), stopwatch)
         XCTAssertTrue(stopwatch.contains("World History") && stopwatch.contains("Stopwatch"), "the setup as text: \(stopwatch)")
         controller.perform(.stopTimer)
 
-        // A timer: Organic Chemistry Homework, 45 minutes, 17 minutes worked.
-        store.studySetup = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        store.studySetup = StudySetup(pageTag: "chem", mode: .timer, length: 45 * 60)
         at(20 * 60)
-        controller.perform(.startStudy)
-        at(TimeInterval(2_241))
+        controller.perform(.toggleStudy)
+        at(20 * 60 + 1_041)
         let running = try await frames("06-running-timer")
-        XCTAssertTrue(running.contains("0:27:39") && running.contains("45m timer"), running)
-
-        controller.perform(.toggleStudy)
-        at(TimeInterval(2_551))
-        let onBreak = try await frames("07-on-a-break")
-        XCTAssertTrue(onBreak.contains("0:27:39") && onBreak.contains("5:10") && onBreak.contains("Resume"), onBreak)
-
-        controller.perform(.toggleStudy)
+        XCTAssertTrue(running.contains("0:27:39") && running.contains("45 min timer"), running)
         at(3 * 3_600)
         controller.studyTicker.tick()
         XCTAssertEqual(controller.studyCardPhase, .done)
-        let done = try await frames("08-done")
-        XCTAssertTrue(done.contains("Done") && done.contains("0:00:00") && done.contains("Start"), done)
+        let done = try await frames("07-done")
+        XCTAssertTrue(done.contains("Done") && done.contains("0:00:00"), done)
+
+        let long = "Introduction to the History of Mathematics and Its Many Applications in Science"
+        XCTAssertNotNil(store.createPage(tag: "maths-history", title: long))
+        controller.pickStudyClass("maths-history")
+        let longIdle = try await frames("08-long-name")
+        XCTAssertTrue(longIdle.contains("Introduction") && !longIdle.contains("Science"), "the name gives way: \(longIdle)")
+        _ = try await pickerFrames("09-long-name-picker")
+        controller.closeClassPicker()
+        controller.perform(.toggleStudy)
+        at(3 * 3_600 + 125)
+        _ = try await frames("10-long-name-running")
+        controller.perform(.stopTimer)
 
         width = 1_180
-        _ = try await frames("09-wide-done")
-        controller.perform(.startStudy)
-        at(TimeInterval(11_345))
-        _ = try await frames("10-wide-running-timer")
+        controller.pickStudyClass("chem")
+        controller.pickStudyMode(.timer)
+        _ = try await frames("11-wide-idle-timer")
+        controller.perform(.toggleStudy)
+        at(3 * 3_600 + 600)
+        _ = try await frames("12-wide-running-timer")
+        controller.perform(.stopTimer)
+    }
+
+    /// `base`, `host` as its window drew it before the popover opened, with the popover laid
+    /// over it where it is on screen, written to `url`. The window server draws a popover
+    /// into its parent window's capture, so the popover's own pixels are cut from that.
+    private func composite(_ base: NSBitmapImageRep, of host: NSView, with popover: NSWindow, to url: URL) throws {
+        let window = try XCTUnwrap(host.window)
+        let probe = url.deletingLastPathComponent().appendingPathComponent("probe-popover.png")
+        defer { try? FileManager.default.removeItem(at: probe) }
+        try ContextMenuEvidenceDriver.snapshot(popover, to: probe)
+        let captured = try XCTUnwrap(NSImage(contentsOf: probe)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let scale = CGFloat(captured.width) / window.frame.width
+        let crop = CGRect(x: (popover.frame.minX - window.frame.minX) * scale,
+                          y: (window.frame.maxY - popover.frame.maxY) * scale,
+                          width: popover.frame.width * scale, height: popover.frame.height * scale)
+        let piece = try XCTUnwrap(captured.cropping(to: crop.integral))
+        let hostOnScreen = window.convertToScreen(host.convert(host.bounds, to: nil))
+        let rep = try XCTUnwrap(base.copy() as? NSBitmapImageRep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let origin = NSPoint(x: popover.frame.minX - hostOnScreen.minX, y: popover.frame.minY - hostOnScreen.minY)
+        NSImage(cgImage: piece, size: popover.frame.size).draw(in: NSRect(origin: origin, size: popover.frame.size))
+        NSGraphicsContext.restoreGraphicsState()
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
     }
 
     /// Fixing the record, slice 5: a day's sessions with one picked by a real click and its
@@ -1913,7 +1982,7 @@ final class NativeEvidenceTests: XCTestCase {
         let editor = try await sheetFrames("03-edit-session") {
             controller.perform(.editStudySession)
         }
-        for text in ["Edit Session", "Class", "World History", "Study", "Homework", "Start", "End", "1h 5m", "Save", "Delete Session"] {
+        for text in ["Edit Session", "Class", "World History", "Start", "End", "1h 5m", "Save", "Delete Session"] {
             XCTAssertTrue(editor.contains(text), "\(text) is in the editor: \(editor)")
         }
         XCTAssertTrue(either("2:20", "14:20", in: editor) && either("3:25", "15:25", in: editor), "its start and end: \(editor)")
@@ -1930,14 +1999,14 @@ final class NativeEvidenceTests: XCTestCase {
         let runningEditor = try await sheetFrames("05-edit-the-running-session") {
             controller.perform(.editStudySession, onSession: running.id, on: running.startedAt)
         }
-        XCTAssertTrue(runningEditor.contains("Running") && runningEditor.contains("Pause or Stop ends it"), runningEditor)
+        XCTAssertTrue(runningEditor.contains("Running") && runningEditor.contains("Stop ends it"), runningEditor)
 
         let adding = try await sheetFrames("06-add-time") {
             controller.perform(.addStudyTime)
         }
         XCTAssertTrue(adding.contains("Add Time") && either("8:00", "20:00", in: adding) && either("9:00", "21:00", in: adding) && adding.contains("1h"), adding)
 
-        controller.stepStudyDay(by: -1)
+        controller.showStudyDay(AppFixtures.date(2026, 9, 23))
         let pastMidnight = try await sheetFrames("07-add-time-past-midnight", keepOpen: true) {
             controller.perform(.addStudyTime)
             controller.sessionDraft?.setStartTime(AppFixtures.date(2026, 9, 23, 23, 15), calendar: calendar)
@@ -1965,21 +2034,14 @@ final class NativeEvidenceTests: XCTestCase {
         let afterAdd = try await frames("08-wednesday-after-add-time")
         XCTAssertTrue(afterAdd.contains("11:15") && afterAdd.contains("1h 5m"), afterAdd)
 
-        // A block's right-click menu in the week graphic, for the block under the pointer.
-        controller.showStudyToday()
-        controller.toggleStudyWeek()
+        // A block's right-click menu on the week's lines, for the block under the pointer.
+        controller.showThisStudyWeek()
         width = 1_180
         await show(dark: false)
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let layout = StudyWeekLayout(hours: try XCTUnwrap(week.hours), width: mainWidth)
-        let probe = output.appendingPathComponent("probe.png")
-        try snapshot(host, to: probe)
-        let thursday = try XCTUnwrap(try textBox("Thu 24", in: probe), "Thursday's label")
-        try? FileManager.default.removeItem(at: probe)
-        let label = layout.label(3)
-        let labelMidY = host.isFlipped ? (1 - thursday.midY) * host.bounds.height : thursday.midY * host.bounds.height
-        let origin = NSPoint(x: thursday.midX * host.bounds.width - label.midX, y: labelMidY - label.midY)
+        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        let origin = try laneOrigin(in: host, layout: layout, output: output)
         let block = try XCTUnwrap(week.placedBlocks.first { $0.session.id == afternoon.id })
         let frame = layout.frame(of: block.block, day: block.day)
         let blockPoint = NSPoint(x: origin.x + frame.midX, y: host.isFlipped ? origin.y + frame.midY : host.bounds.height - origin.y - frame.midY)
@@ -1996,14 +2058,13 @@ final class NativeEvidenceTests: XCTestCase {
         }
         let blockMenu = try await rightClickMenu("09-week-block-right-click-menu", at: { blockPoint }, before: hover)
         XCTAssertTrue(blockMenu.contains("Edit Session") && blockMenu.contains("Delete Session"), blockMenu)
-        controller.toggleStudyWeek()
         width = Theme.windowMinWidth(sidebar: true)
 
         // A session no Mac is timing: marked in the list, and its editor says so.
         let start = AppFixtures.date(2026, 9, 24, 19, 0)
-        let orphan = StudySession(pageTag: "calc", kind: .study, startedAt: start, createdAt: start, updatedAt: start)
+        let orphan = StudySession(pageTag: "calc", startedAt: start, createdAt: start, updatedAt: start)
         store.upsertSession(orphan)
-        controller.showStudyToday()
+        controller.showThisStudyWeek()
         _ = try await frames("10-a-session-no-mac-is-timing")
         let lost = try await sheetFrames("11-its-editor") {
             controller.perform(.editStudySession, onSession: orphan.id, on: start)
@@ -2026,10 +2087,10 @@ final class NativeEvidenceTests: XCTestCase {
         // field could once leave: listed by its start with a quiet mark and `times
         // conflict` for its length, counting nothing, and its editor says so.
         let conflictStart = AppFixtures.date(2026, 9, 24, 10, 40)
-        let conflicted = StudySession(pageTag: "chem", kind: .study, startedAt: conflictStart,
+        let conflicted = StudySession(pageTag: "chem", startedAt: conflictStart,
                                       endedAt: AppFixtures.date(2026, 9, 24, 10, 20), createdAt: conflictStart, updatedAt: conflictStart)
         store.upsertSession(conflicted)
-        controller.showStudyToday()
+        controller.showThisStudyWeek()
         let conflict = try await frames("14-a-session-whose-times-conflict")
         XCTAssertTrue(conflict.contains("times conflict") && conflict.contains("10:40"), conflict)
         let conflictEditor = try await sheetFrames("15-its-editor-says-the-times-conflict") {
@@ -3705,8 +3766,8 @@ final class NativeEvidenceTests: XCTestCase {
         }
     }
 
-    /// The study timer's menu bar item idle, running, over an hour, on a break and running
-    /// a timer, and its menu in each state, idle with the card's remembered setup first and
+    /// The study timer's menu bar item idle, running, over an hour and running a timer, and
+    /// its menu in each state, idle with the card's remembered setup first and
     /// with the classes Start offers, light and dark, for Tick and for the preview.
     ///
     /// The menu bar itself follows the system's appearance and wallpaper, so the item's
@@ -3732,7 +3793,7 @@ final class NativeEvidenceTests: XCTestCase {
         // Earlier study, so Start has recent classes: Chemistry, then Math, then History.
         for (tag, daysAgo) in [("history", 3), ("math", 2), ("chem", 1)] {
             let start = AppFixtures.now.addingTimeInterval(-Double(daysAgo) * 86_400)
-            store.upsertSession(StudySession(pageTag: tag, kind: .study, startedAt: start, endedAt: start + 3_600,
+            store.upsertSession(StudySession(pageTag: tag, startedAt: start, endedAt: start + 3_600,
                                              createdAt: start, updatedAt: start, timedHere: true))
         }
         let controller = AppController(store: store, studyTicker: StudyTicker(
@@ -3843,40 +3904,34 @@ final class NativeEvidenceTests: XCTestCase {
             }
         }
 
-        // The quick start card was last set to Chemistry Homework, a 45 minute timer.
-        let chemistryTimer = StudySetup(pageTag: "chem", kind: .homework, mode: .timer, length: 45 * 60)
+        // The quick start card was last set to Chemistry, a 45 minute timer.
+        let chemistryTimer = StudySetup(pageTag: "chem", mode: .timer, length: 45 * 60)
         store.studySetup = chemistryTimer
         try await label("1-idle", expect: nil)
         XCTAssertEqual(button.title, "")
-        try await menu("1-idle", of: timer, expect: ["Start Chemistry Homework", "45 min", "Start Study", "Start Homework", "Open Study"])
-        try await menu("2-start-study", of: timer, submenu: "Start Study",
+        try await menu("1-idle", of: timer, expect: ["Start Chemistry", "45 min", "Start", "Open Study"])
+        try await menu("2-start", of: timer, submenu: "Start",
                        expect: ["Chemistry", "Math", "World History", "Art", "Introduction", "Science", "Japan trip", "No class"])
 
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         advance(42)
         try await label("2-running", expect: "0:42")
-        try await menu("3-running", of: timer, expect: ["World History", "Pause", "Stop", "Start Study"])
+        try await menu("3-running", of: timer, expect: ["World History", "Stopwatch", "Stop", "Open Study"])
         advance(3_600 + 5 * 60)
         try await label("3-running-over-an-hour", expect: "1:05:42")
-
-        store.pauseTimer()
-        advance(310)
-        try await label("4-on-a-break", expect: "Break 5:10")
-        try await menu("4-on-a-break", of: timer, expect: ["World History", "Resume", "Stop"])
-
-        try await menu("5-preview-on-a-break", of: preview, expect: ["Tick Preview", "Resume"])
+        try await menu("4-preview-running", of: preview, expect: ["Tick Preview", "World History", "Stop"])
 
         // The card's timer, started from the menu: the clock counts down the time left.
         store.stopTimer()
         store.studySetup = chemistryTimer
         timer.perform(.startSetup)
         advance(17 * 60 + 21)
-        try await label("6-running-timer", expect: "27:39")
-        try await menu("6-running-timer", of: timer, expect: ["Chemistry", "Homework", "Pause", "Stop", "Open Study"])
+        try await label("5-running-timer", expect: "27:39")
+        try await menu("5-running-timer", of: timer, expect: ["Chemistry", "Stop", "Open Study"])
         store.stopTimer()
 
         // A real status item in the real menu bar, as it shows on this Mac now.
-        store.startTimer(page: "history", kind: .study)
+        store.startTimer(page: "history")
         advance(42)
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         defer { NSStatusBar.system.removeStatusItem(item) }
@@ -3972,6 +4027,10 @@ final class NativeEvidenceTests: XCTestCase {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
+        let size = NSImage(contentsOf: url)?.size ?? .zero
+        guard size.width > 0, size.height > 0 else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent) holds no image"])
+        }
         try VNImageRequestHandler(url: url).perform([request])
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
@@ -4153,24 +4212,70 @@ private final class MenuPeek: NSObject {
     let screenshot: URL
     var error: (any Error)?
     private var trackedMenu: NSMenu?
+    private var hasEnded = false
+    private var looks = 0
 
     init(window: NSWindow, screenshot: URL) {
         self.window = window
         self.screenshot = screenshot
+        // A capture that never ran must not leave the last run's file to be read instead.
+        try? FileManager.default.removeItem(at: screenshot)
     }
 
     @objc func menuOpened(_ notification: Notification) {
-        guard let menu = notification.object as? NSMenu else { return }
+        guard let menu = notification.object as? NSMenu, trackedMenu == nil else { return }
         trackedMenu = menu
-        let timer = Timer(timeInterval: 0.25, repeats: false) { [self] _ in
+        NotificationCenter.default.addObserver(self, selector: #selector(menuClosed(_:)),
+                                               name: NSMenu.didEndTrackingNotification, object: menu)
+        look(after: 0.25)
+    }
+
+    @objc func menuClosed(_ notification: Notification) {
+        hasEnded = true
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didEndTrackingNotification, object: nil)
+    }
+
+    /// The window server's number for this process's menu window that is on screen and
+    /// fully opaque, the newest of them: never the last menu's still fading away.
+    private static func openMenuWindowNumber() -> Int? {
+        let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.filter { info in
+            (info[kCGWindowOwnerPID as String] as? Int32) == ProcessInfo.processInfo.processIdentifier
+                && (info[kCGWindowLayer as String] as? Int) == level
+                && ((info[kCGWindowAlpha as String] as? Double) ?? 0) >= 1
+                && ((info[kCGWindowBounds as String] as? [String: Double])?["Height"] ?? 0) > 10
+        }.compactMap { $0[kCGWindowNumber as String] as? Int }.max()
+    }
+
+    /// Capture the menu once its window is up, opaque and drawn, looking again every 50 ms,
+    /// and again if a capture came back empty; never acting on a menu that has closed.
+    private func look(after delay: TimeInterval) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [self] _ in
             MainActor.assumeIsolated {
-                do {
-                    let menuWindow = NSApp.windows.first { $0.isVisible && $0.level == .popUpMenu }
-                    try ContextMenuEvidenceDriver.snapshot(menuWindow ?? window, to: screenshot)
-                } catch {
-                    self.error = error
+                guard !hasEnded else { return }
+                looks += 1
+                if let number = Self.openMenuWindowNumber() {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    process.arguments = ["-x", "-o", "-l\(number)", screenshot.path]
+                    do {
+                        try process.run()
+                        process.waitUntilExit()
+                    } catch {
+                        self.error = error
+                    }
+                    let drawn = NSImage(contentsOf: screenshot).map { $0.size.width > 0 && $0.size.height > 0 } ?? false
+                    if drawn || looks >= 60 {
+                        trackedMenu?.cancelTracking()
+                        return
+                    }
+                } else if looks >= 60 {
+                    error = CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "the menu's window never appeared"])
+                    trackedMenu?.cancelTracking()
+                    return
                 }
-                trackedMenu?.cancelTracking()
+                look(after: 0.05)
             }
         }
         RunLoop.main.add(timer, forMode: .eventTracking)

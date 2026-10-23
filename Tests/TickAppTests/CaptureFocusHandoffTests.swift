@@ -38,7 +38,7 @@ final class CaptureFocusHandoffTests: XCTestCase {
         controller = AppController(store: AppFixtures.store(tasks: tasks).store)
 
         host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
-        window = NSWindow(
+        window = OffScreenWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
             styleMask: [.titled],
             backing: .buffered,

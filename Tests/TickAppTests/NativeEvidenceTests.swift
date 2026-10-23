@@ -8,8 +8,24 @@ import XCTest
 
 /// Opt-in native rendering and field-editor check. Run with TICK_UI_EVIDENCE_DIR
 /// pointing at a writable evidence directory. This never opens the user's database.
+///
+/// Every window here is an ``OffScreenWindow``, off every screen, and every capture comes
+/// from ScreenCaptureKit, which captures a window there, so a run shows nothing to the person
+/// at the Mac and takes nothing from them. Off the screens, AppKit draws a popover's arrow at
+/// the popover's edge, though the popover itself opens where it does on a screen.
+///
+/// The tests of a real menu or the menu bar, which only a screen shows and whose menus take
+/// the pointer and the keyboard while open, skip unless TICK_UI_EVIDENCE_ON_SCREEN is also
+/// set. With it set, every test here runs on the screen as the app does, arrows and all: a run
+/// may only set it when the person at the Mac has agreed to see windows and menus appear.
 @MainActor
 final class NativeEvidenceTests: XCTestCase {
+    override func setUp() async throws {
+        if ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_ON_SCREEN"] != nil {
+            try OffScreen.showOnScreen(in: self)
+        }
+    }
+
     func testCaptureRenderAndPersist() async throws {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
@@ -27,8 +43,8 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -150,7 +166,7 @@ final class NativeEvidenceTests: XCTestCase {
         let frames = DisplayFrames()
         let displayed = expectation(description: "Native renderer presents 30 frames")
         frames.done = { displayed.fulfill() }
-        let link = host.displayLink(target: frames, selector: #selector(DisplayFrames.tick(_:)))
+        let link = try OffScreen.displayLink(target: frames, selector: #selector(DisplayFrames.tick(_:)))
         link.add(to: .main, forMode: .common)
         await fulfillment(of: [displayed], timeout: 5)
         link.invalidate()
@@ -198,6 +214,8 @@ final class NativeEvidenceTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
+        // A real menu shows only on a screen, and takes the pointer and keyboard while open.
+        try OffScreen.showOnScreen(in: self)
         let output = URL(fileURLWithPath: path).appendingPathComponent("capture-and-delete")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let databaseURL = output.appendingPathComponent("tasks.sqlite")
@@ -212,8 +230,8 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -228,7 +246,7 @@ final class NativeEvidenceTests: XCTestCase {
         editor.insertText("read chapter 5", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settle(host)
         let preview = output.appendingPathComponent("01-undated-preview.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: preview)
+        try await screenshot(window, to: preview)
         XCTAssertTrue(try recognizedText(preview).contains("No date"), "The undated capture's chip says No date before Return")
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settle(host)
@@ -248,7 +266,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(verbatim.title, "call mom tomorrow at 6")
         XCTAssertNil(verbatim.dueAt, "verbatim reads no date")
         XCTAssertEqual(store.orderedTaskIDs(), [first.id, verbatim.id], "under No date, in the order they were added")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("02-captured-inbox.png"))
+        try await screenshot(window, to: output.appendingPathComponent("02-captured-inbox.png"))
         try await store.flush()
         XCTAssertEqual(try database.loadAll().count, 2)
 
@@ -259,7 +277,7 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         XCTAssertEqual(store.task(id: verbatim.id)?.dueAt, AppFixtures.date(2026, 9, 22))
         XCTAssertEqual(store.orderedTaskIDs(), [verbatim.id, first.id], "T took it to the Inbox's Today")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("03-explicit-today.png"))
+        try await screenshot(window, to: output.appendingPathComponent("03-explicit-today.png"))
 
         // Typed into Today, words with no date land on today. A minute later again, so it is
         // placed after the row T sent there whatever their ids.
@@ -274,7 +292,7 @@ final class NativeEvidenceTests: XCTestCase {
         todayEditor.insertText("water the plants", replacementRange: NSRange(location: NSNotFound, length: 0))
         await settle(host)
         let todayPreview = output.appendingPathComponent("04-today-preview.png")
-        try ContextMenuEvidenceDriver.snapshot(window, to: todayPreview)
+        try await screenshot(window, to: todayPreview)
         XCTAssertTrue(try recognizedText(todayPreview).contains("Today"), "The chip says Today before Return")
         todayEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await settle(host)
@@ -283,7 +301,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertFalse(plants.dueHasTime)
         XCTAssertEqual(store.orderedTaskIDs(), [verbatim.id, plants.id], "on today, below the row T sent there")
         XCTAssertEqual(store.selectedTaskID, plants.id)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("05-captured-today.png"))
+        try await screenshot(window, to: output.appendingPathComponent("05-captured-today.png"))
         XCTAssertTrue(controller.handle(.letter("1", .command)))
         await settle(host)
         XCTAssertEqual(store.destination, .inbox)
@@ -324,13 +342,13 @@ final class NativeEvidenceTests: XCTestCase {
         try await store.flush()
         let reopened = try TaskDatabase.open(at: databaseURL)
         XCTAssertNil(try reopened.loadAll().first { $0.id == first.id }, "Delete must remove the SQLite row")
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("08-deleted-draft-preserved.png"))
+        try await screenshot(window, to: output.appendingPathComponent("08-deleted-draft-preserved.png"))
         XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
         await settle(host)
         XCTAssertEqual(store.task(id: first.id), first, "One undo restores the complete row")
         try await store.flush()
         XCTAssertEqual(try reopened.loadAll().first { $0.id == first.id }, first)
-        try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("09-undo-restored.png"))
+        try await screenshot(window, to: output.appendingPathComponent("09-undo-restored.png"))
         store.selectedTaskID = first.id
         XCTAssertTrue(controller.handle(KeyChord(.delete, .command)))
         try await store.flush()
@@ -373,8 +391,8 @@ final class NativeEvidenceTests: XCTestCase {
         store.focus = .browsing
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, animates: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -551,8 +569,8 @@ final class NativeEvidenceTests: XCTestCase {
 
         _ = NSApplication.shared
         let host = NSHostingView(rootView: WindowContents(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -561,7 +579,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.show(.today))
         controller.perform(.clearCaptureAndBrowse)
         await settle(host)
-        await waitForFrames(host)
+        try await waitForFrames(host)
         func id(_ title: String) throws -> UUID { try XCTUnwrap(store.tasks.first { $0.title == title }?.id) }
         func space() throws { XCTAssertTrue(controller.handle(KeyChord(.space))) }
 
@@ -600,7 +618,21 @@ final class NativeEvidenceTests: XCTestCase {
 
     /// One window as the screen shows it, from ScreenCaptureKit: the real pixels, window
     /// background and all, where a view snapshot draws only the view.
+    ///
+    /// A popover's or a sheet's window comes as the window it belongs to, with the popover or
+    /// sheet drawn in, as the window server draws them together and as `screencapture -l`
+    /// captured them. ScreenCaptureKit captures a window off every screen as well as on one,
+    /// where `screencapture -l` returns no image, so the evidence runs with every test window
+    /// off the screen.
     private func screenshot(_ window: NSWindow, to url: URL) async throws {
+        var owner = window
+        while let next = owner.sheetParent ?? owner.parent { owner = next }
+        let image = try await image(of: owner)
+        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    /// `window` alone, from ScreenCaptureKit, at the screen's scale.
+    private func image(of window: NSWindow) async throws -> CGImage {
         let content = try await withScreenDeadline {
             try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         }
@@ -609,10 +641,9 @@ final class NativeEvidenceTests: XCTestCase {
         configuration.width = Int(target.frame.width * 2)
         configuration.height = Int(target.frame.height * 2)
         configuration.showsCursor = false
-        let image = try await withScreenDeadline {
+        return try await withScreenDeadline {
             try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration)
         }
-        try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(to: url)
     }
 
     /// Window-only frames from ScreenCaptureKit, so the capture never includes anything else
@@ -692,8 +723,8 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -787,8 +818,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let shownWidth = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: shownWidth, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: shownWidth, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -892,8 +923,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -954,8 +985,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: 820, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: 820),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: 820),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1042,8 +1073,8 @@ final class NativeEvidenceTests: XCTestCase {
         // Tall enough for every group of the Inbox at once.
         let height: CGFloat = 860
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1133,8 +1164,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1246,7 +1277,7 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         let sheet = try XCTUnwrap(window.attachedSheet, "the question is a sheet on the window")
         let question = output.appendingPathComponent("08-delete-page-light.png")
-        try ContextMenuEvidenceDriver.snapshot(sheet, to: question)
+        try await screenshot(sheet, to: question)
         let asked = try recognizedText(question)
         for text in ["Delete", "Classes", "5 tasks will be deleted", "1 task is also in another page", "undo"] {
             XCTAssertTrue(asked.contains(text), "\(text) is in the question: \(asked)")
@@ -1259,7 +1290,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.deletePage)
         try await _Concurrency.Task.sleep(for: .milliseconds(800))
         await settle(host)
-        try ContextMenuEvidenceDriver.snapshot(try XCTUnwrap(window.attachedSheet), to: output.appendingPathComponent("09-delete-page-dark.png"))
+        try await screenshot(try XCTUnwrap(window.attachedSheet), to: output.appendingPathComponent("09-delete-page-dark.png"))
         controller.confirmDeletePage()
         try await _Concurrency.Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(Set(store.tasks.map(\.title)), ["read the syllabus #reading", "read Dune #reading", "call mom"])
@@ -1311,8 +1342,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         var width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1392,9 +1423,15 @@ final class NativeEvidenceTests: XCTestCase {
             return try recognizedText(probe)
         }
 
+        /// Whether OCR read `text`, where the hour's unit, drawn small beside a large digit
+        /// as `StudyFigure` draws it, is now and then read as an `n`.
+        func reads(_ read: String, _ text: String) -> Bool {
+            read.contains(text) || read.contains(text.replacingOccurrences(of: "h ", with: "n "))
+        }
+
         let idle = try await frames("01-idle")
         for text in ["World History", "3h 20m this week", "read chapter 5", "Japan Trip"] {
-            XCTAssertTrue(idle.contains(text), "\(text) is on screen: \(idle)")
+            XCTAssertTrue(reads(idle, text), "\(text) is on screen: \(idle)")
         }
         XCTAssertEqual(store.studyTimer, .idle)
 
@@ -1406,19 +1443,19 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(moved.contains("0:42"), "the clock moves with the beat alone: \(moved)")
         let running = try await frames("02-running")
         XCTAssertTrue(running.contains("0:42"), "the running clock: \(running)")
-        XCTAssertTrue(running.contains("3h 20m this week"), running)
+        XCTAssertTrue(reads(running, "3h 20m this week"), running)
         advance(12 * 60)
         let grown = try await live()
-        XCTAssertTrue(grown.contains("12:42") && grown.contains("3h 32m this week"), "and the week's total: \(grown)")
+        XCTAssertTrue(grown.contains("12:42") && reads(grown, "3h 32m this week"), "and the week's total: \(grown)")
         let later = try await frames("03-running-twelve-minutes-on")
         XCTAssertTrue(later.contains("12:42"), later)
-        XCTAssertTrue(later.contains("3h 32m this week"), "the week's total grows with the session: \(later)")
+        XCTAssertTrue(reads(later, "3h 32m this week"), "the week's total grows with the session: \(later)")
 
         try await clickButton(after: "this week")
         XCTAssertEqual(store.studyTimer, .idle, "the button stops its page's session")
         XCTAssertEqual(store.sessions[session.id]?.endedAt, store.now)
         let stopped = try await frames("04-stopped")
-        XCTAssertTrue(stopped.contains("3h 32m this week"), stopped)
+        XCTAssertTrue(reads(stopped, "3h 32m this week"), stopped)
         XCTAssertFalse(stopped.contains("12:42"), "no clock once stopped: \(stopped)")
 
         controller.perform(.show(.page("japan-trip")))
@@ -1466,8 +1503,8 @@ final class NativeEvidenceTests: XCTestCase {
         var width = Theme.windowMinWidth(sidebar: true)
         var height = Theme.windowMinHeight
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1702,8 +1739,9 @@ final class NativeEvidenceTests: XCTestCase {
         var width = Theme.windowMinWidth(sidebar: true)
         let height = Theme.windowMinHeight
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = KeyLookingWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
-                                      styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.drawsAsKey = true
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1725,11 +1763,12 @@ final class NativeEvidenceTests: XCTestCase {
             try snapshot(host, to: light)
             return try recognizedText(light)
         }
-        /// The popover's window, once it has opened.
+        /// The popover's window, once it has opened: the one attached to the window, since one
+        /// closed a moment ago is still fading out, no longer attached.
         func pickerWindow() async throws -> NSWindow {
             for _ in 0..<40 {
                 await settle(host)
-                for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+                for candidate in NSApp.windows where candidate.isVisible && candidate.parent === window {
                     let fields = descendants(candidate.contentView ?? NSView()).compactMap { $0 as? NSTextField }
                     if fields.contains(where: { $0.placeholderString == "Find a class" }) { return candidate }
                 }
@@ -1748,11 +1787,14 @@ final class NativeEvidenceTests: XCTestCase {
                 host.cacheDisplay(in: host.bounds, to: base)
                 controller.perform(.openClassPicker)
                 if let query { controller.typeInClassPicker(query) }
-                let popover = try await pickerWindow()
+                _ = try await pickerWindow()
                 try await _Concurrency.Task.sleep(for: .milliseconds(300))
                 await settle(host)
+                // Looked for again once it has settled: SwiftUI may have put up the popover
+                // again in a new window as the appearance changed under it.
+                let popover = try await pickerWindow()
                 let file = output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
-                try composite(base, of: host, with: popover, to: file)
+                try await composite(base, of: host, with: popover, to: file)
                 if !dark { text = try recognizedText(file) }
             }
             return text
@@ -1824,11 +1866,11 @@ final class NativeEvidenceTests: XCTestCase {
     /// `base`, `host` as its window drew it before the popover opened, with the popover laid
     /// over it where it is on screen, written to `url`. The window server draws a popover
     /// into its parent window's capture, so the popover's own pixels are cut from that.
-    private func composite(_ base: NSBitmapImageRep, of host: NSView, with popover: NSWindow, to url: URL) throws {
+    private func composite(_ base: NSBitmapImageRep, of host: NSView, with popover: NSWindow, to url: URL) async throws {
         let window = try XCTUnwrap(host.window)
         let probe = url.deletingLastPathComponent().appendingPathComponent("probe-popover.png")
         defer { try? FileManager.default.removeItem(at: probe) }
-        try ContextMenuEvidenceDriver.snapshot(popover, to: probe)
+        try await screenshot(popover, to: probe)
         let captured = try XCTUnwrap(NSImage(contentsOf: probe)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let scale = CGFloat(captured.width) / window.frame.width
         let crop = CGRect(x: (popover.frame.minX - window.frame.minX) * scale,
@@ -1856,6 +1898,8 @@ final class NativeEvidenceTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
+        // A real menu shows only on a screen, and takes the pointer and keyboard while open.
+        try OffScreen.showOnScreen(in: self)
         let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("fixing-the-record")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let (store, undo) = StudyFixtures.store()
@@ -1877,8 +1921,8 @@ final class NativeEvidenceTests: XCTestCase {
         var width = Theme.windowMinWidth(sidebar: true)
         let height: CGFloat = 900
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -1953,7 +1997,7 @@ final class NativeEvidenceTests: XCTestCase {
                 let sheet = try XCTUnwrap(window.attachedSheet, "\(name): the editor is a sheet on the window")
                 sheet.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 await settle(sheet.contentView ?? host)
-                try ContextMenuEvidenceDriver.snapshot(sheet, to: output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                try await screenshot(sheet, to: output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
                 if dark && keepOpen { break }
                 controller.cancelSessionDraft()
                 try await _Concurrency.Task.sleep(for: .milliseconds(800))
@@ -2156,8 +2200,8 @@ final class NativeEvidenceTests: XCTestCase {
 
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let shown = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                             styleMask: [.titled], backing: .buffered, defer: false)
+        let shown = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
         shown.isReleasedWhenClosed = false
         shown.contentView = host
         shown.orderFrontRegardless()
@@ -2254,8 +2298,8 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2302,8 +2346,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2408,12 +2452,12 @@ final class NativeEvidenceTests: XCTestCase {
         // same window drawn dark: the drag, held by the list's state, carries on through it.
         func dragFrames(_ name: String) async throws {
             try await _Concurrency.Task.sleep(for: .milliseconds(200))
-            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-light.png"))
+            try await screenshot(window, to: output.appendingPathComponent("\(name)-light.png"))
             window.appearance = NSAppearance(named: .darkAqua)
             host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
             await settle(host)
             try await _Concurrency.Task.sleep(for: .milliseconds(200))
-            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
+            try await screenshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
             window.appearance = NSAppearance(named: .aqua)
             host.rootView = EvidenceSurface(controller: controller, sidebar: true)
             await settle(host)
@@ -2458,11 +2502,12 @@ final class NativeEvidenceTests: XCTestCase {
                        ["draft", "edit"], "its open subtasks came with it, in order")
         _ = try await frames("07-after-drag")
 
-        // The notes box holds the task's notes and nothing else.
+        // The notes box holds the task's notes and nothing else. Its window is the one attached
+        // to the window, since one closed a moment ago may still be fading out.
         func notesBox() async throws -> NSWindow {
             await settle(host)
             try await _Concurrency.Task.sleep(for: .milliseconds(400))
-            for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+            for candidate in NSApp.windows where candidate.isVisible && candidate.parent === window {
                 if descendants(candidate.contentView ?? NSView()).contains(where: { $0 is NotesNSTextView }) { return candidate }
             }
             XCTFail("the notes box never appeared")
@@ -2478,7 +2523,7 @@ final class NativeEvidenceTests: XCTestCase {
         try "notes box opened in \(opened)\n".write(to: output.appendingPathComponent("notes-open.txt"),
                                                   atomically: true, encoding: .utf8)
         let boxShot = output.appendingPathComponent("04-notes-box-light.png")
-        try ContextMenuEvidenceDriver.snapshot(box, to: boxShot)
+        try await screenshot(box, to: boxShot)
         let boxText = try recognizedText(boxShot)
         XCTAssertTrue(boxText.contains("Dr. Lee"), boxText)
         for gone in ["Add a step", "outline", "find sources"] {
@@ -2494,7 +2539,7 @@ final class NativeEvidenceTests: XCTestCase {
         await settle(host)
         controller.requestNotes(for: essay.id)
         let darkBox = try await notesBox()
-        try ContextMenuEvidenceDriver.snapshot(darkBox, to: output.appendingPathComponent("05-notes-box-dark.png"))
+        try await screenshot(darkBox, to: output.appendingPathComponent("05-notes-box-dark.png"))
         controller.closeNotes()
         await settle(host)
     }
@@ -2531,8 +2576,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, animates: true, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2545,12 +2590,12 @@ final class NativeEvidenceTests: XCTestCase {
         // drawn dark: a drag, held by the list's state, carries on through it.
         func frames(_ name: String) async throws {
             try await _Concurrency.Task.sleep(for: .milliseconds(300))
-            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-light.png"))
+            try await screenshot(window, to: output.appendingPathComponent("\(name)-light.png"))
             window.appearance = NSAppearance(named: .darkAqua)
             host.rootView = EvidenceSurface(controller: controller, dark: true, animates: true, sidebar: true)
             await settle(host)
             try await _Concurrency.Task.sleep(for: .milliseconds(300))
-            try ContextMenuEvidenceDriver.snapshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
+            try await screenshot(window, to: output.appendingPathComponent("\(name)-dark.png"))
             window.appearance = NSAppearance(named: .aqua)
             host.rootView = EvidenceSurface(controller: controller, animates: true, sidebar: true)
             await settle(host)
@@ -2664,8 +2709,9 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = KeyLookingWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.drawsAsKey = true
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2833,8 +2879,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let height: CGFloat = 760
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, height: height, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth(sidebar: true), height: height),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth(sidebar: true), height: height),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2957,8 +3003,8 @@ final class NativeEvidenceTests: XCTestCase {
         let controller = AppController(store: store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -2966,11 +3012,12 @@ final class NativeEvidenceTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        /// The notes box's own window, once its opening animation has finished.
+        /// The notes box's own window, once its opening animation has finished: the one
+        /// attached to the window, since one closed a moment ago may still be fading out.
         func notesBox() async throws -> (window: NSWindow, text: NotesNSTextView) {
             await settle(host)
             try await _Concurrency.Task.sleep(for: .milliseconds(400))
-            for candidate in NSApp.windows where candidate.isVisible && candidate !== window {
+            for candidate in NSApp.windows where candidate.isVisible && candidate.parent === window {
                 let views = descendants(candidate.contentView ?? NSView())
                 if let text = views.compactMap({ $0 as? NotesNSTextView }).first { return (candidate, text) }
             }
@@ -2981,7 +3028,7 @@ final class NativeEvidenceTests: XCTestCase {
         controller.requestNotes(for: rows[0].id)
         let (popoverWindow, textView) = try await notesBox()
         XCTAssertTrue(popoverWindow.firstResponder === textView, "the box takes the keyboard when it opens")
-        try ContextMenuEvidenceDriver.snapshot(popoverWindow, to: output.appendingPathComponent("01-empty.png"))
+        try await screenshot(popoverWindow, to: output.appendingPathComponent("01-empty.png"))
 
         for line in ["re: lab position", "dieter@stanford.edu", "https://docs.google.com/document/d/abc"] {
             textView.insertText(line, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -2999,7 +3046,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertNil(link(in: textView, at: "lab position"), "plain words stay plain")
         XCTAssertEqual(link(in: textView, at: "dieter@"), "mailto:dieter@stanford.edu")
         XCTAssertEqual(link(in: textView, at: "docs.google"), "https://docs.google.com/document/d/abc")
-        try ContextMenuEvidenceDriver.snapshot(popoverWindow, to: output.appendingPathComponent("02-typed.png"))
+        try await screenshot(popoverWindow, to: output.appendingPathComponent("02-typed.png"))
 
         // A real click on the link, with the opener swapped so no browser starts.
         var opened: [URL] = []
@@ -3045,7 +3092,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(link(in: reopened, at: "docs.google"), "https://docs.google.com/document/d/abc")
         XCTAssertEqual((reopened.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize,
                        Theme.notesFontSize)
-        try ContextMenuEvidenceDriver.snapshot(reopenedWindow, to: output.appendingPathComponent("05-reopened.png"))
+        try await screenshot(reopenedWindow, to: output.appendingPathComponent("05-reopened.png"))
         controller.closeNotes()
         await settle(host)
     }
@@ -3072,8 +3119,8 @@ final class NativeEvidenceTests: XCTestCase {
         store.focus = .browsing
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -3166,8 +3213,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -3221,8 +3268,8 @@ final class NativeEvidenceTests: XCTestCase {
             let popoverHost = NSHostingView(rootView: AnyView(DatePopover(controller: controller)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, dark ? .dark : .light)))
-            let popoverWindow = NSWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
-                                         styleMask: [.titled], backing: .buffered, defer: false)
+            let popoverWindow = OffScreenWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
+                                                styleMask: [.titled], backing: .buffered, defer: false)
             popoverWindow.isReleasedWhenClosed = false
             popoverWindow.contentView = popoverHost
             popoverWindow.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -3363,6 +3410,8 @@ final class NativeEvidenceTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
+        // A real menu shows only on a screen, and takes the pointer and keyboard while open.
+        try OffScreen.showOnScreen(in: self)
         let output = URL(fileURLWithPath: path).appendingPathComponent("saturday-week-out")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let database = try TaskDatabase.open(at: output.appendingPathComponent("tasks.sqlite"))
@@ -3385,8 +3434,8 @@ final class NativeEvidenceTests: XCTestCase {
 
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -3444,8 +3493,8 @@ final class NativeEvidenceTests: XCTestCase {
         let popoverHost = NSHostingView(rootView: DatePopover(controller: controller)
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, .light))
-        let popoverWindow = NSWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
-                                     styleMask: [.titled], backing: .buffered, defer: false)
+        let popoverWindow = OffScreenWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
+                                            styleMask: [.titled], backing: .buffered, defer: false)
         popoverWindow.isReleasedWhenClosed = false
         popoverWindow.contentView = popoverHost
         popoverWindow.appearance = NSAppearance(named: .aqua)
@@ -3504,8 +3553,8 @@ final class NativeEvidenceTests: XCTestCase {
         controller.perform(.show(.page("chem")))
         _ = NSApplication.shared
         let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.appearance = NSAppearance(named: .aqua)
@@ -3627,8 +3676,8 @@ final class NativeEvidenceTests: XCTestCase {
         _ = NSApplication.shared
         func window(for controller: AppController, x: CGFloat) -> (NSWindow, NSHostingView<WindowContents>) {
             let host = NSHostingView(rootView: WindowContents(controller: controller))
-            let window = NSWindow(contentRect: NSRect(x: x, y: 0, width: 420, height: 640),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
+            let window = OffScreenWindow(contentRect: NSRect(x: x, y: 0, width: 420, height: 640),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             window.appearance = NSAppearance(named: .aqua)
@@ -3666,8 +3715,8 @@ final class NativeEvidenceTests: XCTestCase {
         await b.environment.syncRunner?.idle()
         await settle(hostB)
         // The production list animates rows in: let it finish before the screenshots.
-        await waitForFrames(hostA)
-        await waitForFrames(hostB)
+        try await waitForFrames(hostA)
+        try await waitForFrames(hostB)
         XCTAssertEqual(b.environment.store.task(id: added.id)?.title, "buy oat milk #errands")
         try snapshot(hostA, to: output.appendingPathComponent("01-a-captured-light.png"))
         try snapshot(hostB, to: output.appendingPathComponent("02-b-received-light.png"))
@@ -3685,8 +3734,8 @@ final class NativeEvidenceTests: XCTestCase {
         a.watcher.fire()
         await a.environment.syncRunner?.idle()
         await settle(hostA)
-        await waitForFrames(hostA)
-        await waitForFrames(hostB)
+        try await waitForFrames(hostA)
+        try await waitForFrames(hostB)
         XCTAssertNotNil(a.environment.store.task(id: added.id)?.completedAt, "window A shows B's tick")
         try snapshot(hostA, to: output.appendingPathComponent("03-a-ticked-light.png"))
         try snapshot(hostB, to: output.appendingPathComponent("04-b-ticked-light.png"))
@@ -3696,7 +3745,7 @@ final class NativeEvidenceTests: XCTestCase {
         for (window, host) in [(windowA, hostA), (windowB, hostB)] {
             window.appearance = NSAppearance(named: .darkAqua)
             await settle(host)
-            await waitForFrames(host)
+            try await waitForFrames(host)
         }
         try snapshot(hostA, to: output.appendingPathComponent("05-a-ticked-dark.png"))
         try snapshot(hostB, to: output.appendingPathComponent("06-b-ticked-dark.png"))
@@ -3724,8 +3773,8 @@ final class NativeEvidenceTests: XCTestCase {
 
         _ = NSApplication.shared
         let host = NSHostingView(rootView: WindowContents(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 360),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 360),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()
@@ -3751,7 +3800,7 @@ final class NativeEvidenceTests: XCTestCase {
                 controller.syncProblem = problem
                 controller.updateLine = update
                 await settle(host)
-                await waitForFrames(host)
+                try await waitForFrames(host)
                 let file = output.appendingPathComponent("\(name)-\(suffix).png")
                 try await screenshot(window, to: file)
                 let text = try recognizedText(file)
@@ -3780,6 +3829,9 @@ final class NativeEvidenceTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
             throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
         }
+        // The menu bar and its real menus show only on a screen, and a menu takes the pointer
+        // and keyboard while open.
+        try OffScreen.showOnScreen(in: self)
         let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("menu-bar-timer", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         _ = NSApplication.shared
@@ -3827,7 +3879,7 @@ final class NativeEvidenceTests: XCTestCase {
         clockText.font = NSFont.menuBarFont(ofSize: 0)
         clockText.textColor = .labelColor
         strip.addSubview(clockText)
-        let window = NSWindow(contentRect: strip.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: strip.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = strip
         window.setFrameOrigin(NSPoint(x: 200, y: 400))
@@ -3854,7 +3906,7 @@ final class NativeEvidenceTests: XCTestCase {
                 clockText.setFrameOrigin(NSPoint(x: strip.bounds.width - clockText.frame.width - 16,
                                                  y: ((thickness - clockText.frame.height) / 2).rounded()))
                 await settle(strip)
-                await waitForFrames(strip)
+                try await waitForFrames(strip)
                 let file = output.appendingPathComponent("item-\(name)-\(dark ? "dark" : "light").png")
                 try ContextMenuEvidenceDriver.snapshot(window, to: file)
                 if let text {
@@ -3938,7 +3990,7 @@ final class NativeEvidenceTests: XCTestCase {
         let real = try XCTUnwrap(item.button)
         MenuBarLabel.of(store).apply(to: real, flavor: .standard)
         await settle(real)
-        await waitForFrames(real)
+        try await waitForFrames(real)
         if let itemWindow = real.window {
             let file = output.appendingPathComponent("item-real-menu-bar-running.png")
             try ContextMenuEvidenceDriver.snapshot(itemWindow, to: file)
@@ -3949,11 +4001,11 @@ final class NativeEvidenceTests: XCTestCase {
 
     /// Let the native renderer present 30 frames, so an animation that started has ended
     /// before a screenshot.
-    private func waitForFrames(_ view: NSView) async {
+    private func waitForFrames(_ view: NSView) async throws {
         let frames = DisplayFrames()
         let presented = expectation(description: "Native renderer presents 30 frames")
         frames.done = { presented.fulfill() }
-        let link = view.displayLink(target: frames, selector: #selector(DisplayFrames.tick(_:)))
+        let link = try OffScreen.displayLink(target: frames, selector: #selector(DisplayFrames.tick(_:)))
         link.add(to: .main, forMode: .common)
         await fulfillment(of: [presented], timeout: 5)
         link.invalidate()
@@ -4281,14 +4333,6 @@ private final class MenuPeek: NSObject {
         RunLoop.main.add(timer, forMode: .eventTracking)
         RunLoop.main.add(timer, forMode: .default)
     }
-}
-
-/// A window that says it is key, so a text field in it draws its caret in a capture.
-///
-/// The test process is never the active app, so its windows are never key, and AppKit
-/// draws a caret only in the key window.
-private final class KeyLookingWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
 }
 
 private extension NSBitmapImageRep {

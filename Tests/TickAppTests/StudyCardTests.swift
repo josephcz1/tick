@@ -356,8 +356,8 @@ final class StudyCardTests: XCTestCase {
         controller.studyTicker.start()
         controller.perform(.startStudy)
         let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 800))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 800), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 800), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer {
@@ -389,8 +389,8 @@ final class StudyCardTests: XCTestCase {
         store.studySetup = StudySetup(mode: .timer)
         let controller = onTheCard(store)
         let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }

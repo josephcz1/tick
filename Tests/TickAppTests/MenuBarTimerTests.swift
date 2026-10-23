@@ -330,14 +330,18 @@ final class MenuBarTimerTests: XCTestCase {
     /// open the window again, as a Dock click and Quick Capture do, and shows the Study view.
     /// What proves the window then shows is SwiftUI's `openWindow`, which only a running app
     /// has; a counter stands in for it, and the environment's windows are none, whatever
-    /// windows other tests leave open in the process.
+    /// windows other tests leave open in the process. Another counter stands in for making
+    /// Tick the active app, which a test must never do to the person at the Mac.
     func testOpenStudyWithTheWindowClosedAsksTheSceneToOpenItOnTheStudyView() async throws {
         let environment = AppEnvironment(openDatabase: { try TaskDatabase.inMemory() }, session: nil)
         await environment.load()
         var reopened = 0
+        var broughtForward = 0
         environment.openMainWindow = { reopened += 1 }
+        environment.bringAppForward = { broughtForward += 1 }
         environment.controller.perform(.show(.inbox))
         environment.openStudy(among: [])
+        XCTAssertEqual(broughtForward, 1, "Tick comes in front of the app in use")
         XCTAssertEqual(reopened, 1, "the closed window is opened again")
         XCTAssertEqual(environment.store.destination, .study)
         XCTAssertEqual(environment.store.focus, .browsing, "Return reaches the card")
@@ -472,7 +476,7 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(timer.button.title, "0:00")
 
         let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }

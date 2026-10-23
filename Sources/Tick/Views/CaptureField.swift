@@ -30,6 +30,16 @@ enum InputDateFormatting {
         }
     }
 
+    /// What a date preset shows after its name, in the date popover and the row menu: the
+    /// day it lands on, so `This Weekend` reads `Sat` and `Next Week` `Mon`, or `nil` when
+    /// that day's name is the preset's own, as `Today` and `Tomorrow` always are, which
+    /// would only say the same word twice.
+    static func presetDetail(for shortcut: DateShortcut, on date: Date?, now: Date, calendar: Calendar) -> String? {
+        guard let date else { return nil }
+        let day = day(date, now: now, calendar: calendar)
+        return day.caseInsensitiveCompare(shortcut.title) == .orderedSame ? nil : day
+    }
+
     /// The day, plus the hour when the phrase named one.
     static func resolved(_ resolved: ResolvedDate, now: Date, calendar: Calendar) -> String {
         let day = day(resolved.date, now: now, calendar: calendar)
@@ -61,21 +71,71 @@ enum InputDateFormatting {
     }
 }
 
+// MARK: - The capture chip
+
+/// What the capture chip says, in its two parts: the place the text lands (`Inbox`, a
+/// page's name) and the day or deadline its words name (`Fri`, `due Fri, 3:00 PM`).
+///
+/// Kept apart so a narrow bar can shorten the place and keep the day whole: the day is
+/// what the parse is about, and a page's name is already on screen in its header.
+struct CaptureChip: Equatable {
+    var place: String?
+    var day: String?
+
+    /// `School · due Fri`, `Inbox`, `Fri`.
+    var text: String { [place, day].compactMap { $0 }.joined(separator: Self.separator) }
+
+    static let separator = " · "
+}
+
+/// Lays out the capture field and its chip on one line: the chip takes its own width up
+/// to ``Theme/captureChipMaxFraction`` of the line, and the field always takes the rest,
+/// so a long page name never squeezes the field or spills past the border.
+struct CaptureLineLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        let ideal = subviews.reduce(0) { $0 + $1.sizeThatFits(.unspecified).width }
+        return CGSize(width: proposal.width ?? ideal, height: proposal.height ?? height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let field = subviews.first else { return }
+        var fieldWidth = bounds.width
+        if subviews.count > 1 {
+            let chip = subviews[1]
+            let width = Self.chipWidth(ideal: chip.sizeThatFits(.unspecified).width, line: bounds.width)
+            chip.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                       proposal: ProposedViewSize(width: width, height: nil))
+            fieldWidth = max(0, bounds.width - width - spacing)
+        }
+        field.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                    proposal: ProposedViewSize(width: fieldWidth, height: bounds.height))
+    }
+
+    /// The chip's width on a line `line` points wide: its own, up to the cap.
+    static func chipWidth(ideal: CGFloat, line: CGFloat) -> CGFloat {
+        min(ideal, (line * Theme.captureChipMaxFraction).rounded(.down))
+    }
+}
+
 // MARK: - The capture bar
 
-/// The capture bar: the field, the live parse chip and the permanent hint line.
+/// The capture bar: the field, with the live parse chip at its trailing edge, and the
+/// search field under it while a search is open.
 ///
 /// The parser runs on every keystroke and the chip shows the capture destination *before* the
-/// user commits, so a bad parse is visible rather than surprising.
+/// user commits, so a bad parse is visible rather than surprising. `Option-Return`, which
+/// adds the text exactly as typed, is listed in the shortcut sheet rather than under the
+/// field.
 struct CaptureBar: View {
     @Bindable var controller: AppController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Theme.captureStackSpacing) {
             field
-            hintRow
             if controller.isFilterActive { filterField }
-            TagBar(controller: controller)
         }
         .padding(.horizontal, Theme.capturePaddingX)
         .padding(.vertical, Theme.capturePaddingY)
@@ -83,20 +143,26 @@ struct CaptureBar: View {
 
     // MARK: Field
 
+    /// The sidebar's page name field and the search field each take the keyboard in turn
+    /// while the focus machine is capturing; the capture field has it otherwise.
     private var isFocused: Bool {
-        controller.store.focus == .capturing && !controller.isFilterActive
+        controller.store.focus == .capturing && !controller.isFilterActive && !controller.isSideFieldActive
     }
 
     private var field: some View {
-        CaptureTextField(
-            text: $controller.captureText,
-            placeholder: placeholder,
-            isFirstResponder: isFocused,
-            fontSize: Theme.captureFontSize,
-            onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
-            onCancel: { controller.perform(.clearCaptureAndBrowse) },
-            onFocus: { controller.perform(.focusCapture) }
-        )
+        CaptureLineLayout(spacing: 6) {
+            CaptureTextField(
+                text: $controller.captureText,
+                placeholder: placeholder,
+                isFirstResponder: isFocused,
+                fontSize: Theme.captureFontSize,
+                onSubmit: { verbatim in controller.perform(.commitCapture(verbatim: verbatim)) },
+                onCancel: { controller.perform(.clearCaptureAndBrowse) },
+                onFocus: { controller.perform(.focusCapture) }
+            )
+            chip
+        }
+        .animation(.snappy(duration: 0.12), value: currentChip)
         .frame(height: Theme.captureFieldHeight)
         .padding(.horizontal, 8)
         .background(
@@ -113,51 +179,60 @@ struct CaptureBar: View {
         .animation(.snappy(duration: 0.12), value: isFocused)
     }
 
-    /// While the tag bar shows one tag, a new task joins it (see
-    /// ``AppController/captureTitle(for:)``), and the placeholder says so.
+    /// The Inbox asks for a task and a page names itself; Today and the Study view ask what
+    /// needs doing, and the chip says where the words put it.
     private var placeholder: String {
-        guard let tag = controller.store.shownTag else { return "What needs doing?" }
-        return "What needs doing in #\(tag)?"
+        switch controller.store.destination {
+        case .inbox: return "Add a task…"
+        case .page(let tag): return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
+        case .today, .study: return "What needs doing?"
+        }
     }
 
-    // MARK: Chip and hint
+    // MARK: Chip
 
-    /// The hint line is permanent, because `Option-Return` is not discoverable otherwise.
-    private var hintRow: some View {
-        HStack(spacing: 6) {
-            if let chip = chipText {
-                Text(chip)
-                    .font(.system(size: Theme.captureChipFontSize, weight: .medium))
-                    .monospacedDigit()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
-                            .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
-                    )
-                    .foregroundStyle(Color.accentColor)
-                    .transition(.opacity)
+    /// Where the text goes, at the field's trailing edge, so the bar is one line and
+    /// nothing sits under the field while it is empty. It keeps its own width up to a cap
+    /// (``CaptureLineLayout``); past it a long page name ends in `…` and the day stays
+    /// whole, and a long title scrolls under the caret.
+    @ViewBuilder
+    private var chip: some View {
+        if let chip = currentChip {
+            HStack(spacing: 0) {
+                if let place = chip.place {
+                    Text(place)
+                        .truncationMode(.tail)
+                }
+                if let day = chip.day {
+                    Text(chip.place == nil ? day : CaptureChip.separator + day)
+                        .layoutPriority(1)
+                }
             }
-            Text("Return adds · Option-Return adds verbatim")
-                .font(.system(size: Theme.captureHintFontSize))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            GroupingSwitch(controller: controller)
+            .font(.system(size: Theme.captureChipFontSize, weight: .medium))
+            .monospacedDigit()
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                    .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
+            )
+            .foregroundStyle(Color.accentColor)
+            .transition(.opacity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(chip.text)
+            .accessibilityIdentifier("capture-chip")
+            .help(chip.text)
         }
-        .animation(.snappy(duration: 0.12), value: chipText)
     }
 
     /// Where the current text will land, or `nil` while the field is empty.
     ///
-    /// Undated text lands in Today, so the chip says so rather than going blank.
-    private var chipText: String? {
+    /// Undated text lands in the Inbox or a page, so the chip says which rather than going
+    /// blank.
+    private var currentChip: CaptureChip? {
         guard !controller.captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return InputDateFormatting.resolved(
-            controller.captureDestination(for: controller.capturePreview),
-            now: controller.store.now,
-            calendar: controller.store.calendar
-        )
+        return controller.captureChip(for: controller.capturePreview)
     }
 
     // MARK: Filter
@@ -174,10 +249,10 @@ struct CaptureBar: View {
         HStack(spacing: 4) {
             CaptureTextField(
                 text: filterText,
-                placeholder: "Filter all sections",
-                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing,
+                placeholder: "Search all tasks",
+                isFirstResponder: controller.isFilterActive && controller.store.focus == .capturing && !controller.isSideFieldActive,
                 fontSize: Theme.captureFontSize - 1,
-                onSubmit: { _ in controller.perform(.clearFilter) },
+                onSubmit: { _ in controller.focusSearchResults() },
                 onCancel: { controller.perform(.clearFilter) },
                 onFocus: { controller.perform(.beginFilter) }
             )
@@ -191,8 +266,8 @@ struct CaptureBar: View {
         )
     }
 
-    /// Ends the filter, as `Esc` does. Shown only while there is something to clear, which
-    /// is how a click on a `#tag` chip is undone with the mouse.
+    /// Clears the search's text, as the first `Esc` does. Shown only while there is text
+    /// to clear, which is how a click on a `#tag` label is undone with the mouse.
     @ViewBuilder
     private var clearFilterButton: some View {
         if !controller.store.filterText.isEmpty {
@@ -205,8 +280,8 @@ struct CaptureBar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Clear the filter")
-            .accessibilityLabel("Clear the filter")
+            .help("Clear the search")
+            .accessibilityLabel("Clear the search")
         }
     }
 }
@@ -272,18 +347,37 @@ struct CaptureTextField: NSViewRepresentable {
     /// field into the month grid. The default declines, so the capture bar is unaffected.
     var onVerticalMove: (Int) -> Bool = { _ in false }
 
+    /// `Tab`, or `Shift-Tab` with `true`. Return `true` to take the key, as the date
+    /// popover does to jump to its next or previous part. The default declines.
+    var onTab: (_ backward: Bool) -> Bool = { _ in false }
+
+    /// How the text sits in the field: leading, or centred as in the quick start card's
+    /// length chip.
+    var alignment: NSTextAlignment = .natural
+
+    /// Called when a click hands the field the keyboard, before anything is typed, for a
+    /// field whose taking the keyboard is itself what moves the focus machine, as the
+    /// quick start card's length field. The default does nothing.
+    var onTakeKeyboard: (() -> Void)?
+
     func makeNSView(context: Context) -> NSTextField {
         let field = FirstResponderTextField(string: text)
         field.delegate = context.coordinator
         field.placeholderString = placeholder
         field.font = .systemFont(ofSize: fontSize)
+        field.textColor = .labelColor
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.lineBreakMode = .byTruncatingTail
+        field.alignment = alignment
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
+        // A long line scrolls under the caret; without this its first letters, scrolled
+        // out, draw past the field's leading edge toward the border (views no longer clip
+        // by default on macOS 14).
+        field.clipsToBounds = true
         return field
     }
 
@@ -293,12 +387,13 @@ struct CaptureTextField: NSViewRepresentable {
             field.stringValue = text
         }
         field.placeholderString = placeholder
+        if field.alignment != alignment { field.alignment = alignment }
         (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
+        (field as? FirstResponderTextField)?.onTakeKeyboard = onTakeKeyboard
 
         guard let window = field.window else { return }
-        if isFirstResponder, !field.holdsKeyboard(in: window) {
-            field.takeKeyboard(in: window)
-        }
+        guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
+        field.takeKeyboard(in: window)
     }
 
     func makeCoordinator() -> Coordinator {
@@ -313,6 +408,13 @@ struct CaptureTextField: NSViewRepresentable {
     /// app must get right.
     final class FirstResponderTextField: NSTextField {
         var wantsKeyboard = false
+        var onTakeKeyboard: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            let took = super.becomeFirstResponder()
+            if took { onTakeKeyboard?() }
+            return took
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -358,6 +460,10 @@ struct CaptureTextField: NSViewRepresentable {
                 return parent.onVerticalMove(-1)
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onVerticalMove(1)
+            case #selector(NSResponder.insertTab(_:)):
+                return parent.onTab(false)
+            case #selector(NSResponder.insertBacktab(_:)):
+                return parent.onTab(true)
             default:
                 return false
             }

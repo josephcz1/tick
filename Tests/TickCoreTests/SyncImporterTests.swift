@@ -71,14 +71,15 @@ final class SyncImporterTests: XCTestCase {
         XCTAssertFalse(macs.b.undo.canUndo)
     }
 
-    func testTheDayOrTagGroupingStaysOnEachMac() async throws {
+    func testTheListEachMacShowsStaysItsOwn() async throws {
         let macs = try await TwoMacs.make()
         let task = macs.a.store.add(title: "buy milk #errands")
-        macs.a.store.grouping = .tag
+        let shownOnB = macs.b.store.destination
+        macs.a.store.destination = .page("errands")
         try await macs.sync()
 
-        XCTAssertEqual(macs.a.store.grouping, .tag)
-        XCTAssertEqual(macs.b.store.grouping, .day, "grouping is per Mac")
+        XCTAssertEqual(macs.a.store.destination, .page("errands"))
+        XCTAssertEqual(macs.b.store.destination, shownOnB, "the list on screen is per Mac")
         XCTAssertNotNil(macs.b.store.task(id: task.id))
     }
 }

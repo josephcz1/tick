@@ -168,14 +168,14 @@ final class SortKeyTests: XCTestCase {
         XCTAssertEqual(SortKey.chronologicalIndex(of: oldest, among: [earlier, later]), 0)
     }
 
-    func testChronologicalInsertionPutsSomedayBelowEverythingDated() {
+    func testChronologicalInsertionPutsUndatedBelowEverythingDated() {
         let dated = row(sortKey: 0, dueAt: day(24), createdAt: Fixtures.date(2026, 9, 1))
-        let someday = row(sortKey: 1024, createdAt: Fixtures.date(2026, 9, 20))
+        let undated = row(sortKey: 1024, createdAt: Fixtures.date(2026, 9, 20))
         let newcomer = row(createdAt: Fixtures.date(2026, 9, 10))
-        XCTAssertEqual(SortKey.chronologicalIndex(of: newcomer, among: [dated, someday]), 1)
+        XCTAssertEqual(SortKey.chronologicalIndex(of: newcomer, among: [dated, undated]), 1)
 
         let dueSooner = row(dueAt: day(23), createdAt: Fixtures.date(2026, 9, 10))
-        XCTAssertEqual(SortKey.chronologicalIndex(of: dueSooner, among: [dated, someday]), 0)
+        XCTAssertEqual(SortKey.chronologicalIndex(of: dueSooner, among: [dated, undated]), 0)
     }
 
     func testChronologicalInsertionIntoAnEmptySection() {

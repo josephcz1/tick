@@ -26,7 +26,7 @@ struct RootView: View {
         RootContent(controller: controller)
             .background(WindowConfigurator(
                 autosaveName: frameAutosaveName,
-                minSize: CGSize(width: Theme.windowMinWidth, height: Theme.windowMinHeight)
+                minSize: CGSize(width: Theme.windowMinWidth(sidebar: controller.isSidebarVisible), height: Theme.windowMinHeight)
             ))
             .task {
                 AppEnvironment.shared.start()
@@ -46,6 +46,7 @@ struct RootView: View {
 ///
 /// Kept apart so a test can mount the production window contents over an environment of
 /// its own, without touching ``AppEnvironment/shared``, which opens the real database.
+/// The UI evidence tests render exactly this view.
 struct RootContent: View {
     let controller: AppController
 
@@ -56,6 +57,81 @@ struct RootContent: View {
     private var store: TaskStore { controller.store }
 
     var body: some View {
+        HStack(spacing: 0) {
+            if controller.isSidebarVisible {
+                SidebarView(controller: controller)
+                    .frame(width: Theme.sidebarWidth)
+                    .disabled(!controller.acceptsInput)
+                Rectangle()
+                    .fill(Theme.footerRuleColor)
+                    .frame(width: Theme.sidebarRuleWidth)
+            }
+            main
+        }
+        .shortcutSheet(controller)
+        .frame(minWidth: Theme.windowMinWidth(sidebar: controller.isSidebarVisible), minHeight: Theme.windowMinHeight)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($listHasKeyboard)
+        .onKeyPress(phases: .down) { press in
+            controller.handle(KeyChord(press)) ? .handled : .ignored
+        }
+        .onChange(of: store.focus, initial: true) { _, mode in
+            listHasKeyboard = (mode == .browsing)
+        }
+        // A popover of the window's own, the clock's class picker, gives the keyboard back
+        // as it closes, though the focus machine never left browsing.
+        .onChange(of: controller.listKeyboardRequests) { _, _ in
+            if store.focus == .browsing { listHasKeyboard = true }
+        }
+        // A capture bar that goes away while it holds the keyboard, as when the Study view
+        // is shown with the field holding it, hands it to the list, so `Return` and `Space`
+        // reach the card.
+        .onChange(of: controller.isCaptureBarHidden, initial: true) { _, hidden in
+            if hidden { controller.leaveTheHiddenCaptureBar() }
+        }
+        .sheet(isPresented: Binding(get: { controller.sessionDraft != nil },
+                                    set: { if !$0 { controller.cancelSessionDraft() } })) {
+            SessionEditorSheet(controller: controller)
+        }
+        .alert(
+            deleteQuestion,
+            isPresented: Binding(get: { controller.pageToDelete != nil }, set: { if !$0 { controller.cancelDeletePage() } }),
+            actions: {
+                Button("Delete Page", role: .destructive) { controller.confirmDeletePage() }
+                Button("Cancel", role: .cancel) { controller.cancelDeletePage() }
+            },
+            message: { Text(deleteMessage) }
+        )
+    }
+
+    // MARK: Delete Page
+
+    private var deleteQuestion: String {
+        guard let tag = controller.pageToDelete else { return "" }
+        return "Delete “\(Page.displayName(title: store.page(tag)?.title, tag: tag))”?"
+    }
+
+    /// Names what goes: the tasks only this page holds, and the tag the others lose.
+    private var deleteMessage: String {
+        guard let tag = controller.pageToDelete else { return "" }
+        let tasks = store.tasks(inPage: tag)
+        let only = tasks.filter { $0.tags.allSatisfy { $0 == tag } }.count
+        let shared = tasks.count - only
+        var lines: [String] = []
+        if only > 0 { lines.append("\(only) \(only == 1 ? "task" : "tasks") will be deleted, done ones included.") }
+        if shared > 0 {
+            lines.append(shared == 1
+                ? "1 task is also in another page; it stays there and loses #\(tag)."
+                : "\(shared) tasks are also in other pages; they stay there and lose #\(tag).")
+        }
+        if lines.isEmpty { lines.append("It holds no tasks.") }
+        return (lines + ["You can undo this."]).joined(separator: " ")
+    }
+
+    /// The capture bar, the list or the Study view, and the footer. The Study view has no
+    /// capture bar.
+    private var main: some View {
         VStack(spacing: 0) {
             if let message = controller.persistenceMessage {
                 Text(message)
@@ -66,26 +142,33 @@ struct RootContent: View {
                     .background(Color.orange.opacity(0.2))
                     .accessibilityIdentifier("persistence-status")
             }
-            CaptureBar(controller: controller)
-                .disabled(!controller.acceptsInput)
-            hairline
-            list
-                .disabled(!controller.acceptsInput)
+            // The Study view lists no task, so it has no capture bar; a search opened there
+            // shows the bar with its field, over its matches.
+            if !controller.isCaptureBarHidden {
+                CaptureBar(controller: controller)
+                    .disabled(!controller.acceptsInput)
+                hairline
+            }
+            // A search shows every list's tasks, so it has no page to head.
+            if let tag = store.destination.pageTag, !store.isSearching {
+                PageHeaderView(controller: controller, tag: tag)
+                    .id(tag)
+            }
+            // The Study view stands in for the list, except while a search shows tasks.
+            if store.destination == .study, !store.isSearching {
+                StudyView(controller: controller)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .disabled(!controller.acceptsInput)
+            } else {
+                list
+                    .disabled(!controller.acceptsInput)
+            }
+            // The sidebar shows how sync is doing; with it hidden, the footer does.
             FooterView(
-                store: store, syncProblem: controller.syncProblem, updateLine: controller.updateLine,
-                onUpdate: { controller.installUpdate?() })
+                store: store, syncProblem: controller.isSidebarVisible ? nil : controller.syncProblem,
+                updateLine: controller.updateLine, onUpdate: { controller.installUpdate?() })
         }
-        .shortcutSheet(controller)
-        .frame(minWidth: Theme.windowMinWidth, minHeight: Theme.windowMinHeight)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($listHasKeyboard)
-        .onKeyPress(phases: .down) { press in
-            controller.handle(KeyChord(press)) ? .handled : .ignored
-        }
-        .onChange(of: store.focus, initial: true) { _, mode in
-            listHasKeyboard = (mode == .browsing)
-        }
+        .frame(minWidth: Theme.windowMinWidth)
     }
 
     // MARK: List
@@ -104,9 +187,9 @@ struct RootContent: View {
             editor: inlineEditor,
             datePopover: datePopover,
             notesPopover: notesPopover,
-            onSelectTag: { controller.showTag($0) },
+            onSelectTag: { controller.openPage($0) },
             rowMenu: controller.rowMenuPresenter,
-            onClearDone: { controller.perform(.clearDone) }
+            onTickOff: { controller.tickOff($0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -117,7 +200,7 @@ struct RootContent: View {
         RowPopoverPresenter(
             targetID: controller.datePopoverTaskID,
             open: { controller.requestDatePopover(for: $0) },
-            close: { controller.dismissDatePopover() },
+            close: { controller.dismissDatePopover(on: $0) },
             content: {
                 AnyView(
                     DatePopover(controller: controller)
@@ -132,7 +215,7 @@ struct RootContent: View {
         RowPopoverPresenter(
             targetID: controller.notesTaskID,
             open: { controller.requestNotes(for: $0) },
-            close: { controller.closeNotes() },
+            close: { controller.closeNotes(on: $0) },
             content: {
                 AnyView(
                     NotesPopover(controller: controller)
@@ -145,15 +228,7 @@ struct RootContent: View {
     /// The one inline-edit session, assembled here because this is the only place that
     /// holds both the controller and the list.
     private var inlineEditor: InlineEditor {
-        InlineEditor(
-            text: Binding(
-                get: { controller.inlineEditText },
-                set: { controller.inlineEditText = $0 }
-            ),
-            begin: { controller.beginInlineEdit(for: $0) },
-            commit: { controller.perform(.commitInlineEdit) },
-            cancel: { controller.perform(.cancelInlineEdit) }
-        )
+        InlineEditor(controller: controller)
     }
 
     // MARK: Chrome
@@ -169,6 +244,9 @@ struct RootContent: View {
 
 /// Gives the SwiftUI window its minimum size and its frame autosave name, so the window
 /// comes back where the user left it across launches.
+///
+/// Showing the sidebar raises the minimum width; a window narrower than that grows to it,
+/// keeping its left edge and staying on its screen, so the list never gets narrower.
 private struct WindowConfigurator: NSViewRepresentable {
     let autosaveName: String
     let minSize: CGSize
@@ -176,16 +254,30 @@ private struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = ConfiguringView()
         view.configure = { window in
-            window.minSize = minSize
             // AppKit restores the saved frame the moment the name is set.
             if window.frameAutosaveName != autosaveName {
                 window.setFrameAutosaveName(autosaveName)
             }
+            Self.apply(minSize, to: window)
         }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let window = nsView.window else { return }
+        Self.apply(minSize, to: window)
+    }
+
+    private static func apply(_ minSize: CGSize, to window: NSWindow) {
+        window.minSize = minSize
+        guard window.frame.width < minSize.width else { return }
+        var frame = window.frame
+        frame.size.width = minSize.width
+        if let visible = window.screen?.visibleFrame, frame.maxX > visible.maxX {
+            frame.origin.x = max(visible.minX, visible.maxX - frame.width)
+        }
+        window.setFrame(frame, display: true, animate: false)
+    }
 
     /// `viewDidMoveToWindow` is the one hook that fires exactly when the window exists,
     /// which avoids dispatching onto the main queue and the Sendable problem that brings.

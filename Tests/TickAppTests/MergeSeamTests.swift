@@ -68,7 +68,7 @@ final class MergeSeamTests: XCTestCase {
             XCTAssertEqual(byName["call mom"], .tomorrow)
             XCTAssertEqual(byName["renew passport"], .next7)
             XCTAssertEqual(byName["taxes"], .later)
-            XCTAssertEqual(byName["read chapter 5"], .someday)
+            XCTAssertEqual(byName["read chapter 5"], .undated)
         }
     }
 
@@ -81,15 +81,15 @@ final class MergeSeamTests: XCTestCase {
         }
     }
 
-    /// `orderedTaskIDs` is what `Up`/`Down` walks, so it must be the flattened sectioned
-    /// read and not some second opinion about what is on screen.
-    func testOrderedTaskIDsIsTheFlattenedSectionedRead() {
+    /// `orderedTaskIDs` is what `Up`/`Down` walks, so it must be the flattened read of the
+    /// list on screen and not some second opinion about it.
+    func testOrderedTaskIDsIsTheFlattenedReadOfTheListOnScreen() {
         let (store, undo) = populated()
         withExtendedLifetime(undo) {
             store.filterText = "a"
             XCTAssertEqual(
                 store.orderedTaskIDs(),
-                store.sectionedTasks().flatMap { $0.tasks.map(\.id) }
+                store.groupedTasks().flatMap { $0.tasks.map(\.id) }
             )
         }
     }

@@ -30,20 +30,24 @@ enum ShortcutContext: Hashable, Sendable, CaseIterable {
 ///
 /// The one exception is Quick Capture: macOS delivers it from any app through
 /// ``GlobalHotKey``, never through ``KeyRouter``, so it has no contexts and is held to
-/// ``GlobalHotKey/Combo/quickCapture`` instead.
+/// the flavor's ``AppFlavor/quickCaptureCombo`` instead.
 struct ShortcutBinding: Hashable, Sendable {
     let chord: KeyChord
     let action: AppAction
     let contexts: [ShortcutContext]
     var isSystemWide = false
+    /// `true` for a chord that means `action` only with no task selected, as on the Study
+    /// view, which lists none: `Return` and `Space` there are its quick start card's.
+    var withoutSelection = false
 }
 
-/// The four headings of the sheet, in display order.
+/// The five headings of the sheet, in display order.
 enum ShortcutGroup: String, CaseIterable, Identifiable, Sendable {
     case adding = "Adding"
     case movingAround = "Moving around"
     case dates = "Dates"
     case editing = "Editing"
+    case studyTimer = "Study"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -54,6 +58,9 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
     let group: ShortcutGroup
     let description: String
     let bindings: [ShortcutBinding]
+    /// `true` when the bindings run in order and the sheet draws only the first and the
+    /// last, `⌘4 to ⌘9`. Every one of them is still held to its action.
+    var isRange = false
 
     var id: String { "\(group.rawValue)|\(description)" }
 }
@@ -65,23 +72,29 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
 /// through ``KeyRouter`` in each listed context, so the sheet cannot advertise a key
 /// that does not do what it says.
 enum ShortcutGuide {
-    static let entries: [ShortcutEntry] = adding + movingAround + dates + editing
+    /// The standard Tick's sheet.
+    static var entries: [ShortcutEntry] { entries(for: .standard) }
 
-    static func entries(in group: ShortcutGroup) -> [ShortcutEntry] {
-        entries.filter { $0.group == group }
+    /// The sheet of `flavor`, which differs only in the Quick Capture chord.
+    static func entries(for flavor: AppFlavor) -> [ShortcutEntry] {
+        adding(quickCapture: flavor.quickCaptureChord) + movingAround + dates + editing + studyTimer
+    }
+
+    static func entries(in group: ShortcutGroup, for flavor: AppFlavor = .standard) -> [ShortcutEntry] {
+        entries(for: flavor).filter { $0.group == group }
     }
 
     // MARK: Groups
 
-    private static let adding: [ShortcutEntry] = [
+    private static func adding(quickCapture: KeyChord) -> [ShortcutEntry] { [
         entry(.adding, "New task", bind(.letter("n", .command), .focusCapture, in: ShortcutContext.allCases)),
+        entry(.adding, "New page", bind(.letter("n", [.command, .shift]), .newPage, in: ShortcutContext.allCases)),
         entry(.adding, "New task from any app",
-              ShortcutBinding(chord: .letter("t", [.control, .option]), action: .focusCapture,
-                              contexts: [], isSystemWide: true)),
+              ShortcutBinding(chord: quickCapture, action: .focusCapture, contexts: [], isSystemWide: true)),
         entry(.adding, "Add task", bind(KeyChord(.return), .commitCapture(verbatim: false), in: [.capture])),
         entry(.adding, "Add exactly as typed", bind(KeyChord(.return, .option), .commitCapture(verbatim: true), in: [.capture])),
         entry(.adding, "Clear and go to the list", bind(KeyChord(.escape), .clearCaptureAndBrowse, in: [.capture])),
-    ]
+    ] }
 
     private static let movingAround: [ShortcutEntry] = [
         entry(.movingAround, "Select previous or next",
@@ -90,11 +103,18 @@ enum ShortcutGuide {
         entry(.movingAround, "Move up or down in section",
               bind(KeyChord(.upArrow, .command), .moveWithinSection(delta: -1)),
               bind(KeyChord(.downArrow, .command), .moveWithinSection(delta: 1))),
-        entry(.movingAround, "Filter all sections", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
-        entry(.movingAround, "Clear the filter", bind(KeyChord(.escape), .clearFilter)),
-        entry(.movingAround, "Group by day or by tag",
-              bind(.letter("1", .command), .setGrouping(.day), in: ShortcutContext.allCases),
-              bind(.letter("2", .command), .setGrouping(.tag), in: ShortcutContext.allCases)),
+        entry(.movingAround, "Inbox, Today or Study",
+              bind(.letter("1", .command), .show(.inbox), in: ShortcutContext.allCases),
+              bind(.letter("2", .command), .show(.today), in: ShortcutContext.allCases),
+              bind(.letter("3", .command), .show(.study), in: ShortcutContext.allCases)),
+        ShortcutEntry(
+            group: .movingAround, description: "A numbered page",
+            bindings: KeyRouter.pageNumbers.map { bind(.letter(Character("\($0)"), .command), .showPage(number: $0), in: ShortcutContext.allCases) },
+            isRange: true),
+        entry(.movingAround, "Show or hide the sidebar",
+              bind(.letter("s", [.control, .command]), .toggleSidebar, in: ShortcutContext.allCases)),
+        entry(.movingAround, "Search all tasks", bind(.letter("f", .command), .beginFilter, in: ShortcutContext.allCases)),
+        entry(.movingAround, "Clear the search, then close it", bind(KeyChord(.escape), .clearFilter)),
         entry(.movingAround, "Show or hide these shortcuts",
               bind(KeyChord(.character(KeyRouter.shortcutSheetKey), .shift), .toggleShortcutSheet)),
     ]
@@ -115,16 +135,33 @@ enum ShortcutGuide {
     ]
 
     private static let editing: [ShortcutEntry] = [
-        entry(.editing, "Complete or reopen", bind(KeyChord(.space), .toggleComplete)),
+        entry(.editing, "Complete", bind(KeyChord(.space), .toggleComplete)),
         entry(.editing, "Edit title", bind(KeyChord(.return), .beginInlineEdit)),
         entry(.editing, "Save or cancel the edit",
               bind(KeyChord(.return), .commitInlineEdit, in: [.edit]),
               bind(KeyChord(.escape), .cancelInlineEdit, in: [.edit])),
         entry(.editing, "Notes and links", bind(.letter("i", .command), .openNotes)),
-        entry(.editing, "Delete task", bind(KeyChord(.delete, .command), .deleteSelection)),
+        entry(.editing, "Delete task, or picked session", bind(KeyChord(.delete, .command), .deleteSelection)),
         entry(.editing, "Undo or redo",
               bind(.letter("z", .command), .undo),
               bind(.letter("z", [.command, .shift]), .redo)),
+    ]
+
+    private static let studyTimer: [ShortcutEntry] = [
+        entry(.studyTimer, "Show the timer, or stop it",
+              bind(.letter("t", [.command, .shift]), .toggleTimer, in: ShortcutContext.allCases)),
+        // On the Study view, which lists no task: Return and Space are the clock's button.
+        entry(.studyTimer, "Start, or stop",
+              ShortcutBinding(chord: KeyChord(.return), action: .toggleStudy, contexts: [.list], withoutSelection: true),
+              ShortcutBinding(chord: KeyChord(.space), action: .toggleStudy, contexts: [.list], withoutSelection: true)),
+        entry(.studyTimer, "Choose a class",
+              bind(.letter("k", .command), .openClassPicker)),
+        entry(.studyTimer, "Previous or next class",
+              bind(KeyChord(.leftArrow), .stepStudyClass(delta: -1)),
+              bind(KeyChord(.rightArrow), .stepStudyClass(delta: 1))),
+        entry(.studyTimer, "Earlier or later week",
+              bind(KeyChord(.leftArrow, .shift), .stepStudyWeek(delta: -1)),
+              bind(KeyChord(.rightArrow, .shift), .stepStudyWeek(delta: 1))),
     ]
 
     // MARK: Builders

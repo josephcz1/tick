@@ -218,17 +218,17 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(store.tasks, [original])
     }
 
-    func testClearDateSendsTheTaskToSomeday() {
+    func testNoDateLeavesTheTaskWithNoDay() {
         let task = Fixtures.task(dueAt: Fixtures.date(2026, 9, 25), dueHasTime: true)
         let store = Fixtures.store(tasks: [task])
 
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
 
         let cleared = store.task(id: task.id)
         XCTAssertNil(cleared?.dueAt)
         XCTAssertNil(cleared?.plannedFor)
         XCTAssertFalse(cleared?.dueHasTime ?? true)
-        XCTAssertTrue(cleared?.isSomeday ?? false)
+        XCTAssertTrue(cleared?.isUndated ?? false)
     }
 
     func testNudgeMovesWholeDaysAndKeepsTheTimeOfDay() {
@@ -260,7 +260,7 @@ final class TaskStoreTests: XCTestCase {
         )
     }
 
-    func testNudgeIgnoresASomedayTask() {
+    func testNudgeIgnoresATaskWithNoDay() {
         let task = Fixtures.task()
         let store = Fixtures.store(tasks: [task])
         store.nudge(task.id, byDays: 1)
@@ -531,7 +531,7 @@ final class TaskStoreTests: XCTestCase {
         let store = Fixtures.store(tasks: [task])
         store.undoManager = manager
 
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
         XCTAssertEqual(manager.undoActionName, "Clear Date")
 
         store.reschedule(task.id, to: Fixtures.date(2026, 9, 23), hasTime: false)

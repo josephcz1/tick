@@ -26,6 +26,31 @@ final class KeyRouterTests: XCTestCase {
         }
     }
 
+    /// `Cmd-1` and `Cmd-2` were the Day and Tag groupings; `Cmd-1` to `Cmd-3` are the
+    /// Inbox, Today and Study now, `Cmd-4` through `Cmd-9` the numbered pages, and
+    /// `Control-Command-S` shows or hides the sidebar, from any focus.
+    func testTheViewAndSidebarKeysWorkInEveryState() {
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
+            XCTAssertEqual(action(.letter("1", .command), mode), .show(.inbox), "\(mode)")
+            XCTAssertEqual(action(.letter("2", .command), mode), .show(.today), "\(mode)")
+            XCTAssertEqual(action(.letter("3", .command), mode), .show(.study), "\(mode)")
+            XCTAssertEqual(action(.letter("s", [.control, .command]), mode), .toggleSidebar, "\(mode)")
+            for digit in "456789" {
+                XCTAssertEqual(action(.letter(digit, .command), mode), .showPage(number: digit.wholeNumberValue!), "\(digit) in \(mode)")
+            }
+            XCTAssertEqual(action(.letter("n", [.command, .shift]), mode), .newPage, "\(mode)")
+        }
+        XCTAssertNil(action(.letter("s", .command), .browsing), "Command-S alone is not the sidebar")
+        XCTAssertNil(action(.letter("1", [.command, .option]), .browsing))
+        XCTAssertNil(action(.letter("0", .command), .browsing), "there is no page 0")
+        // Only ASCII digits: another script's digit that reads as 4 to 9 opens no page.
+        for digit: Character in ["\u{0664}", "\u{FF14}", "\u{09EB}", "\u{096F}"] {
+            XCTAssertNotNil(digit.wholeNumberValue)
+            XCTAssertNil(action(.letter(digit, .command), .browsing), "\(digit)")
+        }
+        XCTAssertNil(action(.letter("3", [.command, .shift]), .browsing))
+    }
+
     func testUndoAndRedo() {
         XCTAssertEqual(action(.letter("z", .command), .browsing), .undo)
         XCTAssertEqual(action(.letter("z", [.command, .shift]), .browsing), .redo)
@@ -49,6 +74,11 @@ final class KeyRouterTests: XCTestCase {
         XCTAssertEqual(action(KeyChord(.delete, .command), .browsing), .deleteSelection)
         // Bare Delete must not destroy anything.
         XCTAssertNil(action(KeyChord(.delete), .browsing))
+        // With no task selected, as in the Study view, which lists none, it is the picked
+        // session's.
+        XCTAssertEqual(KeyRouter.action(for: KeyChord(.delete, .command), in: .browsing, hasSelection: false), .deleteStudySession)
+        XCTAssertNil(KeyRouter.action(for: KeyChord(.delete, .command), in: .capturing, hasSelection: false))
+        XCTAssertNil(KeyRouter.action(for: KeyChord(.delete), in: .browsing, hasSelection: false))
     }
 
     func testNudgeKeys() {
@@ -84,9 +114,16 @@ final class KeyRouterTests: XCTestCase {
     }
 
     func testRowCommandsDeclineWithoutASelection() {
-        for chord in [KeyChord.letter("t"), .letter("d"), KeyChord(.space), KeyChord(.return), KeyChord(.delete, .command)] {
+        for chord in [KeyChord.letter("t"), .letter("d")] {
             XCTAssertNil(action(chord, .browsing, selection: false), "\(chord)")
         }
+        // `Cmd-Delete` turns to the Study view's picked session, which only the controller
+        // can tell is there, and goes through when it is not (`SessionEditorTests`).
+        XCTAssertEqual(action(KeyChord(.delete, .command), .browsing, selection: false), .deleteStudySession)
+        // `Return` and `Space` turn to the Study view's clock in the same way, its Start or
+        // Stop, and go through elsewhere (`StudyCardTests`).
+        XCTAssertEqual(action(KeyChord(.return), .browsing, selection: false), .toggleStudy)
+        XCTAssertEqual(action(KeyChord(.space), .browsing, selection: false), .toggleStudy)
         // Moving the selection still works: it picks the first row.
         XCTAssertEqual(action(KeyChord(.downArrow), .browsing, selection: false), .moveSelection(delta: 1))
     }
@@ -104,6 +141,25 @@ final class KeyRouterTests: XCTestCase {
                 action(.letter(Character(letter.uppercased()), .shift), .editing(taskID: taskID)),
                 "\(letter.uppercased()) must be inserted as text, not run as a command"
             )
+        }
+    }
+
+    /// The study timer took `Shift-Cmd-T` and no single letter: every letter, bare or with
+    /// Shift, in every focus, still means what it meant before. `T` is still Today's date
+    /// key in the list, and typed text everywhere else.
+    func testTheTimerChangedNoSingleLetter() {
+        func before(_ letter: Character, in mode: FocusMode) -> AppAction? {
+            guard mode == .browsing else { return nil }
+            if let shortcut = DateShortcut.forKey(letter) { return .schedule(shortcut) }
+            return letter == "d" ? .openDatePopover : .typeIntoCapture(letter)
+        }
+        for mode in [FocusMode.capturing, .browsing, .editing(taskID: taskID)] {
+            for letter in "abcdefghijklmnopqrstuvwxyz" {
+                let capital = Character(letter.uppercased())
+                for chord in [KeyChord.letter(letter), .letter(capital), .letter(letter, .shift), .letter(capital, .shift)] {
+                    XCTAssertEqual(action(chord, mode), before(letter, in: mode), "\(chord) in \(mode)")
+                }
+            }
         }
     }
 

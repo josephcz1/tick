@@ -17,15 +17,19 @@ final class DueDateParserTests: XCTestCase {
         let title: String
         let due: Date?
         let hasTime: Bool
+        /// `true` when the phrase names a deadline (`by`, `due`, `before`) rather than the
+        /// day to do it.
+        let isDeadline: Bool
         let file: StaticString
         let line: UInt
 
-        /// A row that matches a date.
+        /// A row that matches a date: the day to do it, or with `deadline` a deadline.
         init(
             _ input: String,
             _ title: String,
             _ due: Date,
             time hasTime: Bool = false,
+            deadline isDeadline: Bool = false,
             file: StaticString = #filePath,
             line: UInt = #line
         ) {
@@ -33,6 +37,7 @@ final class DueDateParserTests: XCTestCase {
             self.title = title
             self.due = due
             self.hasTime = hasTime
+            self.isDeadline = isDeadline
             self.file = file
             self.line = line
         }
@@ -43,6 +48,7 @@ final class DueDateParserTests: XCTestCase {
             self.title = input.trimmingCharacters(in: .whitespacesAndNewlines)
             self.due = nil
             self.hasTime = false
+            self.isDeadline = false
             self.file = file
             self.line = line
         }
@@ -53,8 +59,16 @@ final class DueDateParserTests: XCTestCase {
         for row in rows {
             let parse = parser.parse(row.input, now: now)
             XCTAssertEqual(parse.title, row.title, "title of [\(row.input)]", file: row.file, line: row.line)
-            XCTAssertEqual(parse.dueAt, row.due, "due of [\(row.input)]", file: row.file, line: row.line)
-            XCTAssertEqual(parse.hasTime, row.hasTime, "hasTime of [\(row.input)]", file: row.file, line: row.line)
+            if row.isDeadline {
+                XCTAssertEqual(parse.deadline?.date, row.due, "deadline of [\(row.input)]", file: row.file, line: row.line)
+                XCTAssertEqual(parse.deadline?.hasTime ?? false, row.hasTime, "deadline time of [\(row.input)]",
+                               file: row.file, line: row.line)
+                XCTAssertNil(parse.dueAt, "a deadline leaves the day to do it unset: [\(row.input)]", file: row.file, line: row.line)
+            } else {
+                XCTAssertEqual(parse.dueAt, row.due, "due of [\(row.input)]", file: row.file, line: row.line)
+                XCTAssertEqual(parse.hasTime, row.hasTime, "hasTime of [\(row.input)]", file: row.file, line: row.line)
+                XCTAssertNil(parse.deadline, "no deadline in [\(row.input)]", file: row.file, line: row.line)
+            }
             XCTAssertEqual(parse.hasDate, row.due != nil, "hasDate of [\(row.input)]", file: row.file, line: row.line)
             if row.due == nil {
                 XCTAssertNil(parse.matchedRange, "matchedRange of [\(row.input)]", file: row.file, line: row.line)
@@ -78,7 +92,7 @@ final class DueDateParserTests: XCTestCase {
     /// non-matches are as important as the eight matches.
     func testSpecTable() {
         check([
-            Row("ship the deck by friday 3pm", "ship the deck", at(9, 25, 15), time: true),
+            Row("ship the deck by friday 3pm", "ship the deck", at(9, 25, 15), time: true, deadline: true),
             Row("call mom tomorrow at 6", "call mom", at(9, 23, 18), time: true),
             Row("taxes oct 15", "taxes", day(10, 15)),
             Row("standup in 2 days", "standup", day(9, 24)),
@@ -101,13 +115,13 @@ final class DueDateParserTests: XCTestCase {
             Row("water the plants tod", "water the plants", day(9, 22)),
             Row("water the plants TODAY", "water the plants", day(9, 22)),
             Row("water the plants Today", "water the plants", day(9, 22)),
-            Row("water the plants by today", "water the plants", day(9, 22)),
-            Row("water the plants due today", "water the plants", day(9, 22)),
+            Row("water the plants by today", "water the plants", day(9, 22), deadline: true),
+            Row("water the plants due today", "water the plants", day(9, 22), deadline: true),
             Row("water the plants tomorrow", "water the plants", day(9, 23)),
             Row("water the plants TOMORROW", "water the plants", day(9, 23)),
             Row("water the plants tmr", "water the plants", day(9, 23)),
             Row("water the plants tmrw", "water the plants", day(9, 23)),
-            Row("water the plants before tomorrow", "water the plants", day(9, 23)),
+            Row("water the plants before tomorrow", "water the plants", day(9, 22), deadline: true),
             Row("water the plants tonight", "water the plants", at(9, 22, 20), time: true),
             Row("water the plants Tonight", "water the plants", at(9, 22, 20), time: true),
             Row("drinks tonight at 9", "drinks", at(9, 22, 21), time: true),
@@ -135,7 +149,7 @@ final class DueDateParserTests: XCTestCase {
             Row("renew passport FRIDAY", "renew passport", day(9, 25)),
             Row("renew passport fri", "renew passport", day(9, 25)),
             Row("renew passport on friday", "renew passport", day(9, 25)),
-            Row("renew passport by fri", "renew passport", day(9, 25)),
+            Row("renew passport by fri", "renew passport", day(9, 25), deadline: true),
             Row("renew passport this friday", "renew passport", day(9, 25)),
             Row("renew passport next friday", "renew passport", day(10, 2)),
             Row("renew passport saturday", "renew passport", day(9, 26)),
@@ -185,7 +199,7 @@ final class DueDateParserTests: XCTestCase {
             Row("taxes 15 october", "taxes", day(10, 15)),
             Row("taxes 15th oct", "taxes", day(10, 15)),
             Row("taxes on oct 15", "taxes", day(10, 15)),
-            Row("taxes due oct 15", "taxes", day(10, 15)),
+            Row("taxes due oct 15", "taxes", day(10, 15), deadline: true),
             Row("taxes sept 30", "taxes", day(9, 30)),
             Row("taxes dec 31", "taxes", day(12, 31)),
             Row("taxes may 1", "taxes", day(5, 1, 2027)),
@@ -303,7 +317,7 @@ final class DueDateParserTests: XCTestCase {
     func testNamedTimes() {
         check([
             Row("review at noon", "review", at(9, 22, 12), time: true),
-            Row("review by noon", "review", at(9, 22, 12), time: true),
+            Row("review by noon", "review", at(9, 22, 12), time: true, deadline: true),
             Row("review noon", "review", at(9, 22, 12), time: true),
             Row("review at midnight", "review", at(9, 22, 0), time: true),
             Row("review friday noon", "review", at(9, 25, 12), time: true),
@@ -361,11 +375,11 @@ final class DueDateParserTests: XCTestCase {
 
     func testPrepositions() {
         check([
-            Row("ship it by friday", "ship it", day(9, 25)),
+            Row("ship it by friday", "ship it", day(9, 25), deadline: true),
             Row("ship it on friday", "ship it", day(9, 25)),
             Row("ship it at friday", "ship it", day(9, 25)),
-            Row("ship it due friday", "ship it", day(9, 25)),
-            Row("ship it before friday", "ship it", day(9, 25)),
+            Row("ship it due friday", "ship it", day(9, 25), deadline: true),
+            Row("ship it before friday", "ship it", day(9, 24), deadline: true),
             Row("ship it @ friday", "ship it", day(9, 25)),
             Row("email bob @ 3pm", "email bob", at(9, 22, 15), time: true),
             Row("email bob @3pm", "email bob", at(9, 22, 15), time: true),
@@ -490,10 +504,91 @@ final class DueDateParserTests: XCTestCase {
     func testOnlyTheTrailingTokensAreConsidered() {
         let long = String(repeating: "alpha beta ", count: 40)
         check([
-            Row(long + "by friday 3pm", (long + "by friday 3pm").replacingOccurrences(of: "by friday 3pm", with: "").trimmingCharacters(in: .whitespaces), at(9, 25, 15), time: true),
+            Row(long + "by friday 3pm", (long + "by friday 3pm").replacingOccurrences(of: "by friday 3pm", with: "").trimmingCharacters(in: .whitespaces), at(9, 25, 15), time: true, deadline: true),
+            Row(long + "on friday 3pm", (long + "on friday 3pm").replacingOccurrences(of: "on friday 3pm", with: "").trimmingCharacters(in: .whitespaces), at(9, 25, 15), time: true),
         ])
         // A date buried further back than six tokens is left alone.
         check([Row(none: "friday 3pm is when alpha beta gamma delta epsilon zeta happens")])
+    }
+
+    // MARK: - What the words mean
+
+    /// The simpler plan's table, row by row: no date words means no date; `today`,
+    /// `tomorrow`, a weekday or `next week` name the day to do it; `by` and `due` name the
+    /// deadline; `before` names the day before as the deadline.
+    func testWhatTheWordsMean() {
+        check([
+            Row(none: "call mom"),
+            Row("call mom today", "call mom", day(9, 22)),
+            Row("call mom tomorrow", "call mom", day(9, 23)),
+            Row("call mom thursday", "call mom", day(9, 24)),
+            Row("call mom next week", "call mom", day(9, 28)),
+            Row("essay by friday", "essay", day(9, 25), deadline: true),
+            Row("essay due friday", "essay", day(9, 25), deadline: true),
+            Row("essay by tomorrow", "essay", day(9, 23), deadline: true),
+            Row("essay before thursday", "essay", day(9, 23), deadline: true),
+        ])
+        let none = parser.parse("call mom", now: Fixtures.now)
+        XCTAssertNil(none.dueAt)
+        XCTAssertNil(none.deadline, "no date words means no deadline either")
+    }
+
+    /// `before` names the last day before the one it says, for every form a day takes,
+    /// across month, year and daylight saving edges, never earlier than today; a phrase
+    /// with a time keeps that time as the deadline.
+    func testBeforeNamesTheDayBeforeForEveryFormOfDay() {
+        check([
+            Row("essay before thursday", "essay", day(9, 23), deadline: true),
+            Row("essay before thu", "essay", day(9, 23), deadline: true),
+            Row("essay before this thursday", "essay", day(9, 23), deadline: true),
+            Row("essay before next thursday", "essay", day(9, 30), deadline: true),
+            Row("essay before next week", "essay", day(9, 27), deadline: true),
+            Row("essay before this weekend", "essay", day(9, 25), deadline: true),
+            Row("essay before next weekend", "essay", day(10, 2), deadline: true),
+            Row("essay before oct 15", "essay", day(10, 14), deadline: true),
+            Row("essay before 15 oct", "essay", day(10, 14), deadline: true),
+            Row("essay before 15/10", "essay", day(10, 14), deadline: true),
+            Row("essay before oct 1", "essay", day(9, 30), deadline: true),
+            Row("essay before jan 1", "essay", day(12, 31), deadline: true),
+            Row("essay before in 3 days", "essay", day(9, 24), deadline: true),
+            Row("essay before in 2 weeks", "essay", day(10, 5), deadline: true),
+            // The day before today or tomorrow is no earlier than today.
+            Row("essay before tomorrow", "essay", day(9, 22), deadline: true),
+            Row("essay before today", "essay", day(9, 22), deadline: true),
+            // A time already says when: it is the deadline's time, on its own day.
+            Row("essay before 5pm", "essay", at(9, 22, 17), time: true, deadline: true),
+            Row("essay before noon", "essay", at(9, 22, 12), time: true, deadline: true),
+            Row("essay before tonight", "essay", at(9, 22, 20), time: true, deadline: true),
+            Row("essay before friday 3pm", "essay", at(9, 25, 15), time: true, deadline: true),
+            Row("essay before thursday morning", "essay", at(9, 24, 9), time: true, deadline: true),
+            Row("essay before in 2 hours", "essay", at(9, 22, 12), time: true, deadline: true),
+            // The detector's dates, with a year, too.
+            Row("essay before October 15, 2026", "essay", day(10, 14), deadline: true),
+            // Tags at the end are stepped over as for any phrase.
+            Row("essay before thursday #school", "essay #school", day(9, 23), deadline: true),
+        ])
+        // Spring forward: Sunday 8 March 2026 is 23 hours long, and the day before Monday
+        // is still that Sunday.
+        check([Row("essay before monday", "essay", day(3, 8), deadline: true)], now: Fixtures.date(2026, 3, 6, 10))
+        // Fall back: Sunday 1 November 2026 is 25 hours long.
+        check([Row("essay before monday", "essay", day(11, 1), deadline: true)], now: Fixtures.date(2026, 10, 30, 10))
+    }
+
+    /// The popover's field reads `before` the same way.
+    func testThePopoversFieldReadsBeforeAsTheDayBefore() {
+        let cases: [(String, Date, Bool, UInt)] = [
+            ("before thursday", day(9, 23), false, #line),
+            ("before oct 15", day(10, 14), false, #line),
+            ("before tomorrow", day(9, 22), false, #line),
+            ("before 5pm", at(9, 22, 17), true, #line),
+            ("before October 15, 2026", day(10, 14), false, #line),
+            ("by thursday", day(9, 24), false, #line),
+        ]
+        for (input, date, hasTime, line) in cases {
+            let phrase = parser.parsePhrase(input, now: Fixtures.now)
+            XCTAssertEqual(phrase?.date, ResolvedDate(date: date, hasTime: hasTime), input, line: line)
+            XCTAssertEqual(phrase?.isDeadline, true, input, line: line)
+        }
     }
 
     // MARK: - parsePhrase
@@ -528,7 +623,7 @@ final class DueDateParserTests: XCTestCase {
             ("ship the deck by friday", nil, false, #line),
         ]
         for (input, due, hasTime, line) in cases {
-            let resolved = parser.parsePhrase(input, now: Fixtures.now)
+            let resolved = parser.parsePhrase(input, now: Fixtures.now)?.date
             XCTAssertEqual(resolved?.date, due, "date of [\(input)]", line: line)
             XCTAssertEqual(resolved?.hasTime ?? false, hasTime, "hasTime of [\(input)]", line: line)
         }
@@ -610,9 +705,9 @@ final class DueDateParserTests: XCTestCase {
         let berlinNow = Fixtures.date(2026, 9, 22, 10, 0, calendar: berlin)
         let parse = berlinParser.parse("ship the deck by friday 3pm", now: berlinNow)
         XCTAssertEqual(parse.title, "ship the deck")
-        XCTAssertEqual(parse.dueAt, Fixtures.date(2026, 9, 25, 15, 0, calendar: berlin))
-        XCTAssertTrue(parse.hasTime)
-        XCTAssertNotEqual(parse.dueAt, Fixtures.date(2026, 9, 25, 15, 0))
+        XCTAssertEqual(parse.deadline?.date, Fixtures.date(2026, 9, 25, 15, 0, calendar: berlin))
+        XCTAssertEqual(parse.deadline?.hasTime, true)
+        XCTAssertNotEqual(parse.deadline?.date, Fixtures.date(2026, 9, 25, 15, 0))
     }
 
     // MARK: - NSDataDetector fallback
@@ -622,7 +717,9 @@ final class DueDateParserTests: XCTestCase {
     func testDataDetectorFallback() {
         check([
             Row("file the paperwork 2026-10-15", "file the paperwork", day(10, 15)),
-            Row("file the paperwork on 2026-10-15", "file the paperwork on", day(10, 15)),
+            // The preposition before a detected date goes with it, as the scanner's would.
+            Row("file the paperwork on 2026-10-15", "file the paperwork", day(10, 15)),
+            Row("pay rent by 2026-10-01", "pay rent", day(10, 1), deadline: true),
             Row("renew the lease 2027-01-31", "renew the lease", day(1, 31, 2027)),
             // No year, so the looser pass is refused and the title survives.
             Row(none: "wash the car 10-15"),
@@ -658,9 +755,10 @@ final class DueDateParserTests: XCTestCase {
             let parse = parser.parse(input, now: Fixtures.now)
             let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            XCTAssertEqual(parse.hasDate, parse.dueAt != nil, "[\(input)]")
-            XCTAssertEqual(parse.matchedRange != nil, parse.dueAt != nil, "[\(input)]")
+            XCTAssertEqual(parse.hasDate, parse.dueAt != nil || parse.deadline != nil, "[\(input)]")
+            XCTAssertEqual(parse.matchedRange != nil, parse.hasDate, "[\(input)]")
             XCTAssertEqual(parse.resolved?.date, parse.dueAt, "[\(input)]")
+            XCTAssertFalse(parse.dueAt != nil && parse.deadline != nil, "one phrase names one date: [\(input)]")
             if trimmed.isEmpty {
                 XCTAssertEqual(parse.title, "", "[\(input)]")
                 XCTAssertNil(parse.dueAt, "[\(input)]")

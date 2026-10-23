@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class CompletedRetentionTests: XCTestCase {
     /// Author acceptance criterion: completed work is never deleted by the app.
-    /// Hiding old Done rows must not erase their durable records.
+    /// Hiding old completed rows from memory must not erase their durable records.
     func testCompletedTaskSurvivesEightDayBoundaryOnDisk() async throws {
         let temporary = FileManager.default.temporaryDirectory
             .appendingPathComponent("tick-retention-\(UUID().uuidString)", isDirectory: true)
@@ -24,7 +24,7 @@ final class CompletedRetentionTests: XCTestCase {
         XCTAssertNotNil(before.first { $0.id == task.id }?.completedAt)
         store.clock = FixedClock(now: Fixtures.date(2026, 9, 30, 10), calendar: Fixtures.calendar)
         store.rollDayForwardIfNeeded()
-        XCTAssertTrue(store.tasks(in: .done).isEmpty, "Old Done rows are hidden")
+        XCTAssertNil(store.task(id: task.id), "Old completed rows are hidden from memory")
         try await store.flush()
         XCTAssertEqual(try database.loadAll(), before, "Pruning must preserve every completed field")
         undo.undo()
@@ -32,7 +32,7 @@ final class CompletedRetentionTests: XCTestCase {
         try await store.flush()
         XCTAssertEqual(try database.loadAll(), before)
         undo.redo()
-        XCTAssertTrue(store.tasks(in: .done).isEmpty)
+        XCTAssertNil(store.task(id: task.id))
         try await store.flush()
         try await queue.shutdown()
         let reopened = try TaskDatabase.open(at: temporary.appendingPathComponent("tasks.sqlite"))

@@ -4,20 +4,40 @@ import TickCore
 // MARK: - Focus inside the popover
 
 /// Where the keyboard is inside the popover. Arrow keys and `Return` drive all of it.
-private enum PopoverFocus: Hashable {
+enum PopoverFocus: Hashable {
     case preset(Int)
     case field
     case grid(Int)
     case noDate
+
+    /// Where `Tab` goes from here, or `Shift-Tab` when `backward`: the next of the
+    /// popover's four parts, round in a loop - the presets (from the first), the field,
+    /// the grid (on `gridCell`, the day to do it or the month's first day), then No date.
+    func tabbed(backward: Bool, gridCell: Int) -> PopoverFocus {
+        let grid = PopoverFocus.grid(gridCell)
+        switch self {
+        case .preset: return backward ? .noDate : .field
+        case .field: return backward ? .preset(0) : grid
+        case .grid: return backward ? .field : .noDate
+        case .noDate: return backward ? grid : .preset(0)
+        }
+    }
 }
 
 // MARK: - The popover
 
 /// The date popover.
 ///
-/// Four presets, each showing its **resolved** date so "next week" is never a guess; a
-/// text field running the same parser as the capture bar; a mini month grid with today
-/// outlined and the current value filled; and `No date` at the bottom.
+/// A sentence on top says what the task has (`Do today`, `Due Fri`, `Do Mon · due Fri`,
+/// `No date`). Then four presets, each showing its **resolved** date so "next week" is
+/// never a guess, unless the date would only repeat its name (`Today`, `Tomorrow`), and
+/// each setting the day to do it; a text field that reads the same
+/// words as capture, so `friday` sets the day and `by friday` the deadline; a mini month
+/// grid with today outlined and the day to do it filled, which sets the day; and
+/// `No date`, which takes away the day and the deadline.
+///
+/// Arrow keys walk all of it, `Tab` and `Shift-Tab` jump between its four parts,
+/// `Return` chooses and `Esc` closes.
 ///
 /// The grid is 42 cells built once per displayed month rather than a lazy container, so
 /// the whole popover is laid out in one pass and opens inside its 60 ms budget.
@@ -38,7 +58,7 @@ struct DatePopover: View {
     init(controller: AppController) {
         self.controller = controller
         let calendar = controller.store.calendar
-        let anchor = controller.datePopoverValue?.date ?? controller.store.now
+        let anchor = controller.datePopoverDay?.date ?? controller.store.now
         let start = MonthGrid.start(ofMonthContaining: anchor, calendar: calendar)
         _monthStart = State(initialValue: start)
         _cells = State(initialValue: MonthGrid.cells(forMonthStarting: start, calendar: calendar))
@@ -49,6 +69,7 @@ struct DatePopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            summary
             presets
             Divider()
             field
@@ -70,9 +91,28 @@ struct DatePopover: View {
             controller.didPresentDatePopover()
         }
         .onChange(of: focus) { _, next in
-            // The text field owns the keyboard only while it is the focused row.
-            hasKeyboard = (next != .field)
+            // The text field owns the keyboard only while it is the focused row: it takes
+            // it itself, and the popover takes it back when the user leaves the field.
+            // Never set to `false` here: SwiftUI carries that out after the field has
+            // already taken the keyboard, and would resign the field in the middle of
+            // typing.
+            if next != .field { hasKeyboard = true }
         }
+    }
+
+    // MARK: What the task has
+
+    private var summary: some View {
+        let task = controller.datePopoverTask
+        let text = DateColumn.sentence(day: controller.datePopoverDay, deadline: task?.deadline,
+                                       now: store.now, calendar: calendar)
+        return Text(text)
+            .font(.system(size: Theme.popoverPresetFontSize, weight: .semibold))
+            .foregroundStyle(task?.isUndated ?? true ? .secondary : .primary)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+            .accessibilityIdentifier("date-popover-summary")
     }
 
     // MARK: Presets
@@ -85,18 +125,14 @@ struct DatePopover: View {
                 let shortcut = Self.presetOrder[index]
                 row(
                     title: shortcut.title,
-                    trailing: resolvedText(for: shortcut),
+                    trailing: InputDateFormatting.presetDetail(
+                        for: shortcut, on: controller.resolvedDate(for: shortcut), now: store.now, calendar: calendar) ?? "",
                     isFocused: focus == .preset(index)
                 ) {
                     commit(shortcut)
                 }
             }
         }
-    }
-
-    private func resolvedText(for shortcut: DateShortcut) -> String {
-        guard let date = controller.resolvedDate(for: shortcut) else { return "" }
-        return InputDateFormatting.day(date, now: store.now, calendar: calendar)
     }
 
     // MARK: Text field
@@ -114,6 +150,10 @@ struct DatePopover: View {
                 onVerticalMove: { delta in
                     focus = delta < 0 ? .preset(Self.presetOrder.count - 1) : .grid(firstSelectableCell)
                     return true
+                },
+                onTab: { backward in
+                    tab(backward: backward)
+                    return true
                 }
             )
             .frame(height: 22)
@@ -127,7 +167,12 @@ struct DatePopover: View {
                     .strokeBorder(focus == .field ? Color.accentColor : .clear, lineWidth: 1)
             )
 
-            Text(phraseResult.map { InputDateFormatting.resolved($0, now: store.now, calendar: calendar) }
+            // What `Return` would set, in the words of the sentence on top.
+            Text(phraseResult.map { result in
+                     DateColumn.sentence(day: result.isDeadline ? nil : result.date,
+                                         deadline: result.isDeadline ? result.date : nil,
+                                         now: store.now, calendar: calendar)
+                 }
                  ?? (phrase.isEmpty ? " " : "No date in that"))
                 .font(.system(size: Theme.popoverHeaderFontSize))
                 .foregroundStyle(
@@ -135,12 +180,14 @@ struct DatePopover: View {
                         ? AnyShapeStyle(HierarchicalShapeStyle.tertiary)
                         : AnyShapeStyle(Color.accentColor)
                 )
+                // Under the typed text, not the field's box, as the rows' titles are.
+                .padding(.horizontal, 6)
         }
     }
 
     /// The same parser the capture bar runs, on the popover's own field.
-    private var phraseResult: ResolvedDate? {
-        store.parser.parsePhrase(phrase, now: store.now)
+    private var phraseResult: DatePhrase? {
+        controller.popoverPhrase(for: phrase)
     }
 
     // MARK: Month grid
@@ -168,7 +215,7 @@ struct DatePopover: View {
                 Text(symbols[index])
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .frame(width: Theme.popoverCellWidth)
+                    .frame(maxWidth: .infinity)
             }
         }
     }
@@ -189,11 +236,11 @@ struct DatePopover: View {
         let date = cells[index]
         let inMonth = calendar.isDate(date, equalTo: monthStart, toGranularity: .month)
         let isToday = calendar.isDate(date, inSameDayAs: store.now)
-        let isValue = controller.datePopoverValue.map { calendar.isDate($0.date, inSameDayAs: date) } ?? false
+        let isValue = controller.datePopoverDay.map { calendar.isDate($0.date, inSameDayAs: date) } ?? false
         let isFocused = focus == .grid(index)
 
         return Button {
-            commit(ResolvedDate(date: calendar.startOfDay(for: date), hasTime: false))
+            commit(day: date)
         } label: {
             Text(MonthGrid.dayNumber(of: date, calendar: calendar))
                 .font(.system(size: Theme.popoverCellFontSize))
@@ -210,6 +257,10 @@ struct DatePopover: View {
                     RoundedRectangle(cornerRadius: Theme.popoverRowRadius, style: .continuous)
                         .strokeBorder(isToday && !isValue ? Color.accentColor : .clear, lineWidth: 1)
                 )
+                // The seven columns share the popover's width, so the grid spans it as the
+                // month header above does; the day's box keeps its size in the middle.
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -223,9 +274,10 @@ struct DatePopover: View {
 
     // MARK: No date
 
+    /// Takes away the day and the deadline: what the sentence on top then says.
     private var noDateRow: some View {
         row(title: "No date", trailing: "", isFocused: focus == .noDate) {
-            commit(nil)
+            controller.clearPopoverDates()
         }
     }
 
@@ -260,21 +312,19 @@ struct DatePopover: View {
 
     // MARK: Commit
 
+    /// A preset: the day to do it.
     private func commit(_ shortcut: DateShortcut) {
-        guard let date = controller.resolvedDate(for: shortcut) else {
-            commit(nil)
-            return
-        }
-        commit(ResolvedDate(date: date, hasTime: false))
+        controller.applyPopoverPreset(shortcut)
     }
 
-    private func commit(_ resolved: ResolvedDate?) {
-        controller.applyPopoverDate(resolved)
+    /// A day in the grid: the day to do it, all day.
+    private func commit(day: Date) {
+        controller.applyPopoverDay(ResolvedDate(date: calendar.startOfDay(for: day), hasTime: false))
     }
 
     private func commitPhrase() {
-        guard let resolved = phraseResult else { return }
-        commit(resolved)
+        guard let result = phraseResult else { return }
+        controller.applyPopoverPhrase(result)
     }
 
     // MARK: Navigation
@@ -284,9 +334,14 @@ struct DatePopover: View {
         cells.firstIndex { calendar.isDate($0, equalTo: monthStart, toGranularity: .month) } ?? 0
     }
 
+    /// The grid's cell for the day to do it, when the displayed month shows it.
+    private var currentValueCell: Int? {
+        guard let value = controller.datePopoverDay else { return nil }
+        return cells.firstIndex { calendar.isDate($0, inSameDayAs: value.date) }
+    }
+
     private func focusCurrentValue() {
-        guard let value = controller.datePopoverValue else { return }
-        guard let index = cells.firstIndex(where: { calendar.isDate($0, inSameDayAs: value.date) }) else { return }
+        guard let index = currentValueCell else { return }
         focus = .grid(index)
     }
 
@@ -297,6 +352,10 @@ struct DatePopover: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == .tab {
+            tab(backward: press.modifiers.contains(.shift))
+            return .handled
+        }
         guard press.modifiers.isEmpty else { return .ignored }
 
         switch press.key {
@@ -309,6 +368,12 @@ struct DatePopover: View {
         default: return .ignored
         }
         return .handled
+    }
+
+    /// `Tab` jumps to the next of the popover's four parts, `Shift-Tab` to the one before.
+    /// See ``PopoverFocus/tabbed(backward:gridCell:)``.
+    private func tab(backward: Bool) {
+        focus = focus.tabbed(backward: backward, gridCell: currentValueCell ?? firstSelectableCell)
     }
 
     private func move(_ delta: Int, vertical: Bool) {
@@ -350,9 +415,9 @@ struct DatePopover: View {
             commitPhrase()
         case .grid(let index):
             guard cells.indices.contains(index) else { return }
-            commit(ResolvedDate(date: calendar.startOfDay(for: cells[index]), hasTime: false))
+            commit(day: cells[index])
         case .noDate:
-            commit(nil)
+            controller.clearPopoverDates()
         }
     }
 }

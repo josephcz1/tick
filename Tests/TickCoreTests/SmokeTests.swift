@@ -26,10 +26,10 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(Fixtures.clock.now, Fixtures.now, "advancing must not mutate the original clock")
     }
 
-    func testTaskDefaultsToSomedayAndOpen() {
+    func testTaskDefaultsToUndatedAndOpen() {
         let task = Fixtures.task(title: "read chapter 5")
         XCTAssertNil(task.dueAt)
-        XCTAssertTrue(task.isSomeday)
+        XCTAssertTrue(task.isUndated)
         XCTAssertFalse(task.isCompleted)
         XCTAssertFalse(task.dueHasTime)
     }
@@ -38,9 +38,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertEqual(Section.displayOrder.count, Section.allCases.count)
         XCTAssertEqual(Set(Section.displayOrder), Set(Section.allCases))
         XCTAssertEqual(Section.displayOrder.first, .today)
-        XCTAssertEqual(Section.displayOrder.last, .done)
+        XCTAssertEqual(Section.displayOrder.last, .undated)
         XCTAssertTrue(Section.today.isAlwaysVisible)
-        XCTAssertFalse(Section.done.acceptsDrop)
         XCTAssertEqual(Section.later.collapseThreshold, 15)
     }
 

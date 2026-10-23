@@ -271,7 +271,7 @@ final class DayBoundaryTests: XCTestCase {
     func testRunningTheBoundaryTwiceInTheSameDayChangesNothingTheSecondTime() {
         let store = Fixtures.store(tasks: [
             appointment(title: "standup"),
-            Fixtures.task(title: "someday", dueAt: nil),
+            Fixtures.task(title: "undated", dueAt: nil),
             Fixtures.task(
                 title: "done today",
                 dueAt: Fixtures.date(2026, 9, 22),
@@ -310,8 +310,8 @@ final class DayBoundaryTests: XCTestCase {
     // MARK: - What is and is not carried
 
     @MainActor
-    func testSomedayAndFutureAndCompletedRowsAreNeverCarried() {
-        let someday = Fixtures.task(title: "someday", dueAt: nil)
+    func testUndatedAndFutureAndCompletedRowsAreNeverCarried() {
+        let undated = Fixtures.task(title: "undated", dueAt: nil)
         let tomorrow = Fixtures.task(
             title: "tomorrow",
             dueAt: Fixtures.date(2026, 9, 23, 9, 0),
@@ -324,14 +324,14 @@ final class DayBoundaryTests: XCTestCase {
             plannedFor: Fixtures.date(2026, 9, 21),
             completedAt: Fixtures.date(2026, 9, 21, 17, 0)
         )
-        let store = Fixtures.store(tasks: [someday, tomorrow, completedYesterday])
+        let store = Fixtures.store(tasks: [undated, tomorrow, completedYesterday])
 
         let plan = DayBoundary.plan(tasks: store.tasks, now: store.now, calendar: store.calendar)
         XCTAssertTrue(plan.carries.isEmpty)
         XCTAssertTrue(plan.pruned.isEmpty)
 
         XCTAssertNil(roll(store))
-        XCTAssertEqual(store.task(id: someday.id)?.dueAt, nil)
+        XCTAssertEqual(store.task(id: undated.id)?.dueAt, nil)
         XCTAssertEqual(store.task(id: tomorrow.id)?.dueHasTime, true, "a future timed task keeps its hour")
         XCTAssertEqual(store.task(id: completedYesterday.id)?.dueAt, Fixtures.date(2026, 9, 21))
     }
@@ -378,8 +378,8 @@ final class DayBoundaryTests: XCTestCase {
         let future = Fixtures.task(dueAt: Fixtures.date(2026, 9, 25))
         XCTAssertEqual(DayBoundary.carried(future, now: now, calendar: calendar), future)
 
-        let someday = Fixtures.task(dueAt: nil)
-        XCTAssertEqual(DayBoundary.carried(someday, now: now, calendar: calendar), someday)
+        let undated = Fixtures.task(dueAt: nil)
+        XCTAssertEqual(DayBoundary.carried(undated, now: now, calendar: calendar), undated)
 
         // Completed "later" than now by the other Mac's fast clock: carried no further than today.
         let aheadOfUs = Fixtures.task(dueAt: monday, completedAt: Fixtures.date(2026, 9, 23, 1, 0))
@@ -581,9 +581,9 @@ final class DayBoundaryTests: XCTestCase {
             createdAt: Fixtures.date(2026, 9, 1, 8, 0),
             updatedAt: Fixtures.date(2026, 9, 1, 17, 0)
         )
-        let someday = Fixtures.task(title: "someday", sortKey: 4096)
+        let undated = Fixtures.task(title: "undated", sortKey: 4096)
 
-        let original = [timed, allDay, stale, someday]
+        let original = [timed, allDay, stale, undated]
         let store = Fixtures.store(tasks: original)
 
         guard let command = advance(store, days: 1) else { return XCTFail("the roll must not be empty") }
@@ -599,7 +599,7 @@ final class DayBoundaryTests: XCTestCase {
             "undo restores every field of every row, including the pruned one"
         )
         XCTAssertEqual(changes.count, 2)
-        XCTAssertEqual(Set(changes.map(\.id)), Set(original.prefix(2).map(\.id)))
+        XCTAssertEqual(Set(changes.compactMap(\.taskID)), Set(original.prefix(2).map(\.id)))
 
         // Redo puts the day back exactly as the roll left it.
         command.apply(to: store)
@@ -663,16 +663,16 @@ final class DayBoundaryTests: XCTestCase {
         // carried row to the values it already holds and finds nothing left to prune.
         let replayed = command.apply(to: store)
         XCTAssertEqual(store.tasks, settled)
-        XCTAssertEqual(replayed.map(\.id), [carried.id])
+        XCTAssertEqual(replayed.compactMap(\.taskID), [carried.id])
         XCTAssertTrue(replayed.allSatisfy { if case .upsert = $0 { return true } else { return false } })
 
         // Undo and redo change the pruned row's visibility without writing or
         // deleting it. Only the carried row needs a persistence change.
         command.revert(in: store)
         let reapplied = command.apply(to: store)
-        XCTAssertEqual(reapplied.map(\.id), [carried.id])
+        XCTAssertEqual(reapplied.compactMap(\.taskID), [carried.id])
         XCTAssertTrue(reapplied.allSatisfy { if case .upsert = $0 { return true } else { return false } })
-        XCTAssertFalse(reapplied.map(\.id).contains(untouched.id))
+        XCTAssertFalse(reapplied.compactMap(\.taskID).contains(untouched.id))
         XCTAssertNil(store.task(id: pruned.id))
         XCTAssertEqual(store.task(id: untouched.id), untouched)
     }

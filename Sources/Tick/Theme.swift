@@ -13,9 +13,40 @@ import TickCore
 enum Theme {
     // MARK: - Window
 
-    /// "Window 420 x 640 minimum, restoring its frame."
+    /// "Window 420 x 640 minimum, restoring its frame." With the sidebar showing, the
+    /// minimum width grows by the sidebar and its rule, so the list never gets narrower.
     static let windowMinWidth: CGFloat = 420
     static let windowMinHeight: CGFloat = 640
+
+    // MARK: - Sidebar
+
+    /// About 200 pt, like Notes' and Mail's: room for a page name and its count.
+    static let sidebarWidth: CGFloat = 200
+    static let sidebarRuleWidth: CGFloat = 1
+    static let sidebarInsetX: CGFloat = 8
+    static let sidebarTopPadding: CGFloat = 6
+    static let sidebarRowHeight: CGFloat = 28
+    static let sidebarRowSpacing: CGFloat = 1
+    static let sidebarRowRadius: CGFloat = 6
+    static let sidebarRowPaddingX: CGFloat = 8
+    static let sidebarIconSize: CGFloat = 15
+    static let sidebarIconGap: CGFloat = 8
+    static let sidebarDotSize: CGFloat = 8
+    static let sidebarCountFontSize: CGFloat = 11.5
+    static let sidebarGroupFontSize: CGFloat = 10.5
+    static let sidebarGroupTopPadding: CGFloat = 14
+    static let sidebarGroupBottomPadding: CGFloat = 4
+    static let sidebarSyncBottomPadding: CGFloat = 10
+    /// The selected row's fill, a neutral like the system's unemphasized selection: the
+    /// accent stays for the list's selection.
+    static let sidebarSelectionOpacity: Double = 0.085
+    static let sidebarHoverOpacity: Double = 0.045
+    static let sidebarDisabledOpacity: Double = 0.45
+
+    /// The window's minimum width with the sidebar showing or hidden.
+    static func windowMinWidth(sidebar: Bool) -> CGFloat {
+        windowMinWidth + (sidebar ? sidebarWidth + sidebarRuleWidth : 0)
+    }
 
     // MARK: - Rows
 
@@ -25,14 +56,12 @@ enum Theme {
     /// Left gutter before the checkbox. Chosen so the title lands on ``separatorInset``.
     static let rowLeadingPadding: CGFloat = 12
 
-    /// Right gutter after the date column.
+    /// Right gutter at a row's end, mirroring the leading one. A task's row ends with the
+    /// `+`'s slot after its date column (``dateColumnTrailingInset``).
     static let rowTrailingPadding: CGFloat = 12
 
     /// The title's point size. Not in the spec; the macOS control size for a list row.
     static let rowTitleSize: CGFloat = 13
-
-    /// How far a completed row is dimmed. It still occupies its row and keeps its place.
-    static let completedOpacity: Double = 0.45
 
     // MARK: - Selection
 
@@ -70,12 +99,10 @@ enum Theme {
     /// "Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace."
     ///
     /// The one deliberate piece of structure in an otherwise soft design: it sits at a
-    /// fixed x on every row, including Someday rows, which show a dim clickable dash.
+    /// fixed x on every row, including rows with no date, where it shows nothing and is
+    /// just as clickable.
     static let dateColumnWidth: CGFloat = 76
     static let dateFontSize: CGFloat = 11.5
-
-    /// The dim, still-clickable placeholder a dateless row shows.
-    static let dateEmptyGlyph = "\u{2014}"
 
     /// The date column never wraps; a long localized date shrinks a little instead.
     static let dateMinimumScale: CGFloat = 0.8
@@ -138,13 +165,21 @@ enum Theme {
     /// state is a quiet hairline that the accent ring replaces on focus.
     static let captureBorderOpacity: Double = 0.18
     static let captureChipFontSize: CGFloat = 11
-    static let captureHintFontSize: CGFloat = 10.5
+
+    /// The most of the capture line the chip may take, so the field always keeps the
+    /// larger part to type in: at the 420 pt minimum window the chip stops at about 170 pt
+    /// and the field keeps about 200 pt.
+    static let captureChipMaxFraction: CGFloat = 0.45
+
+    /// Between the capture field and the search field under it, while a search is open.
+    static let captureStackSpacing: CGFloat = 5
 
     // MARK: - Date popover
 
     /// The popover is not in the visual spec's measurement list, so its numbers derive
     /// from the ones that are: rows reuse the selection radius and the accent fill, and
-    /// the month grid is seven ``popoverCellWidth`` columns inside the popover's width.
+    /// the month grid is seven columns sharing the popover's width, each day's box
+    /// ``popoverCellWidth`` wide in the middle of its column.
     static let popoverWidth: CGFloat = 268
     static let popoverRowRadius: CGFloat = selectionRadius
     static let popoverAccentOpacity: Double = selectionOpacity
@@ -166,20 +201,6 @@ enum Theme {
     static let tagSpacing: CGFloat = 4
     static let tagLeadingGap: CGFloat = 6
 
-    /// The tag bar under the capture field: one pill per tag with its open count, `All`
-    /// first, wrapping onto more lines as needed. A pill is the tag's dot, name and count on
-    /// a faint grey; the shown one takes the tag's colour for its text, a tint of it for its
-    /// fill and a hairline of it for its border.
-    static let tagBarFontSize: CGFloat = 11.5
-    static let tagPillHeight: CGFloat = 20
-    static let tagPillPaddingX: CGFloat = 8
-    static let tagPillSpacing: CGFloat = 5
-    static let tagPillDotSize: CGFloat = 6
-    static let tagPillRestOpacity: Double = 0.06
-    static let tagPillShownFillOpacity: Double = 0.16
-    static let tagPillShownBorderOpacity: Double = 0.35
-    static let tagBarTopGap: CGFloat = 3
-
     // MARK: - Notes
 
     /// The notes box borrows from the date popover: the same padding and header size,
@@ -188,10 +209,216 @@ enum Theme {
     static let notesHeight: CGFloat = 150
     static let notesFontSize: CGFloat = rowTitleSize
     static let notesPadding: CGFloat = 10
-    /// The icon a row shows when it has notes. Quiet: tertiary grey, like a Someday dash.
+    /// The icon a row shows when it has notes. Quiet: tertiary grey.
     static let notesIconSize: CGFloat = 10.5
     static let notesIconLeadingGap: CGFloat = 6
     static let notesSymbol = "note.text"
+
+    // MARK: - Subtask rows
+
+    /// A subtask's row under its task: shorter than a task's row, with a checkbox and a
+    /// title a size down, indented one checkbox and its gap so its checkbox starts where
+    /// the task's title does. The subtasks read as part of the task above them.
+    static let subtaskRowHeight: CGFloat = 28
+    static let subtaskIndent: CGFloat = checkboxDiameter + checkboxTrailingGap
+    static let subtaskCheckboxDiameter: CGFloat = 12
+    static let subtaskCheckboxGlyphSize: CGFloat = 7
+    static let subtaskTitleSize: CGFloat = 12
+
+    // MARK: - Adding a subtask
+
+    /// The `+` on an open task's row while the pointer is over it: a secondary glyph in an
+    /// 18 pt box in a slot of its own at the row's trailing edge, after the date column.
+    /// Every task's row keeps the slot, shown or not, dated or not, so the `+` is at one x
+    /// on every row and the date column never moves when it appears. Hovering the `+` tints
+    /// its box like a key cap.
+    static let addSubtaskSymbol = "plus"
+    static let addSubtaskButtonSize: CGFloat = 18
+    static let addSubtaskGlyphSize: CGFloat = 11
+    static let addSubtaskHoverOpacity: Double = keyCapFillOpacity
+
+    /// Between the date column and the `+`'s box: the gap a badge keeps from the date.
+    static let addSubtaskLeadingGap: CGFloat = carryTrailingGap
+
+    /// From the row's trailing edge to the end of the `+`'s box: the gutter and 10 pt more,
+    /// so the box clears the overlay scroller a scroll shows, drawn 2 to 9 pt from the edge
+    /// and wider while hovered. Joseph: the `+` "is a little bit too close to the scrollbar
+    /// when you scroll it's unwieldy".
+    static let addSubtaskTrailingInset: CGFloat = rowTrailingPadding + 10
+
+    /// From the row's trailing edge to the date column's right edge, the same on every
+    /// task's row: the `+`'s trailing inset, its box and the gap before it. A header's count
+    /// ends here too.
+    static let dateColumnTrailingInset: CGFloat = addSubtaskTrailingInset + addSubtaskButtonSize + addSubtaskLeadingGap
+
+    /// The add row's checkbox ring, fainter than a subtask's until it is one.
+    static let subtaskDraftRingOpacity: Double = 0.5
+
+    // MARK: - Page header
+
+    /// A page's header, above its list at a fixed height so rows stay 34 pt: the dot sits
+    /// where a row's checkbox does and the name starts where a row's title does.
+    static let pageHeaderTopPadding: CGFloat = 14
+    static let pageHeaderBottomPadding: CGFloat = 10
+    static let pageHeaderTitleSize: CGFloat = 20
+    static let pageHeaderDotSize: CGFloat = 10
+
+    /// After the name, the page's study this week in quiet secondary text on the name's
+    /// baseline, `3h 20m this week`, then its timer button: a play glyph in a circle that
+    /// tints like a key cap when hovered, and while the page's session runs, a capsule in
+    /// accent at 9 % with a stop glyph and the running clock, the timer's one colour.
+    static let pageStudyFontSize: CGFloat = 12
+    /// Between the name and what follows it.
+    static let pageStudyNameGap: CGFloat = 10
+    /// Between the week's total and the timer button.
+    static let pageStudyButtonGap: CGFloat = 6
+    static let pageTimerHeight: CGFloat = 20
+    static let pageTimerGlyphSize: CGFloat = 9
+    static let pageTimerPaddingX: CGFloat = 7
+    static let pageTimerGlyphGap: CGFloat = 4
+    static let pageTimerHoverOpacity: Double = keyCapFillOpacity
+    static let pageTimerRunningOpacity: Double = captureChipOpacity
+    static let pageTimerRunningHoverOpacity: Double = 0.15
+
+    // MARK: - Study view
+
+    /// The Study view, on the list's background: the clock, the week's lines, a day's
+    /// sessions and Details, under headers drawn as the list's are. Its text starts where
+    /// row titles do.
+    /// A class's row and a session's row.
+    static let studyClassRowHeight: CGFloat = 26
+    static let studySessionRowHeight: CGFloat = 30
+    static let studyDotSize: CGFloat = sidebarDotSize
+    static let studyTimeFontSize: CGFloat = pageStudyFontSize
+    /// The graphic's hour lines, today's column, and a hovered or picked block.
+    static let studyGridLineOpacity: Double = 0.09
+    static let studyTodayColumnOpacity: Double = 0.04
+    static let studyTodayColumnRadius: CGFloat = 5
+    static let studyAxisFontSize: CGFloat = 10
+    static let studyColumnFontSize: CGFloat = 10.5
+    static let studyPickedRingWidth: CGFloat = 1.5
+    static let studyHoverDim: Double = 0.75
+    /// The hovered block's callout.
+    static let studyCalloutRadius: CGFloat = 6
+    static let studyCalloutPaddingX: CGFloat = 8
+    static let studyCalloutPaddingY: CGFloat = 5
+    /// The day and week headers' arrows, tinted like a key cap when hovered.
+    static let studyStepperSize: CGFloat = 18
+    static let studyStepperGlyphSize: CGFloat = 9
+    static let studyStepperRadius: CGFloat = 4
+    static let studyBottomPadding: CGFloat = 20
+
+    /// The week's lines: a 16 pt axis of hour labels, then a 20 pt line a day, 4 pt apart,
+    /// each its day's label in a 52 pt column and its strip, a track of primary at 5 % with
+    /// a 5 pt radius, its picked day's at 9 %; a block is inset 4 pt top and bottom with a
+    /// 3 pt radius. An hour label wants about 40 pt to itself.
+    static let studyLaneAxisHeight: CGFloat = 16
+    static let studyLaneHeight: CGFloat = 20
+    static let studyLaneGap: CGFloat = 4
+    static let studyLaneLabelWidth: CGFloat = 52
+    static let studyLaneRadius: CGFloat = 5
+    static let studyLaneTrackOpacity: Double = 0.05
+    static let studyLanePickedOpacity: Double = 0.09
+    static let studyLaneBlockInsetY: CGFloat = 4
+    /// The least height of a row when a day's sessions overlap; the line grows for more.
+    static let studyLaneRowMinHeight: CGFloat = 7
+    static let studyLaneBlockRadius: CGFloat = 3
+    static let studyLaneTickRoom: CGFloat = 40
+    /// The legend under the lines: a 14 x 6 pt swatch before each class's name.
+    static let studyLegendSpacing: CGFloat = 16
+    static let studyLegendSwatchWidth: CGFloat = 14
+    static let studyLegendSwatchHeight: CGFloat = 6
+    /// Figures: the week header's total, the Details' totals, and the columns a session's
+    /// from and to and a class's time take.
+    static let studyHeaderFigureSize: CGFloat = 13
+    static let studySummaryFigureSize: CGFloat = 15
+    static let studySummarySpacing: CGFloat = 22
+    static let studyRangeColumnWidth: CGFloat = 132
+    static let studyDurationColumnWidth: CGFloat = 64
+    /// A class's bar in Details: 5 pt high, up to 96 pt long.
+    static let studyClassBarWidth: CGFloat = 96
+    static let studyClassBarHeight: CGFloat = 5
+
+    /// The plus of the day list's `Add Time…` row.
+    static let studyAddTimeGlyphSize: CGFloat = 11
+
+    // The clock, at the top of the Study view, centred and alone above a hairline: the
+    // class picker, the Stopwatch | Timer switch and, for a timer, its length; then large
+    // digits, one round Start or Stop, and one quiet line of keys.
+    static let studyClockTopPadding: CGFloat = 22
+    static let studyClockBottomPadding: CGFloat = 22
+    /// Between the controls, the digits, the button and the line of keys.
+    static let studyClockGap: CGFloat = 16
+    static let studyClockHintGap: CGFloat = 14
+    /// Between the controls on their row, and between their rows when they wrap.
+    static let studyClockControlSpacing: CGFloat = 10
+    static let studyClockControlRowSpacing: CGFloat = 8
+    /// The class button and the length stepper share one bezel: 22 pt high, as the
+    /// segmented switch between them is, with a 6 pt radius, the control colour over a
+    /// hairline border, as a pop-up button is drawn.
+    static let studyControlHeight: CGFloat = 22
+    static let studyControlRadius: CGFloat = 6
+    static let studyControlFontSize: CGFloat = 13
+    static let studyControlFill = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.227, green: 0.227, blue: 0.239, alpha: 1)
+            : NSColor.white
+    })
+    static let studyControlBorder = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.13)
+            : NSColor(white: 0, alpha: 0.16)
+    })
+    static let studyControlShadowOpacity: Double = 0.06
+    /// The class button, a title rather than a pop-up: the class's name in 15 pt semibold,
+    /// then a small secondary chevron, with no bezel, only a faint rounded tint while
+    /// hovered or pressed. It gives way at its end past ``studyClassButtonMaxWidth``.
+    /// Joseph, of the pop-up button it replaced: "the drop down is fine but the initial
+    /// thing is bad".
+    static let studyClassButtonMaxWidth: CGFloat = 230
+    static let studyClassTitleFontSize: CGFloat = 15
+    static let studyClassTitleHeight: CGFloat = 26
+    static let studyClassTitlePaddingX: CGFloat = 8
+    static let studyClassChevronSize: CGFloat = 9
+    static let studyClassChevronGap: CGFloat = 5
+    static let studyClassHoverOpacity: Double = 0.06
+    static let studyClassPressedOpacity: Double = 0.11
+    /// The length stepper: `-` and `+` 24 pt wide either side of a value wide enough for
+    /// `1 hr 15 min`, which can also be typed.
+    static let studyLengthButtonWidth: CGFloat = 24
+    static let studyLengthValueWidth: CGFloat = 86
+    /// The digits: large, light, every digit the same width, so they never jiggle.
+    static let studyDialFontSize: CGFloat = 64
+    /// The one round button: 76 pt, accent with `Start` while idle and red with `Stop`
+    /// while running, ringed 1.5 pt in its own colour 4 pt out from its edge.
+    static let studyStartDiameter: CGFloat = 76
+    static let studyStartFontSize: CGFloat = 15
+    static let studyStartRingGap: CGFloat = 4
+    static let studyStartRingWidth: CGFloat = 1.5
+    static let studyStop = Color(nsColor: .systemRed)
+    /// The line under the button: the keys while idle, `Done` at zero.
+    static let studyClockHintFontSize: CGFloat = 11
+    static let studyClockHintHeight: CGFloat = 14
+    /// The class picker: a popover 260 pt wide, its find field and its rows 26 pt high.
+    static let studyPickerWidth: CGFloat = 260
+    static let studyPickerPadding: CGFloat = 6
+    static let studyPickerRowHeight: CGFloat = 26
+    static let studyPickerRowRadius: CGFloat = 5
+    static let studyPickerMaxRows = 10
+    static let studyPickerCheckWidth: CGFloat = 12
+
+    // The session editor, Edit Session… and Add Time…: a sheet on the window.
+    static let sessionEditorWidth: CGFloat = 340
+    static let sessionEditorPadding: CGFloat = 20
+    static let sessionEditorRowSpacing: CGFloat = 10
+    static let sessionEditorLabelGap: CGFloat = 10
+    /// The fields' column, the sheet's width less its padding, the labels and the gap, so
+    /// the line under the fields and a running session's words have the room there is.
+    static let sessionEditorFieldsWidth: CGFloat = 240
+    static let sessionEditorClassWidth: CGFloat = 200
+    /// Room for two lines of the status under the fields, so the sheet keeps its height
+    /// whether it shows a length, a note or why it cannot save.
+    static let sessionEditorStatusHeight: CGFloat = 32
 
     // MARK: - Shortcut sheet
 
@@ -203,7 +430,7 @@ enum Theme {
     static let shortcutSheetPadding: CGFloat = 16
     static let shortcutSheetCornerRadius: CGFloat = 10
     static let shortcutSheetTitleSize: CGFloat = 13
-    static let shortcutSheetHintSize: CGFloat = captureHintFontSize
+    static let shortcutSheetHintSize: CGFloat = 10.5
     static let shortcutSheetRowHeight: CGFloat = 20
     static let shortcutSheetDescriptionSize: CGFloat = 12
     static let shortcutSheetGroupTopPadding: CGFloat = 12
@@ -240,14 +467,15 @@ enum Theme {
     /// How far the pointer travels before a press becomes a reorder rather than a click.
     static let dragMinimumDistance: CGFloat = 4
 
-    /// The 2 pt insertion indicator drawn between rows during a drag.
-    static let insertionIndicatorHeight: CGFloat = 2
-    static let insertionIndicatorRadius: CGFloat = 1
-
-    /// How lifted the dragged row looks while it is in the air.
+    /// How lifted the dragged row looks while it is in the air. It stays opaque, so the
+    /// rows it passes over never show through its subtasks.
     static let dragShadowRadius: CGFloat = 8
-    static let dragShadowOpacity: Double = 0.18
-    static let dragRowOpacity: Double = 0.95
+    /// Black at 18 % on the light list, and darker on the dark one, where 18 % left the
+    /// block's edges all but lost against a list almost its own colour.
+    static let dragShadowColor = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return NSColor.black.withAlphaComponent(isDark ? 0.6 : 0.18)
+    })
 
     /// Autoscroll starts when the pointer comes within this much of a viewport edge and
     /// ramps linearly to ``autoscrollMaxSpeed`` at the very edge.
@@ -257,15 +485,20 @@ enum Theme {
 
     // MARK: - Colour
     //
-    // Colour is used for exactly four things: the system accent, red for a time that has
-    // already passed today, the yellow-to-red carry badge, and the tag palette, which
-    // keeps clear of all three so a tag never reads as a warning or a selection.
+    // Colour is used for exactly four things: the system accent (which also outlines a
+    // deadline's countdown and marks the running study timer), red for a time that has already passed today or a missed
+    // deadline, the yellow-to-red carry badge, and the tag palette, which keeps clear of
+    // all three so a tag never reads as a warning or a selection.
 
     /// The system accent, whatever the user picked in System Settings.
     static let accent = Color.accentColor
 
-    /// A time that has already passed today, and only that.
+    /// A time that has already passed today or a missed deadline, and only those.
     static let pastDue = Color(nsColor: .systemRed)
+
+    /// The countdown box's accent outline, a hair heavier than a hairline so it holds its
+    /// own beside the filled carry badges.
+    static let deadlineOutlineWidth: CGFloat = 1
 
     /// The carry badge warms from pale yellow at one day to red at this many days or more.
     static let carryRedDays = 7
@@ -319,7 +552,7 @@ enum Theme {
     }
 
     /// The colours a `#tag` can wear, indexed by ``TagColors`` slot: on its row labels, its
-    /// pill in the tag bar and its group header.
+    /// page's dot in the sidebar and its page's header.
     ///
     /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
     /// blue, which already mean past due, carried and the default accent. Hand-tuned per
@@ -381,6 +614,37 @@ enum Theme {
     /// Scrolling a keyboard-selected row back into view.
     static var revealAnimation: Animation { .easeOut(duration: 0.12) }
 
+    /// The rows parting for a dragged block, as its gap moves to where it would land.
+    static var dragGapAnimation: Animation { .snappy(duration: 0.18) }
+
+    /// A dropped block gliding the last few points into its gap, its shadow going with it.
+    static var dropAnimation: Animation { .snappy(duration: 0.16) }
+
+    /// A ticked-off row fading away where it is, whole, its checkbox filled; a row put back
+    /// fading in. See ``TickAway``.
+    static var tickAwayAnimation: Animation { .easeOut(duration: tickAwayDuration) }
+
+    /// How long a ticked-off row takes to fade away, in seconds.
+    static let tickAwayDuration: Double = 0.25
+
+    /// The rows below a ticked-off row closing up over its place, once it has all but
+    /// gone: by then it is drawn at 4 % and nothing is seen sliding over it.
+    static var tickCloseAnimation: Animation { .easeOut(duration: tickCloseDuration).delay(tickCloseDelay) }
+
+    /// How long the rows below wait for a ticked-off row to fade before closing up, and
+    /// how long they take, in seconds.
+    static let tickCloseDelay: Double = 0.2
+    static let tickCloseDuration: Double = 0.2
+
+    /// The rows parting for a row put back with `Cmd-Z`, as it fades in.
+    static var reopenAnimation: Animation { .easeOut(duration: tickAwayDuration) }
+
+    /// How long the rows move for after a tick or its undo, the longer of the fade and the
+    /// close's delay and length, and a few frames to spare: what the other Mac's changes
+    /// wait for (``TaskStore/rowMotionDuration``).
+    static let tickMotionDuration: Duration = .seconds(max(tickAwayDuration, tickCloseDelay + tickCloseDuration))
+        + .milliseconds(50)
+
     // MARK: - Coordinate spaces
 
     /// The scroll content's coordinate space. Drag maths happens entirely in here, so a
@@ -400,9 +664,119 @@ enum Theme {
 /// and dropping it is what keeps `3:00 PM` inside 76 pt.
 @MainActor
 enum DateColumn {
-    /// The column's text for one task, or ``Theme/dateEmptyGlyph`` when it has no date.
+    /// How many days before its deadline a row with a day speaks of the deadline instead,
+    /// with the days left in a box. A row's own look: Today shows a deadline only on its
+    /// day (``Lens/deadlineLeadDays``), and the Inbox shows it coming this way.
+    static let deadlineCountdownDays = 3
+
+    /// What sits immediately left of the date column, if anything.
+    enum Badge: Equatable {
+        /// Days the task has been put off, warming from yellow to red.
+        case carry(Int)
+        /// Whole days left before a deadline within ``deadlineCountdownDays``: an accent
+        /// outline with accent text.
+        case countdown(Int)
+        /// Whole days since a missed deadline: past-due red fill.
+        case missed(Int)
+    }
+
+    /// Everything the row's trailing edge shows, worked out once per render: the badge,
+    /// the date's text and how loudly it speaks.
+    struct Presentation: Equatable {
+        var badge: Badge?
+        var text: String
+        var emphasis: Emphasis
+    }
+
+    static func presentation(for task: TickCore.Task, carriedDays: Int, now: Date, calendar: Calendar) -> Presentation {
+        let state = DeadlineState(of: task, now: now, calendar: calendar)
+        let deadline = showsDeadline(task, state: state)
+        return Presentation(
+            badge: badge(for: task, state: deadline ? state : nil, carriedDays: carriedDays),
+            text: deadline ? task.deadline.map { deadlineText($0, state: state, now: now, calendar: calendar) } ?? ""
+                : dayColumnText(for: task, now: now, calendar: calendar),
+            emphasis: emphasis(of: task, state: deadline ? state : nil, now: now, calendar: calendar)
+        )
+    }
+
+    /// `true` when the row speaks of its deadline rather than its day: it has only a
+    /// deadline, or the deadline is near enough to be in Today, or missed.
+    static func showsDeadline(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
+        showsDeadline(task, state: DeadlineState(of: task, now: now, calendar: calendar))
+    }
+
+    private static func showsDeadline(_ task: TickCore.Task, state: DeadlineState?) -> Bool {
+        guard let state else { return false }
+        guard task.dueAt != nil else { return true }
+        if case .ahead(let days) = state { return days <= deadlineCountdownDays }
+        return true
+    }
+
+    /// The badge for a row: the countdown or the missed count when the row speaks of its
+    /// deadline, which takes the carry's place; otherwise the carry, from 1 day. A deadline
+    /// due today, or one missed earlier today, shows no box: the date says it.
+    static func badge(for task: TickCore.Task, carriedDays: Int, now: Date, calendar: Calendar) -> Badge? {
+        let state = DeadlineState(of: task, now: now, calendar: calendar)
+        return badge(for: task, state: showsDeadline(task, state: state) ? state : nil, carriedDays: carriedDays)
+    }
+
+    /// `state` is the deadline's when the row speaks of it, else `nil`.
+    private static func badge(for task: TickCore.Task, state: DeadlineState?, carriedDays: Int) -> Badge? {
+        if let state {
+            switch state {
+            case .ahead(let days): return days <= deadlineCountdownDays ? .countdown(days) : nil
+            case .dueToday: return nil
+            case .missed(let days): return days > 0 ? .missed(days) : nil
+            }
+        }
+        return carriedDays > 0 ? .carry(carriedDays) : nil
+    }
+
+    /// How loudly a row's date speaks.
+    enum Emphasis: Equatable {
+        /// Past-due red: a time already passed today, or a missed deadline.
+        case pastDue
+        /// Primary text: a deadline due today, the most urgent thing short of a miss.
+        case primary
+        /// Secondary text: any other date.
+        case secondary
+    }
+
+    static func emphasis(of task: TickCore.Task, now: Date, calendar: Calendar) -> Emphasis {
+        let state = DeadlineState(of: task, now: now, calendar: calendar)
+        return emphasis(of: task, state: showsDeadline(task, state: state) ? state : nil, now: now, calendar: calendar)
+    }
+
+    private static func emphasis(of task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Emphasis {
+        if isPastDue(task, state: state, now: now, calendar: calendar) { return .pastDue }
+        if state == .dueToday { return .primary }
+        return .secondary
+    }
+
+    /// `true` when the date is past-due red: a time already passed today, or a missed
+    /// deadline.
+    static func isPastDue(_ task: TickCore.Task, now: Date, calendar: Calendar) -> Bool {
+        let state = DeadlineState(of: task, now: now, calendar: calendar)
+        return isPastDue(task, state: showsDeadline(task, state: state) ? state : nil, now: now, calendar: calendar)
+    }
+
+    private static func isPastDue(_ task: TickCore.Task, state: DeadlineState?, now: Date, calendar: Calendar) -> Bool {
+        if let state { return state.isMissed }
+        return Sectioning.isPastDue(task, now: now, calendar: calendar)
+    }
+
+    /// The column's text for one task, or nothing when it has no date: no date means no
+    /// badge and no placeholder.
+    ///
+    /// A row that speaks of its deadline (``showsDeadline(_:now:calendar:)``) reads `due
+    /// Fri`, `due today` or `due 3 PM` on the day, and `was due Fri` once missed.
     static func text(for task: TickCore.Task, now: Date, calendar: Calendar) -> String {
-        guard let dueAt = task.dueAt else { return Theme.dateEmptyGlyph }
+        presentation(for: task, carriedDays: 0, now: now, calendar: calendar).text
+    }
+
+    /// The day to do it: `Tomorrow`, `Fri`, `3 PM`, `Oct 15`, or nothing.
+    private static func dayColumnText(for task: TickCore.Task, now: Date, calendar: Calendar) -> String {
+        guard let dueAt = task.dueAt else { return "" }
         let days = dayDelta(from: now, to: dueAt, calendar: calendar)
 
         guard task.dueHasTime else {
@@ -424,10 +798,87 @@ enum DateColumn {
         return formatter(template: "EEEdMMM", calendar: calendar).string(from: date)
     }
 
+    /// A group's header: its title, and the date beside it when the title does not say it.
+    ///
+    /// The Inbox's days read `Tomorrow`, then `Mon 28` for the rest of the week; its months
+    /// read `October`, with the year when it is not this one; No date reads `No date`.
+    static func header(for group: ListGroup, now: Date, calendar: Calendar) -> (title: String, date: String?) {
+        switch group {
+        case .section(let section):
+            return (section.title, headerText(for: section, now: now, calendar: calendar))
+        case .day(let day):
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            if calendar.isDate(day, inSameDayAs: tomorrow) {
+                return ("Tomorrow", formatter(template: "EEEdMMM", calendar: calendar).string(from: day))
+            }
+            return (formatter(template: "EEEd", calendar: calendar).string(from: day), nil)
+        case .month(let month):
+            let sameYear = calendar.isDate(month, equalTo: now, toGranularity: .year)
+            return (formatter(template: sameYear ? "LLLL" : "LLLLyyyy", calendar: calendar).string(from: month), nil)
+        case .noDate, .page:
+            return (group.title, nil)
+        }
+    }
+
     /// The carry badge's text: just the number of days. The caller decides whether to
     /// draw it at all.
     static func carryText(days: Int) -> String {
         "\(days)"
+    }
+
+    /// `due Fri`, `due today`, `due 3 PM`, `was due Fri`.
+    static func deadlineText(_ deadline: ResolvedDate, now: Date, calendar: Calendar) -> String {
+        deadlineText(deadline, state: DeadlineState(deadline: deadline, now: now, calendar: calendar), now: now, calendar: calendar)
+    }
+
+    private static func deadlineText(_ deadline: ResolvedDate, state: DeadlineState?, now: Date, calendar: Calendar) -> String {
+        switch state ?? DeadlineState(deadline: deadline, now: now, calendar: calendar) {
+        case .ahead(let days):
+            return "due " + dayText(deadline.date, days: days, now: now, calendar: calendar, abbreviated: true)
+        case .dueToday:
+            return deadline.hasTime ? "due " + timeText(deadline.date, calendar: calendar) : "due today"
+        case .missed(0):
+            return "was due " + timeText(deadline.date, calendar: calendar)
+        case .missed(let days):
+            // A weekday reads as this past one only inside the last six days. Further back
+            // the day and month say enough: the red box counts the days, so a year would
+            // only push the text past the column.
+            let day = days < 7 ? weekday(deadline.date, calendar: calendar)
+                : formatter(template: "dMMM", calendar: calendar).string(from: deadline.date)
+            return "was due " + day
+        }
+    }
+
+    /// What a task has, as the date popover says it on top: `Do today`, `Due Fri`,
+    /// `Do Mon · due Fri`, `Was due Sat`, or `No date`.
+    ///
+    /// Unlike the column it has room, so tomorrow is `tomorrow` rather than a weekday and a
+    /// time follows its day (`Do Fri at 3 PM`).
+    static func sentence(day: ResolvedDate?, deadline: ResolvedDate?, now: Date, calendar: Calendar) -> String {
+        var parts: [String] = []
+        if let day { parts.append("do " + sentenceDay(day, now: now, calendar: calendar)) }
+        if let deadline {
+            let missed = DeadlineState(deadline: deadline, now: now, calendar: calendar).isMissed
+            parts.append((missed ? "was due " : "due ") + sentenceDay(deadline, now: now, calendar: calendar))
+        }
+        guard let first = parts.first?.first else { return "No date" }
+        let text = parts.joined(separator: " · ")
+        return first.uppercased() + text.dropFirst()
+    }
+
+    /// `today`, `tomorrow`, `yesterday`, a weekday within six days either way, else a date;
+    /// then `at 3 PM` when it names a time.
+    private static func sentenceDay(_ resolved: ResolvedDate, now: Date, calendar: Calendar) -> String {
+        let days = dayDelta(from: now, to: resolved.date, calendar: calendar)
+        let day: String = switch days {
+        case 0: "today"
+        case 1: "tomorrow"
+        case -1: "yesterday"
+        case -6...6: weekday(resolved.date, calendar: calendar)
+        default: dayText(resolved.date, days: days, now: now, calendar: calendar, abbreviated: true)
+        }
+        guard resolved.hasTime else { return day }
+        return "\(day) at \(timeText(resolved.date, calendar: calendar))"
     }
 
     // MARK: - Internals

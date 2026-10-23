@@ -43,7 +43,7 @@ final class SyncOutboxTests: XCTestCase {
         XCTAssertEqual(stamps, stamps.sorted(), "ops are queued in stamp order", file: file, line: line)
         XCTAssertEqual(Set(stamps).count, stamps.count, "no two ops share a stamp", file: file, line: line)
         try clearOutbox()
-        return ops.map(describe)
+        return ops.map { (entry: SyncEntry) in entry.taskOp.map(describe) ?? "\(entry)" }
     }
 
     private func clearOutbox() throws {
@@ -88,7 +88,9 @@ final class SyncOutboxTests: XCTestCase {
 
     func testAddingSendsEveryFieldAndItsUndoAndRedoSendDeleteAndUndelete() async throws {
         let task = add("buy milk", dueAt: friday)
+        // The optional format 2 fields first, so the task is whole only with all of them.
         let expectedAdd = [
+            "buy milk set deadlineAt=nil", "buy milk set deadlineHasTime=false", "buy milk set parent=nil",
             "buy milk set title=buy milk", "buy milk set notes=nil", "buy milk set dueAt=day+2.58333",
             "buy milk set dueHasTime=false", "buy milk set plannedFor=day+2.58333", "buy milk set completedAt=nil",
             "buy milk set sortKey=\(String(format: "%g", task.sortKey))", "buy milk set createdAt=day+0",
@@ -142,17 +144,17 @@ final class SyncOutboxTests: XCTestCase {
         XCTAssertEqual(sent, [])
     }
 
-    func testRedoingClearDoneStillDeletesRowsTheDayRollHidMeanwhile() async throws {
-        // Clear Done, undo it, let a roll hide the restored rows from memory, then redo:
-        // the rows are gone from memory but alive on disk and in sync, so the redo must
-        // still delete them on disk and tell the other Mac.
+    func testRedoingADeleteStillDeletesARowTheDayRollHidMeanwhile() async throws {
+        // Delete a ticked-off row, undo it, let a roll hide the restored row from memory,
+        // then redo: the row is gone from memory but alive on disk and in sync, so the redo
+        // must still delete it on disk and tell the other Mac.
         let longAgo = Fixtures.date(2026, 9, 10, 9, 0)
-        let old = Fixtures.task(title: "finished long ago", completedAt: longAgo)
+        let old = Fixtures.task(title: "finished long ago", dueAt: Fixtures.date(2026, 9, 10), completedAt: longAgo)
         store.perform(AddTask(task: old))
         titles[old.id] = old.title
         _ = try await drain()
 
-        store.clearDone()
+        store.delete(old.id)
         sent = try await drain()
         XCTAssertEqual(sent, ["finished long ago delete"])
         store.undo()
@@ -259,7 +261,7 @@ final class SyncOutboxTests: XCTestCase {
         store.nudge(task.id, byDays: 1)
         sent = try await drain()
         XCTAssertEqual(sent.map { $0.components(separatedBy: " set ")[1].components(separatedBy: "=")[0] }, dates)
-        store.clearDate(task.id)
+        store.clearDayAndDeadline(task.id)
         sent = try await drain()
         XCTAssertEqual(sent, [
             "ship the deck set dueAt=nil", "ship the deck set dueHasTime=false", "ship the deck set plannedFor=nil",
@@ -298,7 +300,7 @@ final class SyncOutboxTests: XCTestCase {
         let second = add("second", dueAt: today)
         _ = try await drain()
 
-        store.move(second.id, toIndex: 0, in: .today)
+        store.move(second.id, toIndex: 0, in: .section(.today))
         let moved = try XCTUnwrap(store.task(id: second.id))
         XCTAssertLessThan(moved.sortKey, first.sortKey)
         sent = try await drain()
@@ -319,7 +321,7 @@ final class SyncOutboxTests: XCTestCase {
         let task = add("ship the deck", dueAt: today)
         _ = try await drain()
 
-        store.move(task.id, toIndex: 0, in: .tomorrow)
+        store.move(task.id, toIndex: 0, in: .day(Fixtures.date(2026, 9, 23)))
         let sent = try await drain().map { $0.components(separatedBy: " set ")[1].components(separatedBy: "=")[0] }
         XCTAssertEqual(sent, ["dueAt", "dueHasTime", "plannedFor", "sortKey"])
     }
@@ -335,7 +337,7 @@ final class SyncOutboxTests: XCTestCase {
         }
         _ = try await drain()
 
-        store.move(rows[2].id, toIndex: 1, in: .today)
+        store.move(rows[2].id, toIndex: 1, in: .section(.today))
         let sent = try await drain()
         XCTAssertEqual(sent.count, 3, "the two other rows renumbered, then the moved row: \(sent)")
         XCTAssertTrue(sent.allSatisfy { $0.contains(" set sortKey=") })
@@ -356,24 +358,6 @@ final class SyncOutboxTests: XCTestCase {
         store.redo()
         sent = try await drain()
         XCTAssertEqual(sent, ["buy milk delete"])
-    }
-
-    func testClearDoneSendsADeleteForEachDoneRowAndItsUndoBringsThemAllBack() async throws {
-        let yesterday = Fixtures.date(2026, 9, 21, 9, 0)
-        for title in ["old one", "old two"] {
-            let row = Fixtures.task(title: title, completedAt: yesterday)
-            store.perform(AddTask(task: row))
-            titles[row.id] = title
-        }
-        add("still open")
-        _ = try await drain()
-
-        store.clearDone()
-        sent = try await drain()
-        XCTAssertEqual(Set(sent), ["old one delete", "old two delete"])
-        store.undo()
-        sent = try await drain()
-        XCTAssertEqual(Set(sent), ["old one undelete", "old two undelete"])
     }
 
     // MARK: - The day roll
@@ -408,7 +392,8 @@ final class SyncOutboxTests: XCTestCase {
         let replica = try XCTUnwrap(store.syncReplica)
         XCTAssertEqual(try database.loadSyncState(), replica.state)
         XCTAssertEqual(try database.loadClock(), replica.clock)
-        XCTAssertEqual(try database.loadOutbox().count, 10)
+        // Every field of the add, then the completion and the delete.
+        XCTAssertEqual(try database.loadOutbox().count, SyncField.allCases.count + 2)
         XCTAssertFalse(try XCTUnwrap(database.loadSyncState()[task.id]).exists)
     }
 
@@ -443,7 +428,7 @@ final class SyncOutboxTests: XCTestCase {
         try refuseOutboxInserts(false)
         try await store.flush()
         XCTAssertEqual(try database.loadAll(), [task], "the retry writes the row")
-        XCTAssertEqual(try database.loadOutbox().count, 8, "and every one of its ops")
+        XCTAssertEqual(try database.loadOutbox().count, SyncField.allCases.count, "and every one of its ops")
     }
 
     // MARK: - Sync off
@@ -482,7 +467,7 @@ final class SyncReplicaExportTests: XCTestCase {
     func testAReinsertSendsAnUndeleteWhenThisMacMadeTheNewestDelete() {
         let task = Fixtures.task(title: "x")
         let write = replica(withDeleteBy: macA, of: task).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.map(\.action), [.undelete])
+        XCTAssertEqual(write.ops.taskOps.map(\.action), [.undelete])
     }
 
     func testAReinsertSendsNothingWhenTheOtherMacMadeTheNewestDelete() {
@@ -495,7 +480,7 @@ final class SyncReplicaExportTests: XCTestCase {
     func testAReinsertOfATaskSyncNeverHeardOfSendsEveryField() {
         let task = Fixtures.task(title: "made before sync was on")
         let write = SyncReplica(device: macA).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.allCases)
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
     }
 
     func testUndoingTheDeleteOfATaskMadeBeforeSyncSendsItsFieldsThenTheUndelete() {
@@ -504,7 +489,7 @@ final class SyncReplicaExportTests: XCTestCase {
         _ = replica.export([.delete(id: task.id)], now: Fixtures.now)
         let write = replica.export([.upsert(task, .reinsert)], now: Fixtures.now)
         XCTAssertEqual(write.ops.count, SyncField.allCases.count + 1)
-        XCTAssertEqual(write.ops.last?.action, .undelete)
+        XCTAssertEqual(write.ops.taskOps.last?.action, .undelete)
         XCTAssertTrue(replica.state[task.id]?.exists ?? false)
         XCTAssertEqual(replica.state[task.id]?.fields[.title]?.value, .text("made before sync was on"))
     }
@@ -516,15 +501,15 @@ final class SyncReplicaExportTests: XCTestCase {
                              stamp: SyncStamp(wall: 1, counter: 0, device: macA)))
         partial.apply(SyncOp(taskID: task.id, action: .delete, stamp: SyncStamp(wall: 2, counter: 0, device: macA)))
         let write = SyncReplica(device: macA, state: partial).export([.upsert(task, .reinsert)], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.allCases)
-        XCTAssertEqual(write.ops.last?.action, .undelete)
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder)
+        XCTAssertEqual(write.ops.taskOps.last?.action, .undelete)
     }
 
     func testAUserEditOfATaskMadeBeforeSyncSendsEveryFieldSoTheOtherMacHasAllOfThem() {
         var task = Fixtures.task(title: "made before sync was on", notes: "kept", dueAt: Fixtures.now, sortKey: 3)
         task.title = "renamed"
         let write = SyncReplica(device: macA).export([.upsert(task, .user([.title]))], now: Fixtures.now)
-        XCTAssertEqual(write.ops.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.allCases,
+        XCTAssertEqual(write.ops.taskOps.compactMap { if case .set(let field, _) = $0.action { field } else { nil } }, SyncField.sendOrder,
                        "each field once, in order, the touched title included")
 
         var otherMac = SyncState()
@@ -542,7 +527,7 @@ final class SyncReplicaExportTests: XCTestCase {
         let replica = SyncReplica(device: macA)
         let write = replica.export([.upsert(task, .user([.title])), .upsert(task, .user([.notes]))], now: Fixtures.now)
         XCTAssertEqual(write.ops.count, SyncField.allCases.count + 1, "the first edit sent every field, the second only notes")
-        XCTAssertEqual(write.ops.last?.action, .set(.notes, SyncField.notes.value(of: task)))
+        XCTAssertEqual(write.ops.taskOps.last?.action, .set(.notes, SyncField.notes.value(of: task)))
     }
 
     func testAReinsertOfALiveTaskSendsNothing() {
@@ -569,7 +554,17 @@ final class SyncMigrationTests: XCTestCase {
         try Migrations.migrator.migrate(queue, upTo: "v1_task")
         let task = Fixtures.task(title: "made before sync", notes: "kept", dueAt: Fixtures.now, sortKey: 3)
         let database = TaskDatabase(writer: queue)
-        try database.apply([.upsert(task, .created)])
+        // Written as the first Tick wrote it: ten columns, in the table's first name.
+        try queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO task (id, title, notes, due_at, due_has_time, planned_for, completed_at, sort_key, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [task.id.uuidString, task.title, task.notes, task.dueAt?.timeIntervalSince1970, task.dueHasTime,
+                            task.plannedFor?.timeIntervalSince1970, nil, task.sortKey,
+                            task.createdAt.timeIntervalSince1970, task.updatedAt.timeIntervalSince1970])
+        }
 
         try Migrations.migrate(queue)
         XCTAssertEqual(try database.loadAll(), [task])

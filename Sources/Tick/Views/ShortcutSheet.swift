@@ -33,7 +33,7 @@ private struct ShortcutSheetOverlay: View {
                 .onTapGesture { controller.perform(.hideShortcutSheet) }
                 .accessibilityHidden(true)
 
-            ShortcutSheetCard()
+            ShortcutSheetCard(flavor: controller.flavor)
                 .padding(Theme.shortcutSheetMargin)
         }
     }
@@ -43,6 +43,9 @@ private struct ShortcutSheetOverlay: View {
 
 /// The shortcut list itself, drawn from ``ShortcutGuide`` and nothing else.
 struct ShortcutSheetCard: View {
+    /// Whose Quick Capture chord the sheet lists.
+    var flavor: AppFlavor = .standard
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // The title and its "Esc to close" stay put while the list scrolls.
@@ -90,7 +93,7 @@ struct ShortcutSheetCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(ShortcutGroup.allCases) { group in
                 groupLabel(group)
-                ForEach(ShortcutGuide.entries(in: group)) { entry in
+                ForEach(ShortcutGuide.entries(in: group, for: flavor)) { entry in
                     row(entry)
                 }
             }
@@ -130,8 +133,16 @@ struct ShortcutSheetCard: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             HStack(spacing: Theme.keyCapSpacing) {
-                ForEach(Array(entry.bindings.enumerated()), id: \.offset) { _, binding in
-                    KeyCap(label: binding.chord.capLabel)
+                if entry.isRange, let first = entry.bindings.first, let last = entry.bindings.last {
+                    KeyCap(label: first.chord.capLabel)
+                    Text("to")
+                        .font(.system(size: Theme.shortcutSheetHintSize))
+                        .foregroundStyle(.secondary)
+                    KeyCap(label: last.chord.capLabel)
+                } else {
+                    ForEach(Array(entry.bindings.enumerated()), id: \.offset) { _, binding in
+                        KeyCap(label: binding.chord.capLabel)
+                    }
                 }
             }
             .fixedSize()

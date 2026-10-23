@@ -90,7 +90,11 @@ enum Fixtures {
 
     /// A store on the pinned clock with no database, for pure in-memory tests.
     @MainActor
+    /// A store on `clock` holding `tasks`, showing Today: the list most of these tests
+    /// were written against, where a store opens on the Inbox (``LaunchTests``).
     static func store(tasks: [TickTask] = [], clock: FixedClock = Fixtures.clock) -> TaskStore {
-        TaskStore(clock: clock, tasks: tasks)
+        let store = TaskStore(clock: clock, tasks: tasks)
+        store.destination = .today
+        return store
     }
 }

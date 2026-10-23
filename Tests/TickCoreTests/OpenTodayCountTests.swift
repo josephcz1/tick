@@ -34,7 +34,7 @@ final class OpenTodayCountTests: XCTestCase {
             Fixtures.task(title: "done yesterday", dueAt: Fixtures.date(2026, 9, 21), completedAt: Fixtures.date(2026, 9, 21, 12, 0)),
             Fixtures.task(title: "tomorrow", dueAt: tomorrow),
             Fixtures.task(title: "later", dueAt: Fixtures.date(2026, 10, 30)),
-            Fixtures.task(title: "someday"),
+            Fixtures.task(title: "undated"),
         ]
         let store = Fixtures.store(tasks: rows)
         XCTAssertEqual(store.openTodayCount, 4)
@@ -60,7 +60,7 @@ final class OpenTodayCountTests: XCTestCase {
         let (store, undo) = makeStore()
         store.add(title: "today", dueAt: today)
         store.add(title: "tomorrow", dueAt: tomorrow)
-        store.add(title: "someday")
+        store.add(title: "undated")
         XCTAssertEqual(store.openTodayCount, 1)
 
         undo.undo()
@@ -77,7 +77,7 @@ final class OpenTodayCountTests: XCTestCase {
         XCTAssertEqual(store.openTodayCount, 2)
 
         store.toggleComplete(task.id)
-        XCTAssertEqual(store.openTodayCount, 1, "a completed row stays in Today, dimmed, but is not left to do")
+        XCTAssertEqual(store.openTodayCount, 1, "a completed row is not left to do")
         store.toggleComplete(task.id)
         XCTAssertEqual(store.openTodayCount, 2)
 
@@ -104,7 +104,7 @@ final class OpenTodayCountTests: XCTestCase {
 
         store.reschedule(task.id, to: tomorrow, hasTime: false)
         XCTAssertEqual(store.openTodayCount, 0)
-        store.clearDate(later.id)
+        store.clearDayAndDeadline(later.id)
         store.reschedule(later.id, to: today, hasTime: false)
         XCTAssertEqual(store.openTodayCount, 1)
         store.nudge(task.id, byDays: -1)
@@ -114,19 +114,6 @@ final class OpenTodayCountTests: XCTestCase {
         XCTAssertEqual(store.openTodayCount, 1)
         undo.undo()
         XCTAssertEqual(store.openTodayCount, 0)
-    }
-
-    func testClearDoneLeavesTheCountAlone() {
-        let open = Fixtures.task(dueAt: today)
-        let done = Fixtures.task(dueAt: Fixtures.date(2026, 9, 20), completedAt: Fixtures.date(2026, 9, 20, 12, 0))
-        let (store, undo) = makeStore(tasks: [open, done])
-        XCTAssertEqual(store.openTodayCount, 1)
-
-        store.clearDone()
-        XCTAssertNil(store.task(id: done.id))
-        XCTAssertEqual(store.openTodayCount, 1)
-        undo.undo()
-        XCTAssertEqual(store.openTodayCount, 1)
     }
 
     func testMidnightRollCarriesIntoTodayAndUndoRestores() {
@@ -139,7 +126,7 @@ final class OpenTodayCountTests: XCTestCase {
         store.clock = Fixtures.clock.advanced(byDays: 1)
         store.rollDayForwardIfNeeded()
         XCTAssertEqual(store.openTodayCount, 2, "yesterday's open task is carried, tomorrow's is now today")
-        XCTAssertEqual(store.section(of: finished), .done, "completed rows move to Done and still do not count")
+        XCTAssertNil(store.todayGroup(of: try XCTUnwrap(store.task(id: finished.id))), "completed rows still do not count")
 
         undo.undo()
         XCTAssertEqual(store.openTodayCount, 1, "undo restores the old section date with the old rows")

@@ -58,7 +58,7 @@ final class SyncWireTests: XCTestCase {
         for value in values {
             let encoded = try SyncWire.encode(envelope(.set(.sortKey, .number(value))))
             guard case .op(let decoded) = SyncWire.decode(encoded.dropLast()),
-                  case .set(_, .number(let back)) = decoded.op.action
+                  case .set(_, .number(let back))? = decoded.entry.taskOp?.action
             else {
                 XCTFail("\(value) did not decode")
                 continue
@@ -98,8 +98,15 @@ final class SyncWireTests: XCTestCase {
     // MARK: - Lines from a newer Tick
 
     func testANewerFormatVersionStopsTheReader() {
-        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1,"field":"title","value":"x"}"#
-        XCTAssertEqual(decode(line), .unsupported("format version 2"))
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":\#(newerSyncFormat),"wall":1,"field":"title","value":"x"}"#
+        XCTAssertEqual(decode(line), .unsupported("format version \(newerSyncFormat)"))
+    }
+
+    func testAFormatOneLineCarryingAFormatTwoFieldIsNoLineAnyTickWrote() {
+        let line = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":1,"field":"deadlineAt","value":5}"#
+        XCTAssertEqual(decode(line), .malformed("deadlineAt in a format 1 line"))
+        let current = #"{"count":0,"device":"d","gen":"g","op":"set","seq":1,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":2,"wall":1,"field":"deadlineAt","value":5}"#
+        guard case .op = decode(current) else { return XCTFail("a format 2 line with a format 2 field did not read") }
     }
 
     func testANewerFormatVersionStopsTheReaderEvenWhenEverythingElseIsUnreadable() {
@@ -139,7 +146,7 @@ final class SyncWireTests: XCTestCase {
     func testKeysANewerTickAddsAtTheSameVersionAreIgnored() {
         let line = #"{"count":0,"device":"d","gen":"g","op":"delete","seq":3,"task":"6F9A2C4E-0000-4000-8000-000000000001","v":1,"wall":5,"hint":"extra"}"#
         guard case .op(let decoded) = decode(line) else { return XCTFail("expected an op") }
-        XCTAssertEqual(decoded.op.action, .delete)
+        XCTAssertEqual(decoded.entry.taskOp?.action, .delete)
         XCTAssertEqual(decoded.seq, 3)
         XCTAssertEqual(decoded.device, SyncDeviceID(rawValue: "d"))
     }

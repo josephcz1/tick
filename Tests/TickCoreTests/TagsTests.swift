@@ -129,7 +129,7 @@ final class TagsTests: XCTestCase {
         let shown = store.sectionedTasks().flatMap { $0.tasks.map(\.title) }
 
         XCTAssertEqual(Set(shown), ["math pset #pset", "stats pset #PSET", "the pset about #pset notation"])
-        XCTAssertEqual(store.visibleSections(), [.today, .tomorrow, .someday])
+        XCTAssertEqual(store.visibleSections(), [.today, .tomorrow, .undated])
     }
 
     func testOrdinaryTextFilterIsUnchanged() {

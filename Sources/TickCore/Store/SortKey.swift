@@ -96,7 +96,7 @@ public enum SortKey {
 
     /// Strict chronological ordering of two tasks.
     ///
-    /// Dated tasks come before Someday ones. All-day tasks sort above timed ones on the
+    /// Dated tasks come before undated ones. All-day tasks sort above timed ones on the
     /// same day, which falls out of comparing `dueAt` because an all-day task's `dueAt`
     /// is the start of its day; the explicit `dueHasTime` step only breaks a midnight
     /// tie. `createdAt` then `id` make the order total, so placement is deterministic.

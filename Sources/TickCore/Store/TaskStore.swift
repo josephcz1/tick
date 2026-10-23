@@ -43,7 +43,126 @@ public final class TaskStore {
     // MARK: - State
 
     /// Every task, in no particular order. Sorting and grouping happen in ``tasks(in:)``.
-    public private(set) var tasks: [Task]
+    public private(set) var tasks: [Task] {
+        didSet {
+            stepIndexCache = nil
+            shownCache = nil
+        }
+    }
+
+    /// The list on screen as ``groupedEntries()`` last worked it out, until anything it is
+    /// drawn from changes: ``tasks``, the tag index, ``sectionContext``, ``filterText`` or
+    /// ``destination``, each of which drops it. The window draws it after every change, so
+    /// a command that asks where the selected row was finds it already worked out.
+    @ObservationIgnored var shownCache: [(group: ListGroup, entries: [ListEntry])]?
+
+    /// Every task's id and every task's steps, in order, worked out once per change to
+    /// ``tasks``: what keeps ``listRows()`` and a list's subtask rows from walking the
+    /// array per row.
+    struct StepIndex {
+        var ids: Set<UUID> = []
+        /// Each task's steps, in the order they show under it (``Lens/byHand``).
+        var byParent: [UUID: [Task]] = [:]
+    }
+
+    @ObservationIgnored private var stepIndexCache: StepIndex?
+
+    var stepIndex: StepIndex {
+        if let stepIndexCache { return stepIndexCache }
+        var index = StepIndex()
+        index.ids.reserveCapacity(tasks.count)
+        for task in tasks {
+            index.ids.insert(task.id)
+            if let parent = task.parentID { index.byParent[parent, default: []].append(task) }
+        }
+        for (parent, steps) in index.byParent where steps.count > 1 {
+            index.byParent[parent] = steps.sorted(by: Lens.byHand)
+        }
+        stepIndexCache = index
+        return index
+    }
+
+    /// Every page record, by tag. A tag with no record is still a page; see ``Page``.
+    public private(set) var pages: [String: Page] = [:]
+
+    /// Every study session, by id, the running ones included. Never hidden from memory:
+    /// sessions are small, and every total reads them all.
+    public private(set) var sessions: [UUID: StudySession] = [:] {
+        didSet { studyWeekCache = [:] }
+    }
+
+    /// The weeks ``studyWeek(containing:)`` last worked out, by their Monday, until a
+    /// session changes: so the Study view's parts, which each ask for the week as they
+    /// draw, share one working-out per pass.
+    @ObservationIgnored var studyWeekCache: [Date: StudyWeekMemo] = [:]
+
+    /// How many times a week was worked out rather than found in ``studyWeekCache``: for
+    /// the tests that hold the Study view to one per pass.
+    @ObservationIgnored var studyWeekBuilds = 0
+
+    /// The ids of the sessions this Mac's timer is running: what ``runningSession`` reads,
+    /// so the menu bar's reading once a second never walks every session.
+    ///
+    /// The session primitives and the load are the only writers of ``sessions`` and keep
+    /// this in step, so every path that changes a session - an intent, an undo or a redo,
+    /// a load, a merge from the other Mac - moves it.
+    /// It holds one id at most in normal use, since starting a session ends the one
+    /// running here first.
+    /// Observed, so a view reading ``runningSession`` hears a session start or stop even
+    /// when none was running.
+    private(set) var runningHereIDs: Set<UUID> = []
+
+    /// The last instant this Mac's timer was seen running its session, written at most once
+    /// a minute by ``noteTimerSeen()`` and through to ``session``. Not observed: nothing on
+    /// screen shows it, and the menu bar notes it as its clock ticks.
+    @ObservationIgnored
+    public internal(set) var timerSeen: TimerSeen? {
+        didSet { session?.timerSeen = timerSeen }
+    }
+
+    /// What the Study view's quick start card starts: the class, mode and length
+    /// last chosen or last started on this Mac. Written through to ``session``, so it
+    /// survives a quit, and never synced.
+    ///
+    /// Every start records its class and mode here (see ``startStudy(_:)``), so the
+    /// card and `Return` start what was used last; the card's own choices write it too.
+    public var studySetup: StudySetup {
+        didSet { if studySetup != oldValue { session?.studySetup = studySetup } }
+    }
+
+    /// The run the study clock is on, or `nil`: the timer's length and the session it
+    /// started, so the card counts a countdown down from its length. Written through to
+    /// ``session``, and never synced.
+    ///
+    /// Changed only by the timer's intents and their undo, through ``setStudyRun(_:)``, and
+    /// by a countdown reaching zero (``finishCountdownIfDue()``).
+    public private(set) var studyRun: StudyRun? {
+        didSet { session?.studyRun = studyRun }
+    }
+
+    /// Called when a timer reaches zero and ends its run, wherever that is noticed: a beat,
+    /// a timer action, or the launch after it passed while Tick was not running. The app
+    /// plays its sound and posts its notification from here.
+    @ObservationIgnored
+    public var didFinishCountdown: ((StudyCountdownDone) -> Void)?
+
+    /// Where every study timer step is filed on the undo stacks, every run's Start and
+    /// Stop, the ending of a run a Start replaced, and every edit, Set End or
+    /// delete of a session while it runs: one target for them all, so a timer reaching zero
+    /// takes every one of them off both stacks, and no undo or redo can delete time a run
+    /// recorded, the timer's or one before it, or bring a session back running past zero
+    /// (``finishCountdownIfDue()``). Task edits, and fixes to sessions already ended, are
+    /// filed under the store, and keep their undo.
+    ///
+    /// Held for the life of the store, since the undo manager does not retain its targets.
+    @ObservationIgnored
+    let timerUndo = TimerUndo()
+
+    /// The last reading of the wall clock beside the clock that is never set, which
+    /// ``followClockSetting()`` compares the next reading with to tell the time that really
+    /// passed from the Mac's clock being set.
+    @ObservationIgnored
+    var clockReading: (wall: Date, uptime: TimeInterval)
 
     /// Which colour each `#tag` wears. Kept up to date by the storage primitives, so
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
@@ -51,39 +170,40 @@ public final class TaskStore {
 
     /// Every task's tags by id, with the title they were read from.
     ///
-    /// The tag bar and the tag layout ask every row for its tags on every pass, and
-    /// reading 5,000 titles character by character each time costs more than a frame.
+    /// The sidebar's pages and every narrowing by tag ask every row for its tags on every
+    /// pass, and reading 5,000 titles character by character each time costs more than a
+    /// frame.
     /// The storage primitives are the only writers of ``tasks`` and keep this up to date
     /// as they do ``tagColors``, so a title is read once per change instead.
     @ObservationIgnored
-    private var tagIndex: [UUID: (title: String, tags: [String])] = [:]
+    private var tagIndex: [UUID: (title: String, tags: [String])] = [:] {
+        didSet { shownCache = nil }
+    }
 
-    public private(set) var sectionContext: Sectioning.DayContext
+    public private(set) var sectionContext: Sectioning.DayContext {
+        didSet { shownCache = nil }
+    }
     public var sectionDate: Date { sectionContext.date }
     public var sectionCalendar: Calendar { sectionContext.calendar }
     private var lastBoundaryContext: Sectioning.DayContext
     public private(set) var boundaryRevision = 0
     @ObservationIgnored
-    private var hydrationChanges: [UUID: TaskChange]?
+    private var hydrationChanges: [SyncSubject: TaskChange]?
 
     /// The injected clock. Assign a new value to move time in a test; nothing here
     /// ever reads the wall clock directly.
     public var clock: any TickClock
 
-    /// Free-text filter from `Cmd-F`, applied across all sections by ``tasks(in:)``.
+    /// Free-text filter from `Cmd-F`, applied to the rows ``groupedTasks()`` returns.
     /// Empty means no filtering.
-    public var filterText: String
+    public var filterText: String {
+        didSet { shownCache = nil }
+    }
 
-    /// The tag the tag bar is showing, or `nil` for every task.
-    ///
-    /// It narrows the list exactly as ``filterText`` does and combines with it, so a
-    /// `Cmd-F` search inside one tag's tasks works. Not remembered between launches: like
-    /// a search, it is about this sitting.
-    public var shownTag: String?
-
-    /// Whether the list is grouped by day or by tag. Remembered in ``session``.
-    public var grouping: ListGrouping {
-        didSet { session?.listGrouping = grouping }
+    /// Which list the window shows. Tick always opens on the Inbox, so it is not kept
+    /// between launches.
+    public var destination: Destination {
+        didSet { shownCache = nil }
     }
 
     /// Which of the three focus states the window is in.
@@ -165,11 +285,34 @@ public final class TaskStore {
     @ObservationIgnored
     public var didQueueSyncWork: (() -> Void)?
 
-    /// Called just before changes from the other Mac remove rows, so the app can move the
-    /// selection off a row that is going, as deleting it here would. When `nil`, a
-    /// selection on a removed row is simply cleared.
-    @ObservationIgnored
-    public var willRemoveRemotely: ((Set<UUID>) -> Void)?
+    /// Bumped each time a task or subtask in memory goes from open to ticked off, by this
+    /// Mac, an undo or redo, or the other Mac: what a list keys the fade of a ticked-off
+    /// row on, so an add, a delete or an edit never fades anything.
+    public private(set) var tickedOffRevision = 0
+
+    /// Bumped each time a task or subtask in memory goes from ticked off back to open, as
+    /// undoing a tick does: what a list keys a row's coming back on.
+    public private(set) var reopenedRevision = 0
+
+    /// How many of the list's motions after a tick or its undo are running: the other
+    /// Mac's changes wait for them (``holdWhileRowsMove()``).
+    @ObservationIgnored var rowMotions = 0
+
+    /// How long the list's rows move after a tick or its undo, set by the list; `nil` while
+    /// nothing moves, as with Reduce Motion on, so nothing waits.
+    @ObservationIgnored public var rowMotionDuration: Duration?
+
+    /// Runs `release` once `duration` has passed: a sleep in the app, by hand in a test.
+    @ObservationIgnored public var afterRowMotion: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = { duration, release in
+        _Concurrency.Task { @MainActor in
+            try? await _Concurrency.Task.sleep(for: duration)
+            release()
+        }
+    }
+
+    /// `true` while ``keepingSelectionOnScreen(_:)`` runs a change, so a change it causes
+    /// inside, such as the winners an edit settles, is judged once, with the whole.
+    @ObservationIgnored private var isKeepingSelection = false
 
     /// The undo manager retained by the app environment; the store holds it weakly.
     /// `nil` in tests that do not exercise undo.
@@ -221,13 +364,18 @@ public final class TaskStore {
         self.session = session
         self.tasks = tasks
         self.tagColors = TagColors(slots: session?.tagColorSlots ?? [:])
+        self.timerSeen = session?.timerSeen
+        self.studySetup = session?.studySetup ?? .standard
+        self.studyRun = session?.studyRun
+        self.clockReading = (clock.now, clock.uptime)
         let context = Sectioning.DayContext(now: clock.now, calendar: clock.calendar)
         self.sectionContext = context
         self.lastBoundaryContext = context
         self.hydrationChanges = database == nil ? nil : [:]
         self.filterText = ""
-        self.shownTag = nil
-        self.grouping = session?.listGrouping ?? .day
+        // Tick always opens on the Inbox, the capture field holding the keyboard, whatever
+        // list was on screen at the last quit.
+        self.destination = .inbox
         self.focus = .capturing
         self.selectedTaskID = nil
         self.interactionDepth = 0
@@ -246,13 +394,18 @@ public final class TaskStore {
         if let database {
             try await hydrate {
                 try await _Concurrency.Task.detached(priority: .userInitiated) {
-                    try database.loadAll()
+                    (try database.loadAll(), try database.loadPages(), try database.loadSessions())
                 }.value
             }
         }
         // Seeded *before* the roll decision: `lastSeenAt` is how the roll knows how many
         // days were missed, and a launch that forgets it can never show `Away N days`.
         if let remembered = session?.lastSeenAt { lastSeenAt = remembered }
+        // Before the roll, which moves `lastSeenAt` on to now.
+        settleClockSetBackWhileAway()
+        // A timer whose zero passed while Tick was not running ends at its zero now.
+        finishCountdownIfDue()
+        noteTimerSeen()
         rollDayForwardIfNeeded()
         applyHeldIncoming()
     }
@@ -267,18 +420,28 @@ public final class TaskStore {
     /// cannot wipe them.
     var isHydrating: Bool { hydrationChanges != nil }
 
-    func hydrate(using read: () async throws -> [Task]) async throws {
+    func hydrate(using read: () async throws -> (tasks: [Task], pages: [Page], sessions: [StudySession])) async throws {
         if hydrationChanges == nil { hydrationChanges = [:] }
         let loaded = try await read()
-        var merged = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var merged = Dictionary(loaded.tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var mergedPages = Dictionary(loaded.pages.map { ($0.tag, $0) }, uniquingKeysWith: { _, last in last })
+        var mergedSessions = Dictionary(loaded.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         for change in (hydrationChanges ?? [:]).values {
             switch change {
             case .upsert(let task, _): merged[task.id] = task
             case .delete(let id): merged[id] = nil
+            case .upsertPage(let page, _): mergedPages[page.tag] = page
+            case .deletePage(let tag): mergedPages[tag] = nil
+            case .upsertSession(let session, _): mergedSessions[session.id] = session
+            case .deleteSession(let id): mergedSessions[id] = nil
             }
         }
         replaceAll(Array(merged.values))
+        pages = mergedPages
+        replaceAllSessions(mergedSessions)
+        colorPageTags(Array(mergedPages.keys))
         hydrationChanges = nil
+        leaveVanishedPage()
     }
 
     /// Write everything pending to disk and wait. Called at termination and by tests
@@ -306,9 +469,9 @@ public final class TaskStore {
 
     /// The rows of one section, in display order and filtered by ``filterText``.
     ///
-    /// Within a section, open rows sort by `sortKey`: a new task gets a key placing it
+    /// Within a section, rows sort by `sortKey`: a new task gets a key placing it
     /// chronologically among its peers, and after that any manual drag is authoritative
-    /// forever. Completed rows follow, in the order they were completed.
+    /// forever. A ticked-off row is in no section's rows, as it is in no list.
     public func tasks(in section: Section) -> [Task] {
         let query = filterQuery
         return rows(in: section).filter { matchesFilter($0, query: query) }
@@ -332,64 +495,9 @@ public final class TaskStore {
         }
     }
 
-    /// Every visible group with its rows, top to bottom: what the list renders.
-    ///
-    /// Grouped by day it is ``sectionedTasks()``, one group per section. Grouped by tag it
-    /// is one group per tag in alphabetical order, then the untagged rows, then Done. A
-    /// task sits under one group only, its first tag's, so a row is never on screen twice;
-    /// while the tag bar shows a tag, every row is under that one. Inside a tag group the
-    /// rows keep the order the day grouping shows them in, read top to bottom, and a row
-    /// ticked off today sinks below the open ones. No tag group is shown when empty.
-    public func groupedTasks() -> [(group: ListGroup, tasks: [Task])] {
-        switch grouping {
-        case .day:
-            return sectionedTasks().map { (group: .section($0.section), tasks: $0.tasks) }
-        case .tag:
-            return tagGroupedTasks()
-        }
-    }
-
-    /// The group a task sits under right now, in the current grouping.
-    public func group(of task: Task) -> ListGroup {
-        let section = section(of: task)
-        guard grouping == .tag, section != .done else { return .section(section) }
-        return tagGroup(of: task)
-    }
-
-    /// `true` while the list shows only part of itself: a `Cmd-F` filter, or a tag shown
-    /// from the tag bar.
+    /// `true` while `Cmd-F` narrows the list.
     public var isNarrowed: Bool {
-        shownTag != nil || !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// Every tag on a task outside Done, alphabetically, with how many open tasks carry
-    /// it: what the tag bar offers.
-    ///
-    /// Deliberately ignores ``filterText`` and ``shownTag``, so the bar always offers
-    /// every group rather than only the one on screen. The shown tag is offered even when
-    /// no task carries it any more, so the bar never loses its selection.
-    public func tagCounts() -> [TagCount] {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        var open: [String: Int] = [:]
-        for task in tasks where window.section(for: task) != .done {
-            for tag in tags(of: task) {
-                open[tag, default: 0] += task.isCompleted ? 0 : 1
-            }
-        }
-        if let shownTag, open[shownTag] == nil { open[shownTag] = 0 }
-        return open.keys
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .map { TagCount(tag: $0, openCount: open[$0] ?? 0) }
-    }
-
-    /// Open tasks outside Done, whatever their tag: the tag bar's `All` count.
-    public var openCount: Int {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        var count = 0
-        for task in tasks where !task.isCompleted && window.section(for: task) != .done {
-            count += 1
-        }
-        return count
+        !filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Sections to render, top to bottom.
@@ -404,20 +512,20 @@ public final class TaskStore {
         tasks(in: section).count
     }
 
-    /// Open tasks in ``Section/today``: due today plus everything carried forward.
-    /// This is the number the Dock badge shows.
+    /// Open rows in the Today view: deadlines due today or missed, rows carried from an
+    /// earlier day and rows planned for today. This is the number the Dock badge shows.
     ///
     /// Deliberately ignores ``filterText``: the badge is about the day, not the search.
-    /// Rows completed today stay in Today, dimmed, but do not count.
     ///
     /// Reads only ``tasks`` and ``sectionContext``, so observing this property tracks
     /// exactly the two things that can change the answer and nothing a keystroke touches.
     /// It classifies against the section date rather than ``now``, so it agrees with
     /// what the Today header shows even while a day roll is deferred.
     public var openTodayCount: Int {
-        let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
+        let window = Lens.Window(today: sectionDate, calendar: sectionCalendar)
+        let rows = listRows()
         var count = 0
-        for task in tasks where !task.isCompleted && window.section(for: task) == .today {
+        for task in rows where !task.isCompleted && window.group(of: task) != nil {
             count += 1
         }
         return count
@@ -439,73 +547,21 @@ public final class TaskStore {
         Sectioning.isPastDue(task, now: now, calendar: calendar)
     }
 
-    /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers.
+    /// The flat, header-aware ordering used by `Up`/`Down`, skipping headers: every row on
+    /// screen top to bottom, each task's subtasks right after it.
     public func orderedTaskIDs() -> [UUID] {
-        groupedTasks().flatMap { $0.tasks.map(\.id) }
+        groupedEntries().flatMap { $0.entries.flatMap { [$0.task.id] + $0.steps.map(\.id) } }
     }
 
-    /// One section's rows, in display order and *not* filtered.
+    /// One section's open rows, in display order and *not* filtered.
     ///
     /// Placement arithmetic works on this, never on ``tasks(in:)``: a drop index means a
     /// position in the real section, not in whatever the filter happens to show.
     func rows(in section: Section) -> [Task] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
-        return tasks
-            .filter { window.section(for: $0) == section }
+        return listRows()
+            .filter { !$0.isCompleted && window.section(for: $0) == section }
             .sorted { Sectioning.isOrderedBefore($0, $1) }
-    }
-
-    /// One section's open rows, in `sortKey` order and *not* filtered.
-    ///
-    /// The only rows a `sortKey` orders, so every placement is computed against these:
-    /// completed rows sit below them by completion time, and bisecting against one would
-    /// produce a key that means nothing.
-    func openRows(in section: Section) -> [Task] {
-        rows(in: section).filter { !$0.isCompleted }
-    }
-
-    /// ``groupedTasks()`` for ``ListGrouping/tag``.
-    ///
-    /// Built from the day layout's rows rather than sorted afresh: walking the sections
-    /// top to bottom and appending each row to its tag's group leaves every group in the
-    /// day order already. Only the ticked-off rows, which sink below the open ones in the
-    /// order they were completed, need sorting, and there are few of those. Sorting all
-    /// 5,000 rows again cost several times the day layout's whole read.
-    private func tagGroupedTasks() -> [(group: ListGroup, tasks: [Task])] {
-        let bySection = groupedFilteredTasks()
-        var open: [ListGroup: [Task]] = [:]
-        var completed: [ListGroup: [Task]] = [:]
-        for section in Section.displayOrder where section != .done {
-            for task in bySection[section] ?? [] {
-                let group = tagGroup(of: task)
-                if task.isCompleted {
-                    completed[group, default: []].append(task)
-                } else {
-                    open[group, default: []].append(task)
-                }
-            }
-        }
-
-        let tags = Set(open.keys).union(completed.keys).compactMap(\.tag)
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        var result: [(group: ListGroup, tasks: [Task])] = []
-        for group in tags.map(ListGroup.tag) + [.untagged] {
-            let rows = (open[group] ?? []) + (completed[group] ?? []).sorted(by: Sectioning.isOrderedBefore)
-            if !rows.isEmpty { result.append((group: group, tasks: rows)) }
-        }
-        if let done = bySection[.done], !done.isEmpty {
-            result.append((group: .section(.done), tasks: done))
-        }
-        return result
-    }
-
-    /// The tag group an open task belongs under: the shown tag when it carries it, so a
-    /// row with `#email #lab` sits under `#lab` while `#lab` is shown, and otherwise its
-    /// first tag.
-    private func tagGroup(of task: Task) -> ListGroup {
-        let tags = tags(of: task)
-        if let shownTag, tags.contains(shownTag) { return .tag(shownTag) }
-        return tags.first.map(ListGroup.tag) ?? .untagged
     }
 
     /// ``Task/tags``, from ``tagIndex``.
@@ -513,14 +569,14 @@ public final class TaskStore {
         tagIndex[task.id]?.tags ?? task.tags
     }
 
-    /// Every task that passes the filter, grouped by section and sorted within it.
+    /// Every open task that passes the filter, grouped by section and sorted within it.
     ///
     /// One walk of the array, one `DayWindow`, one trim of the filter text.
-    private func groupedFilteredTasks() -> [Section: [Task]] {
+    func groupedFilteredTasks() -> [Section: [Task]] {
         let window = Sectioning.DayWindow(now: sectionDate, calendar: sectionCalendar)
         let query = filterQuery
         var grouped: [Section: [Task]] = [:]
-        for task in tasks where matchesFilter(task, query: query) {
+        for task in listRows() where !task.isCompleted && matchesFilter(task, query: query) {
             grouped[window.section(for: task), default: []].append(task)
         }
         return grouped.mapValues { $0.sorted { Sectioning.isOrderedBefore($0, $1) } }
@@ -529,7 +585,7 @@ public final class TaskStore {
     /// What ``filterText`` asks for, resolved once per read rather than once per task:
     /// trimming and recognising a tag inside the predicate would allocate for every row
     /// in the list on every pass.
-    private enum FilterQuery {
+    enum FilterQuery {
         /// No filter: everything shows.
         case everything
         /// The filter is exactly one tag, such as `#pset`: tasks with that tag, and only
@@ -539,24 +595,23 @@ public final class TaskStore {
         case text(String)
     }
 
-    private var filterQuery: FilterQuery {
+    var filterQuery: FilterQuery {
         let needle = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
         if needle.isEmpty { return .everything }
         if let tag = Tags.query(needle) { return .tag(tag) }
         return .text(needle)
     }
 
-    /// `true` when the task carries ``shownTag`` (or none is shown) and ``filterText`` is
-    /// empty, is a single tag the task carries, or otherwise is in its title or notes.
+    /// `true` when ``filterText`` is empty, is a single tag the task carries, or
+    /// otherwise is in its title or notes.
     ///
-    /// The single definition of what `Cmd-F` and the tag bar show. Views must not reimplement it:
-    /// a second copy is a second answer the moment either one changes.
+    /// The single definition of what `Cmd-F` shows. Views must not reimplement it: a
+    /// second copy is a second answer the moment either one changes.
     public func matchesFilter(_ task: Task) -> Bool {
         matchesFilter(task, query: filterQuery)
     }
 
-    private func matchesFilter(_ task: Task, query: FilterQuery) -> Bool {
-        if let shownTag, !tags(of: task).contains(shownTag) { return false }
+    func matchesFilter(_ task: Task, query: FilterQuery) -> Bool {
         switch query {
         case .everything:
             return true
@@ -573,20 +628,22 @@ public final class TaskStore {
     //
     // Each builds a Command, applies it, registers undo and enqueues the writes.
 
-    /// Add a task from a parse without applying a capture destination default.
+    /// Add a task from a parse: the day and the deadline its words name, and nothing else.
     ///
     /// The new task's `plannedFor` is set to its `dueAt`, so it starts at zero carried days.
     /// Its `sortKey` places it chronologically among its section's peers.
     /// - Returns: the task as it was inserted.
     @discardableResult
     public func add(_ parse: DueDateParse) -> Task {
-        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime)
+        add(title: parse.title, dueAt: parse.dueAt, hasTime: parse.hasTime, deadline: parse.deadline)
     }
 
-    /// Add a task from explicit values. Capture callers resolve their destination
-    /// in `AppController.captureDestination(for:)` before calling this overload.
+    /// Add a task from explicit values. Capture adds the page's tag on screen to the title
+    /// in `AppController.captureTitle(for:)` before calling this overload.
     @discardableResult
-    public func add(title: String, dueAt: Date? = nil, hasTime: Bool = false, notes: String? = nil) -> Task {
+    public func add(
+        title: String, dueAt: Date? = nil, hasTime: Bool = false, deadline: ResolvedDate? = nil, notes: String? = nil
+    ) -> Task {
         var task = Task(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             notes: notes,
@@ -595,10 +652,12 @@ public final class TaskStore {
             // The user just chose this date, so the carry counter starts at zero.
             plannedFor: dueAt,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            deadlineAt: deadline?.date,
+            deadlineHasTime: deadline?.hasTime ?? false
         )
 
-        let peers = openRows(in: Sectioning.section(for: task, now: sectionDate, calendar: sectionCalendar))
+        let peers = dayPeers(of: task)
         let placed = placement(atIndex: SortKey.chronologicalIndex(of: task, among: peers), among: peers)
         task.sortKey = placed.sortKey
 
@@ -613,23 +672,14 @@ public final class TaskStore {
 
     /// Toggle completion. Completing sets `completedAt` to `now`; clearing sets it to `nil`.
     ///
-    /// The row does not disappear: it dims, strikes through and slides below the open rows
-    /// of its section, where it stays until the next day boundary moves it to Done.
-    /// Reopening it puts it back where it was, because its `sortKey` never changed.
+    /// A ticked-off task leaves every list, its steps with it, while its row stays on disk
+    /// and in sync. Undoing the tick puts it back where it was, because its `sortKey` never
+    /// changed.
     public func toggleComplete(_ id: UUID) {
         guard let task = task(id: id) else { return }
-        perform(
-            ToggleComplete(
-                taskID: id,
-                previousCompletedAt: task.completedAt,
-                newCompletedAt: task.isCompleted ? nil : now,
-                previousDueAt: task.dueAt,
-                previousDueHasTime: task.dueHasTime,
-                syncedDueAtStamp: syncStamp(of: id, .dueAt),
-                previousUpdatedAt: task.updatedAt,
-                newUpdatedAt: now
-            )
-        )
+        // A step's tick can complete its task too.
+        if task.isStep, self.task(id: task.parentID ?? id) != nil { return toggleStep(id) }
+        perform(toggling(task))
     }
 
     /// The one funnel every reschedule path goes through: the `T`/`M`/`W`/`N` keys, the
@@ -637,27 +687,54 @@ public final class TaskStore {
     /// re-parse moved the date.
     ///
     /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
-    /// Passing `nil` clears the date (Someday) and is what ``clearDate(_:)`` calls.
+    /// Passing `nil` clears the day, which ``clearDayAndDeadline(_:)`` does with the deadline.
     ///
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
     public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
-        guard let task = task(id: id) else { return }
-        perform(
-            Reschedule(
-                taskID: id,
-                before: Reschedule.Schedule(of: task),
-                after: .chosen(date, hasTime: hasTime),
-                previousUpdatedAt: task.updatedAt,
-                newUpdatedAt: now,
-                undoName: undoName
-            )
+        // A step has no day; a loose one, whose task is missing, is a task like any other.
+        guard let task = task(id: id), isListRow(task) else { return }
+        perform(rescheduling(task, to: .chosen(date, hasTime: hasTime), undoName: undoName))
+    }
+
+    /// The ``Reschedule`` that moves `task` to `schedule`, placing it one gap below the
+    /// last open row of the day it lands in when that is a day it was not already planned
+    /// for. See ``keyChange(for:to:)``.
+    func rescheduling(_ task: Task, to schedule: Reschedule.Schedule, undoName: String) -> Reschedule {
+        Reschedule(
+            taskID: task.id,
+            before: Reschedule.Schedule(of: task),
+            after: schedule,
+            sortKey: keyChange(for: task, to: schedule),
+            previousUpdatedAt: task.updatedAt,
+            newUpdatedAt: now,
+            undoName: undoName
         )
     }
 
-    /// Clear the date, sending the task to Someday. The `X` key.
-    public func clearDate(_ id: UUID) {
-        reschedule(id, to: nil, hasTime: false, undoName: "Clear Date")
+    /// Take away both the day to do it and the deadline, as one undo step: No Date, which
+    /// means one thing everywhere - the `X` key, the row menu, the Date menu and the date
+    /// popover. Only what the task has is cleared and sent, and a task with neither records
+    /// nothing. The task then goes to the Inbox, or lives only in its pages when it carries
+    /// a tag. Clear Deadline is the way to take away only a deadline.
+    public func clearDayAndDeadline(_ id: UUID) {
+        guard let task = task(id: id), isListRow(task) else { return }
+        let commands = clearingDates(of: task, undoName: "Clear Date")
+        guard !commands.isEmpty else { return }
+        perform(CompositeCommand(undoName: "Clear Date", commands))
+    }
+
+    /// `task` losing its day and its deadline, only what it has: No Date's commands, which
+    /// a drop under the Inbox's No date performs as well.
+    func clearingDates(of task: Task, undoName: String) -> [any Command] {
+        var commands: [any Command] = []
+        if task.dueAt != nil || task.plannedFor != nil {
+            commands.append(rescheduling(task, to: .chosen(nil, hasTime: false), undoName: undoName))
+        }
+        if task.deadline != nil {
+            commands.append(settingDeadline(task, to: nil, undoName: undoName))
+        }
+        return commands
     }
 
     /// Move a task's due date by whole days, keeping its time of day.
@@ -665,124 +742,29 @@ public final class TaskStore {
     ///
     /// No-op on a task with no date.
     public func nudge(_ id: UUID, byDays days: Int) {
-        guard let task = task(id: id), let dueAt = task.dueAt else { return }
+        guard let task = task(id: id), isListRow(task), let dueAt = task.dueAt else { return }
         guard let moved = calendar.date(byAdding: .day, value: days, to: dueAt) else { return }
         reschedule(id, to: moved, hasTime: task.dueHasTime, undoName: "Change Date")
-    }
-
-    /// Move a task to `index` within `section`.
-    ///
-    /// Dropping within the task's current section is a pure reorder and never touches
-    /// the date. Dropping into a different section also applies that section's date
-    /// (``Sectioning/dropDate(for:now:calendar:)``) as one composite undo entry.
-    ///
-    /// `index` is the destination position among that section's open rows, after
-    /// removal; an index past them clamps to the last open slot. Completed rows are
-    /// ordered by when they were completed, so there is nothing to reorder and moving
-    /// one is a no-op.
-    public func move(_ id: UUID, toIndex index: Int, in section: Section) {
-        // Grouped by tag, rows run by due date: there is no hand-made order on screen to
-        // change, and a section index would mean nothing there.
-        guard grouping == .day else { return }
-        guard let task = task(id: id), !task.isCompleted else { return }
-        let origin = self.section(of: task)
-        guard section == origin || section.acceptsDrop else { return }
-
-        let destination = openRows(in: section).filter { $0.id != id }
-        let placed = placement(atIndex: index, among: destination)
-        let move = MoveTask(
-            taskID: id,
-            previousSortKey: task.sortKey,
-            newSortKey: placed.sortKey,
-            rebalance: placed.keys,
-            previousKeys: placed.previousKeys,
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now
-        )
-
-        guard section != origin else {
-            perform(move)
-            return
-        }
-
-        // Dropping under a different header applies that section's date. The date always
-        // lands all-day, because `dropDate` returns a start of day.
-        let reschedule = Reschedule(
-            taskID: id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(Sectioning.dropDate(for: section, now: now, calendar: calendar), hasTime: false),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: move.undoName
-        )
-        perform(CompositeCommand(undoName: move.undoName, [reschedule, move]))
-    }
-
-    /// `Cmd-Up` / `Cmd-Down`: move a row within its section, re-dating it when it crosses
-    /// a section edge.
-    ///
-    /// The index arithmetic runs on ``rows(in:)`` and never on ``tasks(in:)``, for the
-    /// same reason a drop index does: a `Cmd-F` filter changes what is on screen, not
-    /// where the row actually sits. Computing the move from the filtered list would place
-    /// it against the wrong neighbours, and - worse - would read the last *visible* row as
-    /// the last row of the section and re-date it into the next one. An edge the filter
-    /// invented is not an edge.
-    ///
-    /// Only open rows move, and only among each other: the completed rows below them are
-    /// ordered by completion time, so stepping past the last open row crosses the edge.
-    public func moveWithinSection(_ id: UUID, by delta: Int) {
-        guard delta != 0, let task = task(id: id), !task.isCompleted else { return }
-        let section = self.section(of: task)
-        let peers = openRows(in: section)
-        guard let index = peers.firstIndex(where: { $0.id == id }) else { return }
-
-        let target = index + delta
-        if peers.indices.contains(target) {
-            // A pure reorder: it never touches the date.
-            move(id, toIndex: target, in: section)
-            return
-        }
-
-        // Crossing a real section edge re-dates the row to the neighbouring section's date.
-        guard let position = Section.displayOrder.firstIndex(of: section) else { return }
-        let neighbourPosition = position + (delta < 0 ? -1 : 1)
-        guard Section.displayOrder.indices.contains(neighbourPosition) else { return }
-        let neighbour = Section.displayOrder[neighbourPosition]
-        guard neighbour.acceptsDrop else { return }
-
-        // Up lands below the last open row of the section above; down lands at the top of
-        // the one below.
-        let destination = delta < 0 ? openRows(in: neighbour).count : 0
-        move(id, toIndex: destination, in: neighbour)
     }
 
     /// Delete recoverably. `Cmd-Delete`. One Cmd-Z restores the row exactly.
     public func delete(_ id: UUID) {
         guard let task = task(id: id) else { return }
         if selectedTaskID == id { selectedTaskID = nil }
-        perform(DeleteTask(task: task))
-    }
-
-    /// Delete every row the Done section shows, as one undo step.
-    ///
-    /// Only what is on screen goes: a `Cmd-F` filter narrows it, and rows the day boundary
-    /// already hid from memory are left alone.
-    public func clearDone() {
-        let done = tasks(in: .done)
-        guard !done.isEmpty else { return }
-        if let selectedTaskID, done.contains(where: { $0.id == selectedTaskID }) {
-            self.selectedTaskID = nil
-        }
-        perform(CompositeCommand(undoName: "Clear Done", done.map { DeleteTask(task: $0) }))
+        perform(CompositeCommand(undoName: "Delete Task", deleting(task)))
     }
 
     /// Commit an inline title edit.
     ///
     /// - Parameter reparse: When `true` (the default, matching `Return` on an inline edit)
-    ///   the parser re-runs on the new text and any date it finds is applied through
-    ///   ``reschedule(_:to:hasTime:undoName:)`` inside one composite undo entry.
-    public func editTitle(_ id: UUID, to newTitle: String, reparse: Bool = true) {
+    ///   the parser re-runs on the new text and any date it finds is applied inside one
+    ///   composite undo entry: a day to do it through ``reschedule(_:to:hasTime:undoName:)``,
+    ///   a deadline (`by friday`) through ``setDeadline(_:to:undoName:)``, leaving the day
+    ///   to do it as it was.
+    public func editTitle(_ id: UUID, to newTitle: String, reparse wantsReparse: Bool = true) {
         guard let task = task(id: id) else { return }
+        // The parser never runs on a step's title: a step has no day.
+        let reparse = wantsReparse && isListRow(task)
         let verbatim = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !verbatim.isEmpty else { return }
 
@@ -796,21 +778,37 @@ public final class TaskStore {
             newUpdatedAt: now
         )
 
+        // Naming the deadline the task already has is no deadline edit: re-stamping it
+        // could overrule a change the other Mac made meanwhile.
+        if let deadline = parse.deadline, deadline != task.deadline {
+            perform(CompositeCommand(undoName: edit.undoName, [edit, settingDeadline(task, to: deadline, undoName: edit.undoName)]))
+            return
+        }
+        if parse.deadline != nil {
+            guard title != task.title else { return }
+            perform(edit)
+            return
+        }
         guard let resolved = parse.resolved else {
             guard title != task.title else { return }
             perform(edit)
             return
         }
 
-        let reschedule = Reschedule(
-            taskID: id,
-            before: Reschedule.Schedule(of: task),
-            after: .chosen(resolved.date, hasTime: resolved.hasTime),
-            previousUpdatedAt: task.updatedAt,
-            newUpdatedAt: now,
-            undoName: edit.undoName
-        )
+        let reschedule = rescheduling(task, to: .chosen(resolved.date, hasTime: resolved.hasTime), undoName: edit.undoName)
         perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
+    }
+
+    /// Set the task's deadline, or clear it with `nil`. The day to do it stays as it is.
+    /// Setting the deadline it already has records nothing.
+    public func setDeadline(_ id: UUID, to deadline: ResolvedDate?, undoName: String? = nil) {
+        guard let task = task(id: id), isListRow(task), task.deadline != deadline else { return }
+        perform(settingDeadline(task, to: deadline, undoName: undoName))
+    }
+
+    func settingDeadline(_ task: Task, to deadline: ResolvedDate?, undoName: String?) -> SetDeadline {
+        SetDeadline(taskID: task.id, before: task.deadline, after: deadline,
+                    previousUpdatedAt: task.updatedAt, newUpdatedAt: now, undoName: undoName)
     }
 
     /// Set or clear a task's notes.
@@ -842,7 +840,12 @@ public final class TaskStore {
     /// Defers to ``hasPendingRoll`` when ``isInteracting`` is `true`.
     /// The whole boundary is a single ``RollDayForward`` command, so one Cmd-Z reverses
     /// an entire day.
+    ///
+    /// The clock-change, wake and day-change notifications the app watches all land here,
+    /// so it first keeps the study timer true to a clock that was set
+    /// (``followClockSetting()``).
     public func rollDayForwardIfNeeded() {
+        followClockSetting()
         // A `nil` `lastSeenAt` means this is the first look of the session, so the rows
         // just read from disk may have been sitting there for days: `needsRoll` says yes.
         // `awayDays` still returns 0 for that case, so no `Away N days` footer is invented.
@@ -944,9 +947,164 @@ public final class TaskStore {
     /// Apply a command, register its inverse with ``undoManager``, and enqueue its writes.
     /// This is the single path every intent method funnels through.
     public func perform(_ command: any Command) {
-        let changes = command.apply(to: self)
-        registerUndo(for: command)
-        enqueue(changes)
+        perform(command, undoTarget: nil)
+    }
+
+    /// ``perform(_:)``, with its undo filed under `undoTarget` rather than the store, so the
+    /// steps filed under one target can be taken off the stacks together
+    /// (``forgetUndo(of:)``), as the study timer's steps are once any timer reaches zero
+    /// (``timerUndo``).
+    func perform(_ command: any Command, undoTarget: TimerUndo?) {
+        keepingSelectionOnScreen {
+            let changes = command.apply(to: self)
+            register(command, replaying: .backward, target: undoTarget)
+            enqueue(changes)
+            leaveVanishedPage()
+        }
+    }
+
+    /// Run `change`, and when it takes the selected row off the screen the selection
+    /// moves to the row that takes its place: the next one shown below it, else the last
+    /// one above, else none. Whatever takes the row away - a tick, a reschedule, an undo, a
+    /// redo, the day roll or the other Mac's change - the selection is never left on a row
+    /// no longer shown, where `Space` would reopen it and `Cmd-Delete` delete it unseen.
+    ///
+    /// A selection already off screen before the change is left where it is, unless the
+    /// change deletes its row. A change that moves the selection itself, or shows another
+    /// list (``showList(_:)``), is left to do so.
+    ///
+    /// It costs a change no read of the list. The list before is the one the window last
+    /// drew (``shownCache``). After the change only the selected row is asked whether it is
+    /// still on screen, and only when it left are the rows next to it found, in place, and
+    /// asked in turn. Only when every row near it left too, as a batch from the other Mac
+    /// can make happen, is the list read whole.
+    func keepingSelectionOnScreen(_ change: () -> Void) {
+        guard !isKeepingSelection, let selected = selectedTaskID else { return change() }
+        isKeepingSelection = true
+        defer { isKeepingSelection = false }
+        let before = groupedEntries()
+        let list = destination
+        change()
+        guard selectedTaskID == selected, destination == list else { return }
+        let onScreen = OnScreen(self)
+        guard !onScreen.shows(selected) else { return }
+        guard let around = Self.rows(around: selected, in: before) else {
+            if task(id: selected) == nil { selectedTaskID = nil }
+            return
+        }
+        if let next = around.below.first(where: { onScreen.shows($0) }) {
+            selectedTaskID = next
+        } else if around.belowIsAll, let next = around.above.first(where: { onScreen.shows($0) }) {
+            selectedTaskID = next
+        } else {
+            let shown = before.flatMap { $0.entries.flatMap { [$0.task.id] + $0.steps.map(\.id) } }
+            let remaining = Set(orderedTaskIDs())
+            guard let index = shown.firstIndex(of: selected) else { return }
+            selectedTaskID = shown[index...].first(where: remaining.contains) ?? shown[..<index].last(where: remaining.contains)
+        }
+    }
+
+    /// How many rows on each side of the selected one ``keepingSelectionOnScreen(_:)``
+    /// asks about before it reads the list whole.
+    static let selectionReach = 8
+
+    /// The rows next to `id` in `shown`, top to bottom as the list draws them, each side
+    /// nearest first: up to ``selectionReach`` below and above, and whether `below` holds
+    /// every row below. `nil` when `shown` does not hold `id`. Walks the groups in place,
+    /// so finding a row costs no copy of the list.
+    static func rows(around id: UUID, in shown: [(group: ListGroup, entries: [ListEntry])])
+        -> (below: [UUID], above: [UUID], belowIsAll: Bool)? {
+        // Where it is: its group, its task's entry, and its place among the steps, if a step.
+        var place: (group: Int, entry: Int, step: Int?)?
+        search: for (g, group) in shown.enumerated() {
+            for (e, entry) in group.entries.enumerated() {
+                if entry.task.id == id {
+                    place = (g, e, nil)
+                    break search
+                }
+                if !entry.steps.isEmpty, let s = entry.steps.firstIndex(where: { $0.id == id }) {
+                    place = (g, e, s)
+                    break search
+                }
+            }
+        }
+        guard let place else { return nil }
+        // Each entry's rows: its task, then its steps.
+        func rows(of entry: ListEntry) -> [UUID] { [entry.task.id] + entry.steps.map(\.id) }
+        let own = rows(of: shown[place.group].entries[place.entry])
+        let at = place.step.map { $0 + 1 } ?? 0
+
+        var below = Array(own[(at + 1)...].prefix(selectionReach + 1))
+        var g = place.group
+        var e = place.entry + 1
+        while below.count <= selectionReach, g < shown.count {
+            if e < shown[g].entries.count {
+                below += rows(of: shown[g].entries[e])
+                e += 1
+            } else {
+                g += 1
+                e = 0
+            }
+        }
+        var above = Array(own[..<at].reversed().prefix(selectionReach))
+        g = place.group
+        e = place.entry - 1
+        while above.count < selectionReach, g >= 0 {
+            if e >= 0 {
+                above += rows(of: shown[g].entries[e]).reversed()
+                e -= 1
+            } else {
+                g -= 1
+                e = g >= 0 ? shown[g].entries.count - 1 : 0
+            }
+        }
+        return (Array(below.prefix(selectionReach)), Array(above.prefix(selectionReach)), below.count <= selectionReach)
+    }
+
+    /// Show `list`, and when the selected row is not on it, select its first row: what
+    /// showing another list does, from the sidebar, a key or a page that went away, so the
+    /// selection never stays on a row out of sight.
+    public func showList(_ list: Destination) {
+        destination = list
+        guard let selected = selectedTaskID, !OnScreen(self).shows(selected) else { return }
+        selectedTaskID = orderedTaskIDs().first
+    }
+
+    /// Whether a row, a task's or a subtask's, is on screen now, asked of a few rows
+    /// without reading the whole list: each row's group in the list on screen, or a
+    /// search's matches, worked out once when first asked. A subtask is on screen exactly
+    /// when its task is.
+    @MainActor
+    final class OnScreen {
+        private let store: TaskStore
+        /// The search's matches once asked: `.some(nil)` with no search.
+        private var matches: Set<UUID>??
+
+        init(_ store: TaskStore) {
+            self.store = store
+        }
+
+        func shows(_ id: UUID) -> Bool {
+            guard let row = store.task(id: id), !row.isCompleted else { return false }
+            guard store.isListRow(row) else { return row.parentID.flatMap { store.task(id: $0) }.map(showsRow) ?? false }
+            return showsRow(row)
+        }
+
+        private func showsRow(_ task: Task) -> Bool {
+            guard !task.isCompleted else { return false }
+            if matches == nil {
+                let query = store.filterQuery
+                if case .everything = query { matches = .some(nil) } else { matches = .some(store.searchMatches(query)) }
+            }
+            if let matched = matches ?? nil { return matched.contains(task.id) }
+            return store.group(of: task) != nil
+        }
+    }
+
+    /// Take every undo and redo step filed under `target` off the stacks.
+    func forgetUndo(of target: TimerUndo) {
+        undoRevision &+= 1
+        undoManager?.removeAllActions(withTarget: target)
     }
 
     /// Register `command` with ``undoManager`` so Cmd-Z reverts it and Cmd-Shift-Z
@@ -991,16 +1149,27 @@ public final class TaskStore {
     ///
     /// When the manager does not group by event - which is how tests drive it - each
     /// step gets its own group, so one `undo()` reverses exactly one command.
-    private func register(_ command: any Command, replaying direction: Replay) {
+    ///
+    /// The step is filed under `target`, or the store when it is `nil`, and its opposite
+    /// under the same, so a target's steps can be forgotten together.
+    private func register(_ command: any Command, replaying direction: Replay, target: TimerUndo? = nil) {
         // Every registration and every replay passes through here, so this is the one
         // place the stacks can change: bump the revision the menu observes.
         undoRevision &+= 1
         guard let undoManager else { return }
         let opensGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
         if opensGroup { undoManager.beginUndoGrouping() }
-        undoManager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated {
-                store.replay(command, direction)
+        if let target {
+            undoManager.registerUndo(withTarget: target) { [weak self] target in
+                MainActor.assumeIsolated {
+                    self?.replay(command, direction, target: target)
+                }
+            }
+        } else {
+            undoManager.registerUndo(withTarget: self) { store in
+                MainActor.assumeIsolated {
+                    store.replay(command, direction, target: nil)
+                }
             }
         }
         undoManager.setActionName(command.undoName)
@@ -1009,16 +1178,19 @@ public final class TaskStore {
 
     /// Run one replay step and register the opposite one, which the undo manager files
     /// on the other stack because it is mid-undo or mid-redo.
-    private func replay(_ command: any Command, _ direction: Replay) {
-        switch direction {
-        case .backward:
-            let changes = command.revert(in: self)
-            register(command, replaying: .forward)
-            enqueue(changes)
-        case .forward:
-            let changes = command.reapply(to: self)
-            register(command, replaying: .backward)
-            enqueue(changes)
+    private func replay(_ command: any Command, _ direction: Replay, target: TimerUndo?) {
+        keepingSelectionOnScreen {
+            switch direction {
+            case .backward:
+                let changes = command.revert(in: self)
+                register(command, replaying: .forward, target: target)
+                enqueue(changes)
+            case .forward:
+                let changes = command.reapply(to: self)
+                register(command, replaying: .backward, target: target)
+                enqueue(changes)
+            }
+            leaveVanishedPage()
         }
     }
 
@@ -1030,14 +1202,18 @@ public final class TaskStore {
     /// not in ``perform(_:)``.
     public func enqueue(_ changes: [TaskChange]) {
         if hydrationChanges != nil {
-            for change in changes { hydrationChanges?[change.id] = change }
+            for change in changes { hydrationChanges?[change.key] = change }
         }
         guard !changes.isEmpty else { return }
         let sync = syncReplica?.export(changes, now: now) ?? SyncWrite()
         // An edit that lost to a newer stamp already merged shows the winner instead,
         // saved after the edit it replaces.
-        persist(changes + settle(sync.overruled), sync: sync)
+        let winners = settle(sync.overruled) + settlePages(sync.overruledPages)
+            + settleSessions(sync.overruledSessions, newIntervals: sync.overruledIntervals)
+        persist(changes + winners, sync: sync)
         if !sync.ops.isEmpty { didQueueSyncWork?() }
+        // An undo or redo can delete a task the other Mac has since given steps.
+        deleteStepsOfDeletedParents()
     }
 
     /// Hand row changes and their sync bookkeeping to the write queue, behind every earlier
@@ -1120,6 +1296,7 @@ public final class TaskStore {
         var position = positions ?? rowPositions()
         for task in upserts {
             if let index = position[task.id] {
+                noteCompletion(from: next[index], to: task)
                 next[index] = task
             } else {
                 position[task.id] = next.count
@@ -1151,12 +1328,32 @@ public final class TaskStore {
     /// Insert a task, or replace the existing row with the same id.
     public func upsert(_ task: Task) {
         if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+            noteCompletion(from: tasks[index], to: task)
             tasks[index] = task
         } else {
             tasks.append(task)
         }
         indexTags(of: [task])
         colorTags(of: [task])
+    }
+
+    /// Bump ``tickedOffRevision`` or ``reopenedRevision`` when a row in memory changes from
+    /// open to ticked off, or back, and hold the other Mac's changes while the list's rows
+    /// move for it.
+    private func noteCompletion(from before: Task, to after: Task) {
+        guard before.isCompleted != after.isCompleted else { return }
+        if after.isCompleted { tickedOffRevision &+= 1 } else { reopenedRevision &+= 1 }
+        holdWhileRowsMoveAfterATick()
+    }
+
+    /// Hold the other Mac's changes from the moment of a tick or its undo, not from the
+    /// list's next redraw, for as long as the list says its rows move
+    /// (``rowMotionDuration``): a batch arriving before the redraw would otherwise land
+    /// mid-fade, over a row that has not moved yet.
+    private func holdWhileRowsMoveAfterATick() {
+        guard let duration = rowMotionDuration else { return }
+        holdWhileRowsMove()
+        afterRowMotion(duration) { [weak self] in self?.rowsStoppedMoving() }
     }
 
     /// Remove the row with this id, if present.
@@ -1176,7 +1373,9 @@ public final class TaskStore {
     @discardableResult
     public func mutate(id: UUID, _ body: (inout Task) -> Void) -> Task? {
         guard let index = tasks.firstIndex(where: { $0.id == id }) else { return nil }
+        let before = tasks[index]
         body(&tasks[index])
+        noteCompletion(from: before, to: tasks[index])
         indexTags(of: [tasks[index]])
         colorTags(of: [tasks[index]])
         return tasks[index]
@@ -1205,14 +1404,37 @@ public final class TaskStore {
     /// - Parameter choosing: `false` for rows from the other Mac. A tag first seen there is
     ///   the other Mac's to colour: it is lent a colour to show until that choice arrives,
     ///   and this Mac never records a choice that would outrank it.
-    private func colorTags(of changed: [Task], choosing: Bool = true) {
+    private func colorTags(of rows: [Task], choosing: Bool = true) {
+        // A step's tags make no page, so they take no colour.
+        let changed = rows.filter { isListRow($0) }
         // From the tag index where it has them, so a title read once is not read again.
         let found = changed.flatMap { tags(of: $0) }
         guard !tagColors.hasSlots(for: found) else { return }
         let ordered = changed
             .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
             .flatMap(\.tags)
-        let live = Set(tasks.flatMap(\.tags))
+        color(ordered, choosing: choosing)
+    }
+
+    /// Gives a page's tag its colour when no task carries it yet, so a page made with New
+    /// Page has its own colour from the start. The same rule as a task's new tag.
+    func colorPageTags(_ tags: [String], choosing: Bool = true) {
+        guard !tagColors.hasSlots(for: tags) else { return }
+        color(tags.sorted(), choosing: choosing)
+    }
+
+    /// Every tag in use now: on some task, or a page's own. Only these count as using a
+    /// colour.
+    private var liveTags: Set<String> {
+        var live = Set(pages.keys)
+        for task in listRows() {
+            live.formUnion(tags(of: task))
+        }
+        return live
+    }
+
+    private func color(_ ordered: [String], choosing: Bool) {
+        let live = liveTags
         let before = tagColors.slots
         guard tagColors.assign(ordered, live: live) else { return }
         session?.tagColorSlots = tagColors.slots
@@ -1230,11 +1452,7 @@ public final class TaskStore {
         guard let syncReplica else { return }
         // From the tag index, not the titles: reading 5,000 titles here would cost more
         // than the import that called it.
-        var live: Set<String> = []
-        for task in tasks {
-            live.formUnion(tags(of: task))
-        }
-        var slots = TagColors.resolving(syncReplica.tagColors, live: live)
+        var slots = TagColors.resolving(syncReplica.tagColors, live: liveTags)
         // A tag seen only in rows from the other Mac, whose choice has not arrived yet,
         // keeps the colour it was lent.
         for (tag, slot) in tagColors.slots where syncReplica.tagColors[tag] == nil {
@@ -1252,8 +1470,8 @@ public final class TaskStore {
     ///
     /// A row already gone because sync holds a newer delete - the other Mac deleted it -
     /// changes nothing, so this Mac never stamps a delete over the other Mac's and a later
-    /// redo cannot bring the task back. A row that is merely not in memory, such as hidden
-    /// Done history, is still deleted on disk and sent.
+    /// redo cannot bring the task back. A row that is merely not in memory, such as an old
+    /// completed row the day boundary hid, is still deleted on disk and sent.
     func changes(deleting id: UUID) -> [TaskChange] {
         if remove(id: id) == nil, syncReplica?.state[id]?.isDeleted == true { return [] }
         return [.delete(id: id)]
@@ -1269,6 +1487,66 @@ public final class TaskStore {
         return [.upsert(updated, provenance)]
     }
 
+    // MARK: - Page primitives
+    //
+    // Page commands change ``pages`` through these, as task commands use the task ones.
+
+    /// Insert or replace a page record in memory. A page from the other Mac is not this
+    /// Mac's to colour, as for a task's tag: see `colorTags(of:choosing:)`.
+    public func upsertPage(_ page: Page, choosingColor: Bool = true) {
+        pages[page.tag] = page
+        colorPageTags([page.tag], choosing: choosingColor)
+    }
+
+    /// Remove a page record from memory, returning it.
+    @discardableResult
+    public func removePage(tag: String) -> Page? {
+        pages.removeValue(forKey: tag)
+    }
+
+    // MARK: - Study session primitives
+    //
+    // Session commands change ``sessions`` through these, as task commands use the task
+    // ones.
+
+    /// Insert or replace a study session in memory.
+    public func upsertSession(_ session: StudySession) {
+        sessions[session.id] = session
+        noteRunningHere(session.id, session.timedHere && session.isRunning)
+    }
+
+    /// Remove a study session from memory, returning it.
+    @discardableResult
+    public func removeSession(id: UUID) -> StudySession? {
+        let removed = sessions.removeValue(forKey: id)
+        noteRunningHere(id, false)
+        return removed
+    }
+
+    /// Set or clear the study clock's run. Only the timer's commands call this.
+    func setStudyRun(_ studyRun: StudyRun?) {
+        guard self.studyRun != studyRun else { return }
+        self.studyRun = studyRun
+    }
+
+    /// Replace every study session in memory, as a load does.
+    private func replaceAllSessions(_ newSessions: [UUID: StudySession]) {
+        sessions = newSessions
+        runningHereIDs = Set(newSessions.values.lazy.filter { $0.timedHere && $0.isRunning }.map(\.id))
+    }
+
+    /// Keep ``runningHereIDs`` in step with one session, writing it only when the session
+    /// joins or leaves, so an edit to a running session does not tell observers the set
+    /// changed.
+    private func noteRunningHere(_ id: UUID, _ isRunningHere: Bool) {
+        guard runningHereIDs.contains(id) != isRunningHere else { return }
+        if isRunningHere {
+            runningHereIDs.insert(id)
+        } else {
+            runningHereIDs.remove(id)
+        }
+    }
+
     func applySectionContext(_ context: Sectioning.DayContext) {
         sectionContext = context
         boundaryRevision &+= 1
@@ -1282,7 +1560,7 @@ public final class TaskStore {
     // MARK: - Placement
 
     /// Where a row is about to land, and the renumbering that had to happen first.
-    private struct Placement {
+    struct Placement {
         /// The key to give the row.
         var sortKey: Double
 
@@ -1300,7 +1578,7 @@ public final class TaskStore {
 
     /// The key that puts a row at `index` among `rows`, renumbering the section first if
     /// the neighbours have run out of room to bisect.
-    private func placement(atIndex index: Int, among rows: [Task]) -> Placement {
+    func placement(atIndex index: Int, among rows: [Task]) -> Placement {
         if let key = SortKey.key(forInserting: index, into: rows, jitter: sortJitter) {
             return Placement(sortKey: key)
         }

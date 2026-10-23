@@ -89,11 +89,12 @@ enum FocusMachine {
         case .commitInlineEdit, .cancelInlineEdit:
             return mode.editingTaskID != nil
         case .undo, .redo:
-            // Mid inline edit `Cmd-Z` belongs to the field editor. Running the app's undo
-            // there would revert the last task command - and the row it deletes can be
-            // the row being edited. `AppController.canPerform` adds the capture bar's
-            // half-typed case, which needs text this machine cannot see.
-            return mode.editingTaskID == nil
+            // Whether `Cmd-Z` belongs to the history or to the text being typed needs the
+            // text, which this machine cannot see: the capture bar's and the add row's
+            // empty drafts give it to the history, a half-typed one and a title being
+            // edited keep it. `AppController.canPerform` decides, and refuses mid inline
+            // edit, where the app's undo could delete the very row being edited.
+            return true
         default:
             return true
         }
@@ -229,8 +230,25 @@ enum AppAction: Hashable, Sendable {
     /// only one tag.
     case clearFilter
 
-    /// `Cmd-1` / `Cmd-2`, or the switch in the tag bar: group the list by day or by tag.
-    case setGrouping(ListGrouping)
+    /// `Cmd-1` Inbox, `Cmd-2` Today, `Cmd-3` Study, or a click in the sidebar: show that
+    /// list.
+    case show(Destination)
+
+    /// `Control-Command-S` or View ▸ Show/Hide Sidebar.
+    case toggleSidebar
+
+    /// `Cmd-4` through `Cmd-9`: the page with that number in the sidebar, counting the
+    /// pages with a record of their own from 4 (``KeyRouter/pageNumbers``).
+    case showPage(number: Int)
+
+    /// `Shift-Cmd-N`, File ▸ New Page or the sidebar's New Page row.
+    case newPage
+
+    /// Page ▸ Rename Page: the page on screen.
+    case renamePage
+
+    /// Page ▸ Delete Page: the page on screen, after asking.
+    case deletePage
 
     /// `Up` / `Down`, skipping headers.
     case moveSelection(delta: Int)
@@ -262,6 +280,9 @@ enum AppAction: Hashable, Sendable {
     /// `D`, or a click on the date cell.
     case openDatePopover
 
+    /// Date ▸ Clear Deadline or the row menu: the one way to take away only a deadline.
+    case clearDeadline
+
     /// `Cmd-I`, the row menu's Notes item, or a click on a row's note icon: open the
     /// notes box, where links, emails and anything else the task needs are kept.
     case openNotes
@@ -272,8 +293,49 @@ enum AppAction: Hashable, Sendable {
     /// The menu item that forces a day roll. Not bound to a key.
     case rollDayForward
 
-    /// The Done header's Clear button and its menu item: delete every Done row as one undo.
-    case clearDone
+    /// `Shift-Cmd-T` or Study ▸ Start Timer… or Stop Timer, from any focus: while idle,
+    /// show the Study view with its quick start card ready for `Return`; stop the timer
+    /// while it runs.
+    case toggleTimer
+
+    /// The clock's Start button: start the remembered setup. Only while the timer is idle.
+    case startStudy
+
+    /// `Return` or `Space` on the Study view, which lists no task, or Study ▸ Start or Stop:
+    /// the clock's own button, Start while idle and Stop while running.
+    case toggleStudy
+
+    /// `Cmd-K` on the Study view, Study ▸ Choose Class…, or a click on the class button:
+    /// open the clock's class picker, its find field holding the keyboard.
+    case openClassPicker
+
+    /// `Left` / `Right` on the Study view, or Study ▸ Previous Class and Next Class: the
+    /// class before or after the one picked, in the picker's order, while it is closed.
+    case stepStudyClass(delta: Int)
+
+    /// The card's Stop: end the running session. Not bound to a key of its own.
+    case stopTimer
+
+    /// `Shift-Left` / `Shift-Right` in the Study view, or Study ▸ Earlier Week and Later
+    /// Week: the week header's arrows. Never past this week.
+    case stepStudyWeek(delta: Int)
+
+    /// Study ▸ Show Details or Hide Details: open or close the Study view's Details, as a
+    /// click on their header does. Not bound to a key.
+    case toggleStudyDetails
+
+    /// `Cmd-Delete` in the Study view, as for a task, Study ▸ Delete Session, or a
+    /// session's right-click Delete Session: delete the session picked in the day list or
+    /// the week's picture. A bare `Delete` destroys nothing, here as in the list.
+    case deleteStudySession
+
+    /// Study ▸ Edit Session… or a session's right-click Edit Session…: open the session
+    /// editor on the picked session. Not bound to a key.
+    case editStudySession
+
+    /// Study ▸ Add Time… or the day list's Add Time… row: open the session editor on time
+    /// studied without the timer. Not bound to a key.
+    case addStudyTime
 
     /// `?` while browsing: show the keyboard shortcut sheet, or close it when it is open.
     ///
@@ -292,13 +354,15 @@ enum AppAction: Hashable, Sendable {
     /// user is typing. Every single-letter command is in this set.
     var requiresBrowsing: Bool {
         switch self {
-        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
-             .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
-             .toggleShortcutSheet:
+        case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
+             .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection, .moveSelection,
+             .toggleShortcutSheet, .deleteStudySession, .startStudy, .toggleStudy, .openClassPicker, .stepStudyClass:
             true
         case .focusCapture, .typeIntoCapture, .commitCapture, .clearCaptureAndBrowse,
-             .beginFilter, .clearFilter, .setGrouping, .commitInlineEdit, .cancelInlineEdit,
-             .undo, .redo, .rollDayForward, .clearDone,
+             .beginFilter, .clearFilter, .show, .toggleSidebar, .showPage, .newPage, .renamePage, .deletePage,
+             .commitInlineEdit, .cancelInlineEdit,
+             .undo, .redo, .rollDayForward, .toggleTimer, .stopTimer,
+             .stepStudyWeek, .toggleStudyDetails, .editStudySession, .addStudyTime,
              .showShortcutSheet, .hideShortcutSheet:
             false
         }
@@ -316,8 +380,8 @@ enum AppAction: Hashable, Sendable {
     /// `true` when the action is meaningless without a selected row.
     var requiresSelection: Bool {
         switch self {
-        case .schedule, .openDatePopover, .openNotes, .nudge, .toggleComplete,
-             .beginInlineEdit, .moveWithinSection, .deleteSelection:
+        case .schedule, .openDatePopover, .clearDeadline, .openNotes, .nudge,
+             .toggleComplete, .beginInlineEdit, .moveWithinSection, .deleteSelection:
             true
         default:
             false
@@ -347,7 +411,18 @@ enum KeyRouter {
         showingShortcuts: Bool = false
     ) -> AppAction? {
         let resolved = showingShortcuts ? shortcutSheet(chord) : unchecked(chord, mode)
-        guard let action = resolved else { return nil }
+        guard var action = resolved else { return nil }
+        // `Cmd-Delete`, `Return` and `Space` with no task selected are the Study view's,
+        // which lists no task: its picked session, and its clock's Start or Stop. Elsewhere
+        // `AppController.canPerform` lets the key through.
+        if !hasSelection {
+            switch action {
+            case .deleteSelection: action = .deleteStudySession
+            case .beginInlineEdit: action = .toggleStudy
+            case .toggleComplete: action = .toggleStudy
+            default: break
+            }
+        }
         // The first of the two state assertions. `AppController.perform` repeats it.
         guard FocusMachine.allows(action, in: mode) else { return nil }
         guard !action.requiresSelection || hasSelection else { return nil }
@@ -368,20 +443,34 @@ enum KeyRouter {
     /// Commands that mean the same thing in all three states.
     private static func global(_ chord: KeyChord) -> AppAction? {
         guard chord.modifiers.contains(.command) else { return nil }
+        // Mail's, Notes' and Finder's sidebar key.
+        if chord.modifiers == [.command, .control], chord.key == .character("s") { return .toggleSidebar }
         guard !chord.modifiers.contains(.control) else { return nil }
 
         switch chord.key {
+        case .character("n") where chord.modifiers == [.command, .shift]:
+            return .newPage
         case .character("n") where !chord.modifiers.contains(.option):
             return .focusCapture
         case .character("f"):
             return .beginFilter
-        // Finder's View menu uses the same keys for its layouts.
+        // The sidebar's first three rows, from any focus, then its numbered pages.
         case .character("1") where chord.modifiers == .command:
-            return .setGrouping(.day)
+            return .show(.inbox)
         case .character("2") where chord.modifiers == .command:
-            return .setGrouping(.tag)
+            return .show(.today)
+        case .character("3") where chord.modifiers == .command:
+            return .show(.study)
+        // ASCII digits only: `wholeNumberValue` also reads `٤` and `４` as 4, and no key
+        // the sidebar shows is either.
+        case .character(let digit) where chord.modifiers == .command && digit.isASCII
+            && digit.wholeNumberValue.map(pageNumbers.contains) == true:
+            return digit.wholeNumberValue.map { .showPage(number: $0) }
         case .character("z"):
             return chord.modifiers.contains(.shift) ? .redo : .undo
+        // The study timer. Shift may arrive as the capital the key types.
+        case .character("t"), .character("T"):
+            return chord.modifiers == [.command, .shift] ? .toggleTimer : nil
         default:
             return nil
         }
@@ -410,6 +499,7 @@ enum KeyRouter {
             case .rightArrow: return .nudge(days: chord.modifiers.contains(.shift) ? 7 : 1)
             case .delete: return .deleteSelection
             case .character("i") where chord.modifiers == .command: return .openNotes
+            case .character("k") where chord.modifiers == .command: return .openClassPicker
             default: return nil
             }
         }
@@ -418,6 +508,10 @@ enum KeyRouter {
         switch chord.key {
         case .upArrow: return .moveSelection(delta: -1)
         case .downArrow: return .moveSelection(delta: 1)
+        // The Study view's classes, and with Shift its weeks; elsewhere nothing, and
+        // `AppController.canPerform` lets the key through.
+        case .leftArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: -1) : .stepStudyClass(delta: -1)
+        case .rightArrow: return chord.modifiers.contains(.shift) ? .stepStudyWeek(delta: 1) : .stepStudyClass(delta: 1)
         case .space: return .toggleComplete
         case .return: return .beginInlineEdit
         case .escape: return .clearFilter
@@ -437,6 +531,10 @@ enum KeyRouter {
     /// The character that shows the shortcut sheet. Matched as the typed character, not a
     /// key position, so it follows the user's keyboard layout (`Shift-/` on US English).
     static let shortcutSheetKey: Character = "?"
+
+    /// The `Cmd` digits that open the sidebar's numbered pages: the first six pages with a
+    /// record of their own, after the Inbox, Today and Study take `Cmd-1` to `Cmd-3`.
+    static let pageNumbers = 4...9
 
     /// The table while the shortcut sheet is open, whatever the focus.
     ///

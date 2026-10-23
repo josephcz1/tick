@@ -20,7 +20,7 @@ final class ShortcutGuideTests: XCTestCase {
                 for context in binding.contexts {
                     let mode = context.focusMode(editing: taskID)
                     XCTAssertEqual(
-                        KeyRouter.action(for: binding.chord, in: mode, hasSelection: true),
+                        KeyRouter.action(for: binding.chord, in: mode, hasSelection: !binding.withoutSelection),
                         binding.action,
                         "\(entry.description): \(binding.chord.capLabel) in \(mode)"
                     )
@@ -37,8 +37,8 @@ final class ShortcutGuideTests: XCTestCase {
         XCTAssertEqual(systemWide.count, 1)
         XCTAssertEqual(binding.chord.capLabel, "⌃⌥T")
         XCTAssertTrue(binding.contexts.isEmpty)
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_ANSI_T))
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.modifiers, UInt32(controlKey | optionKey))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.keyCode, UInt32(kVK_ANSI_T))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.modifiers, UInt32(controlKey | optionKey))
     }
 
     /// Brute force over the keys the router distinguishes: whatever the keyboard can
@@ -53,8 +53,8 @@ final class ShortcutGuideTests: XCTestCase {
         XCTAssertEqual(reachableActions(showingShortcuts: true), [.hideShortcutSheet, .toggleShortcutSheet])
     }
 
-    func testTheGroupsAreTheFourInOrderAndNoneIsEmpty() {
-        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing"])
+    func testTheGroupsAreTheFiveInOrderAndNoneIsEmpty() {
+        XCTAssertEqual(ShortcutGroup.allCases.map(\.title), ["Adding", "Moving around", "Dates", "Editing", "Study"])
         for group in ShortcutGroup.allCases {
             XCTAssertFalse(ShortcutGuide.entries(in: group).isEmpty, group.title)
         }
@@ -67,7 +67,7 @@ final class ShortcutGuideTests: XCTestCase {
         var seen: Set<String> = []
         for binding in ShortcutGuide.entries.flatMap(\.bindings) {
             for context in binding.contexts {
-                let key = "\(binding.chord)|\(context)"
+                let key = "\(binding.chord)|\(context)|\(binding.withoutSelection)"
                 XCTAssertTrue(seen.insert(key).inserted, "\(binding.chord.capLabel) listed twice in \(context)")
             }
         }

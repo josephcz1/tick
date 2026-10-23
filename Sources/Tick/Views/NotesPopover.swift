@@ -37,6 +37,7 @@ struct NotesPopover: View {
         }
         .padding(Theme.notesPadding)
         .frame(width: Theme.notesWidth)
+        .onAppear { controller.didPresentNotes() }
     }
 }
 
@@ -92,8 +93,8 @@ struct NotesTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.text = $text
-        guard let textView = scrollView.documentView as? NotesNSTextView,
-              textView.string != text else { return }
+        guard let textView = scrollView.documentView as? NotesNSTextView else { return }
+        guard textView.string != text else { return }
         textView.string = text
         textView.setFontAndColor()
         textView.detectLinks()
@@ -142,6 +143,9 @@ final class NotesNSTextView: NSTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window else { return }
+        // As the window becomes key AppKit hands the keyboard to its first key view, which
+        // need not be this one; naming this view keeps it here.
+        window.initialFirstResponder = self
         window.makeFirstResponder(self)
         setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
     }

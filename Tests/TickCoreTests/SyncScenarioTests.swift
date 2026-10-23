@@ -229,8 +229,8 @@ final class SyncScenarioTests: XCTestCase {
 
         let fromA = macs.a.store.add(title: "between, from A", dueAt: tuesday)
         let fromB = macs.b.store.add(title: "between, from B", dueAt: tuesday)
-        macs.a.store.move(fromA.id, toIndex: 1, in: .today)
-        macs.b.store.move(fromB.id, toIndex: 1, in: .today)
+        macs.a.store.move(fromA.id, toIndex: 1, in: .section(.today))
+        macs.b.store.move(fromB.id, toIndex: 1, in: .section(.today))
         try await macs.sync()
         let keyA = try XCTUnwrap(macs.a.store.task(id: fromA.id)?.sortKey)
         let keyB = try XCTUnwrap(macs.a.store.task(id: fromB.id)?.sortKey)
@@ -244,10 +244,10 @@ final class SyncScenarioTests: XCTestCase {
         // bisected, so each Mac must renumber the section, and they do it at once.
         for mac in [macs.a, macs.b] {
             for _ in 0..<80 {
-                guard let row = mac.store.openRows(in: .today).last else { break }
-                mac.store.move(row.id, toIndex: 1, in: .today)
+                guard let row = mac.store.rows(in: .today).last else { break }
+                mac.store.move(row.id, toIndex: 1, in: .section(.today))
             }
-            let keys = mac.store.openRows(in: .today).map(\.sortKey)
+            let keys = mac.store.rows(in: .today).map(\.sortKey)
             XCTAssertTrue(zip(keys, keys.dropFirst()).allSatisfy { $1 - $0 > SortKey.minimumGap },
                           "\(mac.name) renumbered: no two neighbours are closer than can be bisected")
         }
@@ -313,7 +313,7 @@ final class SyncScenarioTests: XCTestCase {
 
         let first = try await launch(firstSync: true)
         XCTAssertEqual(first.syncReplica?.tagColors["gym"]?.stamp.device, mac, "a colour from before sync is B's first choice")
-        first.receive(SyncIncoming(ops: fromA))
+        first.receive(SyncIncoming(entries: fromA))
         try await first.flush()
         let lent = try XCTUnwrap(first.tagColors.slot(for: "pset"))
         XCTAssertNil(first.syncReplica?.tagColors["pset"])
@@ -551,13 +551,13 @@ final class SyncScenarioTests: XCTestCase {
         let position = SyncLogPosition(device: macs.a.device, generation: "generation-1")
         let read = Int64(macs.a.log.count)
 
-        macs.b.store.receive(SyncIncoming(ops: macs.a.log, positions: [position: read]))
+        macs.b.store.receive(SyncIncoming(entries: macs.a.log, positions: [position: read]))
         try await macs.b.store.flush()
         XCTAssertEqual(try macs.b.database.loadPositions(), [position: read])
         XCTAssertEqual(try macs.b.rowsOnDisk()[task.id]?.title, "buy milk", "saved with the rows it read")
 
         // A file read again from an older copy must not make the next read start over.
-        macs.b.store.receive(SyncIncoming(ops: Array(macs.a.log.prefix(1)), positions: [position: 1]))
+        macs.b.store.receive(SyncIncoming(entries: Array(macs.a.log.prefix(1)), positions: [position: 1]))
         try await macs.b.store.flush()
         XCTAssertEqual(try macs.b.database.loadPositions(), [position: read], "never moves back")
 
@@ -629,18 +629,27 @@ final class SyncScenarioTests: XCTestCase {
         let database = try TaskDatabase.inMemory()
         let b = TaskStore(clock: Fixtures.clock, database: database, writeQueue: WriteQueue(database: database))
         b.syncReplica = SyncReplica(device: SyncDeviceID(rawValue: "mac-b"))
-        b.receive(SyncIncoming(ops: a.log))
+        b.receive(SyncIncoming(entries: a.log))
         XCTAssertNil(b.task(id: task.id), "held while loading")
 
         try await b.load()
         XCTAssertEqual(b.task(id: task.id)?.title, "buy milk", "applied once the load finished, not wiped by it")
     }
 
-    func testARemoteDeleteOfTheSelectedTaskClearsTheSelectionOrAsksTheApp() async throws {
+    /// The other Mac's change that takes the selected row off the screen, a delete or a
+    /// tick, moves the selection to the row that takes its place, as the same change made
+    /// here does; an edit that keeps the row keeps it.
+    func testARemoteChangeThatTakesTheSelectedRowAwayMovesTheSelectionToTheRowInItsPlace() async throws {
         let macs = try await makeMacs()
-        let first = macs.a.store.add(title: "first")
-        let second = macs.a.store.add(title: "second")
+        let made = ["first", "second", "third"].map { macs.a.store.add(title: $0) }
         try await macs.sync()
+        macs.b.store.destination = .inbox
+        // Made at one instant, they are ordered by id: read the order rather than assume it.
+        let order = macs.b.store.orderedTaskIDs()
+        XCTAssertEqual(Set(order), Set(made.map(\.id)))
+        let first = try XCTUnwrap(macs.a.store.task(id: order[0]))
+        let second = try XCTUnwrap(macs.a.store.task(id: order[1]))
+        let third = try XCTUnwrap(macs.a.store.task(id: order[2]))
 
         macs.b.store.selectedTaskID = first.id
         macs.a.store.editTitle(first.id, to: "first, renamed", reparse: false)
@@ -649,13 +658,39 @@ final class SyncScenarioTests: XCTestCase {
 
         macs.a.store.delete(first.id)
         try await macs.sync()
-        XCTAssertNil(macs.b.store.selectedTaskID)
+        XCTAssertEqual(macs.b.store.selectedTaskID, second.id, "a remote delete moves it to the row below")
 
-        var asked: Set<UUID> = []
-        macs.b.store.selectedTaskID = second.id
-        macs.b.store.willRemoveRemotely = { asked = $0 }
-        macs.a.store.delete(second.id)
+        macs.a.store.toggleComplete(second.id)
         try await macs.sync()
-        XCTAssertEqual(asked, [second.id], "the app is told before the row goes, to move the selection")
+        XCTAssertEqual(macs.b.store.selectedTaskID, third.id, "and so does a remote tick")
+    }
+
+    /// In the Inbox, the other Mac's tick of the selected row, the last of Today's group,
+    /// takes the selection to the first row of the group below; its change that moves the
+    /// selected row to another of the Inbox's groups keeps it there.
+    func testARemoteTickOfTheSelectedRowInTheInboxMovesTheSelectionIntoTheGroupBelow() async throws {
+        let macs = try await makeMacs()
+        let today = Fixtures.date(2026, 9, 22)
+        let made = macs.a.store.add(title: "today's", dueAt: today)
+        macs.a.store.clock = Fixtures.clock.advanced(by: 60)
+        let tomorrows = macs.a.store.add(title: "tomorrow's", dueAt: Fixtures.date(2026, 9, 23))
+        macs.a.store.clock = Fixtures.clock.advanced(by: 120)
+        let undated = macs.a.store.add(title: "someday")
+        try await macs.sync()
+        macs.b.store.destination = .inbox
+        XCTAssertEqual(macs.b.store.orderedTaskIDs(), [made.id, tomorrows.id, undated.id])
+
+        macs.b.store.selectedTaskID = tomorrows.id
+        macs.a.store.reschedule(tomorrows.id, to: nil, hasTime: false)
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.group(of: try XCTUnwrap(macs.b.store.task(id: tomorrows.id))), .noDate)
+        XCTAssertEqual(macs.b.store.selectedTaskID, tomorrows.id, "moved to No date, still on screen")
+
+        macs.b.store.selectedTaskID = made.id
+        macs.a.store.toggleComplete(made.id)
+        try await macs.sync()
+        let selected = try XCTUnwrap(macs.b.store.selectedTaskID.flatMap { macs.b.store.task(id: $0) })
+        XCTAssertEqual(selected.id, macs.b.store.orderedTaskIDs().first, "the row in its place, the first below")
+        XCTAssertEqual(macs.b.store.group(of: selected), .noDate, "in the group below Today's")
     }
 }

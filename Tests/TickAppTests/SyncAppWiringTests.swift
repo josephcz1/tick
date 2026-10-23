@@ -295,7 +295,7 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertTrue(quit, "the quit did not wait for the publish")
         XCTAssertEqual(a.environment.syncRunner?.isRunning, false)
         let outbox = try XCTUnwrap(a.store.database).loadOutbox()
-        XCTAssertTrue(outbox.contains { $0.taskID == last.id }, "it waits in the outbox for the next launch")
+        XCTAssertTrue(outbox.contains { $0.taskOp?.taskID == last.id }, "it waits in the outbox for the next launch")
     }
 
     func testAStartThatOutlastsTheQuitIsLeftStopped() async throws {
@@ -324,7 +324,7 @@ final class SyncAppWiringTests: XCTestCase {
         let b = try await makeMac("mac-b", root: root, container: container)
         let database = try XCTUnwrap(a.store.database)
         try await database.writer.write { db in
-            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         a.store.add(title: "cannot be saved")
         let quit = await a.environment.shutdown()
@@ -426,11 +426,208 @@ final class SyncAppWiringTests: XCTestCase {
         XCTAssertEqual(after - before, 86_400_000, "B said it was alive a day later")
     }
 
+    /// Subtasks added in the add row a task's `+` opens reach the other Mac under their
+    /// task, in order, as typed; undoing one there takes it away on the other Mac too.
+    func testSubtasksAddedInTheAddRowReachTheOtherMac() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        await a.publish()
+        await b.folderChanged()
+
+        a.controller.beginAddingSubtask(to: essay.id)
+        for title in ["outline", "draft by friday"] {
+            a.controller.inlineEditText = title
+            XCTAssertTrue(a.controller.handle(KeyChord(.return)))
+        }
+        XCTAssertTrue(a.controller.handle(KeyChord(.escape)))
+        await a.publish()
+        await b.folderChanged()
+
+        XCTAssertEqual(b.store.steps(of: essay.id).map(\.title), ["outline", "draft by friday"])
+        XCTAssertNil(b.store.steps(of: essay.id).last?.deadlineAt, "a subtask's words are never read as a date")
+        XCTAssertEqual(b.store.listRows().map(\.id), [essay.id], "no subtask is a loose row on the other Mac")
+
+        XCTAssertEqual(a.environment.undoManager.undoActionName, "Add Subtask")
+        a.controller.perform(.undo)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.steps(of: essay.id).map(\.title), ["outline"], "each subtask is its own undo step, on both Macs")
+    }
+
+    /// The other Mac deleting or ticking off a task never leaves an add row open under it.
+    /// Its changes wait while the row is open, as they wait for any edit, and arrive when it
+    /// closes; and when a click on a task's `+` settles another edit and lets them in, the
+    /// row does not open under a task they took away or ticked off, leaving the list with
+    /// the keyboard rather than an edit with no field.
+    func testTheOtherMacTakingAwayOrTickingOffTheTaskNeverStrandsTheAddRow() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        let call = a.store.add(title: "call mom")
+        let walk = a.store.add(title: "walk the dog")
+        let rent = a.store.add(title: "pay rent")
+        await a.publish()
+        await b.folderChanged()
+
+        // Open on the essay while B deletes it: the deletion waits for the row.
+        a.store.selectedTaskID = essay.id
+        a.store.focus = .browsing
+        a.controller.beginAddingSubtask(to: essay.id)
+        b.store.delete(essay.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertNotNil(a.store.task(id: essay.id), "the deletion waits while the row is open")
+        XCTAssertEqual(a.controller.subtaskDraft?.parentID, essay.id)
+        XCTAssertTrue(a.controller.handle(KeyChord(.escape)))
+        XCTAssertNil(a.store.task(id: essay.id), "and arrives when it closes")
+        XCTAssertEqual(a.store.focus, .browsing)
+        XCTAssertNotEqual(a.store.selectedTaskID, essay.id, "the selection moved off the deleted task")
+
+        // With an edit open, B deletes the walk and ticks off the rent; both wait. A click on
+        // either one's `+` settles the edit, lets them in, and opens nothing.
+        for (target, change) in [(walk.id, { b.store.delete(walk.id) }), (rent.id, { b.store.toggleComplete(rent.id) })] {
+            a.controller.beginAddingSubtask(to: call.id)
+            a.controller.inlineEditText = "dial"
+            change()
+            await b.publish()
+            await a.folderChanged()
+            a.controller.beginAddingSubtask(to: target)
+            XCTAssertNil(a.controller.subtaskDraft, "no row under a task the other Mac took away or ticked off")
+            XCTAssertEqual(a.store.focus, .browsing, "the list holds the keyboard, not an edit with no field")
+            XCTAssertFalse(a.store.isInteracting)
+            XCTAssertFalse(a.store.hasHeldIncoming, "B's change is in")
+        }
+        XCTAssertNil(a.store.task(id: walk.id))
+        XCTAssertEqual(a.store.task(id: rent.id)?.isCompleted, true)
+        XCTAssertEqual(a.store.steps(of: call.id).map(\.title), ["dial", "dial"], "each draft was kept as the edit settled")
+    }
+
+    /// A click on a checkbox, or the row menu's Complete, moves on from an open edit, which
+    /// lets in the changes from the other Mac that waited for it. A click that meant "done"
+    /// on a task the other Mac has just ticked off leaves it ticked off rather than
+    /// reopening it, and one on a task the other Mac deleted does nothing; what was typed
+    /// is kept either way.
+    func testAClickThatMeantDoneNeverReopensATaskTheOtherMacTickedOff() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let essay = a.store.add(title: "history essay")
+        let call = a.store.add(title: "call mom")
+        let rent = a.store.add(title: "pay rent")
+        let walk = a.store.add(title: "walk the dog")
+        await a.publish()
+        await b.folderChanged()
+
+        // A is adding a subtask to the essay while B ticks off the call.
+        a.controller.beginAddingSubtask(to: essay.id)
+        a.controller.inlineEditText = "outline"
+        b.store.toggleComplete(call.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, false, "B's tick waits while the row is open")
+        a.controller.tickOff(call.id)
+        XCTAssertEqual(a.store.task(id: call.id)?.isCompleted, true, "B's tick is in, and the click did not undo it")
+        XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline"], "the draft was kept as the row closed")
+        XCTAssertEqual(a.environment.undoManager.undoActionName, "Add Subtask", "the click recorded nothing")
+        XCTAssertFalse(a.store.hasHeldIncoming)
+
+        // A is renaming the walk while B deletes the rent: the click on the rent's checkbox
+        // does nothing, and the new title is kept.
+        a.controller.beginInlineEdit(for: walk.id)
+        a.controller.inlineEditText = "walk the dog twice"
+        b.store.delete(rent.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertNotNil(a.store.task(id: rent.id), "B's deletion waits while the title is edited")
+        a.controller.tickOff(rent.id)
+        XCTAssertNil(a.store.task(id: rent.id))
+        XCTAssertEqual(a.store.task(id: walk.id)?.title, "walk the dog twice")
+        XCTAssertEqual(a.store.focus, .browsing)
+
+        // The row menu's Complete, picked while A adds a subtask and B ticks off the walk.
+        a.controller.beginAddingSubtask(to: essay.id)
+        a.controller.inlineEditText = "draft"
+        b.store.toggleComplete(walk.id)
+        await b.publish()
+        await a.folderChanged()
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, false, "B's tick waits while the row is open")
+        a.controller.perform(.toggleComplete, onRow: walk.id)
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, true, "Complete did not reopen what B ticked off")
+        XCTAssertEqual(a.store.steps(of: essay.id).map(\.title), ["outline", "draft"])
+
+        // With nothing waiting, the click ticks off as ever, and a click on what B ticked
+        // off never reopens it.
+        a.controller.tickOff(essay.id)
+        XCTAssertEqual(a.store.task(id: essay.id)?.isCompleted, true)
+        a.controller.tickOff(walk.id)
+        XCTAssertEqual(a.store.task(id: walk.id)?.isCompleted, true)
+        await a.publish()
+        await b.folderChanged()
+        XCTAssertEqual(b.store.task(id: call.id)?.isCompleted, true, "and B still has the call ticked off")
+        XCTAssertEqual(b.store.task(id: essay.id)?.isCompleted, true)
+        XCTAssertEqual(b.store.task(id: walk.id)?.isCompleted, true)
+    }
+
+    /// A row's menu picked while A edits a title and B has deleted that row: settling the
+    /// edit lets B's deletion in, and then every item does nothing, rather than select a row
+    /// that is gone or act on the row that was selected. The title is kept, the edited row
+    /// stays selected and untouched, nothing opens, and the title is the last undo step.
+    func testARowMenuItemOnARowTheOtherMacDeletedDoesNothing() async throws {
+        let container = try makeTemporaryCloudDrive(for: self)
+        let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
+        let a = try await makeMac("mac-a", root: root, container: container)
+        let b = try await makeMac("mac-b", root: root, container: container)
+        let walk = a.store.add(title: "walk the dog")
+        let actions: [AppAction] = [.deleteSelection, .beginInlineEdit, .toggleComplete, .schedule(.tomorrow),
+                                    .schedule(.clear), .openNotes, .openDatePopover, .clearDeadline]
+        let gone = actions.indices.map { a.store.add(title: "errand \($0) by friday") }
+        await a.publish()
+        await b.folderChanged()
+
+        for (action, row) in zip(actions, gone) {
+            let before = try XCTUnwrap(a.store.task(id: walk.id))
+            a.controller.beginInlineEdit(for: walk.id)
+            a.controller.inlineEditText = before.title + " again"
+            b.store.delete(row.id)
+            await b.publish()
+            await a.folderChanged()
+            XCTAssertNotNil(a.store.task(id: row.id), "\(action): B's deletion waits while the title is edited")
+
+            a.controller.perform(action, onRow: row.id)
+            XCTAssertNil(a.store.task(id: row.id), "\(action): B's deletion is in")
+            let after = try XCTUnwrap(a.store.task(id: walk.id), "\(action): the edited row is not deleted")
+            XCTAssertEqual(after.title, before.title + " again", "\(action): the title is kept")
+            XCTAssertEqual(after.isCompleted, before.isCompleted, "\(action)")
+            XCTAssertEqual(after.dueAt, before.dueAt, "\(action)")
+            XCTAssertEqual(after.deadlineAt, before.deadlineAt, "\(action)")
+            XCTAssertEqual(a.store.selectedTaskID, walk.id, "\(action): the selection stays on the edited row")
+            XCTAssertEqual(a.store.focus, .browsing, "\(action): no edit opens")
+            XCTAssertNil(a.controller.notesTaskID, "\(action): no notes box opens")
+            XCTAssertNil(a.controller.datePopoverTaskID, "\(action): no date popover opens")
+            XCTAssertFalse(a.store.hasHeldIncoming)
+
+            // The last undo step is the title: the item recorded nothing.
+            a.environment.undoManager.undo()
+            XCTAssertEqual(a.store.task(id: walk.id)?.title, before.title, "\(action): undo takes back the title")
+            a.environment.undoManager.redo()
+            XCTAssertEqual(a.store.task(id: walk.id)?.title, before.title + " again")
+        }
+        XCTAssertEqual(a.store.tasks.filter { !a.store.isSubtask($0) }.map(\.id), [walk.id], "only the edited row is left")
+    }
+
     func testARemoteDeleteOfTheSelectedRowMovesTheSelectionToItsNeighbour() async throws {
         let container = try makeTemporaryCloudDrive(for: self)
         let root = container.appendingPathComponent("Tick Sync", isDirectory: true)
         let a = try await makeMac("mac-a", root: root, container: container)
         let b = try await makeMac("mac-b", root: root, container: container)
+        // Undated and untagged, so B shows them in its Inbox.
+        b.store.destination = .inbox
         let first = a.store.add(title: "first")
         let second = a.store.add(title: "second")
         await a.publish()

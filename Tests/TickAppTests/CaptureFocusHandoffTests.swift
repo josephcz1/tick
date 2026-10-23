@@ -38,7 +38,7 @@ final class CaptureFocusHandoffTests: XCTestCase {
         controller = AppController(store: AppFixtures.store(tasks: tasks).store)
 
         host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
-        window = NSWindow(
+        window = OffScreenWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
             styleMask: [.titled],
             backing: .buffered,
@@ -218,6 +218,39 @@ final class CaptureFocusHandoffTests: XCTestCase {
         XCTAssertEqual(controller.store.task(id: task.id), task, "a typed letter acted on the selected row")
     }
 
+    // MARK: - The notes box
+
+    /// The notes box is a popover with a window of its own, so its text view is never the
+    /// main window's first responder and the capture field never has to wait for it to
+    /// take the keyboard: opened from the row's note icon while the capture field holds
+    /// a draft, the box keeps the keyboard however many updates run, and the draft stays.
+    /// This is why the capture field no longer defers taking the keyboard back from
+    /// another text view; that deferral was for the page notes and the checklist, both
+    /// gone, which lived in the main window.
+    func testTheNotesBoxKeepsTheKeyboardWhenOpenedWhileCaptureHoldsADraft() async throws {
+        var task = AppFixtures.task("email Dieter", dueAt: AppFixtures.date(2026, 9, 22))
+        task.notes = "dieter@stanford.edu"
+        try await mount(tasks: [task])
+        controller.perform(.focusCapture)
+        await settle()
+        try typeWhereTheKeyboardIs("call mom")
+        await settle()
+        XCTAssertTrue(try window.firstResponder === captureField.currentEditor(), "precondition: capture has the keyboard")
+
+        controller.requestNotes(for: task.id)
+        await settle()
+        let box = try XCTUnwrap(NSApp.windows.first { candidate in
+            candidate !== window && candidate.isVisible && descendants(candidate.contentView ?? NSView()).contains { $0 is NotesNSTextView }
+        }, "the notes box opened")
+        for _ in 0..<3 { await settle() }
+        XCTAssertTrue(box.firstResponder is NotesNSTextView, "the box keeps the keyboard")
+        XCTAssertEqual(controller.store.focus, .browsing, "the capture field gave the keyboard up")
+        XCTAssertEqual(controller.captureText, "call mom", "the draft is kept")
+
+        controller.closeNotes()
+        await settle()
+    }
+
     // MARK: - What the fix must not break
 
     /// Date shortcuts must still act on the row rather than starting a capture.
@@ -235,6 +268,9 @@ final class CaptureFocusHandoffTests: XCTestCase {
         await settle()
 
         for letter in ["t", "m", "w", "n", "x", "d"] {
+            // A date key can take the row out of the list on screen, and the selection with
+            // it: each key starts from the row selected.
+            controller.store.selectedTaskID = task.id
             XCTAssertTrue(controller.handle(KeyChord(.character(Character(letter)))))
             await settle()
             XCTAssertEqual(
@@ -306,6 +342,13 @@ final class CaptureFocusHandoffTests: XCTestCase {
 /// harness is what let this bug hide.
 struct FocusHandoffSurface: View {
     let controller: AppController
+    /// The window's width: a test can make it narrower or wider, as a resize does.
+    var width: CGFloat = 420
+    /// Off by default, so every frame a test reads is the end of its change; on, the
+    /// window animates as the app's does, for a test that judges the frames in between.
+    var animates = false
+    /// The system's Reduce Motion, as the window would read it with the setting on.
+    var reducesMotion = false
     @FocusState private var listHasKeyboard: Bool
 
     private var store: TaskStore { controller.store }
@@ -317,32 +360,27 @@ struct FocusHandoffSurface: View {
                 store: store,
                 selection: Binding(get: { store.selectedTaskID }, set: { store.selectedTaskID = $0 }),
                 focus: Binding(get: { store.focus }, set: { controller.setFocus($0) }),
-                editor: InlineEditor(
-                    text: Binding(get: { controller.inlineEditText }, set: { controller.inlineEditText = $0 }),
-                    begin: { controller.beginInlineEdit(for: $0) },
-                    commit: { controller.perform(.commitInlineEdit) },
-                    cancel: { controller.perform(.cancelInlineEdit) }
-                ),
+                editor: InlineEditor(controller: controller),
                 datePopover: RowPopoverPresenter(
                     targetID: controller.datePopoverTaskID,
                     open: { controller.requestDatePopover(for: $0) },
-                    close: { controller.dismissDatePopover() },
+                    close: { controller.dismissDatePopover(on: $0) },
                     content: { AnyView(DatePopover(controller: controller)) }
                 ),
                 notesPopover: RowPopoverPresenter(
                     targetID: controller.notesTaskID,
                     open: { controller.requestNotes(for: $0) },
-                    close: { controller.closeNotes() },
+                    close: { controller.closeNotes(on: $0) },
                     content: { AnyView(NotesPopover(controller: controller)) }
                 ),
-                onSelectTag: { controller.showTag($0) },
+                onSelectTag: { controller.openPage($0) },
                 rowMenu: controller.rowMenuPresenter,
-                onClearDone: { controller.perform(.clearDone) }
+                onTickOff: { controller.tickOff($0) }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .shortcutSheet(controller)
-        .frame(width: 420, height: 640)
+        .frame(width: width, height: 640)
         .focusable()
         .focusEffectDisabled()
         .focused($listHasKeyboard)
@@ -352,6 +390,7 @@ struct FocusHandoffSurface: View {
         .onChange(of: store.focus, initial: true) { _, mode in
             listHasKeyboard = (mode == .browsing)
         }
-        .transaction { $0.disablesAnimations = true }
+        .transaction { if !animates { $0.disablesAnimations = true } }
+        .environment(\._accessibilityReduceMotion, reducesMotion)
     }
 }

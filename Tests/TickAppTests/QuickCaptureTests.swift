@@ -180,8 +180,8 @@ final class QuickCaptureTests: XCTestCase {
     // MARK: - The hot key
 
     func testTheShortcutIsControlOptionT() {
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.keyCode, UInt32(kVK_ANSI_T))
-        XCTAssertEqual(GlobalHotKey.Combo.quickCapture.modifiers, UInt32(controlKey | optionKey))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.keyCode, UInt32(kVK_ANSI_T))
+        XCTAssertEqual(AppFlavor.standard.quickCaptureCombo.modifiers, UInt32(controlKey | optionKey))
     }
 
     func testAPressReachesTheActionOnlyWhileRegistered() {
@@ -213,8 +213,8 @@ final class QuickCaptureTests: XCTestCase {
     }
 
     func testTwoHotKeysNeverShareAnID() {
-        let first = GlobalHotKey(.quickCapture) {}
-        let second = GlobalHotKey(.quickCapture) {}
+        let first = GlobalHotKey(AppFlavor.standard.quickCaptureCombo) {}
+        let second = GlobalHotKey(AppFlavor.standard.quickCaptureCombo) {}
         XCTAssertNotEqual(first.hotKeyID, second.hotKeyID)
     }
 
@@ -236,7 +236,7 @@ final class QuickCaptureTests: XCTestCase {
     }
 
     private func window(identifier: String) -> NSWindow {
-        let window = NSWindow(
+        let window = OffScreenWindow(
             contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
             styleMask: [.titled],
             backing: .buffered,

@@ -22,6 +22,27 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertNotNil(controller.persistenceMessage)
     }
 
+    /// A database an earlier, unreleased build wrote, its sessions with a `kind`, is the
+    /// app's storage being unavailable: the window says so, takes no edit, and writes
+    /// nothing to the file.
+    func testADatabaseWithStaleStudySessionsIsUnavailableAndUntouched() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tick-stale-app-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("tasks.sqlite")
+        do {
+            let database = try TaskDatabase.open(at: url)
+            try await database.writer.write { db in
+                try db.execute(sql: "ALTER TABLE study_session ADD COLUMN kind TEXT NOT NULL DEFAULT 'study'")
+            }
+        }
+        let environment = AppEnvironment(openDatabase: { try TaskDatabase.open(at: url) }, session: nil)
+        await environment.load()
+        let message = try XCTUnwrap(environment.controller.persistenceMessage)
+        XCTAssertTrue(message.contains("Task storage is unavailable") && message.contains("earlier build"), message)
+        XCTAssertFalse(environment.controller.acceptsInput)
+        XCTAssertNil(environment.store.database, "never opened for writing")
+    }
+
     func testLoadFailureBlocksEditingAndPreservesTheDraft() async throws {
         let database = try TaskDatabase.inMemory()
         try database.close()
@@ -41,7 +62,7 @@ final class ReviewRegressionTests: XCTestCase {
         await environment.load()
         environment.undoManager.groupsByEvent = false
         try await database.writer.write { db in
-            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON task BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
+            try db.execute(sql: "CREATE TRIGGER reject_write BEFORE INSERT ON tasks BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END")
         }
         environment.controller.captureText = "saved on retry"
         environment.controller.perform(.commitCapture(verbatim: true))
@@ -115,7 +136,7 @@ final class ReviewRegressionTests: XCTestCase {
         XCTAssertTrue(controller.isFilterActive)
         XCTAssertEqual(store.filterText, "matching")
         XCTAssertEqual(store.focus, .capturing)
-        XCTAssertEqual(store.tasks(in: .someday), [task])
+        XCTAssertEqual(store.tasks(in: .undated), [task])
         controller.setFocus(.browsing)
         controller.perform(.beginFilter)
         XCTAssertTrue(controller.isFilterActive)

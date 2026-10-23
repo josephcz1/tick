@@ -33,7 +33,7 @@ final class SyncSnapshotTests: XCTestCase {
     }
 
     func testASnapshotFromANewerTickOrWithAFieldThisBuildDoesNotKnowStopsRatherThanHalfReads() {
-        let newer = Data(#"{"v":2,"device":"mac-b","covers":{},"records":{},"lists":[]}"#.utf8)
+        let newer = Data(#"{"v":\#(newerSyncFormat),"device":"mac-b","covers":{},"records":{},"lists":[]}"#.utf8)
         guard case .unsupported = SyncFiles.decodeSnapshot(newer) else { return XCTFail("a newer version must stop") }
 
         let unknownField = Data(#"{"v":1,"device":"mac-b","covers":{},"records":{"6F9A2C4E-0000-4000-8000-000000000001":{"fields":{"priority":{"value":3,"wall":1,"count":0,"device":"mac-b"}}}}}"#.utf8)

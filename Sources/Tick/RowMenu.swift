@@ -63,9 +63,22 @@ extension AppController {
     /// command, naming its key where it has one so the menu teaches it. The view renders this and
     /// nothing else, so what the menu offers is tested here rather than in a window.
     func rowMenu(for task: Task) -> [[RowMenuItem]] {
+        // A list shows only open rows, so a row's menu always ticks it off.
+        let complete = RowMenuItem(title: "Complete", action: .toggleComplete, symbol: "checkmark.circle")
+        let editTitle = RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil")
+        let delete = RowMenuItem(
+            title: "Delete",
+            action: .deleteSelection,
+            symbol: "trash",
+            key: KeyChord(.delete, .command),
+            isDestructive: true
+        )
+        // A subtask has no date and no notes of its own, so its menu is what it does have.
+        if store.isSubtask(task) { return [[complete, editTitle], [delete]] }
+
         let dates = DateShortcut.allCases
-            // Clearing the date of a Someday row would do nothing.
-            .filter { $0 != .clear || task.dueAt != nil }
+            // No Date takes away the day and the deadline, so a row with neither has none.
+            .filter { $0 != .clear || !task.isUndated }
             .map { shortcut in
                 RowMenuItem(
                     title: shortcut.title,
@@ -78,12 +91,8 @@ extension AppController {
 
         return [
             [
-                RowMenuItem(
-                    title: task.isCompleted ? "Reopen" : "Complete",
-                    action: .toggleComplete,
-                    symbol: task.isCompleted ? "circle" : "checkmark.circle"
-                ),
-                RowMenuItem(title: "Edit Title", action: .beginInlineEdit, symbol: "pencil"),
+                complete,
+                editTitle,
                 RowMenuItem(
                     title: "Notes…",
                     action: .openNotes,
@@ -91,27 +100,19 @@ extension AppController {
                     key: .letter("i", .command)
                 ),
             ],
-            dates + [
-                RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d")),
-            ],
-            [
-                RowMenuItem(
-                    title: "Delete",
-                    action: .deleteSelection,
-                    symbol: "trash",
-                    key: KeyChord(.delete, .command),
-                    isDestructive: true
-                ),
-            ],
+            dates
+                // The date popover's field sets a deadline (`by friday`); this takes one away
+                // and leaves the day, which No Date would not.
+                + (task.deadlineAt == nil ? [] : [RowMenuItem(title: "Clear Deadline", action: .clearDeadline, symbol: "flag.slash")])
+                + [RowMenuItem(title: "Choose Date…", action: .openDatePopover, symbol: "calendar", key: .letter("d"))],
+            [delete],
         ]
     }
 
     /// The day a preset resolves to, the way the date popover names it (`Sat`, `28 Sep`),
     /// or `nil` where it would only repeat the title, as for Today and Tomorrow.
     private func rowMenuDetail(for shortcut: DateShortcut) -> String? {
-        guard let date = resolvedDate(for: shortcut) else { return nil }
-        let day = InputDateFormatting.day(date, now: store.now, calendar: store.calendar)
-        return day == shortcut.title ? nil : day
+        InputDateFormatting.presetDetail(for: shortcut, on: resolvedDate(for: shortcut), now: store.now, calendar: store.calendar)
     }
 }
 

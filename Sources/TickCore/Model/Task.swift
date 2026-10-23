@@ -2,9 +2,12 @@ import Foundation
 
 /// A single todo.
 ///
-/// Mirrors the ten columns of the `task` table one-for-one, in Swift-native types.
+/// Mirrors the thirteen columns of the `tasks` table one-for-one, in Swift-native types.
 /// The SQLite representation (unix seconds for dates, `INTEGER` for `due_has_time`,
 /// a UUID string for `id`) is an encoding detail owned by `TaskDatabase`.
+///
+/// A task whose ``parentID`` is set is a step, a subtask: a small row shown under its
+/// parent wherever the parent shows, never a row of a list's own.
 ///
 /// - Note: This type shadows `_Concurrency.Task` inside this module and inside any
 ///   file that imports `TickCore`. Write `_Concurrency.Task { ... }` when you mean
@@ -21,7 +24,7 @@ public struct Task: Identifiable, Hashable, Sendable {
 
     /// `task.due_at` - the day (and optionally the time) the task is currently due.
     ///
-    /// `nil` means Someday. The day boundary rewrites this for carried tasks.
+    /// `nil` means it has no day to do it. The day boundary rewrites this for carried tasks.
     public var dueAt: Date?
 
     /// `task.due_has_time` - `false` for an all-day task, `true` for a timed one.
@@ -49,6 +52,29 @@ public struct Task: Identifiable, Hashable, Sendable {
     /// `task.updated_at`.
     public var updatedAt: Date
 
+    /// `task.deadline_at` - the day (and optionally the time) the task must be done by,
+    /// separate from the day it is planned for. `nil` when it has none.
+    ///
+    /// The day boundary never moves it.
+    public var deadlineAt: Date?
+
+    /// `task.deadline_has_time` - `true` when the deadline names a time of day.
+    public var deadlineHasTime: Bool
+
+    /// The deadline with its time-flag, or `nil` when the task has none.
+    public var deadline: ResolvedDate? {
+        deadlineAt.map { ResolvedDate(date: $0, hasTime: deadlineHasTime) }
+    }
+
+    /// The date the Inbox files the task under: the day to do it, else its deadline. A
+    /// task with only a deadline sits under the deadline's day.
+    public var inboxDate: Date? {
+        dueAt ?? deadlineAt
+    }
+
+    /// `task.parent_id` - the task this one is a step of, or `nil` for a task of its own.
+    public var parentID: UUID?
+
     public init(
         id: UUID = UUID(),
         title: String,
@@ -59,7 +85,10 @@ public struct Task: Identifiable, Hashable, Sendable {
         completedAt: Date? = nil,
         sortKey: Double = 0,
         createdAt: Date,
-        updatedAt: Date
+        updatedAt: Date,
+        deadlineAt: Date? = nil,
+        deadlineHasTime: Bool = false,
+        parentID: UUID? = nil
     ) {
         self.id = id
         self.title = title
@@ -71,14 +100,22 @@ public struct Task: Identifiable, Hashable, Sendable {
         self.sortKey = sortKey
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.deadlineAt = deadlineAt
+        self.deadlineHasTime = deadlineHasTime
+        self.parentID = parentID
     }
 
-    /// `true` once ``completedAt`` is set. Completing sorts the row below the open rows of
-    /// its section and does not hide it until the next day boundary.
+    /// `true` once ``completedAt`` is set: ticked off. A ticked-off task is in no list, and
+    /// only `Cmd-Z` brings it back; it stays on disk, and in memory until the day boundary
+    /// lets go of old ticked-off rows (``DayBoundary``).
     public var isCompleted: Bool { completedAt != nil }
 
-    /// `true` when ``dueAt`` is `nil`, i.e. the task belongs to Someday.
-    public var isSomeday: Bool { dueAt == nil }
+    /// `true` when the task has neither a day to do it nor a deadline: it is under the
+    /// Inbox's No date, and in its pages too when it carries a tag.
+    public var isUndated: Bool { dueAt == nil && deadlineAt == nil }
+
+    /// `true` when this is a step of another task, a subtask.
+    public var isStep: Bool { parentID != nil }
 
     /// How many calendar days this task has been carried past the day the user chose.
     ///

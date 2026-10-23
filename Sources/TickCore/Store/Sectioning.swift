@@ -29,11 +29,10 @@ public enum Sectioning {
     /// | ``Section/tomorrow`` | Due tomorrow. |
     /// | ``Section/next7`` | After tomorrow, through seven days from today. Rolling, not the calendar week. |
     /// | ``Section/later`` | Any date beyond seven days out. |
-    /// | ``Section/someday`` | `dueAt == nil`. |
-    /// | ``Section/done`` | Completed on an earlier day. |
+    /// | ``Section/undated`` | `dueAt == nil`. |
     ///
-    /// A task completed *today* stays in its date section, dimmed, struck through and
-    /// sorted below the open rows, until the next day boundary moves it to ``Section/done``.
+    /// Only the day counts: a ticked-off task is in the section of its day, though no list
+    /// shows it.
     public static func section(for task: Task, now: Date, calendar: Calendar) -> Section {
         DayWindow(now: now, calendar: calendar).section(for: task)
     }
@@ -72,10 +71,7 @@ public enum Sectioning {
 
         /// Which section a task belongs to, in three comparisons and no `Calendar` work.
         public func section(for task: Task) -> Section {
-            // Completed on an *earlier* day. A task completed today stays in its date
-            // section, below the open rows, until the next day boundary.
-            if let completedAt = task.completedAt, completedAt < today { return .done }
-            guard let dueAt = task.dueAt else { return .someday }
+            guard let dueAt = task.dueAt else { return .undated }
 
             // Today, plus everything carried forward from any earlier day.
             // There is deliberately no Overdue section.
@@ -99,35 +95,10 @@ public enum Sectioning {
         }
     }
 
-    /// The date a row takes on when it is dragged under this section's header.
-    ///
-    /// ``Section/today`` is today, ``Section/tomorrow`` is tomorrow, ``Section/next7`` is
-    /// two days out (the first day in the window), ``Section/later`` is eight days out
-    /// (the first day past it). `nil` for ``Section/someday`` (clears the date) and for
-    /// ``Section/done`` (not a drop target - check ``Section/acceptsDrop`` first).
-    ///
-    /// All returned dates are start-of-day, so dropping always produces an all-day task.
-    public static func dropDate(for section: Section, now: Date, calendar: Calendar) -> Date? {
-        let today = calendar.startOfDay(for: now)
-        switch section {
-        case .today:
-            return today
-        case .tomorrow:
-            return calendar.date(byAdding: .day, value: 1, to: today)
-        case .next7:
-            return calendar.date(byAdding: .day, value: 2, to: today)
-        case .later:
-            return calendar.date(byAdding: .day, value: rollingWindowDays + 1, to: today)
-        case .someday, .done:
-            return nil
-        }
-    }
-
     /// The date shown next to the section header, or `nil` for headers that show none.
     ///
     /// Only the two single-day sections resolve to a date; ``Section/next7`` and
-    /// ``Section/later`` span a range, and ``Section/someday`` and ``Section/done``
-    /// have no date at all.
+    /// ``Section/later`` span a range, and ``Section/undated`` has no date at all.
     public static func headerDate(for section: Section, now: Date, calendar: Calendar) -> Date? {
         let today = calendar.startOfDay(for: now)
         switch section {
@@ -135,7 +106,7 @@ public enum Sectioning {
             return today
         case .tomorrow:
             return calendar.date(byAdding: .day, value: 1, to: today)
-        case .next7, .later, .someday, .done:
+        case .next7, .later, .undated:
             return nil
         }
     }
@@ -162,12 +133,12 @@ public enum Sectioning {
         return calendar.dateComponents([.day], from: start, to: end).day ?? 0
     }
 
-    /// The one within-section order: open rows first by `sortKey`, then completed rows in
-    /// the order they were completed, so a row just ticked off slides to the bottom.
+    /// The one within-section order: open rows by `sortKey`, then completed rows, which no
+    /// list shows, in the order they were completed.
     ///
-    /// A completed row keeps its `sortKey`, so reopening it puts it back exactly where it
-    /// was among the open rows. `createdAt` and `id` break ties so the order is total and
-    /// reproducible rather than dependent on input order.
+    /// A completed row keeps its `sortKey`, so undoing its tick puts it back exactly where
+    /// it was among the open rows. `createdAt` and `id` break ties so the order is total
+    /// and reproducible rather than dependent on input order.
     public static func isOrderedBefore(_ lhs: Task, _ rhs: Task) -> Bool {
         switch (lhs.completedAt, rhs.completedAt) {
         case (nil, .some):

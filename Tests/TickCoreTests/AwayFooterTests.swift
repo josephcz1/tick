@@ -119,11 +119,17 @@ final class AwayFooterTests: XCTestCase {
 final class RememberedSession: SessionState {
     var lastSeenAt: Date?
     var tagColorSlots: [String: Int]
-    var listGrouping: ListGrouping?
+    var isSidebarHidden = false
+    var studySetup: StudySetup?
+    var studyRun: StudyRun?
+    var timerSeen: TimerSeen? {
+        didSet { timerSeenWrites += 1 }
+    }
+    /// How many times ``timerSeen`` was written, to hold the timer to once a minute.
+    var timerSeenWrites = 0
 
-    init(lastSeenAt: Date? = nil, tagColorSlots: [String: Int] = [:], listGrouping: ListGrouping? = nil) {
+    init(lastSeenAt: Date? = nil, tagColorSlots: [String: Int] = [:]) {
         self.lastSeenAt = lastSeenAt
         self.tagColorSlots = tagColorSlots
-        self.listGrouping = listGrouping
     }
 }

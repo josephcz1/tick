@@ -8,11 +8,11 @@ extension TaskChange {
     /// This is the coalescing rule the debounce window and ``TaskDatabase/apply(_:)``
     /// both use: holding a key down rewrites one row once.
     static func coalesced(_ changes: [TaskChange]) -> [TaskChange] {
-        var newest: [UUID: TaskChange] = [:]
-        var order: [UUID] = []
+        var newest: [SyncSubject: TaskChange] = [:]
+        var order: [SyncSubject] = []
         for change in changes {
-            if newest.updateValue(change, forKey: change.id) == nil {
-                order.append(change.id)
+            if newest.updateValue(change, forKey: change.key) == nil {
+                order.append(change.key)
             }
         }
         return order.compactMap { newest[$0] }
@@ -23,7 +23,8 @@ extension TaskChange {
 ///
 /// Writes are debounced by 200 ms and dispatched off the main actor. Changes are
 /// coalesced by ``TaskChange/id``: within one window only the newest change per row
-/// survives, so holding a key down rewrites one row once.
+/// survives, so holding a key down rewrites one row once. A task and a page are never
+/// the same row, so a change to one never coalesces away a change to the other.
 ///
 /// - Note: Inside this module `Task` is ``TickCore/Task``. Spell the concurrency type
 ///   `_Concurrency.Task` when scheduling the debounce.
@@ -37,11 +38,11 @@ public actor WriteQueue {
     /// How long a change waits for company before being flushed.
     public let debounce: Duration
 
-    /// Newest change per row, keyed by ``TaskChange/id``.
-    private var newest: [UUID: TaskChange] = [:]
+    /// Newest change per row, keyed by ``TaskChange/key``.
+    private var newest: [SyncSubject: TaskChange] = [:]
 
     /// The order rows were first touched in, so a flush writes them the way they arrived.
-    private var order: [UUID] = []
+    private var order: [SyncSubject] = []
 
     /// What the pending changes mean for sync, written in the same transaction as them.
     /// Its ops are never coalesced: each is a separate fact the other Mac must hear.
@@ -75,8 +76,8 @@ public actor WriteQueue {
         guard !changes.isEmpty || !sync.isEmpty else { return }
         self.sync.absorb(sync)
         for change in changes {
-            if newest.updateValue(change, forKey: change.id) == nil {
-                order.append(change.id)
+            if newest.updateValue(change, forKey: change.key) == nil {
+                order.append(change.key)
             }
         }
         arm()

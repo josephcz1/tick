@@ -18,7 +18,7 @@ struct TickApp: App {
     private let environment = AppEnvironment.shared
 
     var body: some Scene {
-        Window("Tick", id: AppEnvironment.mainWindowID) {
+        Window(environment.flavor.displayName, id: AppEnvironment.mainWindowID) {
             RootView(controller: environment.controller)
         }
         .defaultSize(width: 420, height: 640)
@@ -43,15 +43,43 @@ struct TickApp: App {
 @MainActor
 final class AppEnvironment {
     /// The app's environment, and the only one that syncs, through the `Tick Sync`
-    /// folder in iCloud Drive. Every test builds its own, which never does unless the test
-    /// hands it a temporary folder.
-    static let shared = AppEnvironment(sync: (try? TaskDatabase.defaultURL()).flatMap(AppSyncConfiguration.iCloudDrive(databaseURL:)))
+    /// folder in iCloud Drive, and only as the standard flavor. Every test builds its
+    /// own, which never does unless the test hands it a temporary folder.
+    static let shared = launching(.current())
+
+    /// The environment a launch of `flavor` runs: its own database folder under
+    /// `support`, and sync only where the flavor has it. Self-update rides on the sync
+    /// configuration, so a Tick without one never checks for, offers or publishes a
+    /// build. Nothing is resolved outside the flavor's own folder, so a preview never
+    /// creates or opens the standard Tick's data.
+    ///
+    /// `makeSync` builds the sync configuration for the database at a URL; a flavor that
+    /// does not sync never calls it.
+    static func launching(
+        _ flavor: AppFlavor,
+        support: () throws -> URL = AppFlavor.applicationSupport,
+        session: (any SessionState)? = UserDefaultsSessionState(),
+        makeSync: (URL) -> AppSyncConfiguration? = AppSyncConfiguration.iCloudDrive(databaseURL:)
+    ) -> AppEnvironment {
+        let databaseURL = Result { try flavor.databaseURL(in: support()) }
+        let sync = flavor.syncs ? (try? databaseURL.get()).flatMap(makeSync) : nil
+        return AppEnvironment(
+            openDatabase: { try TaskDatabase.open(at: databaseURL.get()) },
+            session: session,
+            sync: sync,
+            flavor: flavor,
+            studyNotifier: SystemStudyNotifier(),
+            studySound: SystemStudySound())
+    }
 
     /// The scene id of the one window.
     static let mainWindowID = "tick-main"
 
     let store: TaskStore
     let controller: AppController
+
+    /// Which Tick this is. See ``AppFlavor``.
+    let flavor: AppFlavor
 
     /// The undo manager Cmd-Z drives. Owned here; `store.undoManager` is a weak reference
     /// to exactly this object.
@@ -91,22 +119,41 @@ final class AppEnvironment {
 
     private var hasPaintedFirstFrame = false
 
-    /// The global `Control-Option-T`, held for the life of the process once launch
+    /// The global Quick Capture key, held for the life of the process once launch
     /// finishes. `nil` before that and after termination releases it.
     private var quickCaptureHotKey: GlobalHotKey?
 
     /// Re-creates the main window scene. Handed over by the root view, because
     /// `openWindow` is only reachable from inside a scene.
     ///
-    /// Closing the window normally quits Tick, so this is a safety net for the one case
-    /// where the app outlives its window: a quit that was held open by a failed save.
+    /// Closing the window leaves Tick running, its study timer in the menu bar, so this is
+    /// how Quick Capture and a click on the Dock icon bring the window back.
     var openMainWindow: (() -> Void)?
+
+    /// Brings Tick in front of whatever app the person is using, un-hiding it first. A test
+    /// hands in its own, so the test process never takes the keyboard from the person at
+    /// the Mac.
+    var bringAppForward: () -> Void = {
+        NSApplication.shared.unhide(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
+    /// The study timer's item in the menu bar, from launch until quit. `nil` in tests,
+    /// which never put an item in the real menu bar.
+    private var statusItem: NSStatusItem?
+
+    /// What drives ``statusItem``'s label and menu.
+    private(set) var menuBarTimer: MenuBarTimer?
 
     init(
         openDatabase: () throws -> TaskDatabase = { try TaskDatabase.open(at: try TaskDatabase.defaultURL()) },
         session: (any SessionState)? = UserDefaultsSessionState(),
-        sync: AppSyncConfiguration? = nil
+        sync: AppSyncConfiguration? = nil,
+        flavor: AppFlavor = .standard,
+        studyNotifier: any StudyNotifier = QuietStudyNotifier(),
+        studySound: any StudySound = QuietStudySound()
     ) {
+        self.flavor = flavor
         self.syncConfiguration = sync
         os_signpost(.begin, log: TickLog.signposts, name: "launch.firstFrame", signpostID: launchSignpost)
 
@@ -122,7 +169,7 @@ final class AppEnvironment {
             TickLog.database.error("could not open the database: \(error, privacy: .public)")
         }
 
-        // `lastSeenAt` lives in `UserDefaults`, not in the task table, whose ten columns are
+        // `lastSeenAt` lives in `UserDefaults`, not in the task table, whose columns are
         // the task and nothing else. Without persisting it every launch looks like the
         // first one, so `Away N days · M carried` could never appear after a quit.
         let store = TaskStore(
@@ -132,7 +179,9 @@ final class AppEnvironment {
             session: session
         )
         self.store = store
-        self.controller = AppController(store: store)
+        // A timer's sound and notification are the app's alone: an environment a test
+        // builds stays quiet.
+        self.controller = AppController(store: store, flavor: flavor, studyNotifier: studyNotifier, studySound: studySound)
         self.dockBadge = DockBadge(store: store)
         controller.isPersistenceReady = false
         controller.persistenceMessage = persistenceMessage ?? "Loading saved tasks…"
@@ -154,6 +203,7 @@ final class AppEnvironment {
 
         observeDayBoundary()
         dockBadge.start()
+        controller.studyTicker.start()
 
         loadTask = _Concurrency.Task {
             await load()
@@ -403,13 +453,16 @@ final class AppEnvironment {
 
     // MARK: Quick Capture
 
-    /// Claim `Control-Option-T` system-wide. Idempotent.
+    /// The chord ``registerQuickCaptureHotKey()`` claims: the flavor's.
+    var quickCaptureCombo: GlobalHotKey.Combo { flavor.quickCaptureCombo }
+
+    /// Claim the flavor's Quick Capture chord system-wide. Idempotent.
     ///
     /// A combo another app already owns is logged by ``GlobalHotKey`` and otherwise
     /// ignored: Tick still launches, and File > Quick Capture still works in-app.
     func registerQuickCaptureHotKey() {
         guard quickCaptureHotKey == nil else { return }
-        let hotKey = GlobalHotKey(.quickCapture) { [weak self] in
+        let hotKey = GlobalHotKey(quickCaptureCombo) { [weak self] in
             self?.summonQuickCapture()
         }
         hotKey.register()
@@ -428,20 +481,61 @@ final class AppEnvironment {
     /// The window half lives here because it needs AppKit; the focus half is
     /// ``AppController/summonCapture()``, which runs the ordinary `Cmd-N` path.
     func summonQuickCapture() {
-        let app = NSApplication.shared
-        app.unhide(nil)
-        app.activate(ignoringOtherApps: true)
+        showMainWindow()
+        controller.summonCapture()
+    }
 
-        if let window = Self.mainWindow(in: app.windows) {
+    /// Bring Tick and its window forward: un-hiding, un-minimizing, or opening the window
+    /// again when it was closed, which leaves Tick running in the menu bar.
+    ///
+    /// The window is looked for among `windows`, the app's own unless a test hands in the
+    /// ones its environment has.
+    func showMainWindow(among windows: [NSWindow]? = nil) {
+        bringAppForward()
+
+        if let window = Self.mainWindow(in: windows ?? NSApplication.shared.windows) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else if let openMainWindow {
             openMainWindow()
         } else {
-            TickLog.app.error("quick capture: no main window and no way to open one")
+            TickLog.app.error("no main window and no way to open one")
         }
+    }
 
-        controller.summonCapture()
+    // MARK: The menu bar timer
+
+    /// The menu bar's `Open Study…`: bring the window forward, opening it again when it was
+    /// closed, on the Study view with its quick start card ready. `windows` is as for
+    /// ``showMainWindow(among:)``.
+    func openStudy(among windows: [NSWindow]? = nil) {
+        showMainWindow(among: windows)
+        controller.summonStudy()
+    }
+
+    /// Put the study timer in the menu bar, for the life of the process. Idempotent.
+    ///
+    /// An `NSStatusItem` rather than SwiftUI's `MenuBarExtra`: a `MenuBarExtra` beside the
+    /// window's scene is documented as an app's primary scene, quitting the app when the
+    /// item is removed, and its label is a SwiftUI view whose colour and redraws Tick
+    /// cannot hold; the item's label here is plain AppKit, written once a second and
+    /// nowhere else, and its menu is plain values a test can read.
+    func showMenuBarTimer() {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "tick.studyTimer"
+        guard let button = item.button else {
+            TickLog.app.error("the menu bar gave the study timer no button")
+            NSStatusBar.system.removeStatusItem(item)
+            return
+        }
+        let timer = MenuBarTimer(controller: controller, flavor: flavor, button: button, openStudy: { [weak self] in
+            self?.openStudy()
+        })
+        item.menu = timer.menu
+        timer.start()
+        statusItem = item
+        menuBarTimer = timer
     }
 
     /// The main window, if it is on screen or in the Dock.
@@ -489,24 +583,42 @@ final class AppEnvironment {
 
 // MARK: - App delegate
 
-/// Exists for two reasons: termination has to wait for the write queue, and the global
-/// Quick Capture key has to be claimed at launch and released at quit.
+/// Exists for four reasons: termination has to wait for the write queue, the global
+/// Quick Capture key has to be claimed at launch and released at quit, the study timer
+/// lives in the menu bar, so closing the window must leave Tick running, and window
+/// tabbing must be off before the window opens.
 ///
 /// `applicationShouldTerminate` is the only hook that can hold the app open while an
 /// async flush finishes.
 @MainActor
 final class TickAppDelegate: NSObject, NSApplicationDelegate {
+    /// Tick has one window, so it never offers window tabs: no View ▸ Show Tab Bar, whose
+    /// `Shift-Cmd-T` would otherwise be the study timer's.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppEnvironment.shared.start()
         AppEnvironment.shared.registerQuickCaptureHotKey()
+        AppEnvironment.shared.showMenuBarTimer()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         AppEnvironment.shared.unregisterQuickCaptureHotKey()
     }
 
+    /// `false`: the study timer in the menu bar starts and stops with the window
+    /// closed, so closing it leaves Tick running, as a `Window` scene would otherwise quit.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    /// A click on the Dock icon with the window closed opens it again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !hasVisibleWindows else { return true }
+        AppEnvironment.shared.showMainWindow()
+        return false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -166,7 +166,7 @@ Any one of these:
 3. **Parting the rows misses the drag's frame budget.**
    The rows part around a drag by padding and a zero-height block, which moves every row below the gap as it moves; the 8 ms drag frame at 1,000 tasks is still unmeasured.
    `NSTableView`'s own drag session parts its rows natively.
-4. **Resident memory misses 60 MB at 5,000 rows.** SwiftUI keeps view values for the whole list; a table keeps a handful of row views.
+4. **Resident memory stays over its [budget](performance-contract.md#resident-memory) at 5,000 rows.** SwiftUI keeps view values for the whole list; a table keeps a handful of row views.
 
 What would *not* make me switch: wanting a different look.
 Everything visual here is `Theme` plus four small view files, and none of it is easier inside a table.

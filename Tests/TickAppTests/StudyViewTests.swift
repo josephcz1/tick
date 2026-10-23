@@ -618,7 +618,7 @@ final class StudyViewTests: XCTestCase {
         controller.perform(.show(.study))
         let lanes = StudyWeekLanes(controller: controller, pages: store.takenPageTags, today: store.sectionDate)
         let host = NSHostingView(rootView: lanes.frame(width: 600))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -675,7 +675,7 @@ final class StudyViewTests: XCTestCase {
         store.studyWeekCache = [:]
         let before = store.studyWeekBuilds
         let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 600, height: 2_400))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 2_400), styleMask: [.titled],
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 2_400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

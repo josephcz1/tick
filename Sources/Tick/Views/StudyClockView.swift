@@ -534,8 +534,10 @@ struct StudyClassPicker: View {
     }
 }
 
-/// One class in the picker: a tick for the class picked now, its name, and this week's
-/// time on it, highlighted in the accent colour as a menu's row is.
+/// One class in the picker: a tick for the class picked now, its page's dot in its tag's
+/// colour, grey for No class, its name, and this week's time on it, highlighted in the
+/// accent colour as a menu's row is. Joseph: "i think I want the color back into the
+/// search so it's easier to identify".
 struct StudyClassPickerRow: View {
     let choice: StudyClassChoice
     let isPicked: Bool
@@ -551,6 +553,12 @@ struct StudyClassPickerRow: View {
                     .foregroundStyle(isHighlighted ? Color.white : Theme.accent)
                     .opacity(isPicked ? 1 : 0)
                     .frame(width: Theme.studyPickerCheckWidth)
+                Circle()
+                    .fill(Theme.tagColor(slot: choice.colorSlot))
+                    .frame(width: Theme.sidebarDotSize, height: Theme.sidebarDotSize)
+                    // On the accent's highlight a hairline keeps the dot apart from it.
+                    .overlay(Circle().strokeBorder(Color.white.opacity(isHighlighted ? 0.9 : 0), lineWidth: 1))
+                    .accessibilityHidden(true)
                 Text(choice.name)
                     .font(.system(size: Theme.studyControlFontSize))
                     .foregroundStyle(isHighlighted ? Color.white : Color.primary)

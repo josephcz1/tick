@@ -410,7 +410,7 @@ final class PerformanceBudgetTests: XCTestCase {
         var week: StudyWeek?
         let cost = costInSessionSorts(of: store) { week = store.studyWeek(containing: Fixtures.now) }
         XCTAssertEqual(week?.days.count, 7)
-        XCTAssertEqual(week?.hours, 6...25, "6 AM to the 1 AM a session past midnight reaches")
+        XCTAssertEqual(week?.hours, 6...24, "6 AM to midnight, whatever runs past it")
         XCTAssertLessThan(cost.sorts, 0.5, "the week graphic took \(cost.elapsed), \(cost.sorts) sorts")
     }
 

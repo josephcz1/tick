@@ -35,6 +35,8 @@ struct StudyClassChoice: Equatable, Identifiable {
     let name: String
     /// This week's time on the class, Monday to Sunday, the running session up to now.
     let week: TimeInterval
+    /// The page's tag colour, as its sidebar dot wears it, or `nil` for grey: No class.
+    var colorSlot: Int? = nil
 
     var id: String { tag ?? "" }
 
@@ -111,8 +113,7 @@ extension AppController {
     var studyRunLine: (studyClass: StudyClass, words: String)? {
         guard case .running(let session) = store.studyTimer else { return nil }
         let studyClass = StudyClass.of(session.pageTag, pages: store.takenPageTags, in: store)
-        let mode = store.currentStudyRun?.countdown.map { StudyText.minutes($0) + " timer" } ?? "Stopwatch"
-        return (studyClass, mode)
+        return (studyClass, (store.currentStudyRun ?? StudyRun(sessionID: session.id)).words)
     }
 
     // MARK: The classes
@@ -128,7 +129,8 @@ extension AppController {
             week[time.pageTag ?? "", default: 0] += time.time
         }
         return (classes.recent + classes.others).map { page in
-            StudyClassChoice(tag: page.tag, name: page.displayName, week: week[page.tag] ?? 0)
+            StudyClassChoice(tag: page.tag, name: page.displayName, week: week[page.tag] ?? 0,
+                             colorSlot: store.tagColors.slot(for: page.tag))
         } + [StudyClassChoice(tag: nil, name: StudyClassChoice.noClassName, week: week[""] ?? 0)]
     }
 
@@ -408,5 +410,13 @@ extension AppController {
         studySound.play()
         let name = done.pageTag.map { StudyClass.of($0, pages: store.takenPageTags, in: store).name }
         studyNotifier.post(StudyText.done(done, className: name))
+    }
+}
+
+extension StudyRun {
+    /// What the run is, as the clock's running line and the menu bar say it: `45 min timer`
+    /// for a timer, `Stopwatch` for the stopwatch.
+    var words: String {
+        countdown.map { StudyText.minutes($0) + " timer" } ?? "Stopwatch"
     }
 }

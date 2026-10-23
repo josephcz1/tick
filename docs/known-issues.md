@@ -1,11 +1,19 @@
 # Known issues
 
+## Decided by Joseph
+
+On 2026-10-22 Joseph kept three defaults that had been open for him ("Keep all three"):
+
+- No Date, from `X`, the menus or the date popover, takes away both the day and the deadline.
+- `Cmd-W` and the close button hide Tick's window and leave it running, so the study timer keeps going in the menu bar; only `Cmd-Q` quits.
+- `Cmd-Delete` deletes the picked study session, as it deletes a selected task.
+
 ## Unverified against the spec
 
 - Performance coverage and its measurement limits are tracked in [performance-contract.md](performance-contract.md).
 - Dark mode has not been checked against the visual spec by a human, though `NativeEvidenceTests` does capture a dark snapshot.
 - Drag-to-reorder, edge autoscroll, the date popover's placement, and the filtered state have not been exercised interactively.
-- Resident memory at 5,000 tasks is about 59 to 68 MB once the Inbox, Today and a page have all been drawn, varying by up to 9 MB from run to run, at or over the 60 MB budget and open for Joseph; almost all of it is SwiftUI drawing each list the first time, not pages keeping their history.
+- Resident memory at 5,000 tasks is about 59 to 68 MB once the Inbox, Today and a page have all been drawn, varying by up to 9 MB from run to run, within the 70 MB budget Joseph set on 2026-10-22 but by less than that noise; almost all of it is SwiftUI drawing each list the first time, not pages keeping their history.
   See [Resident memory](performance-contract.md#resident-memory).
 - The Today view, pages, subtasks and deadlines are covered by tests and by `NativeEvidenceTests` snapshots, but no one has used them by hand yet; that is `Tick Preview.app`'s job before they ship.
 
@@ -45,7 +53,6 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
 
 - Closing the window leaves Tick running in the Dock and the menu bar, and a Dock click opens it again through `applicationShouldHandleReopen`, but neither has been seen in a real Tick bundle.
   It rests on a throwaway SwiftUI app with the same delegate, on macOS 15.1, since no Tick may be launched while it is built, and the reopen has no unit test, as its only path opens the real environment's window.
-  Joseph should also say whether he is happy that `Cmd-W` and the close button no longer quit Tick.
 - While a session runs, Tick holds a `userInitiatedAllowingIdleSystemSleep` process activity so macOS neither naps it nor gathers its beat with its window closed.
   Tests hold that the activity is taken and let go exactly when it should be, through an injected `TimerActivity`, but App Nap itself has not been watched in a real bundle with the window closed.
 - In the evidence, the session editor's time fields read `14:20` beside the list's `2:20 PM`.

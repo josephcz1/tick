@@ -368,6 +368,21 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(timer.entries.first, .status("No class · Stopwatch"))
     }
 
+    /// Running, the line says what the run is, from the run itself: a timer is never read
+    /// as a stopwatch.
+    func testTheRunningLineNamesTheRunsMode() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let session = StudySession(pageTag: "chem", startedAt: start, createdAt: start, updatedAt: start, timedHere: true)
+        func line(_ run: StudyRun?) -> MenuBarMenu.Entry? {
+            MenuBarMenu.entries(timer: .running(session), run: run, classes: StudyClasses(recent: [], others: []),
+                                className: { _ in "Chem" }, flavor: .standard, enabled: true).first
+        }
+        XCTAssertEqual(line(StudyRun(countdown: 45 * 60, sessionID: session.id)), .status("Chem · 45 min timer"))
+        XCTAssertEqual(line(StudyRun(countdown: 75 * 60, sessionID: session.id)), .status("Chem · 1 hr 15 min timer"))
+        XCTAssertEqual(line(StudyRun(sessionID: session.id)), .status("Chem · Stopwatch"))
+        XCTAssertEqual(line(nil), .status("Chem · Stopwatch"), "a session no run knows counts as a stopwatch of its own")
+    }
+
     private func classes(_ store: TaskStore) -> [MenuBarMenu.Entry] {
         store.sidebarPages().map { .action($0.displayName, .start(page: $0.tag), enabled: true) }
             + [.separator, .action("No class", .start(page: nil), enabled: true)]

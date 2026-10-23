@@ -1524,7 +1524,7 @@ final class NativeEvidenceTests: XCTestCase {
         // Where the lines are: from Thursday's label, which OCR finds, and their layout.
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        let layout = StudyLaneLayout(width: mainWidth, rows: StudyLaneLayout.rows(of: week))
         window.setContentSize(NSSize(width: width, height: height))
         host.rootView = surface(dark: false)
         await settle(host)
@@ -1628,7 +1628,10 @@ final class NativeEvidenceTests: XCTestCase {
         window.setContentSize(NSSize(width: width, height: height))
         host.rootView = surface(dark: false)
         await settle(host)
-        try await hover(at: point(layout.frame(of: inside.block, day: inside.day)))
+        // Wednesday's line grows for its three rows, below the lines measured above.
+        let sharedLayout = StudyLaneLayout(width: mainWidth, rows: StudyLaneLayout.rows(of: shared))
+        XCTAssertGreaterThan(sharedLayout.lane(2).height, layout.lane(2).height)
+        try await hover(at: point(sharedLayout.frame(of: inside.block, day: inside.day)))
         let overlapping = try await frames("13-wide-overlapping-sessions")
         XCTAssertTrue(overlapping.contains("6:20") && overlapping.contains("40m"),
                       "the session inside another is hovered by its own row: \(overlapping)")
@@ -2040,7 +2043,7 @@ final class NativeEvidenceTests: XCTestCase {
         await show(dark: false)
         let mainWidth = width - Theme.sidebarWidth - Theme.sidebarRuleWidth
         let week = store.studyWeek(containing: store.now)
-        let layout = StudyLaneLayout(hours: week.hours, width: mainWidth)
+        let layout = StudyLaneLayout(width: mainWidth, rows: StudyLaneLayout.rows(of: week))
         let origin = try laneOrigin(in: host, layout: layout, output: output)
         let block = try XCTUnwrap(week.placedBlocks.first { $0.session.id == afternoon.id })
         let frame = layout.frame(of: block.block, day: block.day)

@@ -231,7 +231,7 @@ enum MenuBarMenu {
     static func entries(
         timer: StudyTimer,
         setup: StudySetup = .standard,
-        mode: String = "Stopwatch",
+        run: StudyRun? = nil,
         classes: StudyClasses,
         className: (String?) -> String,
         flavor: AppFlavor,
@@ -247,7 +247,7 @@ enum MenuBarMenu {
             ]
         case .running(let session):
             entries += [
-                .status(className(session.pageTag) + " · " + mode),
+                .status(className(session.pageTag) + " · " + (run ?? StudyRun(sessionID: session.id)).words),
                 .action("Stop", .stop, enabled: enabled),
             ]
         }
@@ -391,7 +391,7 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
         MenuBarMenu.entries(
             timer: store.studyTimer,
             setup: controller.studyCardSetup,
-            mode: controller.studyRunLine?.words ?? "Stopwatch",
+            run: store.currentStudyRun,
             classes: store.studyClasses(),
             className: { [store] tag in tag.map { Page.displayName(title: store.page($0)?.title, tag: $0) } ?? "No class" },
             flavor: flavor,

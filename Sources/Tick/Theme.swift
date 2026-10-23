@@ -315,6 +315,8 @@ enum Theme {
     static let studyLaneTrackOpacity: Double = 0.05
     static let studyLanePickedOpacity: Double = 0.09
     static let studyLaneBlockInsetY: CGFloat = 4
+    /// The least height of a row when a day's sessions overlap; the line grows for more.
+    static let studyLaneRowMinHeight: CGFloat = 7
     static let studyLaneBlockRadius: CGFloat = 3
     static let studyLaneTickRoom: CGFloat = 40
     /// The legend under the lines: a 14 x 6 pt swatch before each class's name.

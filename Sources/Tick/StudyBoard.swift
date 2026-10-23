@@ -201,6 +201,8 @@ struct StudyWeekLayout: Equatable {
     /// The shortest a block is drawn, so a session of a few minutes, or one started this
     /// second, still shows.
     static let blockMinHeight: CGFloat = 3
+    /// A clipped block's least height, so its fading end can be seen.
+    static let clippedMinHeight: CGFloat = 10
 
     /// About 240 pt of hours whatever the week spans: 40 pt an hour for a short evening,
     /// down to 12 pt an hour for a whole day.
@@ -250,10 +252,12 @@ struct StudyWeekLayout: Equatable {
     /// day it overlaps (``StudyWeek/Block/row``), splitting the column evenly, and across
     /// the whole column when it overlaps none.
     func frame(of block: StudyWeek.Block, day index: Int) -> CGRect {
+        // A clipped block is tall enough for its fading end to be seen.
+        let least = block.startsEarlier || block.endsLater ? Self.clippedMinHeight : Self.blockMinHeight
         let top = y(hour: block.startHour)
-        let bottom = max(y(hour: block.endHour), top + Self.blockMinHeight)
+        let bottom = max(y(hour: block.endHour), top + least)
         let column = column(index)
-        let clampedTop = min(top, column.maxY - Self.blockMinHeight)
+        let clampedTop = min(top, column.maxY - least)
         let lanes = CGFloat(max(1, block.rows))
         let room = max(0, column.width - Self.blockInsetX * 2 - Self.laneGap * (lanes - 1))
         let laneWidth = room / lanes

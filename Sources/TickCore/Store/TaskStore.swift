@@ -87,7 +87,18 @@ public final class TaskStore {
 
     /// Every study session, by id, the running ones included. Never hidden from memory:
     /// sessions are small, and every total reads them all.
-    public private(set) var sessions: [UUID: StudySession] = [:]
+    public private(set) var sessions: [UUID: StudySession] = [:] {
+        didSet { studyWeekCache = [:] }
+    }
+
+    /// The weeks ``studyWeek(containing:)`` last worked out, by their Monday, until a
+    /// session changes: so the Study view's parts, which each ask for the week as they
+    /// draw, share one working-out per pass.
+    @ObservationIgnored var studyWeekCache: [Date: StudyWeekMemo] = [:]
+
+    /// How many times a week was worked out rather than found in ``studyWeekCache``: for
+    /// the tests that hold the Study view to one per pass.
+    @ObservationIgnored var studyWeekBuilds = 0
 
     /// The ids of the sessions this Mac's timer is running: what ``runningSession`` reads,
     /// so the menu bar's reading once a second never walks every session.

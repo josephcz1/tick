@@ -873,8 +873,10 @@ final class AppController {
         let calendar = store.calendar
         let week = StudyPeriod.week(containing: shownStudyWeek).interval(in: calendar)
             ?? DateInterval(start: shownStudyWeek, duration: 0)
-        if let studyDay, week.contains(studyDay), studyDay <= store.now { return studyDay }
-        if week.contains(store.now) { return store.now }
+        // Half open: the next Monday's midnight is the next week's.
+        func inWeek(_ date: Date) -> Bool { week.start <= date && date < week.end }
+        if let studyDay, inWeek(studyDay), studyDay <= store.now { return studyDay }
+        if inWeek(store.now) { return store.now }
         let latest = store.studyWeek(containing: shownStudyWeek).days.last { !$0.blocks.isEmpty }
         return latest?.interval.start ?? week.end.addingTimeInterval(-1)
     }

@@ -4,7 +4,7 @@ import XCTest
 
 /// The day maths: a session's length, a day's study time as each session's time inside it,
 /// weeks from Monday to Sunday, months and all time, time by class, a day's
-/// sessions, the week's picture's blocks and hour axis, and the one way a time is written.
+/// sessions, the week's blocks and their strips, and the one way a time is written.
 /// Every rule runs on an injected clock and a pinned calendar, across midnight, both DST
 /// changes and a westward timezone hop.
 @MainActor
@@ -271,57 +271,68 @@ final class StudyTimeTests: XCTestCase {
         XCTAssertEqual(week.total, minutes(70))
     }
 
-    /// Joseph: "try 6am to 12am": a week inside 6 AM to midnight keeps that range, an empty
-    /// week too.
+    /// Joseph: "try 6am to 12am": every strip runs 6 AM to midnight, every week, an empty
+    /// one too.
     func testTheStripsRunFromSixInTheMorningToMidnight() {
-        XCTAssertEqual(StudyWeek.defaultHours, 6...24)
+        XCTAssertEqual(StudyWeek.hours, 6...24)
         let inside = StudyWeek(of: [session(from: date(2026, 9, 22, 7), to: date(2026, 9, 22, 23, 30))],
                                containing: date(2026, 9, 22), now: date(2026, 9, 26), calendar: calendar)
         XCTAssertEqual(inside.hours, 6...24)
         XCTAssertEqual(inside.days[1].strip, DateInterval(start: date(2026, 9, 22, 6), end: date(2026, 9, 23)))
+        XCTAssertEqual(inside.days[1].blocks.map(\.startsEarlier), [false])
+        XCTAssertEqual(inside.days[1].blocks.map(\.endsLater), [false])
         let empty = StudyWeek(of: [session(from: date(2026, 9, 14, 9), to: date(2026, 9, 14, 10))],
                               containing: date(2026, 9, 22), now: Fixtures.now, calendar: calendar)
         XCTAssertEqual(empty.days.count, 7)
         XCTAssertTrue(empty.blocks.isEmpty)
-        XCTAssertEqual(empty.hours, 6...24, "an empty week shows the default")
+        XCTAssertEqual(empty.hours, 6...24)
     }
 
-    /// The axis widens to a session outside it: a 1 AM session starts every strip at 1 AM,
-    /// and one running past midnight runs the strips on to the next whole hour after it,
-    /// sitting whole on the day it began.
-    func testTheStripsWidenForASessionOutsideThem() {
+    /// A session outside 6 AM to midnight never moves the strips: it sits on the day it
+    /// starts, clipped at the strip's edge and marked so, and its day counts all of it.
+    func testASessionOutsideTheStripsIsClippedAndCountedWhole() {
         let small = session(from: date(2026, 9, 23, 1, 10), to: date(2026, 9, 23, 2, 0))
-        let early = StudyWeek(of: [small], containing: date(2026, 9, 23), now: date(2026, 9, 26), calendar: calendar)
-        XCTAssertEqual(early.hours, 1...24)
-        XCTAssertEqual(early.days[2].blocks.map(\.session), [small])
-        XCTAssertEqual(early.days[2].blocks.first?.startHour ?? 0, 1 + 10 / 60, accuracy: 1e-9)
-
+        let dawn = session(from: date(2026, 9, 23, 5, 30), to: date(2026, 9, 23, 7, 0))
         let late = session(from: date(2026, 9, 22, 23, 30), to: date(2026, 9, 23, 0, 40))
-        let night = StudyWeek(of: [late], containing: date(2026, 9, 22), now: date(2026, 9, 26), calendar: calendar)
-        XCTAssertEqual(night.hours, 6...25)
-        XCTAssertEqual(night.days[1].blocks.map(\.session), [late], "whole on Tuesday, the night it began")
-        XCTAssertEqual(night.days[1].blocks.first?.endHour ?? 0, 24 + 40 / 60, accuracy: 1e-9)
-        XCTAssertEqual(night.days[2].blocks, [], "nothing of it on Wednesday")
-        XCTAssertEqual(night.days[1].total, minutes(70))
-        XCTAssertEqual(night.dayIndex(of: late), 1)
+        let week = StudyWeek(of: [small, dawn, late], containing: date(2026, 9, 23), now: date(2026, 9, 26), calendar: calendar)
+        XCTAssertEqual(week.hours, 6...24, "nothing widens the strips")
 
-        // Both at once, never past a whole day.
-        let both = StudyWeek(of: [small, late], containing: date(2026, 9, 22), now: date(2026, 9, 26), calendar: calendar)
-        XCTAssertEqual(both.hours, 1...25)
+        let wednesday = week.days[2].blocks
+        XCTAssertEqual(wednesday.map(\.session), [small, dawn])
+        XCTAssertEqual(wednesday.map(\.startHour), [6, 6], "both held at 6 AM")
+        XCTAssertEqual(wednesday.map(\.endHour), [6, 7], "the one wholly before it a block of no length")
+        XCTAssertEqual(wednesday.map(\.startsEarlier), [true, true])
+        XCTAssertEqual(wednesday.map(\.endsLater), [false, false])
+        XCTAssertEqual(week.days[2].total, minutes(50 + 90), "counted whole")
+
+        let tuesday = week.days[1].blocks
+        XCTAssertEqual(tuesday.map(\.session), [late], "on Tuesday, the night it began")
+        XCTAssertEqual(tuesday.first?.endHour ?? 0, 24, accuracy: 1e-9, "held at midnight")
+        XCTAssertEqual(tuesday.map(\.endsLater), [true])
+        XCTAssertEqual(tuesday.first?.length, minutes(70))
+        XCTAssertEqual(week.days[1].total, minutes(70), "its whole length")
+        XCTAssertEqual(week.dayIndex(of: late), 1)
+        XCTAssertEqual(week.total, minutes(50 + 90 + 70))
     }
 
-    /// A session longer than its strip continues on the next day's, which, the strips
-    /// spanning a whole day, starts just where the first ends.
-    func testASessionLongerThanItsStripContinuesOnTheNextDays() {
+    /// A session longer than its strip, or a stopwatch left running for days, sits on the
+    /// day it began alone, clipped at midnight, counting all of it, and never moves the
+    /// strips as it runs.
+    func testALongOrForgottenSessionStaysOnItsDayAndMovesNothing() {
         let overnight = session(from: date(2026, 9, 22, 20), to: date(2026, 9, 23, 22))
         let week = StudyWeek(of: [overnight], containing: date(2026, 9, 22), now: date(2026, 9, 26), calendar: calendar)
-        XCTAssertEqual(week.hours.upperBound - week.hours.lowerBound, 24, "a whole day at most")
-        let tuesday = week.days[1].blocks.first
-        let wednesday = week.days[2].blocks.first
-        XCTAssertEqual(tuesday?.session, overnight)
-        XCTAssertEqual(wednesday?.session, overnight)
-        XCTAssertEqual(tuesday?.end, wednesday?.start, "it continues where it left off")
-        XCTAssertEqual(week.days[1].total + week.days[2].total, overnight.length(now: date(2026, 9, 26)), accuracy: 1e-6)
+        XCTAssertEqual(week.days.map(\.blocks.count), [0, 1, 0, 0, 0, 0, 0])
+        XCTAssertEqual(week.days[1].blocks.first?.endsLater, true)
+        XCTAssertEqual(week.days[1].total, minutes(26 * 60))
+
+        let forgotten = session(from: date(2026, 9, 21, 20), to: nil)
+        for now in [date(2026, 9, 21, 23), date(2026, 9, 22, 3), date(2026, 9, 24, 12)] {
+            let running = StudyWeek(of: [forgotten], containing: now, now: now, calendar: calendar)
+            XCTAssertEqual(running.hours, 6...24, "the axis never moves as it runs")
+            XCTAssertEqual(running.days.map(\.blocks.count), [1, 0, 0, 0, 0, 0, 0])
+            XCTAssertEqual(running.days[0].total, now.timeIntervalSince(forgotten.startedAt), "it counts all of it")
+            XCTAssertEqual(running.days[0].blocks.first?.endsLater, now > date(2026, 9, 22), "\(now)")
+        }
     }
 
     func testTheRunningBlockGrowsWithTheClock() {
@@ -388,25 +399,26 @@ final class StudyTimeTests: XCTestCase {
     }
 
     func testTheWeekDrawsClockHoursOnBothDSTDays() {
-        // Spring: 3:00 to 4:00 sits at 3 to 4, though only two hours have passed since midnight.
-        let spring = session(from: date(2026, 3, 8, 3, 0), to: date(2026, 3, 8, 4, 0))
+        // Spring: 9:00 to 10:00 sits at 9 to 10, though only eight hours have passed since
+        // midnight.
+        let spring = session(from: date(2026, 3, 8, 9), to: date(2026, 3, 8, 10))
         let march = StudyWeek(of: [spring], containing: date(2026, 3, 8), now: date(2026, 3, 9), calendar: calendar)
         XCTAssertEqual(march.days[6].interval.duration, 23 * 3_600)
-        XCTAssertEqual(march.days[6].blocks.map(\.startHour), [3])
-        XCTAssertEqual(march.days[6].blocks.map(\.endHour), [4])
-        XCTAssertEqual(march.hours, 3...24)
+        XCTAssertEqual(march.days[6].strip.duration, 18 * 3_600, "6 AM to midnight, after the clocks went forward")
+        XCTAssertEqual(march.days[6].blocks.map(\.startHour), [9])
+        XCTAssertEqual(march.days[6].blocks.map(\.endHour), [10])
 
-        // Autumn: 1:40 the first time to 1:20 the second is 40 minutes, inside the hour the
-        // clocks repeat, and is never drawn ending before it starts.
+        // Autumn: 9:00 sits at 9 though ten hours have passed, and a session in the hour the
+        // clocks repeat is held at 6 AM, never drawn ending before it starts, and counts its
+        // 40 minutes.
+        let autumn = session(from: date(2026, 11, 1, 9), to: date(2026, 11, 1, 9, 30))
         let first = date(2026, 11, 1, 1, 40)
         let inTheRepeat = session(from: first, to: first.addingTimeInterval(minutes(40)))
-        let november = StudyWeek(of: [inTheRepeat], containing: first, now: date(2026, 11, 2), calendar: calendar)
-        let block = try? XCTUnwrap(november.days[6].blocks.first)
+        let november = StudyWeek(of: [autumn, inTheRepeat], containing: first, now: date(2026, 11, 2), calendar: calendar)
         XCTAssertEqual(november.days[6].interval.duration, 25 * 3_600)
-        XCTAssertEqual(block?.startHour ?? 0, 1 + 40 / 60, accuracy: 1e-9)
-        XCTAssertGreaterThanOrEqual(block?.endHour ?? 0, block?.startHour ?? 1)
-        XCTAssertEqual(block.map { $0.end.timeIntervalSince($0.start) }, minutes(40))
-        XCTAssertEqual(november.hours, 1...24)
+        XCTAssertEqual(november.days[6].blocks.map(\.startHour), [6, 9])
+        XCTAssertEqual(november.days[6].blocks.map(\.endHour), [6, 9.5])
+        XCTAssertEqual(november.days[6].total, minutes(70))
     }
 
     func testTheWeekStartsOnMondayWhateverTheCalendarsFirstWeekday() {

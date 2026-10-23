@@ -62,6 +62,13 @@ final class StudyClockTests: XCTestCase {
                        "the most recently started first, then the sidebar's order, then No class")
         XCTAssertEqual(controller.studyClassChoices.map(\.week), [minutes(75), minutes(50), 0, 0, 0],
                        "each with this week's time on it")
+        // Joseph: "i think I want the color back into the search so it's easier to identify".
+        for choice in controller.studyClassChoices {
+            XCTAssertEqual(choice.colorSlot, choice.tag.flatMap { store.tagColors.slot(for: $0) },
+                           "\(choice.name) wears its page's colour, as its sidebar dot does")
+        }
+        XCTAssertNotNil(controller.studyClassChoices.first?.colorSlot)
+        XCTAssertNil(controller.studyClassChoices.last?.colorSlot, "No class is grey")
 
         // Starting a class makes it the most recent.
         controller.startStopwatch(page: "history")

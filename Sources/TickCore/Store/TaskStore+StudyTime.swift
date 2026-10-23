@@ -34,8 +34,26 @@ extension TaskStore {
     }
 
     /// The week's lines and calendar columns for the week holding `date`.
+    ///
+    /// Worked out once and kept until a session changes, the calendar does, or, for a week
+    /// with a session running, the running session's length reaches its next whole
+    /// second: every time it shows, its minute and the blocks' ends, changes only then, so
+    /// every part of a pass reads the same week and none reads a stale one.
     public func studyWeek(containing date: Date) -> StudyWeek {
-        StudyWeek(of: sessions.values, containing: date, now: now, calendar: calendar)
+        let sessions = self.sessions
+        let now = self.now
+        let calendar = self.calendar
+        let monday = StudyTime.interval(of: .weekOfYear, containing: date, in: StudyTime.mondayFirst(calendar)).start
+        let second = (now.timeIntervalSince(runningSession?.startedAt ?? .distantPast)).rounded(.down)
+        if let memo = studyWeekCache[monday], memo.calendar == calendar, !memo.isLive || memo.second == second {
+            return memo.week
+        }
+        let week = StudyWeek(of: sessions.values, containing: date, now: now, calendar: calendar)
+        studyWeekBuilds += 1
+        if studyWeekCache.count >= 4 { studyWeekCache = [:] }
+        studyWeekCache[monday] = StudyWeekMemo(week: week, calendar: calendar, second: second,
+                                               isLive: week.blocks.contains { $0.session.isRunning })
+        return week
     }
 
     /// The classes Start offers: every page the sidebar lists, the ones timed most recently
@@ -75,4 +93,14 @@ public struct StudyClasses: Hashable, Sendable {
         self.recent = recent
         self.others = others
     }
+}
+
+/// A week ``TaskStore/studyWeek(containing:)`` worked out, and what it was worked out for.
+struct StudyWeekMemo {
+    var week: StudyWeek
+    var calendar: Calendar
+    /// The whole seconds of this Mac's running session at the time, or since the distant past.
+    var second: TimeInterval
+    /// `true` when a block of it was running, so it changes with the clock.
+    var isLive: Bool
 }

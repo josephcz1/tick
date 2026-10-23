@@ -43,9 +43,9 @@ It is covered by tests and `NativeEvidenceTests` snapshots, light and dark, but 
 The `+` that adds a subtask now sits in a slot of its own after the date column on every task's row, and the title's fade under it is gone ([One Clock](plans/2026-10-22-one-clock.md), slice 1).
 It is covered by tests in a mounted window and by `NativeEvidenceTests` frames of every kind of row hovered, light and dark, but no one has hovered a row by hand in this build yet; that is Joseph's verdict on `Tick Preview.app`.
 
-- Every task's row keeps the `+`'s 24 pt slot whether or not it shows, so at the 420 pt minimum width a title has 24 pt less room before it truncates than in build 90.
-  There the most crowded row, a long title with two tags, notes and a three-digit badge, still keeps about 100 pt of title, `write up the ch…`, and a test holds it to at least 80 pt with nothing touching; a third tag would take that down further, and Joseph should say whether tags should give way first.
-- While a list scrolls, macOS draws its overlay scroller 2 to 9 pt from the window's right edge, just past the `+`'s box, which ends 12 pt from it; the two never overlap in the tests, but a scroller widened by hovering it may reach the box's hover tint.
+- Every task's row keeps the `+`'s 24 pt slot whether or not it shows, and since build 98 that slot ends 10 pt further in, so at the 420 pt minimum width a title has 34 pt less room before it truncates than in build 90.
+  There the most crowded row, a long title with two tags, notes and a three-digit badge, keeps about 90 pt of title, `write up the c…` in the evidence, and a test holds it to at least 80 pt with nothing touching; a third tag would take that down further, and Joseph should say whether tags should give way first.
+- While a list scrolls, macOS draws its overlay scroller 2 to 9 pt from the window's right edge; since build 98 the `+`'s box ends 22 pt from it, clear of the scroller's whole frame, which a test holds, and the slot costs a title 10 pt more room than before at the narrowest window.
 
 ## The study timer, open before it ships
 

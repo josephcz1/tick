@@ -267,6 +267,8 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   Receipts: on e365250 the three new `StudyRunTests` (`testAfterZeroUndoingAnEditOfTheRunningSessionReopensNothing`, `…TheDeleteOfARunningSessionRevivesNothing`, `…ASetEndReopensNothing`) failed with 10 failures, the session reopened, revived or left with no end; filing such changes with the store again failed all three; the header dropping `countsDown` failed `testVoiceOverHearsTheClockOnTheButtonAndCanStartHomework`; `openStudy` not bringing the window back failed `testOpenStudyWithTheWindowClosedAsksTheSceneToOpenItOnTheStudyView`.
 - 2026-10-22, slice 5, the merge of the two tracks: the Study view has the study track's rules, no capture bar, `Return` and `Space` for the card, `Cmd-N` showing the Inbox with its field; it keeps the lists track's `Cmd-3` and its `⌘3` while Command is held; and the lists track's slice 2 note on capturing from the Study view now holds only while a search shows the bar there.
   The study track's remote-delete hook went with slice 1's selection rule, which covers the other Mac's changes, and its tests that walk every list walk the Inbox, Today, a page and Study.
+- 2026-10-22, superseded by [One Clock](2026-10-22-one-clock.md): Homework and Study, Pause, Resume and the break, the quick start card, the Study view's four total boxes and the calendar grid as its main graphic are gone.
+  A session is now a class, a start and an end; the Study view's top is one clock with a class picker, a Stopwatch | Timer switch, large digits and one round Start or Stop; the week is a line per day from 6 AM to midnight under one total, and the totals, the calendar columns and time by class wait in Details.
 
 ## Learnings
 

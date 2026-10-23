@@ -123,7 +123,8 @@ struct TaskRowView: View {
                 .padding(.leading, Theme.addSubtaskLeadingGap)
         }
         .padding(.leading, Theme.rowLeadingPadding)
-        .padding(.trailing, Theme.rowTrailingPadding)
+        // The `+`'s slot ends clear of the overlay scroller.
+        .padding(.trailing, Theme.addSubtaskTrailingInset)
         .frame(height: Theme.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .center) { RowSelection(isSelected: isSelected, leadingInset: 0) }

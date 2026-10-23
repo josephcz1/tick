@@ -271,6 +271,7 @@ As in [Today and Pages](2026-10-17-today-and-pages.md#execution-protocol): one s
   A deadline joins Today only on its day or once missed, not three days ahead, and text with no date words typed into Today lands on today.
   A ticked-off task fades out of every list: the completed-today group, the Done sections, their Clear buttons and Clear Done are gone, and only `Cmd-Z` brings a task back.
   A row with no date shows nothing in its date column, where it showed a dim dash.
+- 2026-10-22, superseded by [One Clock](2026-10-22-one-clock.md): the `+` at one fixed x over the row with the title fading under it is gone; the `+` now sits in a slot of its own after the date column on every task's row, nothing covering or fading the title, and since build 98 that slot ends 22 pt in from the row's edge, clear of the overlay scroller.
 
 ## Learnings
 

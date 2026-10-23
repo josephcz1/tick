@@ -119,10 +119,10 @@ final class AddSubtaskRowTests: XCTestCase {
 
     /// Where the `+`'s box starts, in content coordinates: one x on every task's row, in
     /// its slot after the date column. Worked out from the layout's numbers, not measured,
-    /// on purpose: the box ends on the row's 12 pt gutter, so a `+` drawn anywhere else
-    /// fails the pixel probes placed here.
+    /// on purpose: the box ends 22 pt in from the row's edge, clear of the scroller, so a
+    /// `+` drawn anywhere else fails the pixel probes placed here.
     private var plusMinX: CGFloat {
-        get throws { try listWidth - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize }
+        get throws { try listWidth - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize }
     }
 
     /// Where a task's `+` is drawn: at one x on every row, after the date column.
@@ -180,9 +180,8 @@ final class AddSubtaskRowTests: XCTestCase {
     }
 
     /// The brightness of every pixel in a box around `location`, as the window draws it:
-    /// the `+`'s glyph and a little air above and below. No wider, since the `+` sits at
-    /// the row's trailing edge, and the overlay scroller a scroll shows is drawn 2 to 9 pt
-    /// from it, just past the `+`'s box.
+    /// the `+`'s glyph and a little air above and below. No wider, so the overlay scroller
+    /// a scroll shows, drawn 2 to 9 pt from the row's trailing edge, never enters it.
     private func pixels(around location: NSPoint) throws -> [Int] {
         let local = host.convert(location, from: nil)
         let halfWidth = Theme.addSubtaskButtonSize / 2 - 2
@@ -386,6 +385,19 @@ final class AddSubtaskRowTests: XCTestCase {
         moved.x += 8
         try await move(to: moved)
         XCTAssertGreaterThan(changed(rest, try pixels(around: try plusPoint(on: essay.id))), 20, "and comes back when it does")
+    }
+
+    /// The `+`'s box ends clear of the overlay scroller, its whole frame, which it fills
+    /// while hovered, so a pointer on its way to the scroller never lands on the `+`.
+    /// Joseph: it "is a little bit too close to the scrollbar when you scroll it's unwieldy".
+    func testThePlusClearsTheScroller() async throws {
+        let scroller = try XCTUnwrap(try scrollView.verticalScroller, "the list has a scroller")
+        let document = try XCTUnwrap(try scrollView.documentView)
+        let frame = document.convert(scroller.bounds, from: scroller)
+        XCTAssertGreaterThan(frame.width, 0)
+        let plusMaxX = try plusMinX + Theme.addSubtaskButtonSize
+        XCTAssertLessThanOrEqual(plusMaxX, frame.minX - 4, "4 pt of air at least between the +'s box and the scroller's")
+        XCTAssertEqual(try listWidth - plusMaxX, 22, accuracy: 0.5, "the box ends 22 pt in from the row's edge")
     }
 
     func testNoPlusWhileARowIsDragged() async throws {

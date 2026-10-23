@@ -240,11 +240,16 @@ enum Theme {
     /// Between the date column and the `+`'s box: the gap a badge keeps from the date.
     static let addSubtaskLeadingGap: CGFloat = carryTrailingGap
 
+    /// From the row's trailing edge to the end of the `+`'s box: the gutter and 10 pt more,
+    /// so the box clears the overlay scroller a scroll shows, drawn 2 to 9 pt from the edge
+    /// and wider while hovered. Joseph: the `+` "is a little bit too close to the scrollbar
+    /// when you scroll it's unwieldy".
+    static let addSubtaskTrailingInset: CGFloat = rowTrailingPadding + 10
+
     /// From the row's trailing edge to the date column's right edge, the same on every
-    /// task's row: the gutter, the `+`'s box and the gap before it. The box ends on the
-    /// gutter as a checkbox starts on the leading one, so its hover tint sits as far inside
-    /// the selection. A header's count ends here too.
-    static let dateColumnTrailingInset: CGFloat = rowTrailingPadding + addSubtaskButtonSize + addSubtaskLeadingGap
+    /// task's row: the `+`'s trailing inset, its box and the gap before it. A header's count
+    /// ends here too.
+    static let dateColumnTrailingInset: CGFloat = addSubtaskTrailingInset + addSubtaskButtonSize + addSubtaskLeadingGap
 
     /// The add row's checkbox ring, fainter than a subtask's until it is one.
     static let subtaskDraftRingOpacity: Double = 0.5
@@ -365,13 +370,19 @@ enum Theme {
             : NSColor(white: 0, alpha: 0.16)
     })
     static let studyControlShadowOpacity: Double = 0.06
-    /// The class button's name gives way at its end past this width, and its pop-up mark,
-    /// the double chevron in a 16 pt accent square, sits 4 pt in from its trailing edge.
+    /// The class button, a title rather than a pop-up: the class's name in 15 pt semibold,
+    /// then a small secondary chevron, with no bezel, only a faint rounded tint while
+    /// hovered or pressed. It gives way at its end past ``studyClassButtonMaxWidth``.
+    /// Joseph, of the pop-up button it replaced: "the drop down is fine but the initial
+    /// thing is bad".
     static let studyClassButtonMaxWidth: CGFloat = 230
-    static let studyClassButtonLeadingPadding: CGFloat = 11
-    static let studyClassButtonMarkSize: CGFloat = 16
-    static let studyClassButtonMarkInset: CGFloat = 4
-    static let studyClassButtonMarkGap: CGFloat = 8
+    static let studyClassTitleFontSize: CGFloat = 15
+    static let studyClassTitleHeight: CGFloat = 26
+    static let studyClassTitlePaddingX: CGFloat = 8
+    static let studyClassChevronSize: CGFloat = 9
+    static let studyClassChevronGap: CGFloat = 5
+    static let studyClassHoverOpacity: Double = 0.06
+    static let studyClassPressedOpacity: Double = 0.11
     /// The length stepper: `-` and `+` 24 pt wide either side of a value wide enough for
     /// `1 hr 15 min`, which can also be typed.
     static let studyLengthButtonWidth: CGFloat = 24

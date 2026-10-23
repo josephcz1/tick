@@ -58,19 +58,17 @@ struct StudyClockView: View {
 
 // MARK: - The controls
 
-/// The class button, then the switch and the timer's length: one centred row, or, where
-/// the window is too narrow for one, the class on a row of its own above the other two.
+/// The class as a title, then under it the switch and the timer's length.
 private struct StudyClockSetup: View {
     @Bindable var controller: AppController
 
     var body: some View {
         let setup = controller.studyCardSetup
         let store = controller.store
-        // The stepper's room is kept in the decision to wrap while the stopwatch is picked,
-        // so the switch between Stopwatch and Timer never moves the clock up or down.
-        StudyClockControls(reserve: setup.mode == .timer ? 0 : StudyLengthStepper.width + Theme.studyClockControlSpacing) {
+        StudyClockControls {
             StudyClassButton(controller: controller,
-                             name: StudyClass.of(setup.pageTag, pages: store.takenPageTags, in: store).name)
+                             name: StudyClass.of(setup.pageTag, pages: store.takenPageTags, in: store).name,
+                             isNoClass: setup.pageTag == nil)
             HStack(spacing: Theme.studyClockControlSpacing) {
                 StudyModeSwitch(controller: controller, mode: setup.mode)
                 if setup.mode == .timer {
@@ -91,37 +89,20 @@ private struct StudyClockSetup: View {
     }
 }
 
-/// Two controls side by side and centred when both fit, or each centred on a row of its
-/// own when they do not. The first, the class button, gives way at its end past
-/// ``Theme/studyClassButtonMaxWidth`` or the width there is.
+/// The class as a title, centred on a row of its own, and under it the switch and the
+/// timer's length, centred: a heading over its settings at every width, so the row never
+/// crowds a title beside two controls, and the clock keeps one height whichever mode is
+/// picked. The class gives way at its end past ``Theme/studyClassButtonMaxWidth`` or the
+/// width there is.
 private struct StudyClockControls: Layout {
-    /// Width a control not shown now would take, counted when deciding whether both fit.
-    var reserve: CGFloat = 0
-
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        let sizes = self.sizes(of: subviews, in: width)
-        if fitsOneRow(sizes, in: width) {
-            let total = sizes.map(\.width).reduce(0, +) + Theme.studyClockControlSpacing * CGFloat(max(0, sizes.count - 1))
-            return CGSize(width: proposal.width ?? total, height: sizes.map(\.height).max() ?? 0)
-        }
+        let sizes = self.sizes(of: subviews, in: proposal.width ?? .infinity)
         let height = sizes.map(\.height).reduce(0, +) + Theme.studyClockControlRowSpacing * CGFloat(max(0, sizes.count - 1))
         return CGSize(width: proposal.width ?? (sizes.map(\.width).max() ?? 0), height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = self.sizes(of: subviews, in: bounds.width)
-        if fitsOneRow(sizes, in: bounds.width) {
-            let total = sizes.map(\.width).reduce(0, +) + Theme.studyClockControlSpacing * CGFloat(max(0, sizes.count - 1))
-            let height = sizes.map(\.height).max() ?? 0
-            var x = bounds.minX + ((bounds.width - total) / 2).rounded()
-            for (subview, size) in zip(subviews, sizes) {
-                subview.place(at: CGPoint(x: x, y: bounds.minY + ((height - size.height) / 2).rounded()),
-                              proposal: ProposedViewSize(size))
-                x += size.width + Theme.studyClockControlSpacing
-            }
-            return
-        }
         var y = bounds.minY
         for (subview, size) in zip(subviews, sizes) {
             subview.place(at: CGPoint(x: bounds.minX + ((bounds.width - size.width) / 2).rounded(), y: y),
@@ -139,37 +120,39 @@ private struct StudyClockControls: Layout {
             return ideal.width > widest ? subview.sizeThatFits(ProposedViewSize(width: widest, height: nil)) : ideal
         }
     }
-
-    private func fitsOneRow(_ sizes: [CGSize], in width: CGFloat) -> Bool {
-        sizes.map(\.width).reduce(0, +) + Theme.studyClockControlSpacing * CGFloat(max(0, sizes.count - 1)) + reserve <= width
-    }
 }
 
-/// The class, as a pop-up button: its name, giving way at its end, then the double
-/// chevron in an accent square. A click, or `Cmd-K`, opens the class picker under it.
+/// The class, as a title: its name in 15 pt semibold, giving way at its end, No class in
+/// secondary, then a small secondary chevron, with no bezel. A click, or `Cmd-K`, opens
+/// the class picker under it.
 struct StudyClassButton: View {
     @Bindable var controller: AppController
     let name: String
+    /// `true` for No class, whose name is quieter than a page's.
+    var isNoClass = false
 
     var body: some View {
         Button {
             controller.toggleClassPicker()
         } label: {
-            HStack(spacing: Theme.studyClassButtonMarkGap) {
+            HStack(spacing: Theme.studyClassChevronGap) {
                 Text(name)
-                    .font(.system(size: Theme.studyControlFontSize))
-                    .foregroundStyle(.primary)
+                    .font(.system(size: Theme.studyClassTitleFontSize, weight: .semibold))
+                    .foregroundStyle(isNoClass ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                StudyPopUpMark()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: Theme.studyClassChevronSize, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    // On the name's x-height, not its baseline.
+                    .offset(y: 1)
+                    .accessibilityHidden(true)
             }
-            .padding(.leading, Theme.studyClassButtonLeadingPadding)
-            .padding(.trailing, Theme.studyClassButtonMarkInset)
-            .frame(height: Theme.studyControlHeight)
-            .background(StudyControlBezel())
+            .padding(.horizontal, Theme.studyClassTitlePaddingX)
+            .frame(height: Theme.studyClassTitleHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudyClassTitleStyle(isOpen: controller.isClassPickerOpen))
         .frame(maxWidth: Theme.studyClassButtonMaxWidth)
         .focusable(false)
         .focusEffectDisabled()
@@ -185,18 +168,36 @@ struct StudyClassButton: View {
     }
 }
 
-/// A pop-up button's mark: the double chevron, white in a small accent square.
-private struct StudyPopUpMark: View {
+/// The class button's look: no bezel, a faint rounded tint while hovered or while its
+/// picker is open, a little more while pressed.
+struct StudyClassTitleStyle: ButtonStyle {
+    let isOpen: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        StudyClassTitleBody(configuration: configuration, isOpen: isOpen)
+    }
+
+    /// The tint's opacity for a state: pressed, else hovered or open, else none.
+    static func tint(isPressed: Bool, isHovering: Bool, isOpen: Bool) -> Double {
+        if isPressed { return Theme.studyClassPressedOpacity }
+        return isHovering || isOpen ? Theme.studyClassHoverOpacity : 0
+    }
+}
+
+private struct StudyClassTitleBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isOpen: Bool
+
+    @State private var isHovering = false
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(Theme.accent)
-            .frame(width: Theme.studyClassButtonMarkSize, height: Theme.studyClassButtonMarkSize)
-            .overlay(
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.white)
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: Theme.studyControlRadius, style: .continuous)
+                    .fill(Color.primary.opacity(StudyClassTitleStyle.tint(isPressed: configuration.isPressed,
+                                                                         isHovering: isHovering, isOpen: isOpen)))
             )
-            .accessibilityHidden(true)
+            .onHover { isHovering = $0 }
     }
 }
 

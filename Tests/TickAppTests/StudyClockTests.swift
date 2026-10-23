@@ -442,7 +442,7 @@ final class StudyClockTests: XCTestCase {
         let long = "Introduction to the History of Mathematics and Its Many Applications in Science"
         let button = NSHostingView(rootView: StudyClassButton(controller: controller, name: long))
         XCTAssertEqual(button.fittingSize.width, Theme.studyClassButtonMaxWidth, accuracy: 0.5, "it stops at its widest")
-        XCTAssertEqual(button.fittingSize.height, Theme.studyControlHeight, accuracy: 0.5, "on one line")
+        XCTAssertEqual(button.fittingSize.height, Theme.studyClassTitleHeight, accuracy: 0.5, "on one line")
         let short = NSHostingView(rootView: StudyClassButton(controller: controller, name: "Art"))
         XCTAssertLessThan(short.fittingSize.width, 100, "a short name keeps the button short")
 
@@ -450,6 +450,41 @@ final class StudyClockTests: XCTestCase {
             choice: StudyClassChoice(tag: "x", name: long, week: minutes(95)), isPicked: true, isHighlighted: false,
             action: {}, hover: {}).frame(width: Theme.studyPickerWidth - 2 * Theme.studyPickerPadding))
         XCTAssertEqual(row.fittingSize.height, Theme.studyPickerRowHeight, accuracy: 0.5, "one line, its time kept")
+    }
+
+    // MARK: - The class title
+
+    /// The class button is a title, not a pop-up: no bezel, no accent square, a faint tint
+    /// only while hovered, open or pressed. Joseph: "the drop down is fine but the initial
+    /// thing is bad".
+    func testTheClassButtonIsATitleWithATintOnlyWhenTouched() throws {
+        XCTAssertEqual(StudyClassTitleStyle.tint(isPressed: false, isHovering: false, isOpen: false), 0, "at rest, no fill at all")
+        XCTAssertEqual(StudyClassTitleStyle.tint(isPressed: false, isHovering: true, isOpen: false), Theme.studyClassHoverOpacity)
+        XCTAssertEqual(StudyClassTitleStyle.tint(isPressed: false, isHovering: false, isOpen: true), Theme.studyClassHoverOpacity,
+                       "and while its picker is open")
+        XCTAssertGreaterThan(StudyClassTitleStyle.tint(isPressed: true, isHovering: true, isOpen: false), Theme.studyClassHoverOpacity)
+
+        // At rest it draws only its words: no bezel at its edge, nothing in the accent's hue.
+        let store = makeStore()
+        let controller = onTheClock(store)
+        let host = NSHostingView(rootView: StudyClassButton(controller: controller, name: "Art")
+            .background(Color.white).environment(\.colorScheme, .light))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        for y in 0..<bitmap.pixelsHigh {
+            let color = try XCTUnwrap(bitmap.colorAt(x: 1, y: y)?.usingColorSpace(.deviceRGB))
+            XCTAssertGreaterThan(color.brightnessComponent, 0.99, "the edge before the name is the background: row \(y)")
+        }
+        var saturated = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.saturationComponent > 0.4 { saturated += 1 }
+            }
+        }
+        XCTAssertEqual(saturated, 0, "no accent square")
     }
 
     // MARK: - Helpers

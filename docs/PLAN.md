@@ -741,7 +741,7 @@ Nothing redraws with the clock while the timer is idle.
 
 The top of the Study view is one clock, centred and alone above a hairline, that starts in two or three seconds: pick what, pick how, go ([One Clock](plans/2026-10-22-one-clock.md)).
 
-1. **The class**: a pop-up button naming the class, `Organic Chemistry`, its name giving way at its end past 230 pt, then the double chevron in an accent square.
+1. **The class**: a title naming the class, `Organic Chemistry`, on a row of its own above the switch, its name giving way at its end past 230 pt, then a small chevron pointing down; No class is quieter than a page's name.
    A click on it, `Cmd-K` on the Study view, or Study ▸ Choose Class… opens the class picker in a popover under it.
 2. **Stopwatch | Timer**: the system's segmented control; with Timer, its length beside it, a stepper whose `-` and `+` move it to the 5 minutes before or after (`50` to 45 and 55, `52` to 50 and 55), never under 5 minutes or over a day.
    A click on the length makes it a field that reads `50` or `50m` for minutes, `1h`, `1h 15m` and `1:15`, up to a day (`StudyLength`); `Return` in it starts that timer, `Esc` keeps the length there was, and a length it cannot read keeps it open and says what it reads.
@@ -879,7 +879,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   A block is inset 2 pt from its column with 3 pt corners and at least 3 pt tall, and blocks side by side are 3 pt apart; a hovered block is drawn at 75 %, a picked one ringed 1.5 pt in primary, and the callout is the control background with a 6 pt radius, a hairline border and a soft shadow.
   The `Add Time…` row is a session row's 30 pt, an 11 pt medium plus centred on the checkboxes' column and its words in 13 pt, both secondary, primary while hovered.
 - Clock: 22 pt above and below, centred, over a hairline at the separator's 5.5 % inset as the rows' are; 16 pt between the controls, the digits and the button, and 14 pt before the line of keys.
-  The class button and the length stepper share one bezel, 22 pt high as the segmented switch between them, with a 6 pt radius, white over a hairline at 16 % black in light and #3a3a3d over 13 % white in dark, and the faintest shadow; the class button has 11 pt before its 13 pt name and ends 4 pt after a 16 pt accent square holding a white 8.5 pt bold double chevron, 8 pt after the name; the stepper is a 10 pt semibold `-` and `+` in secondary, primary when hovered, 24 pt wide either side of an 86 pt value in 13 pt, its border the accent while it is typed in; controls are 10 pt apart, and 8 pt between their rows when they wrap.
+  The class is a 26 pt title centred on a row of its own: its name in 15 pt semibold, primary, or secondary for No class, then 5 pt on a 9 pt semibold `chevron.down` in secondary, 8 pt either side, with no bezel, only primary at 6 % in a 6 pt radius while hovered or while its picker is open, 11 % while pressed.
+  8 pt under it, centred, the segmented switch and, for a timer, the length stepper, 10 pt apart and both 22 pt high; the stepper has a bezel with a 6 pt radius, white over a hairline at 16 % black in light and #3a3a3d over 13 % white in dark, and the faintest shadow, a 10 pt semibold `-` and `+` in secondary, primary when hovered, 24 pt wide either side of an 86 pt value in 13 pt, its border the accent while it is typed in.
   The digits are 64 pt light with every digit the same width, primary when ready, accent while running, secondary at `Done`.
   The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt secondary keys under it, its `Done` semibold primary.
   While a run goes on, the controls give way to one 22 pt line, the class's name in 13 pt semibold and its mode in secondary.
@@ -891,8 +892,8 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.
   Its selection starts at its indent, 6 pt before its checkbox, as a task's starts 6 pt before its own.
   A task with subtasks has no hairline under its own row; the hairline goes under its last subtask, at the usual inset, so the task and its subtasks read as one block.
-- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box that is the last thing in every task's row: 6 pt after the date column, as a badge is 6 pt before it, and ending on the row's 12 pt gutter, as the checkbox starts on the leading one, so its hover tint sits 6 pt inside the selection.
-  Every task's row keeps that 24 pt slot whether or not the `+` shows, so the date column ends 36 pt from the row's edge on every row, hovered or not, dated or not.
+- The `+` that adds a subtask is an 11 pt medium `plus` in secondary colour, centred in an 18 pt box that is the last thing in every task's row: 6 pt after the date column, as a badge is 6 pt before it, and ending 22 pt from the row's right edge, the 12 pt gutter and 10 pt more, so it and its hover tint clear the overlay scroller a scroll shows, drawn 2 to 9 pt from the edge and wider while hovered.
+  Every task's row keeps that 24 pt slot whether or not the `+` shows, so the date column ends 46 pt from the row's edge on every row, hovered or not, dated or not.
   It never shows while its title is being edited.
   Hovering the `+` itself tints its box in primary at 7 %, as a key cap is filled.
 - The add row is a subtask row: 28 pt, indented as a subtask, its 12 pt ring at half strength, and a field with the placeholder `New subtask` whose text starts where a subtask's title does.
@@ -901,7 +902,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   It fills with the accent and a white check while its row fades away after the tick.
 - Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it starts after the checkbox. Suppressed above and below a selected row.
 - Date column is 76 pt wide, right-aligned, 11.5 pt, tabular figures. Never monospace.
-  It ends 36 pt from the row's right edge, before the `+`'s slot (`Theme.dateColumnTrailingInset`).
+  It ends 46 pt from the row's right edge, before the `+`'s slot (`Theme.dateColumnTrailingInset`).
 - Carry badge sits immediately left of the date column: the day count alone, 10.5 pt semibold, in a 4 pt rounded box at least 17 pt wide.
   Pale yellow at 1 day, blending through orange to red at 7 or more; the number is a deeper shade of the box colour in light mode and a lighter one in dark.
 - A deadline's box takes the carry badge's place, same size: within three days the days left in an accent outline with accent text; once missed the days since, white on past-due red; none on the day itself.
@@ -909,7 +910,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise it shows its day to do it, and the carry badge if it has one.
 - Section headers float with 16 pt of air above and 6 pt below.
   They are 11 pt, bold, uppercase, 0.1 em tracking, secondary colour, with the resolved date and how many rows are left to do, which changes at once, as the footer's count does.
-  The count ends where the rows' dates do, 36 pt from the edge.
+  The count ends where the rows' dates do, 46 pt from the edge.
 - Capture field has a 7 pt radius and a 1 pt border that turns accent when focused, with no glow.
   The parse preview is a 5 pt rounded chip in accent at 9 %, inside the field at its trailing edge, so the capture bar is the field alone, 8 pt above and below it.
 - Footer is a 1 pt top rule over the bar background, 11 pt, in the system's secondary label colour.
@@ -918,7 +919,7 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   Otherwise, when the other Mac has published a newer Tick, it shows "A new Tick is ready. Click to update.", and clicking that line installs it and relaunches.
   Otherwise, while sync is in trouble and the sidebar is hidden, it shows the one line the [sync plan](plans/2026-10-08-mac-sync.md)'s Status line names, such as "iCloud Drive is off. Not syncing.", until it is fixed; with the sidebar shown, that line sits at the sidebar's foot instead.
   Its right side counts the open tasks in the list on screen.
-- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown, marks the running timer, in the menu bar, in a page's header, in the Study view's running session and in the clock's digits while they run, and fills the clock's Start, its pop-up mark and the picker's highlighted row), red for a time that has already passed today or a missed deadline and for the clock's Stop, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, in the Study view each class's dot, its swatch and its blocks, and each class's dot in the clock's class picker).
+- Colour is used for exactly four things: the system accent (which also outlines a deadline's countdown, marks the running timer, in the menu bar, in a page's header, in the Study view's running session and in the clock's digits while they run, and fills the clock's Start and the picker's highlighted row), red for a time that has already passed today or a missed deadline and for the clock's Stop, the yellow-to-red carry badge, and `#tag`s (row labels, the page dots in the sidebar and the page header, in the Study view each class's dot, its swatch and its blocks, and each class's dot in the clock's class picker).
   The clock itself carries no tag colour.
   Time with no class, and time whose page is gone, is grey, the secondary colour, since the tag's colour may already be another's.
   Nothing else is ever coloured.

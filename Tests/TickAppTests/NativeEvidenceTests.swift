@@ -632,7 +632,7 @@ final class NativeEvidenceTests: XCTestCase {
     }
 
     /// `window` alone, from ScreenCaptureKit, at the screen's scale.
-    private func image(of window: NSWindow) async throws -> CGImage {
+    private func image(of window: NSWindow, seconds: Int = 10) async throws -> CGImage {
         let content = try await withScreenDeadline {
             try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         }
@@ -640,8 +640,9 @@ final class NativeEvidenceTests: XCTestCase {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(target.frame.width * 2)
         configuration.height = Int(target.frame.height * 2)
-        configuration.showsCursor = false
-        return try await withScreenDeadline {
+        // No `showsCursor = false`: with it, ScreenCaptureKit never answers for a window off
+        // every screen, where the pointer can never be over it to be drawn anyway.
+        return try await withScreenDeadline(seconds: seconds) {
             try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration)
         }
     }
@@ -670,7 +671,8 @@ final class NativeEvidenceTests: XCTestCase {
         let configuration = SCStreamConfiguration()
         configuration.width = Int(target.frame.width * 2)
         configuration.height = Int(target.frame.height * 2)
-        configuration.showsCursor = false
+        // No `showsCursor = false`: with it, ScreenCaptureKit never answers for a window off
+        // every screen, where the pointer can never be over it to be drawn anyway.
         let capture = {
             try await withScreenDeadline {
                 try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
@@ -1871,21 +1873,59 @@ final class NativeEvidenceTests: XCTestCase {
     /// into its parent window's capture, so the popover's own pixels are cut from that.
     private func composite(_ base: NSBitmapImageRep, of host: NSView, with popover: NSWindow, to url: URL) async throws {
         let window = try XCTUnwrap(host.window)
-        let probe = url.deletingLastPathComponent().appendingPathComponent("probe-popover.png")
-        defer { try? FileManager.default.removeItem(at: probe) }
-        try await screenshot(popover, to: probe)
-        let captured = try XCTUnwrap(NSImage(contentsOf: probe)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
-        let scale = CGFloat(captured.width) / window.frame.width
-        let crop = CGRect(x: (popover.frame.minX - window.frame.minX) * scale,
-                          y: (window.frame.maxY - popover.frame.maxY) * scale,
-                          width: popover.frame.width * scale, height: popover.frame.height * scale)
-        let piece = try XCTUnwrap(captured.cropping(to: crop.integral))
-        let hostOnScreen = window.convertToScreen(host.convert(host.bounds, to: nil))
+        // Where the popover is drawn in the window's capture is where the window server has
+        // it, which off every screen is not always where AppKit's `frame` says: the guard's
+        // move of a popover beside its anchor can leave AppKit a frame some 80 pt from the one
+        // the server composites. So the crop and the place it is laid over come from the
+        // server's own frames for the two windows, read with the capture, not from AppKit's.
+        var settled = popover.frame
+        for _ in 0..<20 {
+            await settle(host)
+            try await _Concurrency.Task.sleep(for: .milliseconds(30))
+            if popover.frame == settled { break }
+            settled = popover.frame
+        }
+        let content = try await withScreenDeadline {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        }
+        let parent = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        // The popover the server shows: this process's window over the parent that is the
+        // popover's size. The `NSWindow` found for it can be one SwiftUI has already let go,
+        // which the server keeps as a window of a point or two.
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let child = try XCTUnwrap(content.windows.filter { candidate in
+            candidate.windowID != parent.windowID && candidate.owningApplication?.processID == pid
+                && candidate.frame.intersects(parent.frame)
+                && abs(candidate.frame.width - popover.frame.width) <= 2 && abs(candidate.frame.height - popover.frame.height) <= 2
+        }.max { $0.windowID < $1.windowID }, "the popover is on the server")
+        // A capture of a window just as its popover comes up now and then never answers,
+        // while asking again a moment later does; the display asleep answers none of them.
+        var captured: CGImage?
+        for attempt in 1...4 {
+            do {
+                captured = try await image(of: window, seconds: 3)
+                break
+            } catch let skip as XCTSkip where attempt < 4 {
+                _ = skip
+                await settle(host)
+            }
+        }
+        let image = try XCTUnwrap(captured)
+        // The server's frames are top-down from the screen's top-left, as the image is.
+        let scale = CGFloat(image.width) / parent.frame.width
+        let offset = CGPoint(x: child.frame.minX - parent.frame.minX, y: child.frame.minY - parent.frame.minY)
+        let crop = CGRect(x: offset.x * scale, y: offset.y * scale,
+                          width: child.frame.width * scale, height: child.frame.height * scale)
+        let piece = try XCTUnwrap(image.cropping(to: crop.integral))
+        // The host's top-left in the window, top-down: below the title bar.
+        let hostInWindow = host.convert(host.bounds, to: nil)
+        let hostTop = window.frame.height - hostInWindow.maxY
         let rep = try XCTUnwrap(base.copy() as? NSBitmapImageRep)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        let origin = NSPoint(x: popover.frame.minX - hostOnScreen.minX, y: popover.frame.minY - hostOnScreen.minY)
-        NSImage(cgImage: piece, size: popover.frame.size).draw(in: NSRect(origin: origin, size: popover.frame.size))
+        let origin = NSPoint(x: offset.x - hostInWindow.minX,
+                             y: host.bounds.height - (offset.y - hostTop) - child.frame.height)
+        NSImage(cgImage: piece, size: child.frame.size).draw(in: NSRect(origin: origin, size: child.frame.size))
         NSGraphicsContext.restoreGraphicsState()
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
     }

@@ -1534,7 +1534,9 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let main = try await frames("01-narrowest-main")
-        for text in ["Study", "THIS WEEK", "Mon 21", "Sun 27", "TODAY", "World History", "Spanish"] {
+        // Today's sessions start at the fold here, under the clock's class title and the
+        // week, and a scroll away: the wide frames below read them.
+        for text in ["Study", "THIS WEEK", "Mon 21", "Sun 27", "World History", "Spanish"] {
             XCTAssertTrue(main.contains(text), "\(text) is on screen: \(main)")
         }
         XCTAssertFalse(main.contains("This month") || main.contains("CLASSES"), "the stats wait in Details: \(main)")
@@ -1608,7 +1610,9 @@ final class NativeEvidenceTests: XCTestCase {
         let afternoon = try XCTUnwrap(blocks.first { $0.day == 0 && $0.session.pageTag == "history" })
         try await hover(at: point(layout.frame(of: afternoon.block, day: 0)))
         let hovered = try await frames("05-wide-hover-a-block")
-        XCTAssertTrue(hovered.contains("5:10") && hovered.contains("1h 20m"), "the callout names its times and length: \(hovered)")
+        // Read without spaces: the recognizer now and then reads `5:10` as `5: 10`.
+        let callout = hovered.replacingOccurrences(of: " ", with: "")
+        XCTAssertTrue(callout.contains("5:10") && callout.contains("1h20m"), "the callout names its times and length: \(hovered)")
         try await unhover()
 
         // Wednesday's line at 8 AM, where nothing was timed: the day and its total.
@@ -1893,10 +1897,12 @@ final class NativeEvidenceTests: XCTestCase {
         // popover's size. The `NSWindow` found for it can be one SwiftUI has already let go,
         // which the server keeps as a window of a point or two.
         let pid = ProcessInfo.processInfo.processIdentifier
+        // The server's frame runs up to 3 pt larger than AppKit's, and the popovers already
+        // closed are kept at their full size but no longer shown, so only one shown counts.
         let child = try XCTUnwrap(content.windows.filter { candidate in
             candidate.windowID != parent.windowID && candidate.owningApplication?.processID == pid
-                && candidate.frame.intersects(parent.frame)
-                && abs(candidate.frame.width - popover.frame.width) <= 2 && abs(candidate.frame.height - popover.frame.height) <= 2
+                && candidate.isOnScreen && candidate.frame.intersects(parent.frame)
+                && abs(candidate.frame.width - popover.frame.width) <= 4 && abs(candidate.frame.height - popover.frame.height) <= 4
         }.max { $0.windowID < $1.windowID }, "the popover is on the server")
         // A capture of a window just as its popover comes up now and then never answers,
         // while asking again a moment later does; the display asleep answers none of them.
@@ -2796,7 +2802,7 @@ final class NativeEvidenceTests: XCTestCase {
         func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
         // One x on every task's row, whatever its badge.
         func plus(of id: UUID) throws -> NSPoint {
-            try windowPoint(x: document.bounds.width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
+            try windowPoint(x: document.bounds.width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize / 2, of: id)
         }
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func hover(at location: NSPoint, entering: Bool = false) async throws {
@@ -2967,7 +2973,7 @@ final class NativeEvidenceTests: XCTestCase {
         func title(of id: UUID) throws -> NSPoint { try windowPoint(x: Theme.separatorInset + 40, of: id) }
         func plus(of id: UUID) throws -> NSPoint {
             let width = try XCTUnwrap(try listScrollView().documentView).bounds.width
-            return try windowPoint(x: width - Theme.rowTrailingPadding - Theme.addSubtaskButtonSize / 2, of: id)
+            return try windowPoint(x: width - Theme.addSubtaskTrailingInset - Theme.addSubtaskButtonSize / 2, of: id)
         }
         let area = try XCTUnwrap(host.trackingAreas.first { $0.owner === host }, "SwiftUI tracks the pointer")
         func mouse(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {

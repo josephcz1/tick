@@ -130,6 +130,14 @@ final class AppEnvironment {
     /// how Quick Capture and a click on the Dock icon bring the window back.
     var openMainWindow: (() -> Void)?
 
+    /// Brings Tick in front of whatever app the person is using, un-hiding it first. A test
+    /// hands in its own, so the test process never takes the keyboard from the person at
+    /// the Mac.
+    var bringAppForward: () -> Void = {
+        NSApplication.shared.unhide(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
     /// The study timer's item in the menu bar, from launch until quit. `nil` in tests,
     /// which never put an item in the real menu bar.
     private var statusItem: NSStatusItem?
@@ -483,11 +491,9 @@ final class AppEnvironment {
     /// The window is looked for among `windows`, the app's own unless a test hands in the
     /// ones its environment has.
     func showMainWindow(among windows: [NSWindow]? = nil) {
-        let app = NSApplication.shared
-        app.unhide(nil)
-        app.activate(ignoringOtherApps: true)
+        bringAppForward()
 
-        if let window = Self.mainWindow(in: windows ?? app.windows) {
+        if let window = Self.mainWindow(in: windows ?? NSApplication.shared.windows) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else if let openMainWindow {

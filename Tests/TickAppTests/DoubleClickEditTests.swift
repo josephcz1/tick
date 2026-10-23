@@ -34,8 +34,8 @@ final class DoubleClickEditTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
 
         host = NSHostingView(rootView: FocusHandoffSurface(controller: controller))
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
-                          styleMask: [.titled], backing: .buffered, defer: false)
+        window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()

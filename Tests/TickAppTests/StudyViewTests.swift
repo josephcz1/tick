@@ -150,8 +150,8 @@ final class StudyViewTests: XCTestCase {
         let controller = makeController(store)
         XCTAssertEqual(store.focus, .capturing, "as at launch")
         let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -575,8 +575,8 @@ final class StudyViewTests: XCTestCase {
         controller.perform(.show(.study))
         let lanes = StudyWeekLanes(controller: controller, pages: store.takenPageTags, today: store.sectionDate)
         let host = NSHostingView(rootView: lanes.frame(width: 600))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -776,8 +776,8 @@ final class StudyViewTests: XCTestCase {
         controller.perform(.show(.study))
         let graphic = StudyWeekGraphic(controller: controller, pages: store.takenPageTags, colors: store.tagColors, today: store.sectionDate)
         let host = NSHostingView(rootView: graphic.frame(width: 600))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -914,8 +914,8 @@ final class StudyViewTests: XCTestCase {
     private func mountForVoiceOver(_ controller: AppController) -> (NSView, NSWindow) {
         NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
         let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 600, height: 2_000))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 2_000), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 2_000), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         return (host, window)
@@ -964,8 +964,8 @@ final class StudyViewTests: XCTestCase {
         func mount(_ controller: AppController) -> (CountingHostingView<some View>, NSWindow) {
             let width = Theme.windowMinWidth(sidebar: true)
             let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 2_400))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
-                                  backing: .buffered, defer: false)
+            let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             return (host, window)
@@ -1067,8 +1067,8 @@ final class StudyViewTests: XCTestCase {
         controller.isSidebarVisible = true
         let width = Theme.windowMinWidth(sidebar: true)
         let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: width, height: 2_400))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2_400), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer {
@@ -1118,8 +1118,8 @@ final class StudyViewTests: XCTestCase {
         controller.isStudyDetailsOpen = true
         controller.studyTicker.start()
         let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 621, height: 1_000))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 621, height: 1_000), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 621, height: 1_000), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer {

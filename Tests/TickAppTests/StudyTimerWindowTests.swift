@@ -286,8 +286,8 @@ final class StudyTimerWindowTests: XCTestCase {
         let controller = makeController(store)
         controller.perform(.show(.page("history")))
         let host = NSHostingView(rootView: PageHeaderView(controller: controller, tag: "history").frame(width: 420))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 60), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 60), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -351,8 +351,8 @@ final class StudyTimerWindowTests: XCTestCase {
 
         func mount(_ controller: AppController) -> (CountingHostingView<some View>, NSWindow) {
             let host = CountingHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
-                                  backing: .buffered, defer: false)
+            let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             return (host, window)

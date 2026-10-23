@@ -404,8 +404,8 @@ final class SessionEditorTests: XCTestCase {
     private func mountEditor(_ controller: AppController) async -> (NSWindow, NSView) {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: SessionEditorSheet(controller: controller))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 320),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 320),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()

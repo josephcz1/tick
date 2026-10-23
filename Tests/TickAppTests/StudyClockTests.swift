@@ -139,8 +139,8 @@ final class StudyClockTests: XCTestCase {
         let controller = onTheClock(store)
         _ = NSApplication.shared
         let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 420, height: 640))
-        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
-                              backing: .buffered, defer: false)
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()
@@ -301,8 +301,8 @@ final class StudyClockTests: XCTestCase {
             let controller = onTheClock(store)
             _ = NSApplication.shared
             let host = NSHostingView(rootView: RootContent(controller: controller).frame(width: 420, height: 640))
-            let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
-                                  backing: .buffered, defer: false)
+            let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             window.orderFrontRegardless()

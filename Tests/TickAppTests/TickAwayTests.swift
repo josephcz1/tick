@@ -40,8 +40,8 @@ final class TickAwayTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
         controller.store.selectedTaskID = nil
         host = NSHostingView(rootView: FocusHandoffSurface(controller: controller, animates: true, reducesMotion: reducesMotion))
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
-                          styleMask: [.titled], backing: .buffered, defer: false)
+        window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
@@ -317,29 +317,29 @@ final class TickAwayTests: XCTestCase {
         controller.perform(.clearCaptureAndBrowse)
         // The window's contents as the app builds them, animating as the app's do.
         let host = NSHostingView(rootView: RootContent(controller: controller).background(Color(nsColor: .windowBackgroundColor)))
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
-                          styleMask: [.titled], backing: .buffered, defer: false)
+        window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()
-        func drawThirtyFrames() async {
+        func drawThirtyFrames() async throws {
             let frames = RenderedFrames()
             let presented = expectation(description: "the window draws 30 frames")
             frames.done = { presented.fulfill() }
-            let link = host.displayLink(target: frames, selector: #selector(RenderedFrames.tick(_:)))
+            let link = try OffScreen.displayLink(target: frames, selector: #selector(RenderedFrames.tick(_:)))
             link.add(to: .main, forMode: .common)
             await fulfillment(of: [presented], timeout: 5)
             link.invalidate()
         }
-        await drawThirtyFrames()
+        try await drawThirtyFrames()
 
         // Ticked off with Space, one after the other, each fading as the next goes.
         controller.store.selectedTaskID = tasks[0].id
         XCTAssertTrue(controller.handle(KeyChord(.space)))
-        await drawThirtyFrames()
+        try await drawThirtyFrames()
         XCTAssertTrue(controller.handle(KeyChord(.space)))
         controller.tickOff(tasks[3].id)
-        await drawThirtyFrames()
+        try await drawThirtyFrames()
         XCTAssertEqual(controller.store.orderedTaskIDs(), [tasks[2].id])
         XCTAssertEqual(controller.store.selectedTaskID, tasks[2].id)
     }

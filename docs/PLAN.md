@@ -632,7 +632,7 @@ They are the only way a session starts running, and the only way the session thi
 The timer never stops by itself, unless it is a countdown reaching zero: not on sleep, idle, a new day, or after any time at all.
 Its sessions keep the time that really passed when the Mac's clock is set.
 `TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action, before the menu bar shows the time, and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
-`CLOCK_MONOTONIC` keeps the wall clock's corrected rate, so the clock being kept in time never reads as it being set.
+`CLOCK_MONOTONIC` is the wall clock less the time the Mac started (`kern.boottime`, which setting the clock moves too), so it carries every correction made to the wall clock and the clock being kept in time never reads as it being set.
 When the two disagree by 2 seconds or more, the clock was set, and the running session's start moves by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
 The move is no undo step, and it is not sent on its own, since a clock being set is no decision of the user's: sent alone, it would carry the session's interval as this Mac last saw it, running, under a new stamp, and bring back running a session the other Mac had just given an end that this Mac had not heard of yet.
 It is saved in the row, so a relaunch keeps it, and the session's next start and end this Mac sends, its Stop or an edit of its times, carry it; until then the other Mac shows the start it last heard.

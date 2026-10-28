@@ -131,6 +131,44 @@ final class StudyClockTests: XCTestCase {
         XCTAssertEqual(store.studySetup.pageTag, "art")
     }
 
+    /// The find field takes the keyboard once, after the popover is up: claimed while the
+    /// popover was still being presented, its first edit was ended without its field
+    /// editor going, and the field drew `Find a class` behind what was typed.
+    func testThePickersFindFieldDrawsOnlyWhatIsTyped() async throws {
+        let controller = onTheClock(makeStore())
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: StudyView(controller: controller).frame(width: 420, height: 640))
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: 420, height: 640), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer {
+            controller.closeClassPicker()
+            window.close()
+        }
+        await settle(host)
+
+        XCTAssertTrue(controller.handle(KeyChord.letter("k", .command)))
+        let (_, field) = try await pickerField(besides: window, host: host)
+        field.currentEditor()?.insertText("hw")
+        await settle(host)
+
+        let editors = field.subviews.compactMap { ($0 as? NSClipView)?.documentView as? NSTextView }
+        XCTAssertEqual(editors.map(\.string), ["hw"], "one field editor, holding what was typed")
+        let rep = try XCTUnwrap(field.bitmapImageRepForCachingDisplay(in: field.bounds))
+        field.cacheDisplay(in: field.bounds, to: rep)
+        let inked = (0..<rep.pixelsWide).filter { x in
+            (0..<rep.pixelsHigh).contains { y in
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+                return color.alphaComponent > 0.3 && color.redComponent + color.greenComponent + color.blueComponent < 2.4
+            }
+        }
+        let typed = ("hw" as NSString).size(withAttributes: [.font: try XCTUnwrap(field.font)]).width
+        let scale = CGFloat(rep.pixelsWide) / field.bounds.width
+        XCTAssertLessThan(CGFloat(try XCTUnwrap(inked.last)), (typed + 6) * scale, "no placeholder drawn past the text")
+    }
+
     /// The same keys as real key presses in the popover's find field, which holds the
     /// keyboard the moment the picker opens.
     func testThePickersFindFieldTakesTheKeysAsTheyArePressed() async throws {

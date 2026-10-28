@@ -125,6 +125,91 @@ final class DoubleClickEditTests: XCTestCase {
         XCTAssertEqual(undo?.undoActionName, "Edit Title")
     }
 
+    /// Where a row's title has its place, in the window: from the end of its checkbox's
+    /// gap to the gap before its date column, or for a subtask, which has none, to the
+    /// row's end.
+    private func titlePlace(of id: UUID) throws -> ClosedRange<CGFloat> {
+        let start = try titlePoint(of: id).x - 12
+        let document = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first?.documentView)
+        let task = try XCTUnwrap(controller.store.task(id: id))
+        let end = controller.store.isSubtask(task)
+            ? document.bounds.width - Theme.rowTrailingPadding
+            : document.bounds.width - Theme.dateColumnTrailingInset - Theme.dateColumnWidth - Theme.carryTrailingGap
+        return start...document.convert(NSPoint(x: end, y: 0), to: nil).x
+    }
+
+    /// The first and last dark pixel of a row's title, in the window, looking from just
+    /// right of its checkbox to just short of its date.
+    private func ink(of id: UUID) throws -> ClosedRange<CGFloat> {
+        let place = try titlePlace(of: id)
+        let start = place.lowerBound - 5
+        let local = host.convert(NSPoint(x: start, y: try titlePoint(of: id).y), from: nil)
+        let rect = NSRect(x: local.x, y: local.y - 6, width: place.upperBound + 5 - start, height: 12)
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: rect))
+        host.cacheDisplay(in: rect, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / rect.width
+        let inked = (0..<bitmap.pixelsWide).filter { x in
+            (0..<bitmap.pixelsHigh).contains { y in (bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.4 }
+        }
+        let first = try XCTUnwrap(inked.first, "the title is drawn")
+        let last = try XCTUnwrap(inked.last)
+        return start + CGFloat(first) / scale...start + CGFloat(last + 1) / scale
+    }
+
+    /// Where the caret is at the end of the text, in the window: just after its last
+    /// letter, where the text's layout puts it.
+    private func caretAtEnd(in editor: NSTextView) throws -> CGFloat {
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        let glyphs = layout.glyphRange(for: container)
+        let used = layout.boundingRect(forGlyphRange: NSRange(location: NSMaxRange(glyphs) - 1, length: 1), in: container)
+        let x = used.maxX + editor.textContainerOrigin.x
+        return editor.convert(NSPoint(x: x, y: used.midY), to: nil).x
+    }
+
+    /// Double-clicks a row, gives its field the keyboard and puts the caret at the end, as
+    /// typing more onto a title does.
+    private func editAtEnd(_ id: UUID) async throws -> NSTextView {
+        try await click(id, count: 2)
+        let title = try XCTUnwrap(controller.store.task(id: id)?.title)
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }.first { $0.stringValue == title && $0.isEditable })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.moveToEndOfDocument(nil)
+        await settle()
+        return editor
+    }
+
+    /// A title being edited is drawn where it was, and a title too long for its row scrolls
+    /// inside the title's own place, give or take half a caret, the caret at its end in
+    /// view. The field's text scrolls in a box 4 pt wider than the row gives it at each
+    /// end, which ran a long title up against the checkbox and into the gap before the
+    /// badge.
+    func testATitleBeingEditedStaysInTheTitlesPlace() async throws {
+        for id in [essay.id, steps[1].id] {
+            let drawn = try ink(of: id)
+            var editor = try await editAtEnd(id)
+            XCTAssertEqual(try ink(of: id).lowerBound, drawn.lowerBound, accuracy: 0.5, "a short title does not move as it is edited")
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            await settle()
+
+            controller.store.editTitle(id, to: "read the whole of chapter four and then write up every one of the questions", reparse: false)
+            await settle()
+            editor = try await editAtEnd(id)
+            let place = try titlePlace(of: id)
+            let edited = try ink(of: id)
+            let slack = Theme.caretHalfWidth + 0.25
+            XCTAssertGreaterThanOrEqual(edited.lowerBound, place.lowerBound - slack, "no further left than the title starts")
+            XCTAssertLessThanOrEqual(edited.upperBound, place.upperBound + slack, "no further right than the title's place ends")
+            let caret = try caretAtEnd(in: editor)
+            XCTAssertLessThanOrEqual(caret, place.upperBound, "the caret at the end is in view")
+            XCTAssertGreaterThan(caret, edited.upperBound - 1, "after the last letter, which is whole")
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            await settle()
+            XCTAssertEqual(controller.store.focus, .browsing)
+        }
+    }
+
     func testDoubleClickingATaskEditsItsTitleInPlace() async throws {
         try await click(essay.id, count: 2)
         XCTAssertEqual(controller.store.focus, .editing(taskID: essay.id))

@@ -48,6 +48,7 @@ struct SubtaskRowView: View {
             TextField("", text: editor.text)
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.subtaskTitleSize))
+                .keptToTheTitlesPlace()
                 .focused($editFieldFocused)
                 .onSubmit(editor.commit)
                 .onExitCommand(perform: editor.cancel)

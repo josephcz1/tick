@@ -662,7 +662,11 @@ final class AppController {
     /// an open that was abandoned is not measured as one that is still in flight.
     func dismissDatePopover() {
         endPopoverSignpost(abandoned: true)
+        guard datePopoverTaskID != nil else { return }
         datePopoverTaskID = nil
+        // The list takes the keyboard back from the popover, which had it while open:
+        // without this every key after the popover closed went nowhere.
+        listKeyboardRequests &+= 1
     }
 
     /// Close the date popover if it is still open on `id`: SwiftUI's report that the
@@ -729,6 +733,8 @@ final class AppController {
             if changed { store.editNotes(id, to: draft) }
         }
         notesTaskID = nil
+        // As the date popover's (``dismissDatePopover()``).
+        listKeyboardRequests &+= 1
     }
 
     // MARK: Views and tags

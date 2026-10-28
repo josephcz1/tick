@@ -160,6 +160,7 @@ struct TaskRowView: View {
             TextField("", text: editor.text)
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.rowTitleSize))
+                .keptToTheTitlesPlace()
                 .focused($editFieldFocused)
                 .onSubmit(editor.commit)
                 .onExitCommand(perform: editor.cancel)
@@ -423,5 +424,23 @@ private struct TagLabel: View {
         .onHover { isHovering = $0 }
         .help("Open the #\(tag) page")
         .accessibilityLabel("Tag \(tag). Show only this group")
+    }
+}
+
+// MARK: - A title being edited
+
+extension View {
+    /// A title edited in place, a task's or a subtask's, kept to where the title is drawn.
+    ///
+    /// A title too long for its row scrolls as it is typed, and a plain text field
+    /// scrolls it past the field's frame at each end (``Theme/fieldEditorOverhang``), up to
+    /// the checkbox and the badge. So the field ends that much short of the title's place
+    /// and is clipped to it, reaching half a caret further each way so a caret before the
+    /// first letter or after the last is drawn whole.
+    func keptToTheTitlesPlace() -> some View {
+        padding(.leading, Theme.caretHalfWidth)
+            .padding(.trailing, Theme.fieldEditorOverhang + Theme.caretHalfWidth)
+            .clipped()
+            .padding(.horizontal, -Theme.caretHalfWidth)
     }
 }

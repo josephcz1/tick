@@ -76,13 +76,25 @@ struct RootContent: View {
         .onKeyPress(phases: .down) { press in
             controller.handle(KeyChord(press)) ? .handled : .ignored
         }
+        // Only ever claimed, never given back by writing `false`: SwiftUI carries a `false`
+        // out late, after the title field an edit opens has taken the keyboard, and takes
+        // it back off the field, leaving nothing holding it. A field that comes up takes
+        // the keyboard from the list by itself.
         .onChange(of: store.focus, initial: true) { _, mode in
-            listHasKeyboard = (mode == .browsing)
+            if mode == .browsing { listHasKeyboard = true }
         }
-        // A popover of the window's own, the clock's class picker, gives the keyboard back
-        // as it closes, though the focus machine never left browsing.
+        // A popover of the window's own, the class picker, the date popover or the notes
+        // box, gives the keyboard back as it closes, though the focus machine never left
+        // browsing. Let go and taken again on the next turn: the notes box's text view
+        // takes the keyboard without SwiftUI hearing of it, so the list still reads as
+        // holding it, and claiming it again alone changes nothing, leaving every key after
+        // the box closed going nowhere.
         .onChange(of: controller.listKeyboardRequests) { _, _ in
-            if store.focus == .browsing { listHasKeyboard = true }
+            guard store.focus == .browsing else { return }
+            listHasKeyboard = false
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if store.focus == .browsing { listHasKeyboard = true } }
+            }
         }
         // A capture bar that goes away while it holds the keyboard, as when the Study view
         // is shown with the field holding it, hands it to the list, so `Return` and `Space`

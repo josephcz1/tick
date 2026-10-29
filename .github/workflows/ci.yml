@@ -27,8 +27,13 @@ jobs:
       # with the server" even though every step passed. Hold a sleep assertion for the
       # whole job. The background process outlives this step, and the runner's orphan
       # cleanup at the end of the job stops it; -t caps it in case that ever misses.
-      - name: Keep the Mac awake for the job
-        run: caffeinate -ims -t 3600 >/dev/null 2>&1 &
+      #
+      # The display has to be awake too: tests that wait for the window's renderer count
+      # the screen's frames with a display link, and a sleeping display draws none, so
+      # they time out. -u turns a display that has gone to sleep back on, and -d keeps it
+      # from sleeping again; test windows stay off every screen, so nothing is shown.
+      - name: Keep the Mac and its display awake for the job
+        run: caffeinate -dimsu -t 3600 >/dev/null 2>&1 &
 
       - uses: actions/checkout@v4
 

@@ -50,7 +50,9 @@ The labels must stay in step with `runs-on: [self-hosted, macOS, ARM64]` in the 
 
 The runner is a laptop that is often left unattended, and macOS will put it to sleep in the middle of a job.
 GitHub then fails the run with "The self-hosted runner lost communication with the server", even when every step passed.
-So the job's first step starts `caffeinate -ims` in the background, which holds idle, system, and disk sleep assertions for the whole job.
+So the job's first step starts `caffeinate -dimsu` in the background, which holds display, idle, system, and disk sleep assertions for the whole job.
+The display matters as much as the Mac: tests that wait for the window's renderer count the screen's frames with a display link, and a sleeping display draws no frames, so those tests time out.
+`-u` declares the user active, which turns a display that has already gone to sleep back on, and `-d` keeps it from sleeping again; test windows open off every screen, so nothing is shown on it.
 The runner's orphan-process cleanup stops it when the job ends, and `-t 3600` caps it in case that cleanup ever misses.
 It cannot wake a Mac that is already asleep when a job is queued; the job simply waits for the runner to come back online.
 

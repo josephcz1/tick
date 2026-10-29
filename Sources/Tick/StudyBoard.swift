@@ -22,7 +22,7 @@ struct StudyClass: Equatable {
     static func of(_ tag: String?, pages: Set<String>, in store: TaskStore) -> StudyClass {
         guard let tag else { return StudyClass(name: "No class", colorSlot: nil) }
         guard pages.contains(tag) else { return StudyClass(name: Page.displayName(title: nil, tag: tag), colorSlot: nil) }
-        return StudyClass(name: Page.displayName(title: store.page(tag)?.title, tag: tag), colorSlot: store.tagColors.slot(for: tag))
+        return StudyClass(name: store.pageName(tag), colorSlot: store.tagColors.slot(for: tag))
     }
 }
 

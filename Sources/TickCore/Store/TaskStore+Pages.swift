@@ -22,8 +22,15 @@ extension TaskStore {
 
     /// Show `tag`'s page as `title`; `nil` or blank shows the name made from the tag.
     /// Only the display name changes: the tag that files tasks into the page stays.
+    ///
+    /// A page with no name of its own, renamed to the very name it already shows, keeps
+    /// having none: Rename opens on that name, and `Return` on it unchanged must not pin
+    /// today's spelling of the tag as the page's own name, or writing the tag a new way
+    /// would no longer rename the page.
     public func renamePage(_ tag: String, to title: String?) {
-        editPage(tag, undoName: "Rename Page", [.title]) { $0.title = Self.cleaned(title) }
+        var title = Self.cleaned(title)
+        if pages[tag]?.title == nil, title == pageName(tag) { title = nil }
+        editPage(tag, undoName: "Rename Page", [.title]) { $0.title = title }
     }
 
     /// Remove the page's own record, its name. Its tasks are untouched, so a tag still on

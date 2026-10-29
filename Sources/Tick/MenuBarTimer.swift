@@ -393,7 +393,7 @@ final class MenuBarTimer: NSObject, NSMenuDelegate {
             setup: controller.studyCardSetup,
             run: store.currentStudyRun,
             classes: store.studyClasses(),
-            className: { [store] tag in tag.map { Page.displayName(title: store.page($0)?.title, tag: $0) } ?? "No class" },
+            className: { [store] tag in tag.map { store.pageName($0) } ?? "No class" },
             flavor: flavor,
             enabled: controller.acceptsInput)
     }

@@ -107,13 +107,31 @@ final class PageControllerTests: XCTestCase {
         XCTAssertTrue(controller.canPerform(.renamePage))
         controller.perform(.renamePage)
         XCTAssertEqual(controller.pageNaming, .rename("school"))
-        XCTAssertEqual(controller.pageNameDraft, "School", "the name the page shows")
+        XCTAssertEqual(controller.pageNameDraft, "school", "the name the page shows")
 
         controller.pageNameDraft = "Fall semester"
         controller.commitPageName()
         XCTAssertEqual(store.page("school")?.title, "Fall semester")
         XCTAssertEqual(store.destination, .page("school"))
         XCTAssertEqual(store.tasks.first?.title, "math pset #school")
+    }
+
+    /// `Return` on the name Rename opens with, unchanged, leaves a page with no name of its
+    /// own without one, so writing its tag a new way still renames it.
+    func testRenameLeftUnchangedKeepsThePageFollowingHowTasksWriteItsTag() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
+        let store = controller.store
+        controller.perform(.show(.page("school")))
+        controller.perform(.renamePage)
+        XCTAssertEqual(controller.pageNameDraft, "school")
+        controller.commitPageName()
+        XCTAssertNil(controller.pageNaming)
+        XCTAssertNil(store.page("school")?.title)
+
+        var later = AppFixtures.task("office hours #School")
+        later.createdAt = later.createdAt.addingTimeInterval(60)
+        store.upsert(later)
+        XCTAssertEqual(store.pageName("school"), "School")
     }
 
     func testThePageMenuIsOnlyForAPage() {
@@ -199,7 +217,7 @@ final class PageControllerTests: XCTestCase {
         controller.perform(.show(.page("school")))
         store.focus = .capturing
         controller.captureText = "office hours"
-        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "School")
+        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "school")
         XCTAssertTrue(controller.handle(KeyChord(.return)))
         let added = store.tasks.first { $0.title.hasPrefix("office hours") }
         XCTAssertEqual(added?.title, "office hours #school")

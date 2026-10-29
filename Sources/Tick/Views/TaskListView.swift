@@ -455,7 +455,8 @@ struct TaskListView: View {
     private func header(of block: SectionBlock) -> some View {
         let header = DateColumn.header(for: block.group, now: store.sectionDate, calendar: store.sectionCalendar)
         return SectionHeaderView(
-            title: header.title,
+            // A page's group is called what its page is, the tag as the tasks write it.
+            title: block.group.pageTag.map(store.pageName) ?? header.title,
             tint: block.group.pageTag.map { Theme.tagColor(slot: store.tagColors.slot(for: $0)) },
             resolvedDate: header.date,
             // What is left to do, as the sidebar and the badge count.

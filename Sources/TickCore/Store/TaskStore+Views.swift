@@ -150,6 +150,31 @@ extension TaskStore {
         }
     }
 
+    /// What the page for `tag` is called wherever it shows: the name it was given, or the
+    /// tag as the tasks write it. See ``Page/displayName(title:tag:spelling:)``.
+    public func pageName(_ tag: String) -> String {
+        Page.displayName(title: pages[tag]?.title, tag: tag, spelling: tagSpellings()[tag])
+    }
+
+    /// Each tag as the tasks write it: as the newest task carrying it writes it, so writing
+    /// `#SBP` once renames the page made from `#sbp`. Read once per change to the tasks'
+    /// tags, since every page name on screen asks for it.
+    func tagSpellings() -> [String: String] {
+        // Read first, cached or not, so a view naming a page redraws when a title changes.
+        let rows = tasks
+        if let spellingCache { return spellingCache }
+        var newest: [String: (spelling: String, createdAt: Date)] = [:]
+        for task in rows {
+            for (tag, spelling) in zip(tags(of: task), tagSpellings(of: task)) {
+                if let kept = newest[tag], kept.createdAt >= task.createdAt { continue }
+                newest[tag] = (spelling, task.createdAt)
+            }
+        }
+        let spellings = newest.mapValues(\.spelling)
+        spellingCache = spellings
+        return spellings
+    }
+
     /// Every page the sidebar lists: every tag on a task here, and every page with a record
     /// of its own, alphabetically by the name it shows. Each counts its open tasks.
     public func sidebarPages() -> [SidebarPage] {
@@ -160,8 +185,10 @@ extension TaskStore {
             }
         }
         for tag in pages.keys where open[tag] == nil { open[tag] = 0 }
+        let spellings = tagSpellings()
         return open
-            .map { SidebarPage(tag: $0.key, displayName: Page.displayName(title: pages[$0.key]?.title, tag: $0.key),
+            .map { SidebarPage(tag: $0.key, displayName: Page.displayName(title: pages[$0.key]?.title, tag: $0.key,
+                                                                          spelling: spellings[$0.key]),
                                openCount: $0.value, hasRecord: pages[$0.key] != nil) }
             .sorted { lhs, rhs in
                 let order = lhs.displayName.localizedStandardCompare(rhs.displayName)

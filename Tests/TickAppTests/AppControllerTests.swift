@@ -199,13 +199,15 @@ final class AppControllerTests: XCTestCase {
             XCTAssertEqual(chip("today call mom"), "Today", "\(destination)")
             XCTAssertEqual(chip("call mom friday"), "Fri", "\(destination)")
             XCTAssertEqual(chip("essay by friday"), "due Fri", "\(destination)")
-            XCTAssertEqual(chip("read the syllabus #school"), "School", "\(destination)")
+            XCTAssertEqual(chip("read the syllabus #school"), "school", "\(destination)")
+            // The tag as typed, which is what the page is called once the task is added.
+            XCTAssertEqual(chip("pitch deck #SBP"), "SBP", "\(destination)")
             XCTAssertEqual(chip("pset friday #school"), "Fri", "\(destination)")
         }
         store.destination = .page("school")
-        XCTAssertEqual(chip("call mom"), "School")
-        XCTAssertEqual(chip("call mom friday"), "School · Fri")
-        XCTAssertEqual(chip("essay by friday"), "School · due Fri")
+        XCTAssertEqual(chip("call mom"), "school")
+        XCTAssertEqual(chip("call mom friday"), "school · Fri")
+        XCTAssertEqual(chip("essay by friday"), "school · due Fri")
     }
 
     func testTheParsePreviewResolvesBeforeTheUserCommits() throws {

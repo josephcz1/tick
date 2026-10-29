@@ -76,7 +76,7 @@ final class PagesTests: XCTestCase {
         XCTAssertEqual(store.tasks.first?.title, "math pset #school", "membership is the tag, which stays")
         store.undo()
         XCTAssertNil(store.page("school"), "the first edit of a tag made its record; undo takes it away")
-        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["School"])
+        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["school"])
     }
 
     func testRenameSendsOnlyTheTitle() async throws {
@@ -217,9 +217,67 @@ final class PagesTests: XCTestCase {
         ])
         store.createPage(tag: "hobbies", title: "Hobbies")
         let pages = store.sidebarPages()
-        XCTAssertEqual(pages.map(\.displayName), ["Books", "Hobbies", "Reading"])
+        XCTAssertEqual(pages.map(\.displayName), ["books", "Hobbies", "reading"])
         XCTAssertEqual(pages.map(\.openCount), [1, 0, 2])
         XCTAssertEqual(pages.map(\.hasRecord), [false, true, false])
+    }
+
+    /// A page made from a tag is called the tag as the tasks write it, never capitalised for
+    /// it: `#hw` is "hw" and `#SBP` "SBP". When tasks write it differently, the newest
+    /// task's way wins, so writing it once a new way renames the page; a name of its own
+    /// wins over both.
+    func testAPageIsCalledItsTagAsTheTasksWriteIt() {
+        let store = store([
+            task("stats pset #hw"),
+            Fixtures.task(title: "budget #sbp", createdAt: Fixtures.date(2026, 9, 20)),
+            Fixtures.task(title: "funding #SBP", createdAt: Fixtures.date(2026, 9, 21)),
+            task("visa forms #Japan-Trip"),
+        ])
+        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["hw", "Japan Trip", "SBP"])
+        XCTAssertEqual(store.pageName("hw"), "hw")
+        XCTAssertEqual(store.pageName("sbp"), "SBP", "the newest task's way")
+
+        store.upsert(Fixtures.task(title: "pitch #Sbp", createdAt: Fixtures.date(2026, 9, 22, 9)))
+        XCTAssertEqual(store.pageName("sbp"), "Sbp", "written a new way, the page is renamed")
+
+        store.renamePage("sbp", to: "Startup")
+        XCTAssertEqual(store.pageName("sbp"), "Startup", "a name of its own wins")
+        XCTAssertEqual(store.pageName("essay"), "essay", "a tag no task carries shows as stored")
+    }
+
+    /// Rename opens on the name the page shows, so a page with no name of its own, renamed to
+    /// that name, is given none: it goes on being called the tag as the newest task writes
+    /// it.
+    func testRenamingAPageToTheNameItAlreadyShowsLeavesItFollowingTheTasks() {
+        let store = store([Fixtures.task(title: "stats pset #hw", createdAt: Fixtures.date(2026, 9, 20))])
+        store.renamePage("hw", to: " hw ")
+        XCTAssertNil(store.page("hw"), "no record made, so no name of its own")
+
+        store.upsert(Fixtures.task(title: "essay #HW", createdAt: Fixtures.date(2026, 9, 21)))
+        XCTAssertEqual(store.pageName("hw"), "HW", "still written the newest task's way")
+
+        store.renamePage("hw", to: "Homework")
+        store.renamePage("hw", to: "HW")
+        XCTAssertEqual(store.page("hw")?.title, "HW", "a page with a name of its own is renamed to what is typed")
+    }
+
+    /// Which task is newest can change with no title changing, when the other Mac's
+    /// record of when a task was made wins: the page's name follows it.
+    func testAPageNameFollowsATaskWhoseCreationDateAloneChanges() {
+        let older = Fixtures.task(title: "budget #sbp", createdAt: Fixtures.date(2026, 9, 20))
+        let newer = Fixtures.task(title: "funding #SBP", createdAt: Fixtures.date(2026, 9, 21))
+        let store = store([older, newer])
+        XCTAssertEqual(store.pageName("sbp"), "SBP")
+
+        var moved = older
+        moved.createdAt = Fixtures.date(2026, 9, 22)
+        store.upsert(moved)
+        XCTAssertEqual(store.pageName("sbp"), "sbp", "one row upserted")
+
+        var back = moved
+        back.createdAt = Fixtures.date(2026, 9, 19)
+        store.applyRows(upserting: [back], removing: [])
+        XCTAssertEqual(store.pageName("sbp"), "SBP", "a batch from the other Mac")
     }
 
     // MARK: - History

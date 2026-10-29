@@ -488,7 +488,7 @@ final class StudyTimeTests: XCTestCase {
 
         let classes = store.studyClasses()
         XCTAssertEqual(classes.recent.map(\.tag), ["math", "chem", "history"], "newest start first, three at most")
-        XCTAssertEqual(classes.others.map(\.displayName), ["Art", "Japan trip"], "the rest in the sidebar's order")
+        XCTAssertEqual(classes.others.map(\.displayName), ["art", "japan trip"], "the rest in the sidebar's order")
         XCTAssertEqual(store.studyClasses(recent: 0).others.map(\.tag), store.sidebarPages().map(\.tag))
         XCTAssertFalse((classes.recent + classes.others).contains { $0.tag == "gone" }, "a tag with no page is not offered")
     }

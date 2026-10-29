@@ -96,7 +96,7 @@ final class DeadlineControllerTests: XCTestCase {
         controller.perform(.show(.page("school")))
         store.focus = .capturing
         controller.captureText = "essay due fri"
-        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "School · due Fri")
+        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "school · due Fri")
         XCTAssertTrue(controller.handle(KeyChord(.return)))
         let added = store.tasks.first { $0.title.hasPrefix("essay") }
         XCTAssertEqual(added?.title, "essay #school")

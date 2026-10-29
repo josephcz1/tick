@@ -58,7 +58,7 @@ final class StudyClockTests: XCTestCase {
         let store = makeStore()
         let controller = onTheClock(store)
         XCTAssertEqual(names(controller.studyClassChoices),
-                       ["Organic Chemistry", "Calculus", "Art", "World History", "No class"],
+                       ["Organic Chemistry", "Calculus", "art", "World History", "No class"],
                        "the most recently started first, then the sidebar's order, then No class")
         XCTAssertEqual(controller.studyClassChoices.map(\.week), [minutes(75), minutes(50), 0, 0, 0],
                        "each with this week's time on it")

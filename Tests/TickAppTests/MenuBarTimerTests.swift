@@ -173,7 +173,7 @@ final class MenuBarTimerTests: XCTestCase {
             }
         }
 
-        try choose("Start", "History")
+        try choose("Start", "history")
         guard case .running(let history) = store.studyTimer else { return XCTFail("running") }
         XCTAssertEqual(history.pageTag, "history")
         XCTAssertEqual(undo.undoActionName, "Start Timer", "one undo step, as from the window")
@@ -222,7 +222,7 @@ final class MenuBarTimerTests: XCTestCase {
         store.stopTimer()
 
         store.studySetup = StudySetup(pageTag: "history", mode: .stopwatch, length: 45 * 60)
-        XCTAssertEqual(timer.entries.first, .action("Start History · Stopwatch", .startSetup, enabled: true))
+        XCTAssertEqual(timer.entries.first, .action("Start history · Stopwatch", .startSetup, enabled: true))
         store.studySetup = StudySetup(pageTag: "gone", mode: .timer, length: 75 * 60)
         XCTAssertEqual(timer.entries.first, .action("Start 1 hr 15 min", .startSetup, enabled: true))
         store.studySetup = StudySetup(pageTag: nil, mode: .stopwatch, length: 75 * 60)
@@ -406,7 +406,7 @@ final class MenuBarTimerTests: XCTestCase {
             return (title, entries)
         }
         XCTAssertEqual(submenus.map(\.0), ["Start"])
-        XCTAssertEqual(submenus.first?.1.map(\.title), ["Chem", "Math", "-", "Art", "History", "-", "No class"])
+        XCTAssertEqual(submenus.first?.1.map(\.title), ["chem", "math", "-", "art", "history", "-", "No class"])
     }
 
     /// The preview's item and menu say `Tick Preview`, so the two are never taken for one
@@ -779,7 +779,7 @@ final class MenuBarTimerTests: XCTestCase {
         let font = NSFont.menuFont(ofSize: 0)
         XCTAssertLessThanOrEqual(NSAttributedString(string: item.title, attributes: [.font: font]).size().width,
                                  MenuBarMenu.titleMaxWidth)
-        let short = try XCTUnwrap(study.items.first { $0.title == "History" })
+        let short = try XCTUnwrap(study.items.first { $0.title == "history" })
         XCTAssertNil(short.toolTip, "a name that fits is left whole")
 
         XCTAssertTrue(item.isEnabled)

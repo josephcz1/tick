@@ -16,6 +16,10 @@ public enum Tags {
         /// The name without `#`, lowercased: `#PSet` is `pset`.
         public let name: String
 
+        /// The name without `#` as it is written: `#PSet` is `PSet`. What a page made from
+        /// the tag is called (``TaskStore/pageName(_:)``).
+        public let spelling: String
+
         /// Where the tag sits in the title, `#` included.
         public let range: Range<String.Index>
     }
@@ -29,8 +33,8 @@ public enum Tags {
             let character = title[index]
             let startsTag = character == "#" && (previous.map(\.isWhitespace) ?? true)
             if startsTag, let end = tagEnd(in: title, after: index) {
-                let name = title[title.index(after: index)..<end].lowercased()
-                result.append(Occurrence(name: name, range: index..<end))
+                let spelling = String(title[title.index(after: index)..<end])
+                result.append(Occurrence(name: spelling.lowercased(), spelling: spelling, range: index..<end))
                 previous = title[title.index(before: end)]
                 index = end
                 continue

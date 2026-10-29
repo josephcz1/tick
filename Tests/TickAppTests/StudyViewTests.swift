@@ -524,7 +524,7 @@ final class StudyViewTests: XCTestCase {
             XCTAssertEqual(studyClass.colorSlot, store.tagColors.slot(for: page.tag), "the tag's own colour")
         }
         XCTAssertEqual(StudyClass.of(nil, pages: pages, in: store), StudyClass(name: "No class", colorSlot: nil))
-        XCTAssertEqual(StudyClass.of("econ", pages: pages, in: store), StudyClass(name: "Econ", colorSlot: nil),
+        XCTAssertEqual(StudyClass.of("econ", pages: pages, in: store), StudyClass(name: "econ", colorSlot: nil),
                        "a deleted page's time keeps its name, in grey")
         store.deletePage("chem")
         XCTAssertNil(StudyClass.of("chem", pages: store.takenPageTags, in: store).colorSlot, "grey once its page is gone")

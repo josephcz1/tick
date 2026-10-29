@@ -170,7 +170,7 @@ The sidebar takes the keyboard only for the name field New Page and Rename open.
 
 ### Pages
 
-A page is its tag: every task carrying `#school` is in the School page, and a task with two tags is in both.
+A page is its tag: every task carrying `#school` is in the school page, and a task with two tags is in both.
 Clicking a page shows it: a header with the page's dot and its name, then the page's study this week and its timer button (see [The study timer in the window](#the-study-timer-in-the-window)), then its open tasks by `sort_key`, dated ones showing their date.
 The sidebar counts what is open, so the header does not.
 Its rows leave out the page's own tag label, since the header names it, and keep any other.
@@ -191,7 +191,7 @@ Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
 
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there, as it would in the Inbox; a dated one lands on its day as well.
-The placeholder says `Add to School…` and the chip names where the task goes: `School`, `School · Fri` or `School · due Fri`.
+The placeholder says `Add to school…` and the chip names where the task goes: `school`, `school · Fri` or `school · due Fri`.
 Quick Capture shows the Inbox first (see [Keyboard](#keyboard)).
 
 ### The Today lens
@@ -341,7 +341,7 @@ A phrase introduced by `by`, `due` or `before` names a deadline and leaves the d
 `by` and `due` name the day the phrase says; `before` names the last day before it, so `before thursday` is due Wednesday and `before oct 15` is due 14 October.
 That day is never earlier than today, so `before today` and `before tomorrow` are both due today.
 A `before` phrase with a time keeps the time as the deadline's: `before 5pm` is due at 5 PM today, and `before friday 3pm` at 3 PM on Friday.
-A capture that names only a deadline has no day of its own, and the chip says `due Fri` (`School · due Fri` inside a page).
+A capture that names only a deadline has no day of its own, and the chip says `due Fri` (`school · due Fri` inside a page).
 An inline edit that names a deadline sets it and leaves the day to do it as it was.
 
 | Typed | Result, with `now` on Tuesday 22 September 2026 |
@@ -499,7 +499,7 @@ The chip, at the field's trailing edge, shows where the task goes before `Return
 It is hidden when the field is empty.
 It takes at most 45 % of the line (`Theme.captureChipMaxFraction`), so the field always keeps the larger part to type in; past that a long page name ends in `…` and the day or deadline stays whole (`Introducti… · due Fri, 3:00 PM`).
 A long title scrolls under the caret and is clipped at the field's edge.
-The placeholder says `Add a task…` in the Inbox and `Add to School…` in a page, and `What needs doing?` in Today, and on the Study view while a search shows the bar there.
+The placeholder says `Add a task…` in the Inbox and `Add to school…` in a page, and `What needs doing?` in Today, and on the Study view while a search shows the bar there.
 To take a task's day and deadline away, select its row and press `X`.
 
 List: `Up`/`Down` move selection skipping headers, through subtask rows as well; `Space` ticks the row off (see [Ticking off](#ticking-off)); `Return` or a double-click on the title edits it inline; `Cmd-I` opens the notes box (see [Notes](#notes)); `Cmd-Up`/`Cmd-Down` move within the section and re-date when crossing an edge; `Cmd-Delete` or the row's right-click Delete removes the task from the database, recoverable with undo until the app quits; `Cmd-Z` / `Cmd-Shift-Z` undo and redo.

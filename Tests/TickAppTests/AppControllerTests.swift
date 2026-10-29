@@ -196,6 +196,7 @@ final class AppControllerTests: XCTestCase {
             store.destination = destination
             XCTAssertEqual(chip("call mom"), destination == .inbox ? "No date" : "Inbox", "\(destination)")
             XCTAssertEqual(chip("call mom today"), "Today", "\(destination)")
+            XCTAssertEqual(chip("today call mom"), "Today", "\(destination)")
             XCTAssertEqual(chip("call mom friday"), "Fri", "\(destination)")
             XCTAssertEqual(chip("essay by friday"), "due Fri", "\(destination)")
             XCTAssertEqual(chip("read the syllabus #school"), "School", "\(destination)")

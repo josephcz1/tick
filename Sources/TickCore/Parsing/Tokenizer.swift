@@ -58,9 +58,16 @@ public enum Tokenizer {
     /// Whitespace separates tokens and is not itself emitted. Letters and digits never
     /// share a token: `"3pm"` tokenizes as `.integer(3)`, `.word("pm")`.
     public static func tokens(in input: String) -> [Token] {
+        leadingTokens(in: input, limit: .max)
+    }
+
+    /// The first `limit` tokens of `input`, in source order, for a date phrase at the start
+    /// of a capture. The scan stops as soon as `limit` tokens exist, as
+    /// ``trailingTokens(in:limit:)`` does from the other end.
+    public static func leadingTokens(in input: String, limit: Int) -> [Token] {
         var result: [Token] = []
         var index = input.startIndex
-        while index < input.endIndex {
+        while index < input.endIndex, result.count < limit {
             let character = input[index]
             if character.isWhitespace || character.isNewline {
                 index = input.index(after: index)

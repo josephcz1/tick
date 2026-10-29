@@ -94,6 +94,10 @@ struct TaskListView: View {
 
     var body: some View {
         let blocks = sectionBlocks()
+        let comingBack = RowsComingBack(
+            revision: store.reopenedRevision,
+            selection: selection.flatMap { ListLayout(blocks: blocks).frame(of: $0) }.map { ListLayout.Span(minY: $0.minY, height: $0.height) }
+        )
 
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
@@ -151,6 +155,16 @@ struct TaskListView: View {
                 guard let selection, drag == nil else { return }
                 reveal(selection, using: proxy)
             }
+            // Rows a tick took away coming back, by an undo or from the other Mac, push
+            // the rows below them down, and can push the selected row out of view, where
+            // `Space` would tick off a row nobody can see. Only a row that was in view is
+            // kept there: a list scrolled away from its selection stays where it is.
+            .onChange(of: comingBack) { before, after in
+                guard before.revision != after.revision, let selection, drag == nil,
+                      let was = before.selection, was.minY >= scroll.offsetY,
+                      was.maxY <= scroll.offsetY + scroll.viewportHeight else { return }
+                _Concurrency.Task { reveal(selection, using: proxy) }
+            }
             // A block still gliding onto a row the list no longer draws, deleted or in
             // another list, is let go rather than left to glide over nothing.
             .onChange(of: landing.map { locate($0.taskID, in: blocks) == nil } ?? false) { _, orphaned in
@@ -177,7 +191,7 @@ struct TaskListView: View {
                 }
             }
             .onAppear {
-                scroll.onScroll = { hoveredTaskID = nil }
+                scroll.onScroll = { if hoveredTaskID != nil { hoveredTaskID = nil } }
             }
             .onDisappear {
                 scroll.setAutoscrollVelocity(0)
@@ -976,6 +990,15 @@ struct LandingGlide: ViewModifier, Animatable {
 
 // MARK: - Layout snapshot
 
+/// How many times ticked rows have come back, with where the selected row is laid out:
+/// the list compares one render's with the last's, to keep the selection in view only if
+/// it was in view before the rows came back above it.
+private struct RowsComingBack: Equatable {
+    let revision: Int
+    /// `nil` with nothing selected, or the selection in a closed section.
+    let selection: ListLayout.Span?
+}
+
 /// The list's vertical geometry, computed arithmetically from fixed row, subtask row and
 /// header heights rather than measured.
 ///
@@ -1238,7 +1261,15 @@ final class ListScrollController {
     var onScrolled: (() -> Void)?
 
     /// Called whenever the list scrolls, by any means: the rows move under a still pointer.
+    ///
+    /// Called just after the scroll rather than during it: AppKit also moves the clip
+    /// view inside SwiftUI's own layout, as when a tick shortens a list scrolled to its
+    /// end, and state written from there is SwiftUI's "Modifying state during view
+    /// update". A burst of scrolls between two turns of the run loop calls it once.
     var onScroll: (() -> Void)?
+
+    /// Whether a call to ``onScroll`` is already on its way.
+    private var scrollPending = false
 
     /// Written only on the main actor; read again only by `deinit`, when nothing else can.
     nonisolated(unsafe) private var boundsObserver: (any NSObjectProtocol)?
@@ -1257,7 +1288,19 @@ final class ListScrollController {
         boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onScroll?() }
+            MainActor.assumeIsolated { self?.scrolled() }
+        }
+    }
+
+    private func scrolled() {
+        guard !scrollPending else { return }
+        scrollPending = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.scrollPending = false
+                self.onScroll?()
+            }
         }
     }
 

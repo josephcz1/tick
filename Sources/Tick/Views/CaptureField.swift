@@ -388,12 +388,10 @@ struct CaptureTextField: NSViewRepresentable {
         }
         field.placeholderString = placeholder
         if field.alignment != alignment { field.alignment = alignment }
-        (field as? FirstResponderTextField)?.wantsKeyboard = isFirstResponder
-        (field as? FirstResponderTextField)?.onTakeKeyboard = onTakeKeyboard
-
-        guard let window = field.window else { return }
-        guard isFirstResponder, !field.holdsKeyboard(in: window) else { return }
-        field.takeKeyboard(in: window)
+        guard let field = field as? FirstResponderTextField else { return }
+        field.wantsKeyboard = isFirstResponder
+        field.onTakeKeyboard = onTakeKeyboard
+        field.claimKeyboard()
     }
 
     func makeCoordinator() -> Coordinator {
@@ -418,6 +416,41 @@ struct CaptureTextField: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            claimKeyboard()
+        }
+
+        /// The line being typed kept whole, and its caret in view, as the field changes
+        /// width under it, as it does with every change to the capture chip. AppKit cuts
+        /// the text being typed back to the field's width at each change and lets it out
+        /// again only at the next key, so after a fast burst of keys, each changing the
+        /// chip, the end of a long line was left hidden behind the chip.
+        override func setFrameSize(_ newSize: NSSize) {
+            let widthChanged = newSize.width != frame.width
+            super.setFrameSize(newSize)
+            guard widthChanged, let editor = currentEditor() as? NSTextView else { return }
+            editor.sizeToFit()
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
+
+        /// Takes the keyboard if the field wants it and does not hold it already.
+        ///
+        /// In a window not yet on screen, as a popover's while it is being presented, on
+        /// the next turn instead: presenting it ends an edit begun now without taking
+        /// that edit's field editor away, and the next claim adds a second one under it,
+        /// still drawing the placeholder behind what is typed. The class picker showed
+        /// `Find a class` under its find text.
+        func claimKeyboard() {
+            guard let window else { return }
+            guard window.isVisible else {
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { self?.claimKeyboardIfWanted() }
+                }
+                return
+            }
+            claimKeyboardIfWanted()
+        }
+
+        private func claimKeyboardIfWanted() {
             guard wantsKeyboard, let window, !holdsKeyboard(in: window) else { return }
             takeKeyboard(in: window)
         }

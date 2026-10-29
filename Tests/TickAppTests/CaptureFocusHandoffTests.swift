@@ -251,6 +251,42 @@ final class CaptureFocusHandoffTests: XCTestCase {
         await settle()
     }
 
+    // MARK: - A long line
+
+    /// A line too long for the field keeps its end and its caret in view as the field
+    /// changes width under it. A fast burst of keys changes the capture chip over and
+    /// over, each change taking width from the field; AppKit cut the text being typed
+    /// back to the field's width at every change and only let it out again at the next
+    /// key, so after the last key the end of the line was gone behind the chip.
+    ///
+    /// AppKit cuts the text back that way only in the key window, which a test's window
+    /// never is, so the test does what it does: the text is cut to the field's width,
+    /// and then the field changes width.
+    func testALongLineKeepsItsEndInViewAsTheFieldNarrows() async throws {
+        controller.perform(.focusCapture)
+        await settle()
+        let field = try captureField
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "the capture bar holds the keyboard")
+        editor.insertText("a1b2c3d4e5f6g7h8i9j0 k1l2m3n4o5p6q7r8s9t0 u1v2w3x4y5z6a7b8c9d0 e1f2g3h4i5j6k7l8m9n0",
+                          replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle()
+
+        let clip = try XCTUnwrap(editor.superview)
+        editor.frame = NSRect(origin: clip.convert(field.bounds.origin, from: field),
+                              size: NSSize(width: field.bounds.width, height: editor.frame.height))
+        field.setFrameSize(NSSize(width: field.frame.width - 12, height: field.frame.height))
+
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        let glyphs = layout.glyphRange(for: container)
+        let last = layout.boundingRect(forGlyphRange: NSRange(location: NSMaxRange(glyphs) - 1, length: 1), in: container)
+        let caret = editor.convert(NSPoint(x: last.maxX + editor.textContainerOrigin.x, y: last.midY), to: nil).x
+        let shown = field.convert(field.bounds, to: nil)
+        XCTAssertGreaterThan(editor.frame.width, shown.width + 100, "the text being typed spans the whole line")
+        XCTAssertLessThanOrEqual(caret, shown.maxX + 2, "the caret after the last letter is at the field's end: \(caret) in \(shown)")
+        XCTAssertGreaterThan(caret, shown.maxX - 40, "the line is scrolled to it")
+    }
+
     // MARK: - What the fix must not break
 
     /// Date shortcuts must still act on the row rather than starting a capture.
@@ -388,7 +424,7 @@ struct FocusHandoffSurface: View {
             controller.handle(KeyChord(press)) ? .handled : .ignored
         }
         .onChange(of: store.focus, initial: true) { _, mode in
-            listHasKeyboard = (mode == .browsing)
+            if mode == .browsing { listHasKeyboard = true }
         }
         .transaction { if !animates { $0.disablesAnimations = true } }
         .environment(\._accessibilityReduceMotion, reducesMotion)

@@ -37,8 +37,9 @@ public struct SystemClock: TickClock {
     /// `CLOCK_MONOTONIC`, which counts the time the Mac sleeps, unlike `CLOCK_UPTIME_RAW`
     /// and `ProcessInfo.systemUptime`: the timer never stops on sleep.
     ///
-    /// It keeps the wall clock's corrected rate, a few parts per million off the raw
-    /// `mach_continuous_time`, so the clock being kept in time moves both readings alike
+    /// It is the wall clock less the time the Mac started (`kern.boottime`, which setting
+    /// the clock moves too), so it carries the wall clock's corrections, seconds off the
+    /// raw `mach_continuous_time`: the clock being kept in time moves both readings alike
     /// and only the clock being set tells them apart.
     public var uptime: TimeInterval {
         TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000

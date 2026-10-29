@@ -151,6 +151,63 @@ final class TickAwayTests: XCTestCase {
         return frames
     }
 
+    // MARK: - Rows coming back
+
+    /// Undoing ticks puts their rows back above the selected row, and the list keeps it in
+    /// view: at the end of a list scrolled to its end, it was pushed out of sight, where
+    /// `Space` would tick off a row nobody could see.
+    func testRowsComingBackAboveTheSelectionKeepItInView() async throws {
+        let tasks = try await mount((1...30).map { "task \($0)" })
+        let selected = tasks[29]
+        controller.store.selectedTaskID = selected.id
+        _ = try await frames(for: .milliseconds(400)) { () }
+        let clip = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first).contentView
+        func selectedRowIsInView() -> Bool {
+            let top = header + row * CGFloat(controller.store.orderedTaskIDs().firstIndex(of: selected.id) ?? 0)
+            return top >= clip.bounds.minY && top + row <= clip.bounds.maxY
+        }
+        XCTAssertTrue(selectedRowIsInView(), "precondition: the list scrolled to the selected last row")
+
+        for task in tasks[26...28] {
+            controller.tickOff(task.id)
+            _ = try await frames(for: .milliseconds(500)) { () }
+        }
+        XCTAssertEqual(controller.store.selectedTaskID, selected.id)
+        for _ in 0..<3 {
+            XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+            _ = try await frames(for: .milliseconds(500)) { () }
+        }
+        XCTAssertEqual(controller.store.orderedTaskIDs(), tasks.map(\.id), "all three back")
+        XCTAssertEqual(controller.store.selectedTaskID, selected.id)
+        XCTAssertTrue(selectedRowIsInView(), "the selected row is still in view: \(clip.bounds)")
+    }
+
+    /// Only a selection that was in view is kept there: rows coming back, as the other Mac
+    /// undoes its ticks, do not pull the list back to a selection scrolled away from.
+    func testRowsComingBackLeaveTheListWhereItWasScrolledTo() async throws {
+        let tasks = try await mount((1...30).map { "task \($0)" })
+        controller.store.selectedTaskID = tasks[0].id
+        for task in tasks[20...22] {
+            controller.tickOff(task.id)
+            _ = try await frames(for: .milliseconds(500)) { () }
+        }
+        let scrollView = try XCTUnwrap(descendants(host).compactMap { $0 as? NSScrollView }.first)
+        let clip = scrollView.contentView
+        let end = try XCTUnwrap(scrollView.documentView).bounds.height - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: end))
+        scrollView.reflectScrolledClipView(clip)
+        _ = try await frames(for: .milliseconds(200)) { () }
+        XCTAssertGreaterThan(clip.bounds.minY, header + row, "precondition: scrolled away from the selected first row")
+        let scrolledTo = clip.bounds.minY
+
+        for _ in 0..<3 {
+            XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+            _ = try await frames(for: .milliseconds(500)) { () }
+        }
+        XCTAssertEqual(controller.store.orderedTaskIDs(), tasks.map(\.id), "all three back")
+        XCTAssertEqual(clip.bounds.minY, scrolledTo, accuracy: 0.5, "the list stays where it was scrolled to")
+    }
+
     // MARK: - The fade
 
     /// The last row, ticked off by its checkbox, fades out where it is, its checkbox filled

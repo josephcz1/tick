@@ -86,6 +86,18 @@ enum Theme {
     /// Derived, not chosen: whatever puts the title exactly on ``separatorInset``.
     static let checkboxTrailingGap: CGFloat = separatorInset - rowLeadingPadding - checkboxDiameter
 
+    /// How far past its frame, at each end, a plain SwiftUI text field scrolls the text
+    /// being typed: its `NSTextField` is 2 pt wider than the frame and its field editor
+    /// 2 pt wider again. Measured, not chosen. A title edited in place ends this much
+    /// short of its place and is clipped to it, so the text scrolls only where the title
+    /// is drawn and the caret at its end stays in view (``View/keptToTheTitlesPlace()``).
+    static let fieldEditorOverhang: CGFloat = 4
+
+    /// Half the caret's width: macOS draws it 2 pt wide, centred on the gap between two
+    /// letters, so a caret before the first letter or after the last reaches this far past
+    /// the text. Measured on screen, not chosen.
+    static let caretHalfWidth: CGFloat = 1
+
     // MARK: - Separator
 
     /// "Separator is a 1 pt hairline at 5.5 % opacity, inset 34 pt from the left so it

@@ -123,9 +123,16 @@ enum OffScreen {
 
     /// A display link on the screen's frames, for a test that waits for frames to be drawn:
     /// a window off every screen has no display of its own, so a link one of its views makes
-    /// never fires, while the window still lays out and draws itself.
+    /// never fires, while the window still lays out and draws itself. A sleeping display
+    /// draws no frames either, so a link on it never fires and the wait times out with no
+    /// word of why: that is said here instead.
     static func displayLink(target: Any, selector: Selector) throws -> CADisplayLink {
-        try XCTUnwrap(NSScreen.screens.first, "a display to count frames by").displayLink(target: target, selector: selector)
+        let screen = try XCTUnwrap(NSScreen.screens.first, "a display to count frames by")
+        if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+           CGDisplayIsAsleep(number) != 0 {
+            XCTFail("the display is asleep, so it draws no frames to count: keep it awake for the run, as CI does with caffeinate -dimsu")
+        }
+        return screen.displayLink(target: target, selector: selector)
     }
 
     // MARK: Evidence that needs a screen

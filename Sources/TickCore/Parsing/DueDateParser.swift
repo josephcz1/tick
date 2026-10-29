@@ -16,6 +16,9 @@ import Foundation
 /// - A bare hour in `1...7` with no meridiem means the evening, because nobody schedules
 ///   "at 6" for 6am.
 ///
+/// The same phrase may open the line instead, `today call mom`, when the end of it names
+/// nothing; the start is held to more than the end is (see ``leadingMatch(in:now:)``).
+///
 /// If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trailing
 /// half of the string. It is looser and far slower, so it never goes first, and its
 /// result is only accepted when the matched text carries an explicit four-digit year.
@@ -74,6 +77,9 @@ public struct DueDateParser: Sendable {
         guard !fallbackTitle.isEmpty else { return DueDateParse(title: "") }
 
         let tokens = Tokenizer.trailingTokens(in: input, limit: Self.maximumPhraseTokens + 1)
+        // A line that is one phrase from end to end, `friday noon`, is a title: the start of
+        // it is not then a day for the rest of it.
+        var isOnePhrase = false
         if let match = scan(tokens: tokens, now: now) {
             let prefix = tokens.prefix { $0.range.lowerBound < match.range.lowerBound }
             if tokens.count == Self.maximumPhraseTokens + 1,
@@ -85,9 +91,13 @@ public struct DueDateParser: Sendable {
                 return DueDateParse(title: fallbackTitle)
             }
             if let parse = titled(input, match) { return parse }
+            isOnePhrase = trimTitle(String(input[..<match.range.lowerBound])).isEmpty
         }
         if let match = detect(in: input, from: trailingHalfIndex(of: input), anchoredToStart: false, now: now),
            let parse = titled(input, withLeadingPreposition(match, in: input, now: now)) {
+            return parse
+        }
+        if !isOnePhrase, let match = leadingMatch(in: input, now: now), let parse = titled(input, match, leading: true) {
             return parse
         }
         return DueDateParse(title: fallbackTitle)
@@ -167,6 +177,81 @@ public struct DueDateParser: Sendable {
             return Match(range: range, date: phrase.date, hasTime: phrase.hasTime, isDeadline: phrase.isDeadline)
         }
         return nil
+    }
+
+    /// A phrase at the start of the line, for a capture that says when before what:
+    /// `today call mom`, `tomorrow at 6 call mom`, `by friday essay`. Longest match wins,
+    /// and the title is what follows it.
+    ///
+    /// Only tried when the end of the line names nothing, and held to more than a phrase at
+    /// the end is, because a title starts with ordinary words far more often than it ends
+    /// with them (``opensALine(_:)``). The phrase must stand apart from the title, by a
+    /// space or by `,` `;` `:` `-` and a space, so `today's list` and `10:30-11 standup`
+    /// stay whole. A phrase followed by `night` is a name, as in `friday night lights`.
+    private func leadingMatch(in input: String, now: Date) -> Match? {
+        let tokens = Tokenizer.leadingTokens(in: input, limit: Self.maximumPhraseTokens + 1)
+        guard let first = tokens.first, opensALine(tokens, in: input) else { return nil }
+        for end in stride(from: min(tokens.count - 1, Self.maximumPhraseTokens), through: 1, by: -1) {
+            // `tomorrow at the gym` is tomorrow, not tomorrow at a time still being typed.
+            guard !isPreposition(tokens[end - 1]), tokens[end].word != "night",
+                  standsApart(input, from: tokens[end - 1].range.upperBound),
+                  let phrase = matchPhrase(Array(tokens[..<end]), from: 0, now: now) else { continue }
+            return Match(range: first.range.lowerBound..<tokens[end - 1].range.upperBound,
+                         date: phrase.date, hasTime: phrase.hasTime, isDeadline: phrase.isDeadline)
+        }
+        return nil
+    }
+
+    /// Whether the line starts the way a date does rather than the way a title might.
+    ///
+    /// A preposition says a date follows, and so do `today`, `tonight`, `tomorrow`, `tmr`,
+    /// `tmrw`, a weekday spelled out, `next` and `this`, a month (which the grammar still
+    /// holds to a day after it), `in` (an offset) and a number that reads as a day or a time
+    /// (``numberOpensAPhrase(_:at:in:allowingSlash:)``). What is left out is what a title
+    /// opens with: `tom` and `tod` (names), `sat`, `sun` and `wed` (`sat exam prep`), `noon`
+    /// and `midnight` (`midnight snack`), slashes (`1/2 cup flour`), `5 a day`, `1:1 with sam`
+    /// and a bare number after a preposition (`before 5 things`).
+    private func opensALine(_ tokens: [Token], in input: String) -> Bool {
+        guard let first = tokens.first else { return false }
+        if isPreposition(first) {
+            // `before 5 things`, `due 2 reviews`: a number after it must still read as a day
+            // or a time, though a slash may then say a day, as in `on 23/9`.
+            guard tokens.count > 1, tokens[1].integer != nil else { return true }
+            return numberOpensAPhrase(tokens, at: 1, in: input, allowingSlash: true)
+        }
+        if let word = first.word {
+            // A weekday spelled out ends in `day`; its abbreviations are what titles open with.
+            return ["today", "tonight", "tomorrow", "tmr", "tmrw", "next", "this", "in"].contains(word)
+                || (Self.weekday(for: word) != nil && word.hasSuffix("day"))
+                || Self.month(for: word) != nil
+        }
+        return numberOpensAPhrase(tokens, at: 0, in: input, allowingSlash: false)
+    }
+
+    /// Whether the number at `index` reads as a day or a time at the start of a line: a
+    /// month, an ordinal, `am` or `pm` follows it, or a colon and two digits, or with
+    /// `allowingSlash` a slash.
+    private func numberOpensAPhrase(_ tokens: [Token], at index: Int, in input: String, allowingSlash: Bool) -> Bool {
+        guard tokens[index].integer != nil, index + 1 < tokens.count else { return false }
+        let next = tokens[index + 1]
+        if next.symbol == ":" {
+            guard index + 2 < tokens.count, tokens[index + 2].integer != nil else { return false }
+            return input[tokens[index + 2].range].count == 2
+        }
+        if next.symbol == "/" { return allowingSlash }
+        guard let word = next.word else { return false }
+        return Self.month(for: word) != nil || Self.isOrdinalSuffix(word) || word == "am" || word == "pm"
+    }
+
+    /// Whether the text after `index` sets a leading phrase apart from its title: a space,
+    /// or a `,` `;` `:` or `-` and then a space.
+    private func standsApart(_ input: String, from index: String.Index) -> Bool {
+        guard index < input.endIndex else { return false }
+        let next = input[index]
+        if next.isWhitespace { return true }
+        guard Self.titleTrailers.contains(next) else { return false }
+        let after = input.index(after: index)
+        return after < input.endIndex && input[after].isWhitespace
     }
 
     /// `PREP? DATE PREP? TIME?` or `PREP? TIME`, consuming every token from `start`. The
@@ -663,8 +748,12 @@ public struct DueDateParser: Sendable {
 
     // MARK: - Title
 
-    private func titled(_ input: String, _ match: Match) -> DueDateParse? {
-        let title = trimTitle(String(input[input.startIndex..<match.range.lowerBound]))
+    /// The parse of `input` with `match` taken out of it: the title is what comes before a
+    /// phrase at the end, or with `leading`, what follows a phrase at the start.
+    private func titled(_ input: String, _ match: Match, leading: Bool = false) -> DueDateParse? {
+        let title = leading
+            ? trimTitle(String(input[match.range.upperBound...]), leading: true)
+            : trimTitle(String(input[input.startIndex..<match.range.lowerBound]))
         // Removing the phrase would leave nothing, so the phrase *is* the title.
         guard !title.isEmpty else { return nil }
         guard !Tags.occurrences(in: input).contains(where: { $0.range.overlaps(match.range) }) else { return nil }
@@ -687,10 +776,12 @@ public struct DueDateParser: Sendable {
         return widened
     }
 
-    private func trimTitle(_ text: String) -> String {
+    /// `text` without the spaces and the `,` `;` `:` `-` that kept it from its phrase: at its
+    /// end, or with `leading` at its start, as in `today: call mom`.
+    private func trimTitle(_ text: String, leading: Bool = false) -> String {
         var title = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        while let last = title.last, Self.titleTrailers.contains(last) {
-            title.removeLast()
+        while let edge = leading ? title.first : title.last, Self.titleTrailers.contains(edge) {
+            if leading { title.removeFirst() } else { title.removeLast() }
             title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return title

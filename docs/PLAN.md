@@ -326,7 +326,7 @@ It is expected to run approximately never.
 
 ## The parser
 
-A hand-written scanner over the trailing tokens of the input.
+A hand-written scanner over the trailing tokens of the input, and failing them the leading ones.
 No `NSRegularExpression` anywhere.
 It runs on every keystroke and must parse a 300-character worst case in under 4 ms.
 
@@ -343,7 +343,7 @@ An inline edit that names a deadline sets it and leaves the day to do it as it w
 | Typed | Result, with `now` on Tuesday 22 September 2026 |
 |---|---|
 | `call mom` | no date: the Inbox |
-| `call mom today` | do today |
+| `call mom today`, `today call mom` | do today |
 | `call mom tomorrow`, `call mom thursday`, `call mom next week` | do Wed 23, Thu 24, Mon 28 September |
 | `essay by friday`, `essay due friday` | deadline Fri 25 September |
 | `essay by tomorrow` | deadline Wed 23 September |
@@ -367,6 +367,15 @@ Capture accepts scanner matches within the last 6 tokens, with bounded extra loo
 
 If the scanner finds nothing, `NSDataDetector` gets exactly one pass at the trailing half of the string.
 It is looser and far slower, so it never goes first. Only a trailing match containing an explicit four-digit year is accepted, keeping relative dates independent of the detector's wall clock.
+
+When the end of the line names nothing, the same phrase may open it instead: `today call mom` is `call mom` today, as `call mom today` is, and `tomorrow at 6 call mom` is `call mom` at 6 PM tomorrow.
+The longest phrase from the first word wins, and the title is what follows it.
+A title opens with ordinary words far more often than it ends with them, so the start is held to more.
+It must open with a preposition, `today`, `tonight`, `tomorrow`, `tmr`, `tmrw`, a weekday spelled out, `next`, `this`, a month, `in`, or a number that a month, an ordinal, `am`, `pm`, or a colon and two digits follow.
+A number right after an opening preposition is held to the same, though a slash may follow it there (`on 23/9 dentist`).
+So `tom will call`, `sat exam prep`, `midnight snack`, `1/2 cup flour`, `5 a day`, `1:1 with sam` and `before 5 things` stay whole.
+The phrase must stand apart from the title, by a space or by `,` `;` `:` `-` and a space, so `today's list` and `10:30-11 standup` stay whole, and a phrase followed by `night` is a name, as in `friday night lights`.
+The end of the line wins when both ends name a day, and a line that is one phrase from end to end is still a title.
 
 The bias is always toward NOT matching.
 A task landing on the wrong day is a five-second fix; a silently butchered title is a lost thought.
@@ -632,7 +641,7 @@ They are the only way a session starts running, and the only way the session thi
 The timer never stops by itself, unless it is a countdown reaching zero: not on sleep, idle, a new day, or after any time at all.
 Its sessions keep the time that really passed when the Mac's clock is set.
 `TickClock.uptime` reads `CLOCK_MONOTONIC`, which counts the time the Mac sleeps and which setting the time never moves, and the store compares it with the wall clock before every timer action, before the menu bar shows the time, and whenever the day roll is asked for, which the app does when the clock, the timezone or the day changes and when the Mac wakes.
-`CLOCK_MONOTONIC` keeps the wall clock's corrected rate, so the clock being kept in time never reads as it being set.
+`CLOCK_MONOTONIC` is the wall clock less the time the Mac started (`kern.boottime`, which setting the clock moves too), so it carries every correction made to the wall clock and the clock being kept in time never reads as it being set.
 When the two disagree by 2 seconds or more, the clock was set, and the running session's start moves by as much as the clock did, so the length shown, and kept when it ends, is the time that passed.
 The move is no undo step, and it is not sent on its own, since a clock being set is no decision of the user's: sent alone, it would carry the session's interval as this Mac last saw it, running, under a new stamp, and bring back running a session the other Mac had just given an end that this Mac had not heard of yet.
 It is saved in the row, so a relaunch keeps it, and the session's next start and end this Mac sends, its Stop or an edit of its times, carry it; until then the other Mac shows the start it last heard.

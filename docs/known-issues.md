@@ -74,7 +74,64 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
   This build refuses such a database at launch and writes nothing to it: the window says `Task storage is unavailable` and why, and editing is disabled.
   `Tick Preview.app` must therefore be reseeded with `--seed --fresh` before this build opens it, as [One Clock](plans/2026-10-22-one-clock.md) slice 5 does, and an earlier preview's format 3 lines naming `kind` stop this build reading them.
 
+## Console warnings left alone
+
+Found by the stress test of `Tick Preview.app` on 2026-10-27, and left alone on purpose.
+
+- The first time the class picker opens, AppKit logs one warning that `layoutSubtreeIfNeeded` was called while its popover was resizing to fit its list.
+  It comes from AppKit's own sizing of the popover, not from Tick's code, and the picker draws and takes its keys correctly, so it is harmless.
+- A synthetic burst of 80 keys logs CoreFoundation's warning that notifications are being posted too fast.
+  Each key posts about 190 AppKit notifications, the same however long the list is, so the warning measures the burst's speed rather than Tick doing more work per key, and real typing is far slower.
+
 ## Fixed
+
+### Return on a row opened its title with nothing holding the keyboard
+
+Found by driving `Tick Preview.app` with real key presses on 2026-10-25.
+`Return` on a selected row showed its title for editing, but the field never took the keyboard: typing, `Return` and `Esc` all went nowhere until a click or a menu key moved the focus.
+The list wrote `false` to its `@FocusState` as the edit began, and SwiftUI carried that out after the title field had taken the keyboard, taking it back off the field.
+Fixed in `RootView.swift`: the list only ever claims the keyboard, and a field that comes up takes it by itself, as the subtask add row already did.
+Covered by `RootKeyboardTests.testReturnOnARowHandsTheKeyboardToItsTitle`, which presses the keys in the window's real contents and fails without the fix.
+
+### The class picker drew `Find a class` behind what was typed
+
+The find field took the keyboard as it joined the popover's window, before the popover was presented; presenting it ended that edit without removing its field editor, and the next claim added a second editor over the first, which kept drawing the placeholder.
+Fixed in `CaptureField.swift`: a field in a window not yet on screen claims the keyboard on the next turn, whether it joined the window or was updated in it.
+Covered by `StudyClockTests.testThePickersFindFieldDrawsOnlyWhatIsTyped`, which fails without the fix.
+
+### Every tick in a scrolled list logged "Modifying state during view update"
+
+When a tick shortened a list scrolled to its end, AppKit moved the clip view inside SwiftUI's layout, and the scroll observer cleared the hovered row from there; SwiftUI logged a runtime fault on every such tick.
+Fixed in `TaskListView.swift`: the list hears of a scroll on the next turn, once per burst (`ListScrollControllerTests`).
+
+### Undoing ticks could push the selected row out of view
+
+Rows coming back above the selected row pushed it below the visible part of the list, where `Space` would tick off a row nobody could see.
+The list now keeps the selection in view when ticked rows come back, if it was in view before (`TickAwayTests.testRowsComingBackAboveTheSelectionKeepItInView`).
+A list scrolled away from its selection stays where it is, as when the other Mac undoes its ticks (`testRowsComingBackLeaveTheListWhereItWasScrolledTo`).
+
+### A long title being edited ran up to the checkbox and the badge
+
+A title too long for its row scrolls as it is edited, and the text field scrolled it in a box 4 pt wider than the title's place at each end, so the text came within 3 pt of the checkbox and 2 pt of the badge.
+Fixed in `TaskRowView.swift` and `SubtaskRowView.swift`: the field ends 4 pt short of the title's place and is clipped to it, so the text scrolls only where the title is drawn and the caret at its end stays in view.
+The clip reaches half a caret (1 pt) past the place each way, since macOS draws the caret 2 pt wide centred on the gap between letters; measured on screen, a caret before the first letter was otherwise cut to half its width.
+Covered by `DoubleClickEditTests.testATitleBeingEditedStaysInTheTitlesPlace`, which fails without the fix.
+
+### Every key after closing the date popover or the notes box went nowhere
+
+Found by driving `Tick Preview.app` with real key presses on 2026-10-27.
+After `Esc` closed the date popover (`D`) or the notes box (`Cmd-I`), the arrows, `D` and every other list key did nothing, and switching lists did not bring them back; only a click did.
+The popover had the keyboard while open and nothing gave it back, since the focus machine never left browsing.
+Fixed in `AppCommands.swift` and `RootView.swift`: closing either asks the list to take the keyboard back, as the class picker already did, and the list lets go and takes it again on the next turn, because the notes box takes the keyboard without SwiftUI hearing of it.
+Covered by `RootKeyboardTests.testEscInTheDatePopoverGivesTheListTheKeyboard` and `testEscInTheNotesBoxGivesTheListTheKeyboard`, which fail without the fix.
+
+### A long line typed fast into the capture bar hid its own end
+
+Found by driving `Tick Preview.app` with real key presses on 2026-10-27.
+A fast burst of keys changes the capture chip over and over, and each change narrows the field; AppKit cut the text being typed back to the field's width at every change and let it out again only at the next key.
+After the last key the end of the line and the caret were hidden behind the chip, though nothing typed was lost.
+Fixed in `CaptureField.swift`: the field refits its text and scrolls to the caret whenever it changes width while being typed in.
+Covered by `CaptureFocusHandoffTests.testALongLineKeepsItsEndInViewAsTheFieldNarrows`, which fails without the fix.
 
 ### Typing from the list lost the first letter
 

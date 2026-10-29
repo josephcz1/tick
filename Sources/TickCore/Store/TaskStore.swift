@@ -1314,6 +1314,7 @@ public final class TaskStore {
         for task in upserts {
             if let index = position[task.id] {
                 noteCompletion(from: next[index], to: task)
+                noteCreation(from: next[index], to: task)
                 next[index] = task
             } else {
                 position[task.id] = next.count
@@ -1346,12 +1347,22 @@ public final class TaskStore {
     public func upsert(_ task: Task) {
         if let index = tasks.firstIndex(where: { $0.id == task.id }) {
             noteCompletion(from: tasks[index], to: task)
+            noteCreation(from: tasks[index], to: task)
             tasks[index] = task
         } else {
             tasks.append(task)
         }
         indexTags(of: [task])
         colorTags(of: [task])
+    }
+
+    /// Forget ``tagSpellings()`` when a row in memory changes the moment it was made, as a
+    /// sync op can with the title left as it was: the newest task's way of writing a tag
+    /// wins, so which task is newest is as much a part of the answer as the titles
+    /// ``tagIndex`` watches.
+    private func noteCreation(from before: Task, to after: Task) {
+        guard before.createdAt != after.createdAt else { return }
+        spellingCache = nil
     }
 
     /// Bump ``tickedOffRevision`` or ``reopenedRevision`` when a row in memory changes from

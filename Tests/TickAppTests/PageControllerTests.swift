@@ -116,6 +116,24 @@ final class PageControllerTests: XCTestCase {
         XCTAssertEqual(store.tasks.first?.title, "math pset #school")
     }
 
+    /// `Return` on the name Rename opens with, unchanged, leaves a page with no name of its
+    /// own without one, so writing its tag a new way still renames it.
+    func testRenameLeftUnchangedKeepsThePageFollowingHowTasksWriteItsTag() {
+        let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
+        let store = controller.store
+        controller.perform(.show(.page("school")))
+        controller.perform(.renamePage)
+        XCTAssertEqual(controller.pageNameDraft, "school")
+        controller.commitPageName()
+        XCTAssertNil(controller.pageNaming)
+        XCTAssertNil(store.page("school")?.title)
+
+        var later = AppFixtures.task("office hours #School")
+        later.createdAt = later.createdAt.addingTimeInterval(60)
+        store.upsert(later)
+        XCTAssertEqual(store.pageName("school"), "School")
+    }
+
     func testThePageMenuIsOnlyForAPage() {
         let controller = makeController(tasks: [AppFixtures.task("math pset #school")])
         XCTAssertFalse(controller.canPerform(.renamePage))

@@ -245,6 +245,41 @@ final class PagesTests: XCTestCase {
         XCTAssertEqual(store.pageName("essay"), "essay", "a tag no task carries shows as stored")
     }
 
+    /// Rename opens on the name the page shows, so a page with no name of its own, renamed to
+    /// that name, is given none: it goes on being called the tag as the newest task writes
+    /// it.
+    func testRenamingAPageToTheNameItAlreadyShowsLeavesItFollowingTheTasks() {
+        let store = store([Fixtures.task(title: "stats pset #hw", createdAt: Fixtures.date(2026, 9, 20))])
+        store.renamePage("hw", to: " hw ")
+        XCTAssertNil(store.page("hw"), "no record made, so no name of its own")
+
+        store.upsert(Fixtures.task(title: "essay #HW", createdAt: Fixtures.date(2026, 9, 21)))
+        XCTAssertEqual(store.pageName("hw"), "HW", "still written the newest task's way")
+
+        store.renamePage("hw", to: "Homework")
+        store.renamePage("hw", to: "HW")
+        XCTAssertEqual(store.page("hw")?.title, "HW", "a page with a name of its own is renamed to what is typed")
+    }
+
+    /// Which task is newest can change with no title changing, when the other Mac's
+    /// record of when a task was made wins: the page's name follows it.
+    func testAPageNameFollowsATaskWhoseCreationDateAloneChanges() {
+        let older = Fixtures.task(title: "budget #sbp", createdAt: Fixtures.date(2026, 9, 20))
+        let newer = Fixtures.task(title: "funding #SBP", createdAt: Fixtures.date(2026, 9, 21))
+        let store = store([older, newer])
+        XCTAssertEqual(store.pageName("sbp"), "SBP")
+
+        var moved = older
+        moved.createdAt = Fixtures.date(2026, 9, 22)
+        store.upsert(moved)
+        XCTAssertEqual(store.pageName("sbp"), "sbp", "one row upserted")
+
+        var back = moved
+        back.createdAt = Fixtures.date(2026, 9, 19)
+        store.applyRows(upserting: [back], removing: [])
+        XCTAssertEqual(store.pageName("sbp"), "SBP", "a batch from the other Mac")
+    }
+
     // MARK: - History
 
     func testAPageKeepsItsWholeHistoryAcrossARelaunchWhileUntaggedHistoryIsTrimmed() async throws {

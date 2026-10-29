@@ -507,8 +507,8 @@ final class DueDateParserTests: XCTestCase {
             Row(long + "by friday 3pm", (long + "by friday 3pm").replacingOccurrences(of: "by friday 3pm", with: "").trimmingCharacters(in: .whitespaces), at(9, 25, 15), time: true, deadline: true),
             Row(long + "on friday 3pm", (long + "on friday 3pm").replacingOccurrences(of: "on friday 3pm", with: "").trimmingCharacters(in: .whitespaces), at(9, 25, 15), time: true),
         ])
-        // A date buried further back than six tokens is left alone.
-        check([Row(none: "friday 3pm is when alpha beta gamma delta epsilon zeta happens")])
+        // A date buried further back than six tokens, and not at the start, is left alone.
+        check([Row(none: "so friday 3pm is when alpha beta gamma delta epsilon zeta happens")])
     }
 
     // MARK: - What the words mean
@@ -531,6 +531,90 @@ final class DueDateParserTests: XCTestCase {
         let none = parser.parse("call mom", now: Fixtures.now)
         XCTAssertNil(none.dueAt)
         XCTAssertNil(none.deadline, "no date words means no deadline either")
+    }
+
+    /// The same words at the start of the line say the same: `today do this` is `do this`
+    /// today, as `do this today` is. A title opens with ordinary words more often than it
+    /// ends with them, so the start is held to more, and what it leaves alone is locked
+    /// here too.
+    func testAPhraseAtTheStartNamesTheSameDay() {
+        check([
+            Row("today do this this this", "do this this this", day(9, 22)),
+            Row("Today call mom", "call mom", day(9, 22)),
+            Row("tomorrow call mom", "call mom", day(9, 23)),
+            Row("tmrw call mom", "call mom", day(9, 23)),
+            Row("tonight water the plants", "water the plants", at(9, 22, 20), time: true),
+            Row("thursday call mom", "call mom", day(9, 24)),
+            Row("next thu renew passport", "renew passport", day(10, 1)),
+            Row("this weekend clean the garage", "clean the garage", day(9, 26)),
+            Row("next week call mom", "call mom", day(9, 28)),
+            Row("oct 15 taxes", "taxes", day(10, 15)),
+            Row("15 oct taxes", "taxes", day(10, 15)),
+            Row("in 2 days standup", "standup", day(9, 24)),
+            Row("on 23/9 dentist", "dentist", day(9, 23)),
+            Row("at noon review", "review", at(9, 22, 12), time: true),
+            Row("at 6pm call mom", "call mom", at(9, 22, 18), time: true),
+            Row("at 6:30 call mom", "call mom", at(9, 22, 18, 30), time: true),
+            Row("5pm call mom", "call mom", at(9, 22, 17), time: true),
+            Row("10:30 standup", "standup", at(9, 22, 10, 30), time: true),
+            Row("this evening call mom", "call mom", at(9, 22, 19), time: true),
+            // Longest match wins, a time and all.
+            Row("tomorrow at 6 call mom", "call mom", at(9, 23, 18), time: true),
+            Row("friday 3pm review the deck", "review the deck", at(9, 25, 15), time: true),
+            Row("monday morning standup", "standup", at(9, 28, 9), time: true),
+            // A deadline reads the same at either end.
+            Row("by friday essay", "essay", day(9, 25), deadline: true),
+            Row("due friday 3pm ship the deck", "ship the deck", at(9, 25, 15), time: true, deadline: true),
+            Row("before thursday essay", "essay", day(9, 23), deadline: true),
+            // What sets the phrase apart from the title is not the title.
+            Row("today: call mom", "call mom", day(9, 22)),
+            Row("today, call mom", "call mom", day(9, 22)),
+            Row("today - call mom", "call mom", day(9, 22)),
+            // A preposition the title goes on with is the title's, not a time's.
+            Row("tomorrow at the gym do pushups", "at the gym do pushups", day(9, 23)),
+            Row("today read chapter 5", "read chapter 5", day(9, 22)),
+            Row("today 5 things to do", "5 things to do", day(9, 22)),
+            // Tags at the end still step aside.
+            Row("today do this #school", "do this #school", day(9, 22)),
+            // The end of the line still wins when both name a day.
+            Row("today call mom tomorrow", "today call mom", day(9, 23)),
+        ])
+        check([
+            Row(none: "tom will call"),
+            Row(none: "tod is coming over"),
+            Row(none: "sat exam prep"),
+            Row(none: "sun protection"),
+            Row(none: "wed planning"),
+            Row(none: "mon dieu cafe"),
+            Row(none: "friday night lights review"),
+            Row(none: "may the force be with you"),
+            Row(none: "march on washington"),
+            Row(none: "this week in review"),
+            Row(none: "next steps"),
+            Row(none: "noon run"),
+            Row(none: "midnight snack"),
+            Row(none: "morning run"),
+            Row(none: "1/2 cup flour"),
+            Row(none: "5 a day fruit"),
+            Row(none: "1:1 with sam"),
+            Row(none: "3 things to do"),
+            Row(none: "2nd floor meeting"),
+            // A bare number after a preposition is a count at the start, not a time.
+            Row(none: "at 6 call mom"),
+            Row(none: "before 5 things"),
+            Row(none: "on 3 projects"),
+            Row(none: "today's list"),
+            Row(none: "tomorrowland tickets"),
+            Row(none: "10:30-11 standup"),
+            Row(none: "in a bit call mom"),
+            Row(none: "at the office print"),
+            Row(none: "#today call mom"),
+            Row(none: "today"),
+            Row(none: "today:"),
+            // One phrase from end to end is a title, as at the end of the line.
+            Row(none: "friday noon"),
+            Row(none: "tomorrow at 6"),
+        ])
     }
 
     /// `before` names the last day before the one it says, for every form a day takes,
@@ -770,12 +854,14 @@ final class DueDateParserTests: XCTestCase {
             if let range = parse.matchedRange {
                 XCTAssertTrue(input.indices.contains(range.lowerBound), "[\(input)]")
                 XCTAssertFalse(String(input[range]).isEmpty, "[\(input)]")
-                // The phrase is always a trailing one: only whitespace and punctuation
-                // may follow it.
+                // The phrase is always at one end of the line: only whitespace and
+                // punctuation may follow it, or only whitespace come before it.
                 let tail = input[range.upperBound...]
+                let head = input[..<range.lowerBound]
                 XCTAssertTrue(
-                    tail.allSatisfy { $0.isWhitespace || $0.isPunctuation || $0.isSymbol },
-                    "[\(input)] left [\(tail)] after the phrase"
+                    tail.allSatisfy { $0.isWhitespace || $0.isPunctuation || $0.isSymbol }
+                        || head.allSatisfy(\.isWhitespace),
+                    "[\(input)] left [\(head)] before the phrase and [\(tail)] after it"
                 )
             }
             if !parse.hasTime {

@@ -847,7 +847,7 @@ final class NativeEvidenceTests: XCTestCase {
         }
 
         let shown = try await frames("01-today-sidebar", sidebar: true)
-        for text in ["Today", "Inbox", "Study", "Pages", "Japan trip", "Reading", "School", "New Page", "renew passport",
+        for text in ["Today", "Inbox", "Study", "Pages", "japan trip", "reading", "school", "New Page", "renew passport",
                      "math pset 5"] {
             XCTAssertTrue(shown.contains(text), "\(text) is on screen: \(shown)")
         }
@@ -1647,7 +1647,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertTrue(month.contains(StudyClass.of(largest.pageTag, pages: store.takenPageTags, in: store).name), month)
         controller.studyRange = .allTime
         let allTime = try await frames("11-narrowest-all-time")
-        XCTAssertTrue(allTime.contains("Econ"), "a class whose page is gone keeps its name: \(allTime)")
+        XCTAssertTrue(allTime.contains("econ"), "a class whose page is gone keeps its tag as stored: \(allTime)")
         controller.studyRange = .week
         controller.toggleStudyDetails()
 
@@ -3584,6 +3584,107 @@ final class NativeEvidenceTests: XCTestCase {
         """.write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// A page made from a tag is called the tag as the tasks write it, never capitalised for
+    /// it, in the sidebar, the page header and the capture field's placeholder: `#hw` is "hw",
+    /// and `#SBP` on the newest of two tasks makes the page "SBP". The capture chip names the
+    /// page as the field writes the tag, and a name given with Rename wins over both.
+    func testAPageIsCalledItsTagAsTheTasksWriteIt() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("page-names-as-typed")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        func task(_ title: String, made day: Int, sortKey: Double) -> TickTask {
+            var task = AppFixtures.task(title, sortKey: sortKey)
+            task.createdAt = AppFixtures.date(2026, 9, day)
+            return task
+        }
+        let (store, undo) = AppFixtures.store(tasks: [
+            task("stats pset #hw", made: 18, sortKey: 1000),
+            task("budget sheet #sbp", made: 19, sortKey: 2000),
+            task("funding call #SBP", made: 20, sortKey: 3000),
+            task("visa forms #Japan-Trip", made: 20, sortKey: 4000),
+        ])
+        _ = undo
+        let controller = AppController(store: store)
+        controller.perform(.show(.page("sbp")))
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frames(_ name: String) async throws -> String {
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
+            window.appearance = NSAppearance(named: .darkAqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: true, sidebar: true)
+            await settle(host)
+            try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+            window.appearance = NSAppearance(named: .aqua)
+            host.rootView = EvidenceSurface(controller: controller, sidebar: true)
+            await settle(host)
+            return try recognizedText(light)
+        }
+        // Each line OCR reads, without the colour dot or icon it reads in front of a name.
+        func lines(_ text: String) -> Set<String> {
+            Set(text.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet.alphanumerics.inverted) })
+        }
+        var report: [String] = []
+
+        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["hw", "Japan Trip", "SBP"])
+        let page = try await frames("01-page-sbp")
+        report.append("01-page-sbp: sidebar \(store.sidebarPages().map(\.displayName))\nOCR:\n\(page)")
+        for text in ["hw", "Japan Trip", "SBP", "Add to SBP", "budget sheet", "funding call"] {
+            XCTAssertTrue(lines(page).contains(text), "\(text) is on screen: \(page)")
+        }
+        for text in ["Hw", "Sbp"] {
+            XCTAssertFalse(lines(page).contains(text), "never capitalised for it: \(text) is not on screen: \(page)")
+        }
+
+        // Typed into the Inbox with the tag written a new way, the chip names the page that
+        // way, since the new task will be the newest to write it.
+        controller.perform(.show(.inbox))
+        await settle(host)
+        controller.perform(.focusCapture)
+        await settle(host)
+        let field = try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+            .first { $0.placeholderString == "Add a task…" })
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("pitch deck #Sbp", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await settle(host)
+        let chip = controller.captureChipText(for: controller.capturePreview)
+        XCTAssertEqual(chip, "Sbp")
+        let typing = try await frames("02-inbox-typing-Sbp")
+        report.append("02-inbox-typing-Sbp: chip \(chip)\nOCR:\n\(typing)")
+        XCTAssertTrue(lines(typing).contains("SBP"), "the page keeps its name until the task is added: \(typing)")
+        XCTAssertTrue(controller.handle(KeyChord(.return)))
+        controller.perform(.clearCaptureAndBrowse)
+        await settle(host)
+        let added = try await frames("03-inbox-after-adding")
+        report.append("03-inbox-after-adding: sidebar \(store.sidebarPages().map(\.displayName))\nOCR:\n\(added)")
+        XCTAssertEqual(store.pageName("sbp"), "Sbp", "the newest task's way wins")
+        XCTAssertTrue(lines(added).contains("Sbp"), "written a new way, the page is renamed: \(added)")
+
+        // A name of its own wins over how any task writes the tag.
+        store.renamePage("hw", to: "Homework")
+        controller.perform(.show(.page("hw")))
+        await settle(host)
+        let renamed = try await frames("04-page-renamed")
+        report.append("04-page-renamed: sidebar \(store.sidebarPages().map(\.displayName))\nOCR:\n\(renamed)")
+        XCTAssertTrue(renamed.contains("Homework"), renamed)
+        XCTAssertTrue(renamed.contains("Add to Homework"), renamed)
+        XCTAssertFalse(lines(renamed).contains("hw"), "the tag's spelling gives way to the page's name: \(renamed)")
+        try report.joined(separator: "\n\n").write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// The capture chip at the 420 pt minimum window inside a page with a long name and
     /// with a long title typed: the chip stops at its share of the line, the page name ends
     /// in `…` while the deadline stays whole, and the field keeps the larger part to type
@@ -4012,7 +4113,7 @@ final class NativeEvidenceTests: XCTestCase {
         XCTAssertEqual(button.title, "")
         try await menu("1-idle", of: timer, expect: ["Start Chemistry", "45 min", "Start", "Open Study"])
         try await menu("2-start", of: timer, submenu: "Start",
-                       expect: ["Chemistry", "Math", "World History", "Art", "Introduction", "Science", "Japan trip", "No class"])
+                       expect: ["Chemistry", "math", "World History", "art", "Introduction", "Science", "japan trip", "No class"])
 
         store.startTimer(page: "history")
         advance(42)

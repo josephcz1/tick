@@ -121,7 +121,7 @@ struct RootContent: View {
 
     private var deleteQuestion: String {
         guard let tag = controller.pageToDelete else { return "" }
-        return "Delete “\(Page.displayName(title: store.page(tag)?.title, tag: tag))”?"
+        return "Delete “\(store.pageName(tag))”?"
     }
 
     /// Names what goes: the tasks only this page holds, and the tag the others lose.

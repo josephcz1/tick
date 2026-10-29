@@ -107,7 +107,7 @@ final class PageControllerTests: XCTestCase {
         XCTAssertTrue(controller.canPerform(.renamePage))
         controller.perform(.renamePage)
         XCTAssertEqual(controller.pageNaming, .rename("school"))
-        XCTAssertEqual(controller.pageNameDraft, "School", "the name the page shows")
+        XCTAssertEqual(controller.pageNameDraft, "school", "the name the page shows")
 
         controller.pageNameDraft = "Fall semester"
         controller.commitPageName()
@@ -199,7 +199,7 @@ final class PageControllerTests: XCTestCase {
         controller.perform(.show(.page("school")))
         store.focus = .capturing
         controller.captureText = "office hours"
-        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "School")
+        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "school")
         XCTAssertTrue(controller.handle(KeyChord(.return)))
         let added = store.tasks.first { $0.title.hasPrefix("office hours") }
         XCTAssertEqual(added?.title, "office hours #school")

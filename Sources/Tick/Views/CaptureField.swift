@@ -184,7 +184,7 @@ struct CaptureBar: View {
     private var placeholder: String {
         switch controller.store.destination {
         case .inbox: return "Add a task…"
-        case .page(let tag): return "Add to \(Page.displayName(title: controller.store.page(tag)?.title, tag: tag))…"
+        case .page(let tag): return "Add to \(controller.store.pageName(tag))…"
         case .today, .study: return "What needs doing?"
         }
     }

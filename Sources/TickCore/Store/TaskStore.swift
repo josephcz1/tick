@@ -168,7 +168,8 @@ public final class TaskStore {
     /// every path that brings a tag in - capture, an edit, an undo, a load - colours it.
     public private(set) var tagColors: TagColors
 
-    /// Every task's tags by id, with the title they were read from.
+    /// Every task's tags by id, each also as the title first writes it, with the title they
+    /// were read from.
     ///
     /// The sidebar's pages and every narrowing by tag ask every row for its tags on every
     /// pass, and reading 5,000 titles character by character each time costs more than a
@@ -176,9 +177,13 @@ public final class TaskStore {
     /// The storage primitives are the only writers of ``tasks`` and keep this up to date
     /// as they do ``tagColors``, so a title is read once per change instead.
     @ObservationIgnored
-    private var tagIndex: [UUID: (title: String, tags: [String])] = [:] {
-        didSet { shownCache = nil }
+    private var tagIndex: [UUID: (title: String, tags: [String], spellings: [String])] = [:] {
+        didSet { shownCache = nil; spellingCache = nil }
     }
+
+    /// ``tagSpellings()``, until ``tagIndex`` next changes.
+    @ObservationIgnored
+    var spellingCache: [String: String]?
 
     public private(set) var sectionContext: Sectioning.DayContext {
         didSet { shownCache = nil }
@@ -567,6 +572,18 @@ public final class TaskStore {
     /// ``Task/tags``, from ``tagIndex``.
     func tags(of task: Task) -> [String] {
         tagIndex[task.id]?.tags ?? task.tags
+    }
+
+    /// `task`'s tags as its title first writes them, `PSet` for `#PSet`, in the order of
+    /// ``tags(of:)``, from ``tagIndex``.
+    func tagSpellings(of task: Task) -> [String] {
+        tagIndex[task.id]?.spellings ?? Self.spellings(in: task.title)
+    }
+
+    /// The distinct tags in `title`, each as it is first written.
+    private static func spellings(in title: String) -> [String] {
+        var seen: Set<String> = []
+        return Tags.occurrences(in: title).filter { seen.insert($0.name).inserted }.map(\.spelling)
     }
 
     /// Every open task that passes the filter, grouped by section and sorted within it.
@@ -1390,7 +1407,7 @@ public final class TaskStore {
         for task in changed where tagIndex[task.id]?.title != task.title {
             let tags = task.tags
             if tagIndex[task.id]?.tags != tags { tagsChanged = true }
-            tagIndex[task.id] = (task.title, tags)
+            tagIndex[task.id] = (task.title, tags, Self.spellings(in: task.title))
         }
         return tagsChanged
     }

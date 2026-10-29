@@ -76,7 +76,7 @@ final class PagesTests: XCTestCase {
         XCTAssertEqual(store.tasks.first?.title, "math pset #school", "membership is the tag, which stays")
         store.undo()
         XCTAssertNil(store.page("school"), "the first edit of a tag made its record; undo takes it away")
-        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["School"])
+        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["school"])
     }
 
     func testRenameSendsOnlyTheTitle() async throws {
@@ -217,9 +217,32 @@ final class PagesTests: XCTestCase {
         ])
         store.createPage(tag: "hobbies", title: "Hobbies")
         let pages = store.sidebarPages()
-        XCTAssertEqual(pages.map(\.displayName), ["Books", "Hobbies", "Reading"])
+        XCTAssertEqual(pages.map(\.displayName), ["books", "Hobbies", "reading"])
         XCTAssertEqual(pages.map(\.openCount), [1, 0, 2])
         XCTAssertEqual(pages.map(\.hasRecord), [false, true, false])
+    }
+
+    /// A page made from a tag is called the tag as the tasks write it, never capitalised for
+    /// it: `#hw` is "hw" and `#SBP` "SBP". When tasks write it differently, the newest
+    /// task's way wins, so writing it once a new way renames the page; a name of its own
+    /// wins over both.
+    func testAPageIsCalledItsTagAsTheTasksWriteIt() {
+        let store = store([
+            task("stats pset #hw"),
+            Fixtures.task(title: "budget #sbp", createdAt: Fixtures.date(2026, 9, 20)),
+            Fixtures.task(title: "funding #SBP", createdAt: Fixtures.date(2026, 9, 21)),
+            task("visa forms #Japan-Trip"),
+        ])
+        XCTAssertEqual(store.sidebarPages().map(\.displayName), ["hw", "Japan Trip", "SBP"])
+        XCTAssertEqual(store.pageName("hw"), "hw")
+        XCTAssertEqual(store.pageName("sbp"), "SBP", "the newest task's way")
+
+        store.upsert(Fixtures.task(title: "pitch #Sbp", createdAt: Fixtures.date(2026, 9, 22, 9)))
+        XCTAssertEqual(store.pageName("sbp"), "Sbp", "written a new way, the page is renamed")
+
+        store.renamePage("sbp", to: "Startup")
+        XCTAssertEqual(store.pageName("sbp"), "Startup", "a name of its own wins")
+        XCTAssertEqual(store.pageName("essay"), "essay", "a tag no task carries shows as stored")
     }
 
     // MARK: - History

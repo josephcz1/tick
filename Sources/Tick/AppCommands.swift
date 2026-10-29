@@ -1001,7 +1001,7 @@ final class AppController {
         isSidebarVisible = true
         switch naming {
         case .new: pageNameDraft = ""
-        case .rename(let tag): pageNameDraft = store.page(tag)?.title ?? Page.displayName(title: nil, tag: tag)
+        case .rename(let tag): pageNameDraft = store.pageName(tag)
         }
         pageNameRefusal = nil
         pageNaming = naming
@@ -1268,7 +1268,10 @@ final class AppController {
             guard day == nil else { return CaptureChip(place: nil, day: day) }
             return CaptureChip(place: store.destination == .inbox ? ListGroup.noDate.title : "Inbox", day: nil)
         }
-        let name = Page.displayName(title: store.page(tag)?.title, tag: tag)
+        // As the field writes the tag: once added, the task is the newest to write it, so
+        // that is what the page will be called.
+        let typed = Tags.occurrences(in: parse.title).first { $0.name == tag }?.spelling
+        let name = typed.map { Page.displayName(title: store.page(tag)?.title, tag: tag, spelling: $0) } ?? store.pageName(tag)
         guard store.destination.pageTag != nil, let day else {
             return day.map { CaptureChip(place: nil, day: $0) } ?? CaptureChip(place: name, day: nil)
         }

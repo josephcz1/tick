@@ -207,7 +207,7 @@ final class PageSyncTests: XCTestCase {
 
         let edits: [(String, () -> Void, (Page) -> Bool)] = [
             ("Rename Page", { store.renamePage("school", to: "Classes") }, { $0.title == "Classes" }),
-            ("Rename Page", { store.renamePage("school", to: nil) }, { $0.title == nil && $0.displayName == "School" }),
+            ("Rename Page", { store.renamePage("school", to: nil) }, { $0.title == nil && $0.displayName == "school" }),
         ]
         for (name, edit, holds) in edits {
             let before = try XCTUnwrap(store.page("school"))
@@ -267,10 +267,12 @@ final class PageSyncTests: XCTestCase {
     }
 
     func testTheDisplayNameComesFromTheTagUntilThePageIsNamed() {
-        XCTAssertEqual(Page.displayName(title: nil, tag: "japan-trip"), "Japan trip")
-        XCTAssertEqual(Page.displayName(title: nil, tag: "to_read"), "To read")
-        XCTAssertEqual(Page.displayName(title: "  ", tag: "school"), "School")
+        XCTAssertEqual(Page.displayName(title: nil, tag: "japan-trip"), "japan trip")
+        XCTAssertEqual(Page.displayName(title: nil, tag: "to_read"), "to read")
+        XCTAssertEqual(Page.displayName(title: "  ", tag: "school"), "school")
         XCTAssertEqual(Page.displayName(title: "Classes", tag: "school"), "Classes")
+        XCTAssertEqual(Page.displayName(title: nil, tag: "japan-trip", spelling: "Japan-Trip"), "Japan Trip")
+        XCTAssertEqual(Page.displayName(title: nil, tag: "sbp", spelling: "math"), "sbp", "another tag's spelling is ignored")
     }
 
     // MARK: - Two Macs

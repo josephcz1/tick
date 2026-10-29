@@ -284,7 +284,7 @@ final class TodayLensTests: XCTestCase {
         store.upsertPage(Page(tag: "school", title: "Classes", createdAt: Fixtures.now, updatedAt: Fixtures.now))
 
         let pages = store.sidebarPages()
-        XCTAssertEqual(pages.map(\.displayName), ["Archive", "Art zines", "Classes", "Japan trip"])
+        XCTAssertEqual(pages.map(\.displayName), ["archive", "Art zines", "Classes", "japan trip"])
         XCTAssertEqual(pages.map(\.openCount), [0, 0, 2, 1], "open tasks, steps left out")
         XCTAssertEqual(pages.map(\.hasRecord), [false, true, true, false])
     }

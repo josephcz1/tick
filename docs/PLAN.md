@@ -183,6 +183,10 @@ The page's tag is made from the name: lowercased, spaces as `-`, anything a tag 
 A name with nothing a tag can hold is refused under the field: "A page name needs a letter or a number."
 A new page gets its own colour straight away, by the same rule as a new tag.
 
+A page with no name of its own is called its tag as the tasks write it, `-` and `_` shown as spaces, and never capitalised for it: `#hw` is "hw" and `#SBP` is "SBP".
+When tasks write a tag differently, the newest task's way wins, so writing `#SBP` once renames the page `#sbp` made.
+The capture chip already names it as the field writes it.
+
 Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
 
@@ -491,7 +495,7 @@ Anywhere else one with no date words has no day and no deadline, and lands under
 `Option-Return` reads no words, so a verbatim capture is dated as one with no date words: today in Today, none anywhere else.
 The new row is selected when the list on screen shows it; a capture that lands in another list leaves the selection where it was, so no key acts on a row out of sight.
 Inline edits without a date keep the existing schedule.
-The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), `Today` for words with no date typed into Today, and with neither the page its tag files it into (`School`), else `No date` in the Inbox, the group it lands in there, or `Inbox` from the Study view; inside a page, the page with any day or deadline (`School · Fri`).
+The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), `Today` for words with no date typed into Today, and with neither the page its tag files it into (`school`), else `No date` in the Inbox, the group it lands in there, or `Inbox` from the Study view; inside a page, the page with any day or deadline (`school · Fri`).
 It is hidden when the field is empty.
 It takes at most 45 % of the line (`Theme.captureChipMaxFraction`), so the field always keeps the larger part to type in; past that a long page name ends in `…` and the day or deadline stays whole (`Introducti… · due Fri, 3:00 PM`).
 A long title scrolls under the caret and is clipped at the field's edge.

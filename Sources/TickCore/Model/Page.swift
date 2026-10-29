@@ -33,15 +33,18 @@ public struct Page: Identifiable, Hashable, Sendable {
     }
 
     /// The name the sidebar and the page header show: ``title`` when set, otherwise
-    /// the tag with `-` and `_` shown as spaces and its first letter capitalised, so
-    /// `japan-trip` shows as "Japan trip".
+    /// the tag with `-` and `_` shown as spaces, so `japan-trip` shows as "japan trip".
+    /// The store's ``TaskStore/pageName(_:)`` also keeps the tag as the tasks write it.
     public var displayName: String { Self.displayName(title: title, tag: tag) }
 
     /// See ``displayName``; for a tag with no page record, pass `title: nil`.
-    public static func displayName(title: String?, tag: String) -> String {
+    ///
+    /// The tag shows as `spelling` writes it, `SBP` for a task's `#SBP`, and is never
+    /// capitalised for it: `#hw` is "hw", not "Hw". A `spelling` of another tag is ignored.
+    public static func displayName(title: String?, tag: String, spelling: String? = nil) -> String {
         if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
-        let spaced = tag.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
-        return spaced.prefix(1).uppercased() + spaced.dropFirst()
+        let written = spelling.flatMap { $0.lowercased() == tag ? $0 : nil } ?? tag
+        return written.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
     }
 }
 

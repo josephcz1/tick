@@ -22,7 +22,7 @@ struct PageHeaderView: View {
                 .padding(.leading, Theme.rowLeadingPadding + (Theme.checkboxDiameter - Theme.pageHeaderDotSize) / 2)
                 .frame(width: Theme.separatorInset, alignment: .leading)
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(Page.displayName(title: store.page(tag)?.title, tag: tag))
+                Text(store.pageName(tag))
                     .font(.system(size: Theme.pageHeaderTitleSize, weight: .bold))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -113,7 +113,7 @@ struct PageTimerButton: View {
     @State private var isHovering = false
 
     private var store: TaskStore { controller.store }
-    private var name: String { Page.displayName(title: store.page(tag)?.title, tag: tag) }
+    private var name: String { store.pageName(tag) }
 
     var body: some View {
         Button {

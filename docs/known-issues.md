@@ -74,6 +74,15 @@ The [Study Timer](plans/2026-10-21-study-timer.md) is built and covered by tests
   This build refuses such a database at launch and writes nothing to it: the window says `Task storage is unavailable` and why, and editing is disabled.
   `Tick Preview.app` must therefore be reseeded with `--seed --fresh` before this build opens it, as [One Clock](plans/2026-10-22-one-clock.md) slice 5 does, and an earlier preview's format 3 lines naming `kind` stop this build reading them.
 
+## Console warnings left alone
+
+Found by the stress test of `Tick Preview.app` on 2026-10-27, and left alone on purpose.
+
+- The first time the class picker opens, AppKit logs one warning that `layoutSubtreeIfNeeded` was called while its popover was resizing to fit its list.
+  It comes from AppKit's own sizing of the popover, not from Tick's code, and the picker draws and takes its keys correctly, so it is harmless.
+- A synthetic burst of 80 keys logs CoreFoundation's warning that notifications are being posted too fast.
+  Each key posts about 190 AppKit notifications, the same however long the list is, so the warning measures the burst's speed rather than Tick doing more work per key, and real typing is far slower.
+
 ## Fixed
 
 ### Return on a row opened its title with nothing holding the keyboard

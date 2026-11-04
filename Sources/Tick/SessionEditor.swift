@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TickCore
 
@@ -41,6 +42,9 @@ struct SessionDraft: Equatable {
     /// is no change, so the running session keeps a start the clock follow moved while the
     /// editor was open (``TaskStore/followClockSetting()``).
     var openedStart: Date?
+    /// What is typed in the time fields and not kept yet, by the time it would set: a field
+    /// shows it in place of the time, and every way of saving keeps it first.
+    var typed: [SessionTrackGrip: String] = [:]
 
     var isAddingTime: Bool { target == .newTime }
 
@@ -105,11 +109,36 @@ struct SessionDraft: Equatable {
         end = Self.end(at: time, after: start, calendar: calendar)
     }
 
-    /// The track: the start and the end as instants, where a drag put them (``SessionTrack``);
-    /// a session still running keeps no end.
+    /// The track: the start and the end as instants, where a drag put them (``SessionTrack``),
+    /// taking the place of whatever was typed for a time it moves; a session still running
+    /// keeps no end.
     mutating func setTimes(start: Date, end: Date?) {
+        if start != self.start { typed[.start] = nil }
         self.start = start
-        if self.end != nil, let end { self.end = end }
+        guard self.end != nil, let end else { return }
+        if end != self.end { typed[.end] = nil }
+        self.end = end
+    }
+
+    /// Keep what is typed for `grip`'s time: `true` when it named a time, or nothing was
+    /// typed, a field emptied going back to its time; `false` when it names none, and it
+    /// stays to be put right.
+    mutating func keepTyped(_ grip: SessionTrackGrip, calendar: Calendar) -> Bool {
+        guard let text = typed[grip] else { return true }
+        guard !text.allSatisfy(\.isWhitespace) else {
+            typed[grip] = nil
+            return true
+        }
+        guard let time = SessionTimeText.time(text, near: grip == .start ? start : end ?? start, calendar: calendar) else {
+            return false
+        }
+        typed[grip] = nil
+        if grip == .start {
+            setStartTime(time, calendar: calendar)
+        } else {
+            setEndTime(time, calendar: calendar)
+        }
+        return true
     }
 
     /// Set Time: give a session running elsewhere, or on no Mac, an end, at now or at the
@@ -193,12 +222,28 @@ extension AppController {
         return draft.isAddingTime ? store.refusal(forAdding: proposal) : store.refusal(forEditing: proposal)
     }
 
+    /// Keep what is typed in the editor's time fields, the start's first as the end lands
+    /// after it: `true` when it all named times, or nothing was typed; else a beep, and what
+    /// it cannot read stays to be put right.
+    @discardableResult
+    func keepSessionTyping(_ grips: [SessionTrackGrip] = [.start, .end]) -> Bool {
+        let calendar = store.calendar
+        for grip in grips where sessionDraft?.typed[grip] != nil {
+            guard sessionDraft?.keepTyped(grip, calendar: calendar) == true else {
+                NSSound.beep()
+                return false
+            }
+        }
+        return true
+    }
+
     /// Save or Add: the edit, or the time added, as one undo step sent to the other Mac,
     /// and the editor closes with the session picked in the Study view, its day shown when
-    /// the list no longer holds it. A draft the store refuses stays open saying why, and
-    /// one whose session is gone closes, as there is nothing left to save.
+    /// the list no longer holds it. A time still being typed is kept first, and one it
+    /// cannot read saves nothing. A draft the store refuses stays open saying why, and one
+    /// whose session is gone closes, as there is nothing left to save.
     func saveSessionDraft() {
-        guard let draft = sessionDraft else { return }
+        guard keepSessionTyping(), let draft = sessionDraft else { return }
         guard let proposal = draft.proposal(in: store) else {
             sessionDraft = nil
             return
@@ -270,7 +315,7 @@ extension SessionRefusal {
 /// Edit Session… and Add Time…: a sheet on the window with the session's class and day,
 /// the day's track across the sheet, where the session's block drags, its start and end
 /// to the minute, a line under them with its length or why it cannot be saved, and Save,
-/// which waits while it cannot.
+/// which waits while it cannot, unless a time being typed may change that.
 ///
 /// Its controls are the Study view's own, not the system's pop-up and date fields: the
 /// class as the clock's picker shows classes, the day stepped as the day list's header
@@ -322,6 +367,7 @@ struct SessionEditorSheet: View {
             .environment(\.calendar, store.calendar)
             .environment(\.timeZone, store.calendar.timeZone)
             .environment(\.locale, store.calendar.locale ?? .autoupdatingCurrent)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("session-editor")
             // VoiceOver hears why it cannot save the moment that changes, as a sighted
             // person sees the line change under the fields.
@@ -342,7 +388,7 @@ struct SessionEditorSheet: View {
         }
     }
 
-    /// The start's or the end's time: its steps kept as the track keeps a drag, and a time
+    /// The start's or the end's time: its steps kept to the session's limits, and a time
     /// typed set by its time of day, the end landing after the start.
     private func timeControl(_ grip: SessionTrackGrip, _ draft: SessionDraft, _ store: TaskStore) -> some View {
         let calendar = store.calendar
@@ -352,17 +398,13 @@ struct SessionEditorSheet: View {
             calendar: calendar,
             holdsKeyboard: typing == grip,
             takeKeyboard: { typing = grip },
+            typed: Binding(get: { controller.sessionDraft?.typed[grip] },
+                           set: { controller.sessionDraft?.typed[grip] = $0 }),
+            keep: { controller.keepSessionTyping([grip]) },
             step: { minutes in
                 guard let draft = controller.sessionDraft else { return }
                 let times = SessionTrack.nudged(draft, grip, by: TimeInterval(minutes * 60), in: store)
                 controller.sessionDraft?.setTimes(start: times.start, end: times.end)
-            },
-            set: { time in
-                if grip == .start {
-                    controller.sessionDraft?.setStartTime(time, calendar: calendar)
-                } else {
-                    controller.sessionDraft?.setEndTime(time, calendar: calendar)
-                }
             },
             submit: { controller.saveSessionDraft() },
             cancel: { controller.cancelSessionDraft() },
@@ -460,7 +502,7 @@ struct SessionEditorSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button(draft.isAddingTime ? "Add" : "Save") { controller.saveSessionDraft() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(controller.sessionDraftRefusal != nil)
+                .disabled(controller.sessionDraftRefusal != nil && draft.typed.isEmpty)
                 .accessibilityIdentifier("session-editor-save")
         }
     }

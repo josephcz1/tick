@@ -89,8 +89,11 @@ private extension Character {
 /// A time in the session editor: `-` and `+` in 5 minute steps either side of it, as the
 /// timer's length is, and between them the time as a field: click it and type `2:30p` or
 /// `1430`, `Up` and `Down` a minute, `Shift-Up` and `Shift-Down` a quarter of an hour.
-/// What is typed is kept at `Return`, which then saves, at `Tab`, or as the field gives up
-/// the keyboard; `Esc` drops it, and with nothing typed closes the editor.
+/// What is typed is held in the draft until it is kept: at `Return`, which then saves, at
+/// `Tab`, at a step, or as the field gives up the keyboard; Save and the day's controls keep it
+/// too (``AppController/keepSessionTyping(_:)``). A time it cannot read beeps and stays, and
+/// the keyboard and the time stay with it; `Esc` drops it, and with nothing typed closes the
+/// editor.
 struct SessionTimeControl: View {
     /// `Start` or `End`, for VoiceOver.
     let label: String
@@ -98,23 +101,23 @@ struct SessionTimeControl: View {
     let calendar: Calendar
     let holdsKeyboard: Bool
     let takeKeyboard: () -> Void
-    /// A step, in minutes, later or earlier when negative, kept as a drag on the track keeps it.
+    /// What is typed and not kept yet, or `nil` while the field shows the time.
+    @Binding var typed: String?
+    /// Keep what is typed: `true` when it named a time, or nothing was typed; else a beep,
+    /// and the text stays to be put right.
+    let keep: () -> Bool
+    /// A step, in minutes, later or earlier when negative (``SessionTrack/nudged(_:_:by:in:)``).
     let step: (Int) -> Void
-    /// A time of day typed.
-    let set: (Date) -> Void
     let submit: () -> Void
     let cancel: () -> Void
     /// `Tab`, or `Shift-Tab` with `true`: `true` when the editor moved the keyboard on.
     let tab: (Bool) -> Bool
 
-    /// What is typed and not kept yet, or `nil` while the field shows the time.
-    @State private var typed: String?
-
     var body: some View {
         let shown = StudyText.time(time, calendar: calendar)
         HStack(spacing: 0) {
             StudyLengthStep(symbol: "minus", label: "5 minutes earlier", enabled: true, height: Theme.sessionControlHeight) {
-                keep()
+                guard keep() else { return }
                 step(-5)
             }
             CaptureTextField(
@@ -122,25 +125,25 @@ struct SessionTimeControl: View {
                 placeholder: shown,
                 isFirstResponder: holdsKeyboard,
                 fontSize: Theme.studyControlFontSize,
-                onSubmit: { _ in if keep() { submit() } },
+                onSubmit: { _ in submit() },
                 onCancel: {
                     guard typed == nil else { return typed = nil }
                     cancel()
                 },
                 onFocus: {},
                 onVerticalMove: { delta in
-                    keep()
+                    guard keep() else { return true }
                     step(-delta)
                     return true
                 },
                 onShiftedVerticalMove: { delta in
-                    keep()
+                    guard keep() else { return true }
                     step(-delta * 15)
                     return true
                 },
-                onEndEditing: { if !keep() { typed = nil } },
+                onEndEditing: { _ = keep() },
                 onTab: { backward in
-                    keep()
+                    guard keep() else { return true }
                     return tab(backward)
                 },
                 alignment: .center,
@@ -149,7 +152,7 @@ struct SessionTimeControl: View {
             .frame(width: Theme.sessionTimeValueWidth, height: Theme.studyControlFontSize + 4)
             .accessibilityLabel(label)
             StudyLengthStep(symbol: "plus", label: "5 minutes later", enabled: true, height: Theme.sessionControlHeight) {
-                keep()
+                guard keep() else { return }
                 step(5)
             }
         }
@@ -157,21 +160,6 @@ struct SessionTimeControl: View {
         .background(StudyControlBezel(isFocused: holdsKeyboard))
         .help("Type a time: 2:30, 230 or 2:30 PM. Up and Down move it a minute.")
         .accessibilityElement(children: .contain)
-        .onChange(of: time) { typed = nil }
-    }
-
-    /// Keep what is typed: `true` when it named a time, or nothing was typed; else a beep,
-    /// and the text stays to be put right.
-    @discardableResult
-    private func keep() -> Bool {
-        guard let text = typed else { return true }
-        guard let at = SessionTimeText.time(text, near: time, calendar: calendar) else {
-            NSSound.beep()
-            return false
-        }
-        typed = nil
-        set(at)
-        return true
     }
 }
 
@@ -263,7 +251,7 @@ struct SessionClassButton: View {
 
 /// The session's day, as the Study view's day header steps days: `‹ Today  Thu 24 Sep ›`,
 /// the arrows a day earlier or later, never past today, and the day itself opening a month
-/// to pick from.
+/// to pick from. A time still being typed is kept first, or, unread, keeps the day as it is.
 struct SessionDayStepper: View {
     let controller: AppController
 
@@ -298,8 +286,9 @@ struct SessionDayStepper: View {
             .popover(isPresented: $isPicking, arrowEdge: .bottom) {
                 DatePicker("Day", selection: Binding(get: { controller.sessionDraft?.start ?? start },
                                                      set: { day in
-                                                         controller.sessionDraft?.setDay(day, calendar: calendar)
                                                          isPicking = false
+                                                         guard controller.keepSessionTyping() else { return }
+                                                         controller.sessionDraft?.setDay(day, calendar: calendar)
                                                      }),
                            in: ...store.now, displayedComponents: .date)
                     .datePickerStyle(.graphical)
@@ -314,7 +303,7 @@ struct SessionDayStepper: View {
 
     private func move(by days: Int) {
         let calendar = controller.store.calendar
-        guard let start = controller.sessionDraft?.start,
+        guard controller.keepSessionTyping(), let start = controller.sessionDraft?.start,
               let day = calendar.date(byAdding: .day, value: days, to: start) else { return }
         controller.sessionDraft?.setDay(day, calendar: calendar)
     }

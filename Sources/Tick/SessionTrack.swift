@@ -6,7 +6,7 @@ import TickCore
 
 /// The session editor's track: a window onto the day of the session's start, six hours of
 /// it around the session, with the session a block on it in its class's colour and the
-/// day's other sessions in grey, so a time is set by where it falls. Joseph: "maybe try a
+/// other sessions it can reach in grey, so a time is set by where it falls. Joseph: "maybe try a
 /// slide bar setting ... but of course also keep the way to accurately put in the right
 /// times", then "a little bit more zoomed in ... doesn't have to be on the same scale", so
 /// the fields under it still set each time to the minute, and the window is not the week's
@@ -16,7 +16,8 @@ import TickCore
 /// ``bounds``, and moves: a drag past its edge takes it along, a scroll moves it, and its
 /// arrows move it half its width. It is wider for a session longer than five hours, so a
 /// session always fits whole with time either side. It is laid out by real time, so on the
-/// days the clocks change an hour's label sits where that hour begins.
+/// days the clocks change an hour's label sits where that hour begins, and an hour they skip
+/// has none.
 struct SessionTrackSpan: Equatable {
     /// The midnight the session's start falls after, and the next: the start never reaches it.
     let day: Date
@@ -108,16 +109,24 @@ struct SessionTrackSpan: Equatable {
         return max(bounds.start, min(date, bounds.end))
     }
 
+    /// The latest a start may take with `latest` the latest time at all: it stays on its day.
+    func lastStart(latest: Date) -> Date {
+        min(nextDay.addingTimeInterval(-60), latest)
+    }
+
     /// The hours inside the window that carry a label, with their instants: every hour, or
     /// every second or third where an hour has too little room, on the clock's own
-    /// multiples.
+    /// multiples; not an hour the clocks skip, which would land on the next one's instant.
     func ticks(width: CGFloat, calendar: Calendar) -> [(hour: Int, at: Date)] {
         let room = width / CGFloat(duration / 3_600)
         let step = room >= Theme.studyLaneTickRoom ? 1 : room * 2 >= Theme.studyLaneTickRoom ? 2 : 3
         let first = Int(StudyWeek.hour(of: start, from: day, calendar: calendar).rounded(.up))
         let last = Int(StudyWeek.hour(of: end, from: day, calendar: calendar).rounded(.down))
         guard first <= last else { return [] }
-        return (first...last).filter { $0 % step == 0 }.map { ($0, StudyWeek.date(hour: $0, from: day, calendar: calendar)) }
+        return (first...last).filter { $0 % step == 0 }.compactMap { hour in
+            let at = StudyWeek.date(hour: hour, from: day, calendar: calendar)
+            return calendar.component(.hour, from: at) == hour % 24 ? (hour, at) : nil
+        }
     }
 }
 
@@ -136,10 +145,11 @@ enum SessionTrackGrip: Equatable {
 /// gives the session's start and end, and the window it shows.
 ///
 /// Each time lands on the nearest of the five minutes, or of the minutes while Option is
-/// held, and the edges of the day's other sessions, so time added can meet the session
+/// held, and the edges of the other sessions on the strip, so time added can meet the session
 /// beside it at 10:47 as well as at 10:45; a session keeps five minutes at the least, or
-/// one while Option is held, and nothing is dragged past now or off the day. The whole
-/// block keeps its length and moves in steps of five minutes, so a session at 2:17 moves
+/// one while Option is held, and nothing is dragged past now or off the day. Where the least
+/// and now cannot both hold, now wins, and the store's rules judge the shorter session. The
+/// whole block keeps its length and moves in steps of five minutes, so a session at 2:17 moves
 /// to 2:22, keeping the minute it has, unless its start or end comes nearer an edge.
 ///
 /// The pointer is read against the window as the drag began, so the times never jump as the
@@ -160,22 +170,22 @@ struct SessionTrackDrag: Equatable {
     static let reach: CGFloat = 8
 
     /// The draft's start and end with the pointer at `x`. `edges` are the starts and ends of
-    /// the day's other sessions, and `latest` the latest time an end may take, now to the
-    /// minute.
+    /// the other sessions on the strip, and `latest` the latest time an end may take, now to
+    /// the minute.
     func times(atX x: CGFloat, precise: Bool, edges: [Date], latest: Date) -> (start: Date, end: Date?) {
         let pointer = span.date(atX: x, width: width)
         let step: TimeInterval = precise ? 60 : 300
         let least = step
         let ceiling = min(span.bounds.end, latest)
         // A start stays on its day, so the day never changes under a drag.
-        let lastStart = min(span.nextDay.addingTimeInterval(-60), ceiling)
+        let lastStart = span.lastStart(latest: latest)
         let earliest = span.bounds.start
         switch grip {
         case .start:
-            let bound = end.map { min($0.addingTimeInterval(-least), lastStart) } ?? lastStart
-            return (Self.clamp(snapped(pointer, step: step, edges: edges), earliest, bound), end)
+            return (Self.limitedStart(snapped(pointer, step: step, edges: edges), day: earliest, lastStart: lastStart,
+                                      end: end, least: least), end)
         case .end:
-            return (start, Self.clamp(snapped(pointer, step: step, edges: edges), start.addingTimeInterval(least), ceiling))
+            return (start, Self.limitedEnd(snapped(pointer, step: step, edges: edges), start: start, least: least, ceiling: ceiling))
         case .whole:
             guard let end else { return (start, nil) }
             let length = end.timeIntervalSince(start)
@@ -186,15 +196,18 @@ struct SessionTrackDrag: Equatable {
                 + edges + edges.map { $0.addingTimeInterval(-length) }
             let nearest = candidates.min { abs($0.timeIntervalSince(wanted)) < abs($1.timeIntervalSince(wanted)) } ?? wanted
             let newStart = Self.clamp(nearest, earliest, min(ceiling.addingTimeInterval(-length), lastStart))
-            return (newStart, newStart.addingTimeInterval(length))
+            // A block too long to fit before now gives way, as an end does.
+            return (newStart, min(newStart.addingTimeInterval(length), latest))
         case .sweep:
             let from = snapped(anchor, step: step, edges: edges)
             let to = snapped(pointer, step: step, edges: edges)
             var low = Self.clamp(min(from, to), earliest, lastStart)
             var high = Self.clamp(max(from, to), earliest, ceiling)
             if high.timeIntervalSince(low) < least {
-                if to >= from { high = min(low.addingTimeInterval(least), ceiling) }
-                low = min(low, high.addingTimeInterval(-least))
+                // Swept back, the start gives the time, as far as the day's midnight; else the
+                // end does, as far as now, and the start swept from stays where it is.
+                if to < from { low = max(earliest, high.addingTimeInterval(-least)) }
+                high = min(max(high, low.addingTimeInterval(least)), ceiling)
             }
             return (low, high)
         }
@@ -215,9 +228,25 @@ struct SessionTrackDrag: Equatable {
 
     /// The nearest to `date` of the `step`s from its day's midnight and `edges`.
     private func snapped(_ date: Date, step: TimeInterval, edges: [Date]) -> Date {
-        let offset = date.timeIntervalSince(span.day)
-        let onTheGrid = span.day.addingTimeInterval((offset / step).rounded() * step)
+        let onTheGrid = Self.onTheGrid(date, from: span.day, step: step)
         return ([onTheGrid] + edges).min { abs($0.timeIntervalSince(date)) < abs($1.timeIntervalSince(date)) } ?? onTheGrid
+    }
+
+    /// The nearest to `date` of the `step`s from `day`'s midnight.
+    static func onTheGrid(_ date: Date, from day: Date, step: TimeInterval) -> Date {
+        day.addingTimeInterval((date.timeIntervalSince(day) / step).rounded() * step)
+    }
+
+    /// A start at `date`, no later than `lastStart` and `least` before `end`, though never
+    /// off its day, which begins at `day`.
+    static func limitedStart(_ date: Date, day: Date, lastStart: Date, end: Date?, least: TimeInterval) -> Date {
+        clamp(date, day, end.map { min($0.addingTimeInterval(-least), lastStart) } ?? lastStart)
+    }
+
+    /// An end at `date`, `least` after `start`, though never past `ceiling`: where the two
+    /// cannot both hold the session is shorter, and the store's rules judge it.
+    static func limitedEnd(_ date: Date, start: Date, least: TimeInterval, ceiling: Date) -> Date {
+        min(max(date, start.addingTimeInterval(least)), ceiling)
     }
 
     /// `date` no earlier than `low` and no later than `high`, `low` winning should they cross.
@@ -251,7 +280,7 @@ struct SessionTrackDrag: Equatable {
 // MARK: - The view
 
 /// The track as the editor shows it: an axis of hours between two arrows that move the
-/// window, then the strip with the day's other sessions in grey, a line at now, the strip
+/// window, then the strip with the other sessions it can reach in grey, a line at now, the strip
 /// past now hatched, and the session's block, its class and length on it where they fit,
 /// a grip inside either end; while a drag runs, the time it sets shows over the axis.
 /// VoiceOver hears the start and the end as two adjustable values, each a step of five
@@ -259,8 +288,9 @@ struct SessionTrackDrag: Equatable {
 struct SessionTrack: View {
     let controller: AppController
 
-    /// The window, and the draft's times it was last set for: kept while they stay, moved to
-    /// show the session when they change, as when a field moves it out of view.
+    /// The window, placed around the session as the track appears and on each new day, and
+    /// the draft's times it was last set for: kept while they stay, moved as little as it
+    /// must to show the session when they change, as when a field moves it out of view.
     struct Placed: Equatable {
         var span: SessionTrackSpan
         var start: Date
@@ -313,7 +343,11 @@ struct SessionTrack: View {
             .accessibilityLabel("Session times")
             .accessibilityChildren { accessibilityTimes(draft, store: store) }
             .accessibilityIdentifier("session-editor-track")
-            .onAppear { watchScrolling() }
+            .onAppear {
+                place()
+                watchScrolling()
+            }
+            .onChange(of: [draft.start, draft.end]) { place() }
             .onDisappear {
                 hover(nil)
                 scrollMonitor = nil
@@ -332,10 +366,23 @@ struct SessionTrack: View {
         return placed.span.showing(min(draft.start, end), max(draft.start, end))
     }
 
-    /// The day's other sessions: every one with time on the start's day but this one.
+    /// Record the window now shown for the draft, so it moves only from where it is. A drag
+    /// records its own as it ends.
+    private func place() {
+        guard drag == nil, let draft = controller.sessionDraft else { return }
+        let store = controller.store
+        placed = Placed(span: Self.window(for: draft, placed: placed, now: store.now, calendar: store.calendar),
+                        start: draft.start, end: draft.end)
+    }
+
+    /// The other sessions the track can reach: every one but this one with time between the
+    /// start's day's midnight and 6 AM the next day, so the next morning's too.
     static func others(of draft: SessionDraft, in store: TaskStore) -> [StudySession] {
         let own: UUID? = if case .session(let id) = draft.target { id } else { nil }
-        return store.studySessions(on: draft.start).filter { $0.id != own && !$0.hasConflictingTimes }
+        let bounds = SessionTrackSpan.around(draft, now: store.now, calendar: store.calendar).bounds
+        return store.sessions.values
+            .filter { $0.id != own && !$0.hasConflictingTimes && $0.isIn(bounds, now: store.now) }
+            .sorted { ($0.startedAt, $0.id.uuidString) < ($1.startedAt, $1.id.uuidString) }
     }
 
     /// The starts and ends of `others` a time is drawn onto, a running one's at now.
@@ -602,16 +649,28 @@ struct SessionTrack: View {
         controller.sessionDraft?.setTimes(start: times.start, end: times.end)
     }
 
-    /// `draft`'s start or end moved `step` later, or earlier when negative, to the minute,
-    /// kept as a drag keeps it: VoiceOver's adjustment of each, and the time fields' steps.
+    /// `draft`'s start or end moved `step` later, or earlier when negative, to the minute:
+    /// VoiceOver's adjustment of each, and the time fields' steps. They keep a session a
+    /// minute long, never pass now, and keep the start on its day, as a drag does, but are not
+    /// held to where the track reaches, so an end typed past 6 AM the next day steps from
+    /// where it is.
     static func nudged(_ draft: SessionDraft, _ grip: SessionTrackGrip, by step: TimeInterval,
                        in store: TaskStore) -> (start: Date, end: Date?) {
         let span = SessionTrackSpan.around(draft, now: store.now, calendar: store.calendar)
-        let width: CGFloat = 1_000
-        let at = (grip == .start ? draft.start : draft.end ?? draft.start).addingTimeInterval(step)
-        let drag = SessionTrackDrag(grip: grip, span: span, width: width, start: draft.start, end: draft.end, anchor: at)
-        return drag.times(atX: span.x(of: at, width: width), precise: true, edges: [],
-                          latest: SessionDraft.minute(of: store.now, calendar: store.calendar))
+        let latest = SessionDraft.minute(of: store.now, calendar: store.calendar)
+        func stepped(_ date: Date) -> Date {
+            SessionTrackDrag.onTheGrid(date.addingTimeInterval(step), from: span.day, step: 60)
+        }
+        switch grip {
+        case .start:
+            return (SessionTrackDrag.limitedStart(stepped(draft.start), day: span.day, lastStart: span.lastStart(latest: latest),
+                                                  end: draft.end, least: 60), draft.end)
+        case .end:
+            guard let end = draft.end else { return (draft.start, nil) }
+            return (draft.start, SessionTrackDrag.limitedEnd(stepped(end), start: draft.start, least: 60, ceiling: latest))
+        case .whole, .sweep:
+            return (draft.start, draft.end)
+        }
     }
 }
 

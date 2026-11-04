@@ -446,6 +446,9 @@ enum Theme {
     static let sessionTrackHeight: CGFloat = 48
     static let sessionTrackRadius: CGFloat = 8
     static let sessionTrackOpacity: Double = 0.05
+    /// What the strip's 5 % lies on, the sheet's own background, so a block's ground looks as
+    /// the empty strip does.
+    static let sessionTrackGround = Color(nsColor: .windowBackgroundColor)
     static let sessionTrackHatchGap: CGFloat = 5
     static let sessionTrackHatchOpacity: Double = 0.07
     static let sessionTrackBlockInset: CGFloat = 5

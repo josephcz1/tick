@@ -642,14 +642,74 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(controller.sessionDraft?.end, at(7, 0))
     }
 
-    /// The hour's and half hour's lines run under the empty strip and stop at a block, the
-    /// translucent grey of a session with no class and of the other sessions too, where a
-    /// half hour's line beside a grip could read as a second grip.
-    func testTheLinesDoNotShowThroughABlock() async throws {
+    /// A drag that leaves a session too long for the window, with its margins, widens the
+    /// window as it ends, so the session fits whole; mid-drag the window only follows the
+    /// pointer.
+    func testADragThatLengthensASessionPastTheWindowWidensItAsItEnds() async throws {
         let store = fixture()
         let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertEqual([opened.start, opened.end], [at(12, 0), at(18, 0)])
+
+        // Past the strip's right edge, read against the window as the drag began.
+        window.sendEvent(try event(.leftMouseDown, at: at(15, 25), on: opened, in: window))
+        window.sendEvent(try event(.leftMouseDragged, at: at(21, 35), on: opened, in: window))
+        await settle(host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(21, 35))
+        window.sendEvent(try event(.leftMouseUp, at: at(21, 35), on: opened, in: window))
+        await settle(host)
+
+        // Seven hours and a quarter wants nine, around the session.
+        let fitted = opened.fitted(at(14, 20), at(21, 35))
+        XCTAssertEqual([fitted.start, fitted.end], [at(13, 30), at(22, 30)])
+        try await sweep(from: at(13, 35), to: at(13, 55), on: fitted, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(13, 35), "the window fits the session whole")
+        XCTAssertEqual(controller.sessionDraft?.end, at(13, 55))
+    }
+
+    /// A session five hours and a half long fits inside six, but not with its margins, so
+    /// the window widens though the session is in view; shorter, it stays as it is.
+    func testASessionThatFitsWithoutItsMarginsStillWidensTheWindow() throws {
+        let store = fixture()
+        let opened = span(.editing(try afternoon(store), in: store), store)
+        let widened = opened.showing(at(12, 15), at(17, 45))
+        XCTAssertEqual([widened.start, widened.end], [at(11, 30), at(18, 30)], "seven hours for five and a half")
+        XCTAssertEqual(opened.showing(at(12, 30), at(17, 30)), opened, "five hours fits six with its margins")
+    }
+
+    /// A drag on an end that leaves the session partly out of view, the window having been
+    /// moved off its start, brings it back as the drag ends.
+    func testADragLeavingASessionPartlyOutOfViewShowsItWhole() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+
+        try await clickArrow(later: true, in: window, host)
+        let later = opened.shifted(by: opened.arrowStep)
+        XCTAssertEqual([later.start, later.end], [at(15, 0), at(21, 0)], "the session's start is off to the left")
+        try await sweep(from: at(15, 25), to: at(16, 0), on: later, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20))
+        XCTAssertEqual(controller.sessionDraft?.end, at(16, 0))
+
+        let shown = later.showing(at(14, 20), at(16, 0))
+        XCTAssertEqual([shown.start, shown.end], [at(13, 50), at(19, 50)], "half an hour before the start, and no further")
+        try await sweep(from: at(18, 0), to: at(19, 0), on: shown, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(18, 0))
+        XCTAssertEqual(controller.sessionDraft?.end, at(19, 0))
+    }
+
+    /// The strip with `draft` on it, off screen, in light, on a white ground.
+    private func renderedStrip(_ controller: AppController, _ draft: SessionDraft) async throws -> RenderedStrip {
         let wide: CGFloat = 480
-        controller.sessionDraft = SessionDraft(target: .newTime, pageTag: nil, start: at(11, 5), end: at(14, 10), running: nil)
+        controller.sessionDraft = draft
         _ = NSApplication.shared
         let height = Theme.sessionTrackAxisHeight + Theme.sessionTrackHeight
         let host = NSHostingView(rootView: SessionTrack(controller: controller).frame(width: wide, height: height)
@@ -660,37 +720,90 @@ final class SessionTrackTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.close() }
         await settle(host)
-
-        let shown = span(try XCTUnwrap(controller.sessionDraft), store)
-        XCTAssertEqual([shown.start, shown.end], [at(9, 45), at(15, 45)])
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+        return RenderedStrip(bitmap: bitmap, scale: CGFloat(bitmap.pixelsWide) / host.bounds.width, width: wide,
+                             span: span(draft, controller.store))
+    }
+
+    private struct RenderedStrip {
+        let bitmap: NSBitmapImageRep
+        let scale: CGFloat
+        let width: CGFloat
+        let span: SessionTrackSpan
 
         /// How much the strip varies across three points either side of `date`, `y` points
-        /// from the strip's top: nothing, unless a line runs there.
+        /// from the strip's top: nothing, unless something runs there.
         func variation(at date: Date, y: CGFloat) throws -> CGFloat {
-            let x = shown.x(of: date, width: wide).rounded()
+            let x = span.x(of: date, width: width).rounded()
             let row = Int((Theme.sessionTrackAxisHeight + y) * scale)
             var low: CGFloat = 1
             var high: CGFloat = 0
-            for column in Int((x - 3) * scale)...Int((x + 3) * scale) {
+            for column in max(0, Int((x - 3) * scale))...Int((x + 3) * scale) {
                 let color = try XCTUnwrap(bitmap.colorAt(x: column, y: row)?.usingColorSpace(.deviceRGB))
                 low = min(low, color.brightnessComponent)
                 high = max(high, color.brightnessComponent)
             }
             return high - low
         }
-        let top = Theme.sessionTrackBlockInset + 4
-        let middle = Theme.sessionTrackHeight / 2
-        let visible: CGFloat = 0.01
-        let none: CGFloat = 0.004
+    }
 
-        XCTAssertGreaterThan(try variation(at: at(11, 0), y: top), visible, "an hour's line on the empty strip")
-        XCTAssertLessThan(try variation(at: at(12, 0), y: top), none, "an hour's line under a block with no class")
-        XCTAssertLessThan(try variation(at: at(11, 30), y: middle), none, "a half hour's line under a block with no class")
-        XCTAssertLessThan(try variation(at: at(15, 0), y: top), none, "an hour's line under another session")
-        XCTAssertLessThan(try variation(at: at(14, 30), y: middle), none, "a half hour's line under another session")
+    /// A row of the strip inside a block's height and another session's.
+    private var top: CGFloat { Theme.sessionTrackBlockInset + 4 }
+    /// The strip's middle, which a half hour's short line reaches.
+    private var middle: CGFloat { Theme.sessionTrackHeight / 2 }
+    private let visible: CGFloat = 0.01
+    private let none: CGFloat = 0.004
+
+    /// The hour's and half hour's lines run under the empty strip and stop at a block, the
+    /// translucent grey of a session with no class and of the other sessions too, where a
+    /// half hour's line beside a grip could read as a second grip.
+    func testTheLinesDoNotShowThroughABlock() async throws {
+        let store = fixture()
+        let strip = try await renderedStrip(controller(store), SessionDraft(target: .newTime, pageTag: nil, start: at(11, 5), end: at(14, 10), running: nil))
+        XCTAssertEqual([strip.span.start, strip.span.end], [at(9, 45), at(15, 45)])
+
+        XCTAssertGreaterThan(try strip.variation(at: at(11, 0), y: top), visible, "an hour's line on the empty strip")
+        XCTAssertLessThan(try strip.variation(at: at(12, 0), y: top), none, "an hour's line under a block with no class")
+        XCTAssertLessThan(try strip.variation(at: at(11, 30), y: middle), none, "a half hour's line under a block with no class")
+        XCTAssertLessThan(try strip.variation(at: at(15, 0), y: top), none, "an hour's line under another session")
+        XCTAssertLessThan(try strip.variation(at: at(14, 30), y: middle), none, "a half hour's line under another session")
+    }
+
+    /// The half hour before the window's first whole hour has its line, as the others do.
+    func testTheHalfHourBeforeTheFirstHourHasALine() async throws {
+        let store = fixture()
+        let strip = try await renderedStrip(controller(store), SessionDraft(target: .newTime, pageTag: nil, start: at(12, 0), end: at(12, 30), running: nil))
+        XCTAssertEqual([strip.span.start, strip.span.end], [at(9, 15), at(15, 15)])
+        XCTAssertGreaterThan(try strip.variation(at: at(9, 30), y: middle), visible, "before the first hour")
+        XCTAssertGreaterThan(try strip.variation(at: at(11, 30), y: middle), visible, "and after an hour, as ever")
+    }
+
+    /// A translucent block hides another session it lies over: no edge shows through it.
+    func testAnotherSessionDoesNotShowThroughABlock() async throws {
+        let store = fixture()
+        let strip = try await renderedStrip(controller(store), SessionDraft(target: .newTime, pageTag: nil, start: at(10, 30), end: at(13, 0), running: nil))
+        XCTAssertLessThan(try strip.variation(at: at(10, 45), y: top), none, "Spanish ends under the block")
+        XCTAssertGreaterThan(try strip.variation(at: at(10, 0), y: top), visible, "and its start, off the block, shows")
+    }
+
+    /// A translucent block past now hides the hatching it lies over, and now's line.
+    func testTheHatchingDoesNotShowThroughABlock() async throws {
+        let store = fixture()
+        let strip = try await renderedStrip(controller(store), SessionDraft(target: .newTime, pageTag: nil, start: at(20, 0), end: at(23, 0), running: nil))
+        XCTAssertEqual([strip.span.start, strip.span.end], [at(18, 30), at(0, 30, day: 25)])
+        XCTAssertLessThan(try strip.variation(at: at(22, 30), y: top), none, "no hatching under the block")
+        XCTAssertLessThan(try strip.variation(at: at(21, 40), y: top), none, "nor now's line")
+        XCTAssertGreaterThan(try strip.variation(at: at(23, 45), y: top), visible, "past the block, the hatching")
+        XCTAssertLessThan(try strip.variation(at: at(18, 30), y: middle), none, "a window starting on a half hour has no line on its edge")
+    }
+
+    /// A running block ends at now, so now's line stays over its fading end.
+    func testNowsLineStaysAtTheEndOfARunningBlock() async throws {
+        let store = fixture()
+        let session = try XCTUnwrap(store.sessions.values.first { $0.isRunning })
+        let strip = try await renderedStrip(controller(store), .editing(session, in: store))
+        XCTAssertGreaterThan(try strip.variation(at: at(21, 40), y: top), visible)
     }
 
     /// A real drag on the track, in a window, moves the session's end in the editor, and

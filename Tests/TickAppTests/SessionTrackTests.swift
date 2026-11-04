@@ -209,9 +209,6 @@ final class SessionTrackTests: XCTestCase {
         let end = drag(.end, draft, from: at(21, 39)).times(atX: x(at(23, 0)), precise: false, edges: [], latest: latest)
         XCTAssertEqual([end.start, end.end], [at(21, 38), at(21, 40)], "two minutes, not five past now")
 
-        let swept = drag(.sweep, draft, from: at(21, 38)).times(atX: x(at(23, 0)), precise: false, edges: [], latest: latest)
-        XCTAssertEqual([swept.start, swept.end], [at(21, 40), at(21, 40)], "the start stays where it was swept from")
-
         var long = draft
         long.setTimes(start: at(1, 0), end: at(23, 40))
         let whole = drag(.whole, long, from: at(12, 0)).times(atX: x(at(12, 30)), precise: false, edges: [], latest: latest)
@@ -222,6 +219,28 @@ final class SessionTrackTests: XCTestCase {
         let stepped = SessionTrack.nudged(close, .end, by: 300, in: store)
         XCTAssertEqual(stepped.end, at(21, 40), "a step stops at now")
         XCTAssertEqual(close.proposal(in: store).flatMap { store.refusal(forEditing: $0) }, .tooShort, "and the store says why")
+    }
+
+    /// A sweep up against now, either way, ends at now and moves its start earlier to keep
+    /// the least length, even pressed past now; only where the day's midnight stops the start
+    /// too does now win, leaving the session shorter.
+    func testASweepAgainstNowMovesItsStartBack() throws {
+        let store = fixture()
+        let draft = SessionDraft.editing(try afternoon(store), in: store)
+        let window = span(draft, store)
+        let latest = SessionDraft.minute(of: store.now, calendar: calendar)
+        func swept(from: Date, to: Date, precise: Bool = false, latest: Date) -> [Date?] {
+            let drag = SessionTrackDrag(grip: .sweep, span: window, width: width, start: draft.start, end: draft.end, anchor: from)
+            let times = drag.times(atX: window.x(of: to, width: width), precise: precise, edges: [], latest: latest)
+            return [times.start, times.end]
+        }
+        XCTAssertEqual(swept(from: at(21, 38), to: at(23, 0), latest: latest), [at(21, 35), at(21, 40)], "swept on")
+        XCTAssertEqual(swept(from: at(22, 30), to: at(23, 0), latest: latest), [at(21, 35), at(21, 40)], "pressed past now")
+        XCTAssertEqual(swept(from: at(23, 0), to: at(22, 30), latest: latest), [at(21, 35), at(21, 40)], "swept back")
+        XCTAssertEqual(swept(from: at(21, 38), to: at(23, 0), precise: true, latest: latest), [at(21, 38), at(21, 40)],
+                       "two minutes is enough with Option")
+        XCTAssertEqual(swept(from: at(22, 30), to: at(23, 0), precise: true, latest: latest), [at(21, 39), at(21, 40)])
+        XCTAssertEqual(swept(from: at(0, 0), to: at(1, 0), latest: at(0, 2)), [at(0, 0), at(0, 2)], "no earlier to go, so now wins")
     }
 
     /// A sweep back keeps the start on its day, even meeting an edge just past midnight.

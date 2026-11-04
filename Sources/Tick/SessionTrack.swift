@@ -147,9 +147,9 @@ enum SessionTrackGrip: Equatable {
 /// Each time lands on the nearest of the five minutes, or of the minutes while Option is
 /// held, and the edges of the other sessions on the strip, so time added can meet the session
 /// beside it at 10:47 as well as at 10:45; a session keeps five minutes at the least, or
-/// one while Option is held, and nothing is dragged past now or off the day. Where the least
-/// and now cannot both hold, now wins, and the store's rules judge the shorter session. The
-/// whole block keeps its length and moves in steps of five minutes, so a session at 2:17 moves
+/// one while Option is held, and nothing is dragged past now or off the day. A sweep against
+/// now moves its start back to keep the least; where the least and now still cannot both hold,
+/// now wins, and the store's rules judge the shorter session. The whole block keeps its length and moves in steps of five minutes, so a session at 2:17 moves
 /// to 2:22, keeping the minute it has, unless its start or end comes nearer an edge.
 ///
 /// The pointer is read against the window as the drag began, so the times never jump as the
@@ -204,10 +204,11 @@ struct SessionTrackDrag: Equatable {
             var low = Self.clamp(min(from, to), earliest, lastStart)
             var high = Self.clamp(max(from, to), earliest, ceiling)
             if high.timeIntervalSince(low) < least {
-                // Swept back, the start gives the time, as far as the day's midnight; else the
-                // end does, as far as now, and the start swept from stays where it is.
+                // Swept back, the start gives the time; swept on, the end does as far as now, then
+                // the start. Only at the day's midnight is the session left shorter.
                 if to < from { low = max(earliest, high.addingTimeInterval(-least)) }
                 high = min(max(high, low.addingTimeInterval(least)), ceiling)
+                low = max(earliest, min(low, high.addingTimeInterval(-least)))
             }
             return (low, high)
         }

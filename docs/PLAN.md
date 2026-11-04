@@ -818,7 +818,8 @@ A session is changed or deleted from the Study view, and time studied without th
   Dragging an end moves that time, dragging the block moves the session and keeps its length, and dragging across the strip outside it gives it the times swept; the cursor says which, and while a drag runs its time shows over the axis and the fields follow.
   Each time lands on the nearest five minutes, or minute while `Option` is held, or edge of another session on the strip, so time added can meet the session beside it; a moved block keeps its minute.
   A drag keeps a session five minutes long, or a minute with `Option`, never goes past now or off the day, and keeps the start on its day; the store's rules still decide whether Save can keep it.
-  Where that length and now cannot both hold, now wins: the end stops at now's minute, in a drag, a sweep or a step, and a session then too short says so in the line under the fields.
+  A sweep that runs up against now keeps that length by moving its start earlier, either way it is swept, as far as the day's midnight.
+  Where that length and now still cannot both hold, now wins: the end stops at now's minute, in a drag, a sweep or a step, and a session then too short says so in the line under the fields.
   A running session's start alone drags, as only the timer ends it, and a session whose times conflict has no block, so a sweep gives it times that fit.
   VoiceOver hears the start and the end as two adjustable values, each a step of five minutes.
 - Each time sits between `-` and `+`, 5 minutes a step, as the timer's length does, limited only by now, a minute's length and the start staying on its day, so an end typed past 6 AM the next day steps from where it is; the time itself is a field that takes `2:30`, `230`, `14:30`, `2:30p`, `2p`, `noon` or `midnight` (`SessionTimeText`), where an hour from 1 to 12 with no AM or PM is whichever of the two comes nearer the time it replaces.

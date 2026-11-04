@@ -15,7 +15,8 @@ import TickCore
 /// The window reaches anywhere from the day's midnight to 6 AM the next day, the
 /// ``bounds``, and moves: a drag past its edge takes it along, a scroll moves it, and its
 /// arrows move it half its width. It is wider for a session longer than five hours, so a
-/// session always fits whole with time either side. It is laid out by real time, so on the
+/// session always fits whole with time either side, and closes in again when the session no
+/// longer needs the width. It is laid out by real time, so on the
 /// days the clocks change an hour's label sits where that hour begins, and an hour they skip
 /// has none.
 struct SessionTrackSpan: Equatable {
@@ -58,11 +59,25 @@ struct SessionTrackSpan: Equatable {
     /// The window centred on `from` to `to`, six hours wide or wider to hold them with
     /// ``margin`` either side, its start on the quarter hour, kept inside the ``bounds``.
     func fitted(_ from: Date, _ to: Date) -> SessionTrackSpan {
-        let wanted = to.timeIntervalSince(from) + 2 * Self.margin
-        let length = min(bounds.duration, max(Self.shown, (wanted / 3_600).rounded(.up) * 3_600))
+        let length = length(for: from, to)
         let middle = from.addingTimeInterval(to.timeIntervalSince(from) / 2)
         let offset = (middle.addingTimeInterval(-length / 2).timeIntervalSince(day) / Self.grain).rounded() * Self.grain
         return placed(at: day.addingTimeInterval(offset), length: length)
+    }
+
+    /// How wide a window `from` to `to` need: six hours, or to the next hour past them with
+    /// ``margin`` either side, as far as the ``bounds`` reach.
+    private func length(for from: Date, _ to: Date) -> TimeInterval {
+        let wanted = to.timeIntervalSince(from) + 2 * Self.margin
+        return min(bounds.duration, max(Self.shown, (wanted / 3_600).rounded(.up) * 3_600))
+    }
+
+    /// The window fitted to `from` to `to` when it is wider than they need, as a long or
+    /// mistyped session can leave it, so the track is as zoomed in as they let it be. A
+    /// second's grace, as a scroll's fraction of a second can leave a window's length a hair
+    /// over what it was.
+    func closedIn(on from: Date, _ to: Date) -> SessionTrackSpan {
+        duration - length(for: from, to) >= 1 ? fitted(from, to) : self
     }
 
     /// The window moved `seconds` later, or earlier when negative, kept inside the ``bounds``.
@@ -71,8 +86,11 @@ struct SessionTrackSpan: Equatable {
     }
 
     /// The window moved as little as it must to show `from` to `to`, with ``margin`` where
-    /// it moves; fitted to them anew when they no longer fit in it.
+    /// it moves; fitted to them anew when they no longer fit in it, or no longer need its
+    /// width.
     func showing(_ from: Date, _ to: Date) -> SessionTrackSpan {
+        let closed = closedIn(on: from, to)
+        if closed != self { return closed }
         if from >= start, to <= end { return self }
         guard to.timeIntervalSince(from) + 2 * Self.margin <= duration else { return fitted(from, to) }
         if from < start { return placed(at: from.addingTimeInterval(-Self.margin), length: duration) }
@@ -91,6 +109,19 @@ struct SessionTrackSpan: Equatable {
         let latest = bounds.end.addingTimeInterval(-length)
         let start = max(bounds.start, min(start, latest))
         return SessionTrackSpan(day: day, nextDay: nextDay, bounds: bounds, start: start, end: start.addingTimeInterval(length))
+    }
+
+    /// How far an arrow moves the window: half its width.
+    var arrowStep: TimeInterval { duration / 2 }
+
+    /// How far a scroll moves the window on a strip `width` wide: by as much of its width as
+    /// the scroll is of the strip's, along whichever way the scroll goes further, later as the
+    /// scroll runs negative, as a timeline does. A wheel's lines count ``Theme/sessionTrackWheelStep``
+    /// points each; a trackpad's deltas are points already.
+    func scrollStep(deltaX: CGFloat, deltaY: CGFloat, isPrecise: Bool, width: CGFloat) -> TimeInterval {
+        let delta = abs(deltaX) >= abs(deltaY) ? deltaX : deltaY
+        let points = isPrecise ? delta : delta * Theme.sessionTrackWheelStep
+        return -Double(points / max(width, 1)) * duration
     }
 
     /// `true` while the window can move earlier, or later.
@@ -291,7 +322,8 @@ struct SessionTrack: View {
 
     /// The window, placed around the session as the track appears and on each new day, and
     /// the draft's times it was last set for: kept while they stay, moved as little as it
-    /// must to show the session when they change, as when a field moves it out of view.
+    /// must to show the session when they change, as when a field moves it out of view, and
+    /// closed in on the session when they no longer need its width.
     struct Placed: Equatable {
         var span: SessionTrackSpan
         var start: Date
@@ -434,11 +466,11 @@ struct SessionTrack: View {
             }
             HStack(spacing: 0) {
                 StudyStepperButton(symbol: "chevron.left", help: "Earlier in the day", isEnabled: span.reachesEarlier) {
-                    pan(by: -span.duration / 2)
+                    pan(by: -span.arrowStep)
                 }
                 Spacer(minLength: 0)
                 StudyStepperButton(symbol: "chevron.right", help: "Later in the day", isEnabled: span.reachesLater) {
-                    pan(by: span.duration / 2)
+                    pan(by: span.arrowStep)
                 }
             }
             // A drag moves the window itself, and its time takes the axis to the very ends.
@@ -487,35 +519,48 @@ struct SessionTrack: View {
             future.fill(Path(strip), with: .color(Theme.listBackground.opacity(0.6)))
             future.stroke(hatch, with: .color(.primary.opacity(Theme.sessionTrackHatchOpacity)), lineWidth: 1)
         }
-        // An hour's line, and a fainter one at each half hour where there is room for it.
+        let blockY = strip.minY + Theme.sessionTrackBlockInset
+        let blockHeight = strip.height - Theme.sessionTrackBlockInset * 2
+        let otherFrames: [CGRect] = others.compactMap { other in
+            let minX = span.x(of: other.startedAt, width: width)
+            let maxX = span.x(of: other.end(now: now), width: width)
+            guard maxX > 0, minX < width else { return nil }
+            return CGRect(x: minX, y: blockY + 3, width: max(2, maxX - minX), height: blockHeight - 6)
+        }
+        let end = draft.end ?? max(now, draft.start)
+        let frame: CGRect? = end > draft.start || draft.end == nil ? {
+            let minX = span.x(of: draft.start, width: width)
+            let maxX = max(span.x(of: end, width: width), minX + 2)
+            return CGRect(x: minX, y: blockY, width: maxX - minX, height: blockHeight)
+        }() : nil
+        // An hour's line, and a fainter one at each half hour where there is room for it, only
+        // where no block is: a grey block is translucent, and a line through it beside a grip
+        // would read as a second grip.
+        var lines = inside
+        var blocks = Path()
+        for block in otherFrames + (frame.map { [$0] } ?? []) {
+            let radius = Theme.sessionTrackBlockRadius
+            blocks.addRoundedRect(in: block, cornerSize: CGSize(width: radius, height: radius), style: .continuous)
+        }
+        if !blocks.isEmpty { lines.clip(to: blocks, options: .inverse) }
         let hourRoom = width / CGFloat(span.duration / 3_600)
         for tick in span.ticks(width: width, calendar: calendar) {
             let x = span.x(of: tick.at, width: width).rounded() + 0.25
-            inside.stroke(Self.line(at: x, in: strip), with: .color(.primary.opacity(Theme.studyGridLineOpacity)), lineWidth: 0.5)
+            lines.stroke(Self.line(at: x, in: strip), with: .color(.primary.opacity(Theme.studyGridLineOpacity)), lineWidth: 0.5)
             if hourRoom >= Theme.sessionTrackHalfHourRoom {
                 let half = span.x(of: tick.at.addingTimeInterval(1_800), width: width).rounded() + 0.25
-                inside.stroke(Self.line(at: half, in: strip.insetBy(dx: 0, dy: strip.height / 3)),
-                              with: .color(.primary.opacity(Theme.studyGridLineOpacity)), lineWidth: 0.5)
+                lines.stroke(Self.line(at: half, in: strip.insetBy(dx: 0, dy: strip.height / 3)),
+                             with: .color(.primary.opacity(Theme.studyGridLineOpacity)), lineWidth: 0.5)
             }
         }
-        let blockY = strip.minY + Theme.sessionTrackBlockInset
-        let blockHeight = strip.height - Theme.sessionTrackBlockInset * 2
-        for other in others {
-            let minX = span.x(of: other.startedAt, width: width)
-            let maxX = span.x(of: other.end(now: now), width: width)
-            guard maxX > 0, minX < width else { continue }
-            let frame = CGRect(x: minX, y: blockY + 3, width: max(2, maxX - minX), height: blockHeight - 6)
+        for frame in otherFrames {
             inside.fill(Path(roundedRect: frame, cornerRadius: Theme.sessionTrackBlockRadius - 1, style: .continuous),
                         with: .color(.primary.opacity(Theme.sessionTrackOtherOpacity)))
         }
         if nowX > 0, nowX < width {
             inside.stroke(Self.line(at: nowX.rounded() + 0.5, in: strip), with: .color(Theme.accent), lineWidth: 1)
         }
-        let end = draft.end ?? max(now, draft.start)
-        guard end > draft.start || draft.end == nil else { return }
-        let minX = span.x(of: draft.start, width: width)
-        let maxX = max(span.x(of: end, width: width), minX + 2)
-        let frame = CGRect(x: minX, y: blockY, width: maxX - minX, height: blockHeight)
+        guard let frame else { return }
         let color = Theme.tagColor(slot: studyClass.colorSlot)
         StudyBlockShape.fill(frame, color: color, radius: Theme.sessionTrackBlockRadius, axis: .horizontal,
                              fadesBefore: false, fadesAfter: draft.end == nil, in: &inside)
@@ -578,7 +623,10 @@ struct SessionTrack: View {
             }
             .onEnded { value in
                 if let draft = controller.sessionDraft {
-                    placed = Placed(span: dragWindow ?? span, start: draft.start, end: draft.end)
+                    // The window held still under the pointer; let go, it closes in on what is left.
+                    let end = draft.end ?? max(store.now, draft.start)
+                    placed = Placed(span: (dragWindow ?? span).closedIn(on: min(draft.start, end), max(draft.start, end)),
+                                    start: draft.start, end: draft.end)
                 }
                 drag = nil
                 dragWindow = nil
@@ -603,10 +651,9 @@ struct SessionTrack: View {
         scrollMonitor = ScrollMonitor { event in
             guard isPointerInside, drag == nil, width > 0, let draft = controller.sessionDraft else { return false }
             let store = controller.store
-            let delta = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
-            let points = event.hasPreciseScrollingDeltas ? delta : delta * Theme.sessionTrackWheelStep
             let span = Self.window(for: draft, placed: placed, now: store.now, calendar: store.calendar)
-            pan(by: -Double(points / width) * span.duration)
+            pan(by: span.scrollStep(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+                                    isPrecise: event.hasPreciseScrollingDeltas, width: width))
             return true
         }
     }

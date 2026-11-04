@@ -107,6 +107,94 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(wednesday.day, at(0, 0, day: 23))
     }
 
+    /// A window a long or mistyped session widened closes in again as soon as the times no
+    /// longer need the width, on six hours or the session with its margins to the next hour;
+    /// while they still need all of it, it moves only as it must.
+    func testTheWindowZoomsBackInWhenTheSessionNoLongerNeedsItsWidth() throws {
+        let store = fixture()
+        let draft = SessionDraft.editing(try afternoon(store), in: store)
+        let opened = span(draft, store)
+
+        // `9` over 2:20 PM reads as 9 AM, then is put right.
+        var typed = draft
+        typed.setTimes(start: at(9, 0), end: at(15, 25))
+        let typo = SessionTrack.window(for: typed, placed: .init(span: opened, start: draft.start, end: draft.end),
+                                       now: store.now, calendar: calendar)
+        XCTAssertEqual(typo.duration, 8 * 3_600, "wide enough for the mistake")
+        let refit = SessionTrack.window(for: draft, placed: .init(span: typo, start: typed.start, end: typed.end),
+                                        now: store.now, calendar: calendar)
+        XCTAssertEqual([refit.start, refit.end], [opened.start, opened.end], "six hours around the session again")
+
+        // `midnight` leaves it wider still, and a session still long needs some of the width.
+        let midnight = opened.showing(at(0, 0), at(15, 25))
+        XCTAssertEqual(midnight.duration, 17 * 3_600)
+        let long = midnight.showing(at(8, 0), at(15, 0))
+        XCTAssertEqual([long.start, long.end], [at(7, 30), at(15, 30)], "eight hours for seven")
+
+        // Needing all of its width, it stays where it was put, even scrolled off centre.
+        let panned = long.shifted(by: -30 * 60)
+        XCTAssertEqual(panned.showing(at(8, 5), at(15, 0)), panned, "seven hours less five minutes still wants eight")
+        XCTAssertEqual(panned.showing(at(8, 0), at(14, 0)).duration, 7 * 3_600, "six hours wants seven")
+
+        // A window at the width it needs is never refitted, wherever a scroll left it, though
+        // a scroll's fraction of a second can leave its length a hair over six hours.
+        for step in 1...200 {
+            let scrolled = opened.shifted(by: Double(step) * 37.31)
+            XCTAssertEqual(scrolled.showing(scrolled.start.addingTimeInterval(600), scrolled.start.addingTimeInterval(1_200)), scrolled)
+        }
+    }
+
+    /// An arrow moves the window half its width, whatever its width, and stops at the bounds.
+    func testAnArrowMovesTheWindowHalfItsWidth() throws {
+        let store = fixture()
+        let draft = SessionDraft.editing(try afternoon(store), in: store)
+        let window = span(draft, store)
+        XCTAssertEqual(window.arrowStep, 3 * 3_600)
+        let later = window.shifted(by: window.arrowStep)
+        XCTAssertEqual([later.start, later.end], [at(15, 0), at(21, 0)])
+        XCTAssertEqual(later.shifted(by: -later.arrowStep), window, "and back")
+
+        var long = draft
+        long.setTimes(start: at(8, 0), end: at(15, 0))
+        XCTAssertEqual(span(long, store).arrowStep, 4 * 3_600, "half of eight hours")
+
+        let first = window.shifted(by: -86_400)
+        XCTAssertEqual([first.start, first.end], [at(0, 0), at(6, 0)])
+        XCTAssertFalse(first.reachesEarlier, "the earlier arrow is off at the day's midnight")
+        XCTAssertTrue(first.reachesLater)
+        let last = window.shifted(by: 86_400)
+        XCTAssertEqual([last.start, last.end], [at(0, 0, day: 25), at(6, 0, day: 25)])
+        XCTAssertTrue(last.reachesEarlier)
+        XCTAssertFalse(last.reachesLater, "the later arrow is off at 6 AM the next day")
+    }
+
+    /// A scroll moves the window by as much of its width as the scroll is of the strip's,
+    /// along whichever way it goes further; a wheel's lines count as a few points each.
+    func testAScrollMovesTheWindowInProportion() throws {
+        let store = fixture()
+        let draft = SessionDraft.editing(try afternoon(store), in: store)
+        let window = span(draft, store)
+        func step(_ x: CGFloat, _ y: CGFloat, precise: Bool = true, on window: SessionTrackSpan) -> TimeInterval {
+            window.scrollStep(deltaX: x, deltaY: y, isPrecise: precise, width: width)
+        }
+        XCTAssertEqual(step(-60, 0, on: window), 3_600, accuracy: 0.001, "a sixth of the strip is a sixth of six hours, later")
+        XCTAssertEqual(step(60, 0, on: window), -3_600, accuracy: 0.001, "and the other way, earlier")
+        XCTAssertEqual(step(0, -30, on: window), 1_800, accuracy: 0.001, "up and down moves it too")
+        XCTAssertEqual(step(-60, 20, on: window), 3_600, accuracy: 0.001, "the way it goes further")
+        XCTAssertEqual(step(10, -60, on: window), 3_600, accuracy: 0.001)
+        XCTAssertEqual(step(0, 0, on: window), 0, "no scroll, no move")
+        XCTAssertEqual(step(-1, 0, precise: false, on: window), Double(Theme.sessionTrackWheelStep) * 60, accuracy: 0.001,
+                       "a wheel's line counts as points, a point being a minute here")
+
+        var long = draft
+        long.setTimes(start: at(8, 0), end: at(15, 0))
+        XCTAssertEqual(step(-60, 0, on: span(long, store)), 80 * 60, accuracy: 0.001, "a sixth of eight hours")
+
+        let moved = window.shifted(by: step(-60, 0, on: window))
+        XCTAssertEqual([moved.start, moved.end], [at(13, 0), at(19, 0)])
+        XCTAssertEqual(window.shifted(by: step(-3_600 * 10, 0, on: window)).end, at(6, 0, day: 25), "kept inside the bounds")
+    }
+
     /// A running session's window stays put as now moves on, with nothing for it to follow.
     func testARunningSessionsWindowStaysPutAsNowMovesOn() throws {
         let store = fixture()
@@ -436,6 +524,173 @@ final class SessionTrackTests: XCTestCase {
         await settle(host)
         try await dragStart(from: at(14, 0, day: 23), to: at(13, 30, day: 23), on: wednesday)
         XCTAssertEqual(controller.sessionDraft?.start, at(13, 30, day: 23), "placed on the new day, not centred again")
+    }
+
+    /// A sweep from `from` to `to` on `shown`, which sets those times only if the track does
+    /// show `shown`.
+    private func sweep(from: Date, to: Date, on shown: SessionTrackSpan, in window: NSWindow, _ host: NSView) async throws {
+        window.sendEvent(try event(.leftMouseDown, at: from, on: shown, in: window))
+        window.sendEvent(try event(.leftMouseDragged, at: to, on: shown, in: window))
+        await settle(host)
+        window.sendEvent(try event(.leftMouseUp, at: to, on: shown, in: window))
+        await settle(host)
+    }
+
+    /// A click on the arrow at the end of the axis, as a person makes it.
+    private func clickArrow(later: Bool, in window: NSWindow, _ host: NSView) async throws {
+        let inset = Theme.studyStepperSize / 2
+        let point = NSPoint(x: later ? width - inset : inset, y: Theme.sessionTrackHeight + Theme.sessionTrackAxisHeight / 2)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+            await settle(host)
+        }
+    }
+
+    /// The real arrows, clicked: each moves the window half its width, and the one that has
+    /// nowhere to go does nothing. A sweep tells where the window is, setting the times it
+    /// is pressed at only on the window the test believes is shown.
+    func testTheArrowsInTheWindowMoveItAndStopAtTheBounds() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        controller.sessionDraft?.setTimes(start: at(1, 0), end: at(1, 30))
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertEqual([opened.start, opened.end], [at(0, 0), at(6, 0)])
+
+        try await clickArrow(later: false, in: window, host)
+        try await sweep(from: at(4, 0), to: at(5, 0), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(4, 0), "the earlier arrow is off at the day's midnight")
+        XCTAssertEqual(controller.sessionDraft?.end, at(5, 0))
+
+        try await clickArrow(later: true, in: window, host)
+        let later = opened.shifted(by: opened.arrowStep)
+        try await sweep(from: at(7, 0), to: at(8, 0), on: later, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(7, 0), "the later arrow moved it three hours")
+        XCTAssertEqual(controller.sessionDraft?.end, at(8, 0))
+
+        try await clickArrow(later: false, in: window, host)
+        try await sweep(from: at(2, 0), to: at(3, 0), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(2, 0), "and the earlier one brought it back")
+        XCTAssertEqual(controller.sessionDraft?.end, at(3, 0))
+
+        // At the far end, six hours into the next day, the later arrow is off.
+        controller.sessionDraft?.setDay(at(12, 0, day: 23), calendar: calendar)
+        controller.sessionDraft?.setTimes(start: at(23, 0, day: 23), end: at(1, 0, day: 24))
+        await settle(host)
+        try await clickArrow(later: true, in: window, host)
+        let last = span(try XCTUnwrap(controller.sessionDraft), store).shifted(by: 3 * 3_600)
+        XCTAssertEqual([last.start, last.end], [at(0, 0, day: 24), at(6, 0, day: 24)])
+        XCTAssertFalse(last.reachesLater)
+        try await clickArrow(later: true, in: window, host)
+        window.sendEvent(try event(.leftMouseDown, at: at(1, 0, day: 24), on: last, in: window))
+        window.sendEvent(try event(.leftMouseDragged, at: at(2, 0, day: 24), on: last, in: window))
+        await settle(host)
+        window.sendEvent(try event(.leftMouseUp, at: at(2, 0, day: 24), on: last, in: window))
+        await settle(host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(2, 0, day: 24), "where the first click left it")
+    }
+
+    /// A typo that widens the window, once put right, leaves it six hours wide again, so a
+    /// sweep across a sixth of the strip is an hour.
+    func testAWindowATypoWidenedComesBackAsTheTimeIsPutRight() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+
+        controller.sessionDraft?.setTimes(start: at(9, 0), end: at(15, 25))
+        await settle(host)
+        controller.sessionDraft?.setTimes(start: at(14, 20), end: at(15, 25))
+        await settle(host)
+        try await sweep(from: at(16, 0), to: at(17, 0), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(16, 0))
+        XCTAssertEqual(controller.sessionDraft?.end, at(17, 0), "an hour across a sixth of the strip")
+    }
+
+    /// A drag that shortens a long session keeps the window under the pointer as it runs, and
+    /// closes it in as it ends.
+    func testADragThatShortensALongSessionClosesTheWindowInAsItEnds() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        controller.sessionDraft?.setTimes(start: at(8, 0), end: at(15, 0))
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let wide = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertEqual(wide.duration, 8 * 3_600)
+
+        window.sendEvent(try event(.leftMouseDown, at: at(15, 0), on: wide, in: window))
+        window.sendEvent(try event(.leftMouseDragged, at: at(9, 0), on: wide, in: window))
+        await settle(host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(9, 0), "read against the window as the drag began")
+        window.sendEvent(try event(.leftMouseUp, at: at(9, 0), on: wide, in: window))
+        await settle(host)
+
+        let fitted = wide.fitted(at(8, 0), at(9, 0))
+        XCTAssertEqual([fitted.start, fitted.end], [at(5, 30), at(11, 30)])
+        try await sweep(from: at(6, 0), to: at(7, 0), on: fitted, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(6, 0), "six hours around the session")
+        XCTAssertEqual(controller.sessionDraft?.end, at(7, 0))
+    }
+
+    /// The hour's and half hour's lines run under the empty strip and stop at a block, the
+    /// translucent grey of a session with no class and of the other sessions too, where a
+    /// half hour's line beside a grip could read as a second grip.
+    func testTheLinesDoNotShowThroughABlock() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let wide: CGFloat = 480
+        controller.sessionDraft = SessionDraft(target: .newTime, pageTag: nil, start: at(11, 5), end: at(14, 10), running: nil)
+        _ = NSApplication.shared
+        let height = Theme.sessionTrackAxisHeight + Theme.sessionTrackHeight
+        let host = NSHostingView(rootView: SessionTrack(controller: controller).frame(width: wide, height: height)
+            .background(Color.white).environment(\.colorScheme, .light))
+        let window = OffScreenWindow(contentRect: NSRect(x: 0, y: 0, width: wide, height: height),
+                                     styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        let shown = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertEqual([shown.start, shown.end], [at(9, 45), at(15, 45)])
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / host.bounds.width
+
+        /// How much the strip varies across three points either side of `date`, `y` points
+        /// from the strip's top: nothing, unless a line runs there.
+        func variation(at date: Date, y: CGFloat) throws -> CGFloat {
+            let x = shown.x(of: date, width: wide).rounded()
+            let row = Int((Theme.sessionTrackAxisHeight + y) * scale)
+            var low: CGFloat = 1
+            var high: CGFloat = 0
+            for column in Int((x - 3) * scale)...Int((x + 3) * scale) {
+                let color = try XCTUnwrap(bitmap.colorAt(x: column, y: row)?.usingColorSpace(.deviceRGB))
+                low = min(low, color.brightnessComponent)
+                high = max(high, color.brightnessComponent)
+            }
+            return high - low
+        }
+        let top = Theme.sessionTrackBlockInset + 4
+        let middle = Theme.sessionTrackHeight / 2
+        let visible: CGFloat = 0.01
+        let none: CGFloat = 0.004
+
+        XCTAssertGreaterThan(try variation(at: at(11, 0), y: top), visible, "an hour's line on the empty strip")
+        XCTAssertLessThan(try variation(at: at(12, 0), y: top), none, "an hour's line under a block with no class")
+        XCTAssertLessThan(try variation(at: at(11, 30), y: middle), none, "a half hour's line under a block with no class")
+        XCTAssertLessThan(try variation(at: at(15, 0), y: top), none, "an hour's line under another session")
+        XCTAssertLessThan(try variation(at: at(14, 30), y: middle), none, "a half hour's line under another session")
     }
 
     /// A real drag on the track, in a window, moves the session's end in the editor, and

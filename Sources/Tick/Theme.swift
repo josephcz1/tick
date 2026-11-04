@@ -420,17 +420,34 @@ enum Theme {
     static let studyPickerCheckWidth: CGFloat = 12
 
     // The session editor, Edit Session… and Add Time…: a sheet on the window.
-    static let sessionEditorWidth: CGFloat = 340
+    static let sessionEditorWidth: CGFloat = 460
     static let sessionEditorPadding: CGFloat = 20
     static let sessionEditorRowSpacing: CGFloat = 10
     static let sessionEditorLabelGap: CGFloat = 10
     /// The fields' column, the sheet's width less its padding, the labels and the gap, so
-    /// the line under the fields and a running session's words have the room there is.
-    static let sessionEditorFieldsWidth: CGFloat = 240
-    static let sessionEditorClassWidth: CGFloat = 200
+    /// the track, the line under the fields and a running session's words have the room
+    /// there is.
+    static let sessionEditorFieldsWidth: CGFloat = 364
+    static let sessionEditorClassWidth: CGFloat = 220
     /// Room for two lines of the status under the fields, so the sheet keeps its height
     /// whether it shows a length, a note or why it cannot save.
     static let sessionEditorStatusHeight: CGFloat = 32
+
+    /// The editor's track: a 16 pt axis of hours over a 28 pt strip, primary at 5 % with a
+    /// 6 pt radius, hatched past now; the session a block inset 4 pt with a 4 pt radius and
+    /// a 2 x 10 pt grip 4 pt inside either end, the day's other sessions grey at 16 %.
+    static let sessionTrackAxisHeight: CGFloat = 16
+    static let sessionTrackHeight: CGFloat = 28
+    static let sessionTrackRadius: CGFloat = 6
+    static let sessionTrackOpacity: Double = 0.05
+    static let sessionTrackHatchGap: CGFloat = 5
+    static let sessionTrackHatchOpacity: Double = 0.07
+    static let sessionTrackBlockInset: CGFloat = 4
+    static let sessionTrackBlockRadius: CGFloat = 4
+    static let sessionTrackOtherOpacity: Double = 0.16
+    static let sessionTrackGripInset: CGFloat = 4
+    static let sessionTrackGripWidth: CGFloat = 2
+    static let sessionTrackGripHeight: CGFloat = 10
 
     // MARK: - Shortcut sheet
 

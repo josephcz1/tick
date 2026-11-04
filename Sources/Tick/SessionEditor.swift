@@ -105,6 +105,13 @@ struct SessionDraft: Equatable {
         end = Self.end(at: time, after: start, calendar: calendar)
     }
 
+    /// The track: the start and the end as instants, where a drag put them (``SessionTrack``);
+    /// a session still running keeps no end.
+    mutating func setTimes(start: Date, end: Date?) {
+        self.start = start
+        if self.end != nil, let end { self.end = end }
+    }
+
     /// Set Time: give a session running elsewhere, or on no Mac, an end, at now or at the
     /// start of the session this Mac's timer is running if that came later than this one's
     /// start, so the two do not overlap; to the whole minute, as the field shows it.
@@ -260,9 +267,10 @@ extension SessionRefusal {
 
 // MARK: - The sheet
 
-/// Edit Session… and Add Time…: a sheet on the window with the session's class, day,
-/// start and end, a line under them with its length or why it cannot be saved, and
-/// Save, which waits while it cannot.
+/// Edit Session… and Add Time…: a sheet on the window with the session's class and day,
+/// the day's track, where the session's block drags, its start and end to the minute, a
+/// line under them with its length or why it cannot be saved, and Save, which waits while
+/// it cannot.
 ///
 /// The times are fields in the store's calendar and timezone, so they agree with the day
 /// list and the week's picture.
@@ -289,8 +297,18 @@ struct SessionEditorSheet: View {
                      verticalSpacing: Theme.sessionEditorRowSpacing) {
                     row("Class") { classPicker(draft, store) }
                     row("Day") { dayPicker(draft, store) }
-                    row("Start") { startPicker(draft, store) }
-                    row("End") { endRow(draft, store) }
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        SessionTrack(controller: controller)
+                            .frame(width: Theme.sessionEditorFieldsWidth)
+                    }
+                    row("Time") {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            startPicker(draft, store)
+                            Text("to").foregroundStyle(.secondary)
+                            endRow(draft, store)
+                        }
+                    }
                     GridRow {
                         Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                         status(draft, store)
@@ -354,11 +372,16 @@ struct SessionEditorSheet: View {
     private func dayPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {
         let binding = Binding<Date>(get: { controller.sessionDraft?.start ?? draft.start },
                                     set: { controller.sessionDraft?.setDay($0, calendar: store.calendar) })
-        return DatePicker("Day", selection: binding, displayedComponents: .date)
-            .datePickerStyle(.stepperField)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityIdentifier("session-editor-day")
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            DatePicker("Day", selection: binding, displayedComponents: .date)
+                .datePickerStyle(.stepperField)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("session-editor-day")
+            Text(StudyText.day(draft.start, now: store.now, calendar: store.calendar).title)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
     }
 
     private func startPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {

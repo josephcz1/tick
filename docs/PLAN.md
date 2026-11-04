@@ -806,8 +806,15 @@ A session is changed or deleted from the Study view, and time studied without th
 - `Cmd-Delete` deletes the picked session while the Study view shows it, as it deletes a selected task; a bare `Delete` destroys nothing, here as in the list.
   Deleting the session this Mac's timer is running leaves the timer idle and lets its process activity go; undo brings it back running from the same start.
 - The Study menu holds Add Time…, Edit Session… and Delete Session; Add Time… works from any list, the others while the Study view shows a picked session.
-- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
-  The end is a time of day: before the start's, it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
+- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Day with `Today`, `Yesterday` or the weekday beside it, the day's track, and Time, the start and the end, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
+- The track, which Joseph asked for as "a slide bar" while keeping "the way to accurately put in the right times", is the start's day as a strip of hours (`SessionTrack`), 6 AM to midnight as the week's lines are, reaching further only for the session itself, from midnight up to 6 AM the next day.
+  The session is a block on it in its class's colour with a grip inside either end; the day's other sessions are grey under it, the strip past now is hatched, and a line in the accent colour marks now.
+  Dragging an end moves that time, dragging the block moves the session and keeps its length, and dragging across the strip outside it gives it the times swept; the cursor says which, and while a drag runs its time shows over the axis and the fields follow.
+  Each time lands on the nearest five minutes, or minute while `Option` is held, or edge of another of the day's sessions, so time added can meet the session beside it; a moved block keeps its minute.
+  A drag keeps a session five minutes long, or a minute with `Option`, never goes past now or off the strip, and keeps the start on its day; the store's rules still decide whether Save can keep it.
+  A running session's start alone drags, as only the timer ends it, and a session whose times conflict has no block, so a sweep gives it times that fit.
+  VoiceOver hears the start and the end as two adjustable values, each a step of five minutes.
+- The fields set each time to the minute, as before the track: the end is a time of day, before the start's it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
   Moving the start keeps the end's time of day after the new start; a field left alone keeps its instant to the second, so changing only the class never moves a session.
   A start left as the editor opened on it is no change, so a start the clock follow moved while the editor was open is kept (see [The study timer](#the-study-timer)).
   The fields are the system's, in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
@@ -815,7 +822,7 @@ A session is changed or deleted from the Study view, and time studied without th
   While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
   It opens with the keyboard in its Start field, the time a correction most often moves; Return saves and Esc cancels from there as from anywhere in it.
   On the night the clocks go back, an end's time of day that happens twice is the first of the two not before the start, so a session inside the repeated hour ends that night.
-- The running session's End reads `Running`, `Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
+- The running session's end reads `Running`, `Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
 
 The rules, which `TaskStore` keeps however the change is asked for, refusing with a reason (`SessionRefusal`) and changing nothing:
 

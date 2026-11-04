@@ -806,16 +806,43 @@ A session is changed or deleted from the Study view, and time studied without th
 - `Cmd-Delete` deletes the picked session while the Study view shows it, as it deletes a selected task; a bare `Delete` destroys nothing, here as in the list.
   Deleting the session this Mac's timer is running leaves the timer idle and lets its process activity go; undo brings it back running from the same start.
 - The Study menu holds Add Time…, Edit Session… and Delete Session; Add Time… works from any list, the others while the Study view shows a picked session.
-- Edit Session… and Add Time… open the session editor, a sheet on the window: Class (recent pages first, then the others, then No class, and a class whose page is gone while it is the session's), Day, Start and End, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
-  The end is a time of day: before the start's, it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
+- Edit Session… and Add Time… open the session editor, a sheet on the window: Class, Day, the day's track across the sheet, and Time, the start and the end, then a line with the session's length, or why it cannot be saved, then Delete Session (editing only), Cancel and Save or Add.
+  Its controls are the Study view's own rather than the system's pop-up and date fields, as Joseph asked for them "less default".
+  Class is a control with the class's dot and name that opens the clock's class picker (`StudyClassList`): `Find a class`, then every class with its dot and this week's time, recent first, No class last, and first a class whose page is gone while it is the session's.
+  Day reads `‹ Today  Thu, Sep 24 ›`, as the day list's header steps days, never past today; the day itself opens a month to pick from.
+- The track, which Joseph asked for as "a slide bar" while keeping "the way to accurately put in the right times", then "a little bit more zoomed in", is a window onto the start's day (`SessionTrack`): six hours around the session, an hour across about 75 points, wider for a session over five hours so it fits whole with half an hour either side, anywhere from the day's midnight to 6 AM the next day.
+  The window is placed around the session as it opens, then stays where it is put while the session's times do, and moves as little as it must to show them when a field moves them; on another day it starts again around the session.
+  When the times change and the window is not the width they now need, six hours or the session with its margins up to the hour, it fits itself to that width around the session, so a mistyped time put right leaves the track as zoomed in as before, and a session grown past five hours still fits whole.
+  A drag holds the window under the pointer and does this as it ends, also showing the session whole if it is left partly out of view.
+  A drag that sets no time, a wobble in a press or a press on nothing, leaves the window where it was put.
+  An arrow over either end of the axis moves it half its width, a scroll over the strip moves it as a timeline scrolls, and a drag past its edge takes it along, as far as the time dragged, and brings it back as the pointer comes back.
+  The session is a block on it in its class's colour, its class and length on it where they fit, with a grip inside either end; every other session with time anywhere the window can reach is grey under it, the next morning's too, the strip past now is hatched, and a line in the accent colour marks now.
+  Every block lies on its own ground, which looks as the empty strip does, so no hour or half-hour line, hatching or other session shows through the grey of a session with no class or of another session, and a line beside a grip cannot read as a second grip.
+  The half hour before the window's first whole hour has its line too, when the window starts ahead of it.
+  An hour the clocks skip has no label.
+  Dragging an end moves that time, dragging the block moves the session and keeps its length, and dragging across the strip outside it gives it the times swept; the cursor says which, and while a drag runs its time shows over the axis and the fields follow.
+  Each time lands on the nearest five minutes, or minute while `Option` is held, or edge of another session on the strip, so time added can meet the session beside it; a moved block keeps its minute.
+  A press becomes a drag only once the pointer has moved 3 points, so a sloppy click sets nothing.
+  A dragged end moves as far as the pointer does, not to the pointer, as its grip is drawn inside the block's edge, and the time it had is a place to land too, so a drag that comes back leaves a time typed to the minute as it was.
+  A drag keeps a session five minutes long, or a minute with `Option`, never goes past now or off the day, and keeps the start on its day; the store's rules still decide whether Save can keep it.
+  A sweep that runs up against now keeps that length by moving its start earlier, either way it is swept, as far as the day's midnight.
+  Where that length and now still cannot both hold, now wins: the end stops at now's minute, in a drag, a sweep or a step, and a session then too short says so in the line under the fields.
+  A running session's start alone drags, as only the timer ends it, and a session whose times conflict has no block, so a sweep gives it times that fit.
+  VoiceOver hears the start and the end as two adjustable values, each a step of five minutes.
+- Each time sits between `-` and `+`, 5 minutes a step, as the timer's length does, limited only by now, a minute's length and the start staying on its day, so an end typed past 6 AM the next day steps from where it is; the time itself is a field that takes `2:30`, `230`, `14:30`, `2:30p`, `2p`, `noon` or `midnight` (`SessionTimeText`), where an hour from 1 to 12 with no AM or PM is whichever of the two comes nearer the time it replaces.
+  `Up` and `Down` move it a minute and `Shift-Up` and `Shift-Down` a quarter of an hour; what is typed is kept at `Tab`, which goes on to the other time, at `Return`, which then saves, at a click on Save or on another day, at a step, or as the field gives up the keyboard; `Esc` drops what is typed, and with nothing typed closes the editor.
+  A time it cannot read beeps and stays to be put right, and what asked for it to be kept does not happen: nothing saves, the day and the time stay, and `Tab` stays in the field.
+  A field left empty goes back to its time.
+  Save waits while the draft cannot be saved, unless a time is being typed, which may change that.
+- A typed end is a time of day: before the start's it is the next day's, and the line says `1h 10m · ends the next day`, so a session past midnight is written as it is said.
   Moving the start keeps the end's time of day after the new start; a field left alone keeps its instant to the second, so changing only the class never moves a session.
   A start left as the editor opened on it is no change, so a start the clock follow moved while the editor was open is kept (see [The study timer](#the-study-timer)).
-  The fields are the system's, in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
+  The times are in the store's calendar, timezone and locale, so they follow the Mac's own 12 or 24 hour setting, as the list's times do.
   Add Time… opens on the hour before now on the day listed, or before the start of the session this Mac is timing, so it overlaps nothing at first.
   While the editor is open no command runs and changes from the other Mac wait, as under a row's popover; Save picks the session, showing its day when the list no longer holds it.
-  It opens with the keyboard in its Start field, the time a correction most often moves; Return saves and Esc cancels from there as from anywhere in it.
+  It opens with the keyboard in its Start field, the time a correction most often moves.
   On the night the clocks go back, an end's time of day that happens twice is the first of the two not before the start, so a session inside the repeated hour ends that night.
-- The running session's End reads `Running`, `Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
+- The running session's end reads `Running`, `Stop ends it.`; a session running that this Mac is not timing reads `Running on another Mac`, or `Not running on any Mac`, with Set End, which gives it an end at now, or where this Mac's own running session began if that is later than its start.
 
 The rules, which `TaskStore` keeps however the change is asked for, refusing with a reason (`SessionRefusal`) and changing nothing:
 
@@ -898,8 +925,14 @@ Soft geometry with one deliberate exception: the date is a fixed-width right-ali
   The button is a 76 pt circle, accent with a white 15 pt semibold `Start`, or system red with `Stop`, ringed 1.5 pt in its own colour 4 pt out from its edge; a 14 pt line of 11 pt secondary keys under it, its `Done` semibold primary.
   While a run goes on, the controls give way to one 22 pt line, the class's name in 13 pt semibold and its mode in secondary.
 - Class picker: a popover 260 pt wide with 6 pt of padding; a 26 pt find field on the text background with a 6 pt radius and an accent border, 6 pt above the rows; rows 26 pt high, a 12 pt column for an accent tick, the class's 8 pt dot 8 pt before its name, ringed by a white hairline on the highlight, the name in 13 pt and this week's time in 11.5 pt secondary tabular figures at the trailing edge, the highlighted row filled with the accent in a 5 pt radius with white words.
-- Session editor: a sheet 340 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 240 pt column of system controls, rows 10 pt apart: a pop-up of classes up to 200 pt, and stepper date and time fields.
-  Under them, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet uses no colour of its own.
+- Session editor: a sheet 500 pt wide with 20 pt of padding, its title in 13 pt semibold, then trailing-aligned secondary labels 10 pt before a 404 pt column, rows 12 pt apart.
+  Its controls are 28 pt high with text in 13 pt: the class a 240 pt control on the length stepper's bezel, with its 8 pt dot, its name and a `chevron.down`; the day the day header's 18 pt arrows either side of its title in medium and date in secondary, with no bezel; and each time the length stepper's bezel, `-` and `+` around a 76 pt value, its border the accent while it holds the keyboard, with a secondary `to` 8 pt either side between the two.
+  The track runs the sheet's whole width, an 18 pt axis of hours in 10 pt secondary, between its arrows, over a 48 pt strip of primary at 5 % with an 8 pt radius.
+  Hours have a 0.5 pt line at primary 9 %, and half hours the middle third of one where an hour has 56 pt; past now the strip is the list's background at 60 % under 1 pt hatching 5 pt apart at primary 7 %, and now is a 1 pt line in the accent.
+  The session's block is inset 5 pt with a 6 pt radius, its words in 11 pt semibold in the list's background, with a 2.5 x 16 pt grip of that colour at 80 %, full while hovered or held, 5 pt inside either end; hovered, moved whole or swept, it is ringed 1.5 pt in primary.
+  Another session is 3 pt further inset, grey at primary 16 %.
+  While a drag runs its time replaces the arrows and the nearby hours in 10 pt semibold.
+  Under the fields, two lines of room for the length, a note, or why it cannot save, which shows in primary after a secondary `exclamationmark.circle`; the sheet's only colours are the class's, on its dot and block, and the accent.
 - Row height 34 pt.
   Selection is a 5 pt rounded rect in accent at 9 % opacity, shown and hidden at once, never faded, while it moves with its row.
 - A subtask's row is 28 pt, indented by one checkbox and its gap (22 pt) so its 12 pt checkbox starts where its task's title does, with its title in 12 pt; no date, badge, tags or notes icon.

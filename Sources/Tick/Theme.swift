@@ -420,17 +420,46 @@ enum Theme {
     static let studyPickerCheckWidth: CGFloat = 12
 
     // The session editor, Edit Session… and Add Time…: a sheet on the window.
-    static let sessionEditorWidth: CGFloat = 340
+    static let sessionEditorWidth: CGFloat = 500
     static let sessionEditorPadding: CGFloat = 20
-    static let sessionEditorRowSpacing: CGFloat = 10
+    static let sessionEditorRowSpacing: CGFloat = 12
     static let sessionEditorLabelGap: CGFloat = 10
     /// The fields' column, the sheet's width less its padding, the labels and the gap, so
     /// the line under the fields and a running session's words have the room there is.
-    static let sessionEditorFieldsWidth: CGFloat = 240
-    static let sessionEditorClassWidth: CGFloat = 200
+    static let sessionEditorFieldsWidth: CGFloat = 404
+    static let sessionEditorClassWidth: CGFloat = 240
     /// Room for two lines of the status under the fields, so the sheet keeps its height
     /// whether it shows a length, a note or why it cannot save.
     static let sessionEditorStatusHeight: CGFloat = 32
+    /// The editor's own controls, the class, the day and the times: taller than the
+    /// clock's, on its bezel; a time's value between its `-` and `+`.
+    static let sessionControlHeight: CGFloat = 28
+    static let sessionTimeValueWidth: CGFloat = 76
+
+    /// The editor's track: an 18 pt axis of hours between two arrows, over a 48 pt strip,
+    /// primary at 5 % with an 8 pt radius, hatched past now; the session a block inset 5 pt
+    /// with a 6 pt radius, its class and length on it in 11 pt semibold where they fit, and
+    /// a 2.5 x 16 pt grip 5 pt inside either end; the day's other sessions grey at 16 %.
+    /// Half hours get a short line where an hour has 56 pt; a notch of a mouse's wheel moves
+    /// the window 8 pt.
+    static let sessionTrackAxisHeight: CGFloat = 18
+    static let sessionTrackHeight: CGFloat = 48
+    static let sessionTrackRadius: CGFloat = 8
+    static let sessionTrackOpacity: Double = 0.05
+    /// What the strip's 5 % lies on, the sheet's own background, so a block's ground looks as
+    /// the empty strip does.
+    static let sessionTrackGround = Color(nsColor: .windowBackgroundColor)
+    static let sessionTrackHatchGap: CGFloat = 5
+    static let sessionTrackHatchOpacity: Double = 0.07
+    static let sessionTrackBlockInset: CGFloat = 5
+    static let sessionTrackBlockRadius: CGFloat = 6
+    static let sessionTrackOtherOpacity: Double = 0.16
+    static let sessionTrackGripInset: CGFloat = 5
+    static let sessionTrackGripWidth: CGFloat = 2.5
+    static let sessionTrackGripHeight: CGFloat = 16
+    static let sessionTrackLabelSize: CGFloat = 11
+    static let sessionTrackHalfHourRoom: CGFloat = 56
+    static let sessionTrackWheelStep: CGFloat = 8
 
     // MARK: - Shortcut sheet
 

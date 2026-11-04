@@ -140,9 +140,12 @@ final class TestSurfaceGuardTests: XCTestCase {
             window.close()
         }
         shown.isPresented = true
+        // SwiftUI opens it on an update of its own, by the clock and not after so many turns of
+        // the main queue, which can all pass before it comes.
         var popover: NSWindow?
-        for _ in 0..<100 where popover == nil {
-            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        let giveUp = Date().addingTimeInterval(5)
+        while popover == nil, Date() < giveUp {
+            try await Task.sleep(for: .milliseconds(5))
             popover = NSApp.windows.first { $0.isVisible && $0.parent === window }
         }
         let opened = try XCTUnwrap(popover, "the popover opened")

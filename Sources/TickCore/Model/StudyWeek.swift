@@ -176,7 +176,7 @@ public struct StudyWeek: Hashable, Sendable {
 
     /// `date` as hours on the clock from `midnight`: whole days past it count 24 each, so
     /// half past midnight the next day is 24.5.
-    static func hour(of date: Date, from midnight: Date, calendar: Calendar) -> Double {
+    public static func hour(of date: Date, from midnight: Date, calendar: Calendar) -> Double {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: midnight), to: calendar.startOfDay(for: date)).day ?? 0
         let clock = calendar.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
         let seconds = Double(clock.second ?? 0) + Double(clock.nanosecond ?? 0) / 1_000_000_000
@@ -184,7 +184,7 @@ public struct StudyWeek: Hashable, Sendable {
     }
 
     /// The instant `hour` on the clock from `midnight`: past 24, on the days after it.
-    static func date(hour: Int, from midnight: Date, calendar: Calendar) -> Date {
+    public static func date(hour: Int, from midnight: Date, calendar: Calendar) -> Date {
         let day = calendar.date(byAdding: .day, value: hour / 24, to: midnight) ?? midnight
         return calendar.date(bySettingHour: hour % 24, minute: 0, second: 0, of: day, matchingPolicy: .nextTime,
                              repeatedTimePolicy: .first, direction: .forward) ?? day.addingTimeInterval(TimeInterval(hour % 24) * 3_600)

@@ -1953,10 +1953,10 @@ final class NativeEvidenceTests: XCTestCase {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let (store, undo) = StudyFixtures.store()
         _ = undo
-        // The editor's time fields are the system's, which follow this Mac's own 12 or 24
-        // hour setting whatever the locale, while the list's words here follow the fixtures'
-        // pinned `en_US_POSIX`; in the app both follow the Mac's setting. So a time in the
-        // editor is looked for either way, `2:20` or `14:20`.
+        // The editor's times, like the list's words, follow the store's locale, the fixtures'
+        // pinned `en_US_POSIX` here and the Mac's own 12 or 24 hour setting in the app; a
+        // time in the editor is still looked for either way, `2:20` or `14:20`, as the menu
+        // bar's and the system's own words may follow the Mac's.
         let calendar = AppFixtures.calendar
         func either(_ twelve: String, _ twentyFour: String, in text: String) -> Bool {
             text.contains(twelve) || text.contains(twentyFour)
@@ -2075,7 +2075,7 @@ final class NativeEvidenceTests: XCTestCase {
         let editor = try await sheetFrames("03-edit-session") {
             controller.perform(.editStudySession)
         }
-        for text in ["Edit Session", "Class", "World History", "Start", "End", "1h 5m", "Save", "Delete Session"] {
+        for text in ["Edit Session", "Class", "World History", "Today", "Time", "1h 5m", "Save", "Delete Session"] {
             XCTAssertTrue(editor.contains(text), "\(text) is in the editor: \(editor)")
         }
         XCTAssertTrue(either("2:20", "14:20", in: editor) && either("3:25", "15:25", in: editor), "its start and end: \(editor)")
@@ -2110,9 +2110,9 @@ final class NativeEvidenceTests: XCTestCase {
         // The real sheet opened with the keyboard in its Start field, and Return there is
         // its Add.
         let sheet = try XCTUnwrap(window.attachedSheet)
-        let field = try XCTUnwrap(sheet.firstResponder as? NSDatePicker, "a time field holds the keyboard")
-        XCTAssertEqual(field.datePickerElements, .hourMinute)
-        XCTAssertEqual(field.dateValue, AppFixtures.date(2026, 9, 23, 23, 15), "the Start field")
+        let typing = try XCTUnwrap(sheet.firstResponder as? NSTextView, "a time field holds the keyboard")
+        let field = try XCTUnwrap(typing.delegate as? NSTextField)
+        XCTAssertEqual(field.stringValue, StudyText.time(AppFixtures.date(2026, 9, 23, 23, 15), calendar: calendar), "the Start field")
         let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
             characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))

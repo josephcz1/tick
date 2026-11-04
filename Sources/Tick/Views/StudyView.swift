@@ -957,7 +957,7 @@ private struct StudyStepper: View {
     }
 }
 
-private struct StudyStepperButton: View {
+struct StudyStepperButton: View {
     var symbol: String?
     var title: String?
     let help: String

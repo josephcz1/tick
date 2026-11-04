@@ -404,7 +404,7 @@ final class SessionEditorTests: XCTestCase {
     private func mountEditor(_ controller: AppController) async -> (NSWindow, NSView) {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: SessionEditorSheet(controller: controller))
-        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 320),
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 480),
                                      styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -439,9 +439,8 @@ final class SessionEditorTests: XCTestCase {
             controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
             let (window, host) = await mountEditor(controller)
             defer { window.close() }
-            let picker = try XCTUnwrap(window.firstResponder as? NSDatePicker, "\(name): a time field holds the keyboard")
-            XCTAssertEqual(picker.datePickerElements, .hourMinute, "\(name): a time, not the day")
-            XCTAssertEqual(picker.dateValue, session.startedAt, "\(name): the Start field")
+            let field = try XCTUnwrap(typingField(in: window), "\(name): a time field holds the keyboard")
+            XCTAssertEqual(field.stringValue, StudyText.time(session.startedAt, calendar: calendar), "\(name): the Start field")
             controller.sessionDraft?.pageTag = "calc"
 
             await settle(host)
@@ -450,6 +449,280 @@ final class SessionEditorTests: XCTestCase {
             XCTAssertNil(controller.sessionDraft, "\(name) closed the editor")
             XCTAssertEqual(store.sessions[session.id]?.pageTag, name == "Return" ? "calc" : session.pageTag,
                            name == "Return" ? "Return saved" : "Esc changed nothing")
+        }
+    }
+
+    /// The text field holding the keyboard in `window`: the field whose field editor is its
+    /// first responder.
+    private func typingField(in window: NSWindow) -> NSTextField? {
+        (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+    }
+
+    /// A time is typed as it is said, `4p` or `1630`: `Up` and `Down` move the field a
+    /// minute, `Tab` goes on to End, and `Return` keeps what is typed and saves; `Esc` drops
+    /// what is typed before it closes anything, and a time it cannot read beeps and stays.
+    func testATimeIsTypedAsItIsSaidAndTabAndReturnKeepIt() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountEditor(controller)
+        defer { window.close() }
+        func press(_ characters: String, _ code: UInt16, shift: Bool = false) async throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+            await settle(host)
+        }
+        func type(_ text: String) async throws {
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            await settle(host)
+        }
+
+        try await press(String(UnicodeScalar(NSUpArrowFunctionKey)!), 126)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 21), "Up: a minute later")
+        try await press(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125, shift: true)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 6), "Shift-Down: a quarter of an hour earlier")
+        XCTAssertEqual(typingField(in: window)?.stringValue, StudyText.time(AppFixtures.date(2026, 9, 24, 14, 6), calendar: calendar))
+
+        try await type("2pm")
+        try await press("\u{1b}", 53)
+        XCTAssertNotNil(controller.sessionDraft, "Esc dropped what was typed, and the editor stays")
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 6))
+
+        try await type("2")
+        try await press("\t", 48)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 0), "2 over 2:06 PM is 2 PM, kept at Tab")
+        XCTAssertEqual(typingField(in: window)?.stringValue, StudyText.time(session.endedAt!, calendar: calendar), "End holds the keyboard")
+
+        try await type("25:00")
+        try await press("\r", 36)
+        XCTAssertNotNil(controller.sessionDraft, "no time by that name: nothing saved")
+        XCTAssertEqual(typingField(in: window)?.stringValue, "25:00", "it stays to be put right")
+        try await type("4p")
+        try await press("\r", 36)
+        XCTAssertNil(controller.sessionDraft, "Return kept 4p and saved")
+        XCTAssertEqual(store.sessions[session.id]?.startedAt, AppFixtures.date(2026, 9, 24, 14, 0))
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, AppFixtures.date(2026, 9, 24, 16, 0))
+    }
+
+    /// The editor with its accessibility elements built, as VoiceOver has them, which is how
+    /// a test finds where its buttons are.
+    private func mountForPressing(_ controller: AppController) async -> (NSWindow, NSView) {
+        NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        addTeardownBlock { @MainActor in
+            NSApplication.shared.setValue(false, forKey: "accessibilityEnhancedUserInterface")
+        }
+        return await mountEditor(controller)
+    }
+
+    private func elements(under root: AnyObject) -> [AnyObject] {
+        var found: [AnyObject] = []
+        var stack: [AnyObject] = [root]
+        while let element = stack.popLast() {
+            found.append(element)
+            stack.append(contentsOf: (element.accessibilityChildren?() ?? nil)?.map { $0 as AnyObject } ?? [])
+        }
+        return found
+    }
+
+    private func element(_ identifier: String, under host: NSView) throws -> AnyObject {
+        try XCTUnwrap(elements(under: host).first { $0.accessibilityIdentifier?() == identifier }, identifier)
+    }
+
+    /// Clicks `element` as the pointer does: a press and a release at its middle, which leave
+    /// the field editor where it is, as a click on a button does with Full Keyboard Access off.
+    private func click(_ element: AnyObject, in window: NSWindow, host: NSView) async throws {
+        let frame = try XCTUnwrap(element.accessibilityFrame?())
+        let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        // An AppKit button's press tracks the pointer until the release, so the release waits
+        // in the queue; a SwiftUI one's leaves it there, to be delivered as the app would.
+        window.postEvent(try event(.leftMouseUp), atStart: false)
+        window.sendEvent(try event(.leftMouseDown))
+        if let release = window.nextEvent(matching: .leftMouseUp, until: .now, inMode: .default, dequeue: true) {
+            window.sendEvent(release)
+        }
+        await settle(host)
+    }
+
+    private func type(_ text: String, in window: NSWindow, host: NSView) async throws {
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        await settle(host)
+    }
+
+    /// A click on Save keeps a time typed and not yet kept, which no end of editing does as
+    /// the field holds the keyboard through the click; a time it cannot read beeps and saves
+    /// nothing.
+    func testClickingSaveKeepsWhatIsTyped() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountForPressing(controller)
+        defer { window.close() }
+
+        try await type("25:00", in: window, host: host)
+        try await click(try element("session-editor-save", under: host), in: window, host: host)
+        XCTAssertNotNil(controller.sessionDraft, "no time by that name: nothing saved")
+        XCTAssertEqual(typingField(in: window)?.stringValue, "25:00", "it stays to be put right")
+        XCTAssertEqual(store.sessions[session.id], session)
+
+        try await type("2p", in: window, host: host)
+        XCTAssertEqual(controller.sessionDraft?.start, session.startedAt, "not kept yet")
+        try await click(try element("session-editor-save", under: host), in: window, host: host)
+        XCTAssertNil(controller.sessionDraft, "Save kept 2p and saved")
+        XCTAssertEqual(store.sessions[session.id]?.startedAt, AppFixtures.date(2026, 9, 24, 14, 0))
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, session.endedAt)
+    }
+
+    /// While the draft cannot be saved Save waits, unless a time is being typed that may put
+    /// that right; a typed time the store refuses stays open saying why.
+    func testSaveWaitsUnlessATimeIsBeingTyped() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountForPressing(controller)
+        defer { window.close() }
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 21, 10), calendar: calendar)
+        await settle(host)
+        XCTAssertNotNil(controller.sessionDraftRefusal)
+        try await click(try element("session-editor-save", under: host), in: window, host: host)
+        XCTAssertNotNil(controller.sessionDraft, "Save waits")
+
+        try await type("9:30p", in: window, host: host)
+        XCTAssertEqual(try element("session-editor-save", under: host).isAccessibilityEnabled?(), true, "typing may change that")
+        try await click(try element("session-editor-save", under: host), in: window, host: host)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 21, 30), "kept")
+        XCTAssertNotNil(controller.sessionDraftRefusal, "and still refused, saying why")
+        XCTAssertEqual(store.sessions[session.id], session)
+        XCTAssertEqual(try element("session-editor-save", under: host).isAccessibilityEnabled?(), false)
+
+        try await type("2p", in: window, host: host)
+        controller.sessionDraft?.setEndTime(AppFixtures.date(2026, 9, 24, 15, 0), calendar: calendar)
+        try await click(try element("session-editor-save", under: host), in: window, host: host)
+        XCTAssertNil(controller.sessionDraft)
+        XCTAssertEqual(store.sessions[session.id]?.startedAt, AppFixtures.date(2026, 9, 24, 14, 0))
+    }
+
+    /// A time it cannot read stops whatever asked for it to be kept, and stays: `Tab` keeps
+    /// the keyboard, `Up`, `Down` and the steps move nothing, and giving up the keyboard
+    /// leaves it showing; Save refuses until it is put right, and a field left empty goes
+    /// back to its time.
+    func testATimeItCannotReadStaysAndNothingMovesPastIt() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountForPressing(controller)
+        defer { window.close() }
+        func press(_ characters: String, _ code: UInt16, shift: Bool = false) async throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+            await settle(host)
+        }
+        func assertItStays(_ name: String) {
+            XCTAssertEqual(typingField(in: window)?.stringValue, "25:00", name)
+            XCTAssertEqual(controller.sessionDraft?.typed[.start], "25:00", name)
+            XCTAssertEqual(controller.sessionDraft?.start, session.startedAt, name)
+        }
+
+        try await type("25:00", in: window, host: host)
+        try await press("\t", 48)
+        assertItStays("Tab")
+        try await press(String(UnicodeScalar(NSUpArrowFunctionKey)!), 126)
+        assertItStays("Up")
+        try await press(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125)
+        assertItStays("Down")
+        try await press(String(UnicodeScalar(NSUpArrowFunctionKey)!), 126, shift: true)
+        assertItStays("Shift-Up")
+        try await press(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125, shift: true)
+        assertItStays("Shift-Down")
+        let startControl = try element("session-editor-start", under: host)
+        for label in ["5 minutes earlier", "5 minutes later"] {
+            let step = try XCTUnwrap(elements(under: startControl).first { $0.accessibilityLabel?() == label }, label)
+            try await click(step, in: window, host: host)
+            assertItStays(label)
+        }
+
+        let field = try XCTUnwrap(typingField(in: window))
+        window.makeFirstResponder(nil)
+        await settle(host)
+        XCTAssertEqual(field.stringValue, "25:00", "the field gave up the keyboard, and the text stays")
+        XCTAssertEqual(controller.sessionDraft?.start, session.startedAt)
+        controller.saveSessionDraft()
+        XCTAssertNotNil(controller.sessionDraft, "nothing saved")
+
+        window.makeFirstResponder(field)
+        await settle(host)
+        try await type("", in: window, host: host)
+        try await press("\t", 48)
+        XCTAssertEqual(field.stringValue, StudyText.time(session.startedAt, calendar: calendar), "empty, back to its time")
+        XCTAssertEqual(typingField(in: window)?.stringValue, StudyText.time(session.endedAt!, calendar: calendar), "End holds the keyboard")
+        XCTAssertEqual(controller.sessionDraft?.typed, [:])
+    }
+
+    /// The day's arrow keeps a time being typed before it moves the day, and leaves the day
+    /// alone when it cannot read it.
+    func testTheDayKeepsWhatIsTypedBeforeItMoves() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountForPressing(controller)
+        defer { window.close() }
+        func dayBefore() throws -> AnyObject {
+            try XCTUnwrap(elements(under: host).first { $0.accessibilityLabel?() == "The day before" }, "the day's arrow")
+        }
+
+        try await type("25:00", in: window, host: host)
+        try await click(try dayBefore(), in: window, host: host)
+        XCTAssertEqual(controller.sessionDraft?.start, session.startedAt, "the day stays")
+        XCTAssertEqual(typingField(in: window)?.stringValue, "25:00")
+
+        try await type("2p", in: window, host: host)
+        try await click(try dayBefore(), in: window, host: host)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 23, 14, 0), "kept, then the day before")
+        XCTAssertEqual(controller.sessionDraft?.typed, [:])
+    }
+
+    /// A drag sets a time over whatever was typed for it, and leaves the other's alone.
+    func testATimeSetByTheTrackTakesThePlaceOfWhatWasTyped() throws {
+        let store = fixture()
+        var draft = SessionDraft.editing(try afternoon(store), in: store)
+        draft.typed = [.start: "2p", .end: "25:00"]
+        draft.setTimes(start: draft.start, end: AppFixtures.date(2026, 9, 24, 16, 0))
+        XCTAssertEqual(draft.typed, [.start: "2p"])
+        draft.setTimes(start: AppFixtures.date(2026, 9, 24, 13, 0), end: draft.end)
+        XCTAssertEqual(draft.typed, [:])
+    }
+
+    /// The words a time field reads: an hour from 1 to 12 with no AM or PM is the one nearer
+    /// the time it replaces.
+    func testTheTimeFieldsReadATimeAsItIsSaid() {
+        let afternoon = AppFixtures.date(2026, 9, 24, 14, 20)
+        let night = AppFixtures.date(2026, 9, 24, 23, 40)
+        let cases: [(String, Date, (Int, Int)?)] = [
+            ("2:30", afternoon, (14, 30)), ("230", afternoon, (14, 30)), ("2.30", afternoon, (14, 30)),
+            ("14:30", night, (14, 30)), ("1430", night, (14, 30)), ("9", afternoon, (9, 0)), ("8", afternoon, (20, 0)),
+            ("2:30am", afternoon, (2, 30)), ("2:30 P", night, (14, 30)), ("12a", afternoon, (0, 0)), ("12pm", night, (12, 0)),
+            ("1", night, (1, 0)), ("0:15", afternoon, (0, 15)), ("noon", night, (12, 0)), ("Midnight", afternoon, (0, 0)),
+            ("", afternoon, nil), ("25:00", afternoon, nil), ("2:3", afternoon, nil), ("13pm", afternoon, nil),
+            ("2:60", afternoon, nil), ("soon", afternoon, nil), ("12345", afternoon, nil),
+        ]
+        for (text, near, expected) in cases {
+            let read = SessionTimeText.clock(text, near: near, calendar: calendar)
+            XCTAssertEqual(read.map { [$0.hour, $0.minute] }, expected.map { [$0.0, $0.1] }, "\(text) near \(near)")
         }
     }
 

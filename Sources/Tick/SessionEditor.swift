@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TickCore
 
@@ -7,11 +8,12 @@ import TickCore
 /// Time… on time studied without the timer.
 ///
 /// The start is a whole instant, its day set by the Day field and its time by the Start
-/// field. The end is set by its time of day alone, and lands on the start's day or, when
-/// that time comes before the start, the next day, so a session past midnight is written
-/// as it is said, `11:30 PM` to `12:40 AM`. Moving the start keeps the end's time of day
-/// and lands it again after the new start; a field left alone keeps its instant to the
-/// second, so changing only the class never moves a session.
+/// field. A typed end is a time of day alone, and lands on the start's day or, when that
+/// time comes before the start, the next day, so a session past midnight is written as it
+/// is said, `11:30 PM` to `12:40 AM`. Moving the start keeps the end's time of day and lands
+/// it again after the new start; a field left alone keeps its instant to the second, so
+/// changing only the class never moves a session. The track sets both times as instants
+/// (``setTimes(start:end:)``).
 struct SessionDraft: Equatable {
     enum Target: Equatable {
         /// A session here, by id.
@@ -41,6 +43,9 @@ struct SessionDraft: Equatable {
     /// is no change, so the running session keeps a start the clock follow moved while the
     /// editor was open (``TaskStore/followClockSetting()``).
     var openedStart: Date?
+    /// What is typed in the time fields and not kept yet, by the time it would set: a field
+    /// shows it in place of the time, and every way of saving keeps it first.
+    var typed: [SessionTrackGrip: String] = [:]
 
     var isAddingTime: Bool { target == .newTime }
 
@@ -105,7 +110,39 @@ struct SessionDraft: Equatable {
         end = Self.end(at: time, after: start, calendar: calendar)
     }
 
-    /// Set Time: give a session running elsewhere, or on no Mac, an end, at now or at the
+    /// The track: the start and the end as instants, where a drag put them (``SessionTrack``),
+    /// taking the place of whatever was typed for a time it moves; a session still running
+    /// keeps no end.
+    mutating func setTimes(start: Date, end: Date?) {
+        if start != self.start { typed[.start] = nil }
+        self.start = start
+        guard self.end != nil, let end else { return }
+        if end != self.end { typed[.end] = nil }
+        self.end = end
+    }
+
+    /// Keep what is typed for `grip`'s time: `true` when it named a time, or nothing was
+    /// typed, a field emptied going back to its time; `false` when it names none, and it
+    /// stays to be put right.
+    mutating func keepTyped(_ grip: SessionTrackGrip, calendar: Calendar) -> Bool {
+        guard let text = typed[grip] else { return true }
+        guard !text.allSatisfy(\.isWhitespace) else {
+            typed[grip] = nil
+            return true
+        }
+        guard let time = SessionTimeText.time(text, near: grip == .start ? start : end ?? start, calendar: calendar) else {
+            return false
+        }
+        typed[grip] = nil
+        if grip == .start {
+            setStartTime(time, calendar: calendar)
+        } else {
+            setEndTime(time, calendar: calendar)
+        }
+        return true
+    }
+
+    /// Set End: give a session running elsewhere, or on no Mac, an end, at now or at the
     /// start of the session this Mac's timer is running if that came later than this one's
     /// start, so the two do not overlap; to the whole minute, as the field shows it.
     @MainActor
@@ -186,12 +223,28 @@ extension AppController {
         return draft.isAddingTime ? store.refusal(forAdding: proposal) : store.refusal(forEditing: proposal)
     }
 
+    /// Keep what is typed in the editor's time fields, the start's first as the end lands
+    /// after it: `true` when it all named times, or nothing was typed; else a beep, and what
+    /// it cannot read stays to be put right.
+    @discardableResult
+    func keepSessionTyping(_ grips: [SessionTrackGrip] = [.start, .end]) -> Bool {
+        let calendar = store.calendar
+        for grip in grips where sessionDraft?.typed[grip] != nil {
+            guard sessionDraft?.keepTyped(grip, calendar: calendar) == true else {
+                NSSound.beep()
+                return false
+            }
+        }
+        return true
+    }
+
     /// Save or Add: the edit, or the time added, as one undo step sent to the other Mac,
     /// and the editor closes with the session picked in the Study view, its day shown when
-    /// the list no longer holds it. A draft the store refuses stays open saying why, and
-    /// one whose session is gone closes, as there is nothing left to save.
+    /// the list no longer holds it. A time still being typed is kept first, and one it
+    /// cannot read saves nothing. A draft the store refuses stays open saying why, and one
+    /// whose session is gone closes, as there is nothing left to save.
     func saveSessionDraft() {
-        guard let draft = sessionDraft else { return }
+        guard keepSessionTyping(), let draft = sessionDraft else { return }
         guard let proposal = draft.proposal(in: store) else {
             sessionDraft = nil
             return
@@ -260,23 +313,25 @@ extension SessionRefusal {
 
 // MARK: - The sheet
 
-/// Edit Session… and Add Time…: a sheet on the window with the session's class, day,
-/// start and end, a line under them with its length or why it cannot be saved, and
-/// Save, which waits while it cannot.
+/// Edit Session… and Add Time…: a sheet on the window with the session's class and day,
+/// the day's track across the sheet, where the session's block drags, its start and end
+/// to the minute, a line under them with its length or why it cannot be saved, and Save,
+/// which waits while it cannot, unless a time being typed may change that.
 ///
-/// The times are fields in the store's calendar and timezone, so they agree with the day
-/// list and the week's picture.
+/// Its controls are the Study view's own, not the system's pop-up and date fields: the
+/// class as the clock's picker shows classes, the day stepped as the day list's header
+/// steps days, and each time between `-` and `+` as the timer's length is. Joseph: "change
+/// the UI of the dropdown and the time selection to be less default".
+///
+/// The times are in the store's calendar and timezone, so they agree with the day list
+/// and the week's picture.
 struct SessionEditorSheet: View {
     let controller: AppController
 
-    /// The field holding the keyboard. The editor opens on Start, the time a correction
-    /// most often moves and the first field that takes typing; Return still saves and Esc
-    /// still cancels from it, as the sheet's buttons hold those keys.
-    @FocusState private var focusedField: Field?
-
-    enum Field: Hashable {
-        case start
-    }
+    /// The time field holding the keyboard. The editor opens on Start, the time a correction
+    /// most often moves; `Tab` goes on to End, and `Return` and `Esc` work from either
+    /// (``SessionTimeControl``).
+    @State private var typing: SessionTrackGrip? = .start
 
     var body: some View {
         let store = controller.store
@@ -285,12 +340,22 @@ struct SessionEditorSheet: View {
                 Text(draft.isAddingTime ? "Add Time" : "Edit Session")
                     .font(.system(size: Theme.shortcutSheetTitleSize, weight: .semibold))
                     .padding(.bottom, Theme.sessionEditorPadding - 4)
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Theme.sessionEditorLabelGap,
+                Grid(alignment: .leading, horizontalSpacing: Theme.sessionEditorLabelGap,
                      verticalSpacing: Theme.sessionEditorRowSpacing) {
-                    row("Class") { classPicker(draft, store) }
-                    row("Day") { dayPicker(draft, store) }
-                    row("Start") { startPicker(draft, store) }
-                    row("End") { endRow(draft, store) }
+                    row("Class") { SessionClassButton(controller: controller) }
+                    row("Day") { SessionDayStepper(controller: controller) }
+                    GridRow {
+                        SessionTrack(controller: controller)
+                            .gridCellColumns(2)
+                            .padding(.vertical, 4)
+                    }
+                    row("Time") {
+                        HStack(spacing: 8) {
+                            timeControl(.start, draft, store)
+                            Text("to").foregroundStyle(.secondary)
+                            endRow(draft, store)
+                        }
+                    }
                     GridRow {
                         Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                         status(draft, store)
@@ -304,9 +369,8 @@ struct SessionEditorSheet: View {
             .environment(\.calendar, store.calendar)
             .environment(\.timeZone, store.calendar.timeZone)
             .environment(\.locale, store.calendar.locale ?? .autoupdatingCurrent)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("session-editor")
-            .defaultFocus($focusedField, .start)
-            .onAppear { focusedField = .start }
             // VoiceOver hears why it cannot save the moment that changes, as a sighted
             // person sees the line change under the fields.
             .onChange(of: controller.sessionDraftRefusal?.message(in: store)) { _, line in
@@ -326,64 +390,41 @@ struct SessionEditorSheet: View {
         }
     }
 
-    private func classPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {
-        let classes = store.studyClasses()
-        let pages = store.takenPageTags
-        let binding = Binding<String?>(get: { controller.sessionDraft?.pageTag }, set: { controller.sessionDraft?.pageTag = $0 })
-        return Picker("Class", selection: binding) {
-            // A class whose page is gone stays choosable, so changing only the times keeps it.
-            if let tag = draft.pageTag, !pages.contains(tag) {
-                Text(StudyClass.of(tag, pages: pages, in: store).name).tag(String?.some(tag))
-                Divider()
-            }
-            ForEach(classes.recent) { page in
-                Text(page.displayName).tag(String?.some(page.tag))
-            }
-            if !classes.recent.isEmpty, !classes.others.isEmpty { Divider() }
-            ForEach(classes.others) { page in
-                Text(page.displayName).tag(String?.some(page.tag))
-            }
-            if !classes.recent.isEmpty || !classes.others.isEmpty { Divider() }
-            Text("No class").tag(String?.none)
-        }
-        .labelsHidden()
-        .frame(maxWidth: Theme.sessionEditorClassWidth, alignment: .leading)
-        .accessibilityIdentifier("session-editor-class")
+    /// The start's or the end's time: its steps kept to the session's limits, and a time
+    /// typed set by its time of day, the end landing after the start.
+    private func timeControl(_ grip: SessionTrackGrip, _ draft: SessionDraft, _ store: TaskStore) -> some View {
+        let calendar = store.calendar
+        return SessionTimeControl(
+            label: grip == .start ? "Start" : "End",
+            time: grip == .start ? draft.start : draft.end ?? draft.start,
+            calendar: calendar,
+            holdsKeyboard: typing == grip,
+            takeKeyboard: { typing = grip },
+            typed: Binding(get: { controller.sessionDraft?.typed[grip] },
+                           set: { controller.sessionDraft?.typed[grip] = $0 }),
+            keep: { controller.keepSessionTyping([grip]) },
+            step: { minutes in
+                guard let draft = controller.sessionDraft else { return }
+                let times = SessionTrack.nudged(draft, grip, by: TimeInterval(minutes * 60), in: store)
+                controller.sessionDraft?.setTimes(start: times.start, end: times.end)
+            },
+            submit: { controller.saveSessionDraft() },
+            cancel: { controller.cancelSessionDraft() },
+            tab: { _ in
+                // Between the two times, either way; a running session has only its start.
+                guard controller.sessionDraft?.end != nil else { return false }
+                typing = grip == .start ? .end : .start
+                return true
+            })
+        .accessibilityIdentifier(grip == .start ? "session-editor-start" : "session-editor-end")
     }
 
-    private func dayPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {
-        let binding = Binding<Date>(get: { controller.sessionDraft?.start ?? draft.start },
-                                    set: { controller.sessionDraft?.setDay($0, calendar: store.calendar) })
-        return DatePicker("Day", selection: binding, displayedComponents: .date)
-            .datePickerStyle(.stepperField)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityIdentifier("session-editor-day")
-    }
-
-    private func startPicker(_ draft: SessionDraft, _ store: TaskStore) -> some View {
-        let binding = Binding<Date>(get: { controller.sessionDraft?.start ?? draft.start },
-                                    set: { controller.sessionDraft?.setStartTime($0, calendar: store.calendar) })
-        return DatePicker("Start", selection: binding, displayedComponents: .hourAndMinute)
-            .datePickerStyle(.stepperField)
-            .labelsHidden()
-            .fixedSize()
-            .focused($focusedField, equals: .start)
-            .accessibilityIdentifier("session-editor-start")
-    }
-
-    /// The end's field; or, for a session still running, where it runs and, when that is
+    /// The end's time; or, for a session still running, where it runs and, when that is
     /// not this Mac's timer, Set End.
     @ViewBuilder
     private func endRow(_ draft: SessionDraft, _ store: TaskStore) -> some View {
-        if let end = draft.end {
-            let binding = Binding<Date>(get: { controller.sessionDraft?.end ?? end },
-                                        set: { controller.sessionDraft?.setEndTime($0, calendar: store.calendar) })
-            DatePicker("End", selection: binding, displayedComponents: .hourAndMinute)
-                .datePickerStyle(.stepperField)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("session-editor-end")
+        if draft.end != nil {
+            timeControl(.end, draft, store)
         } else {
             HStack(spacing: 8) {
                 Text(Self.runningWords(draft.running))
@@ -463,7 +504,7 @@ struct SessionEditorSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button(draft.isAddingTime ? "Add" : "Save") { controller.saveSessionDraft() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(controller.sessionDraftRefusal != nil)
+                .disabled(controller.sessionDraftRefusal != nil && draft.typed.isEmpty)
                 .accessibilityIdentifier("session-editor-save")
         }
     }

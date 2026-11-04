@@ -238,8 +238,10 @@ struct SessionTrackDrag: Equatable {
     }
 
     /// The window the drag shows with the pointer at `x`, having set `times`: the window as
-    /// it began, moved as little as it must to show the time the drag moves.
+    /// it began, moved as little as it must to show the time the drag moves. A drag that has
+    /// set no time moves nothing, so a wobble in a press leaves a window moved off the session.
     func window(atX x: CGFloat, times: (start: Date, end: Date?)) -> SessionTrackSpan {
+        guard times.start != start || times.end != end else { return span }
         switch grip {
         case .start: return span.following(times.start)
         case .end: return span.following(times.end ?? times.start)
@@ -626,9 +628,10 @@ struct SessionTrack: View {
                 dragWindow = drag.window(atX: value.location.x, times: times)
             }
             .onEnded { value in
-                if let draft = controller.sessionDraft {
-                    // The window held still under the pointer; let go, it takes the width what is
-                    // left needs and shows it whole, as when a field moves the times.
+                // The window held still under the pointer; let go, it takes the width what is
+                // left needs and shows it whole, as when a field moves the times. A drag that
+                // took hold of nothing, or set no time, leaves it where it was put.
+                if let drag, let draft = controller.sessionDraft, draft.start != drag.start || draft.end != drag.end {
                     let end = draft.end ?? max(store.now, draft.start)
                     placed = Placed(span: (dragWindow ?? span).showing(min(draft.start, end), max(draft.start, end)),
                                     start: draft.start, end: draft.end)

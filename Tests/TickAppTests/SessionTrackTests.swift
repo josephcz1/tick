@@ -706,6 +706,70 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(controller.sessionDraft?.end, at(19, 0))
     }
 
+    /// A press on the block that wobbles a little, setting no time, leaves a window moved off
+    /// the session where it is, while it runs and as it ends.
+    func testAWobbleOnTheBlockLeavesAPannedWindowWhereItIs() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+
+        try await clickArrow(later: true, in: window, host)
+        let later = opened.shifted(by: opened.arrowStep)
+        XCTAssertEqual([later.start, later.end], [at(15, 0), at(21, 0)], "the session's start is off to the left")
+        let press = later.x(of: at(15, 10), width: width)
+        let wobble = SessionTrackDrag(grip: .whole, span: later, width: width, start: at(14, 20), end: at(15, 25),
+                                      anchor: at(15, 10))
+        let unchanged = wobble.times(atX: press + 2, precise: false, edges: [], latest: store.now)
+        XCTAssertEqual(unchanged.start, at(14, 20))
+        XCTAssertEqual(wobble.window(atX: press + 2, times: unchanged), later, "while it runs")
+
+        try await sweep(from: at(15, 10), to: at(15, 12), on: later, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20), "the block stays, less than a step from where it was")
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 25))
+
+        try await sweep(from: at(17, 0), to: at(18, 0), on: later, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(17, 0), "as it ends")
+        XCTAssertEqual(controller.sessionDraft?.end, at(18, 0))
+    }
+
+    /// A drag on a running session's empty strip takes hold of nothing and leaves a window
+    /// moved off the session where it is; a drag on its start that comes back to where it
+    /// was does too.
+    func testADragThatSetsNoTimeLeavesARunningSessionsPannedWindowWhereItIs() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let running = try XCTUnwrap(store.sessions.values.first { $0.startedAt == at(21, 0) })
+        controller.perform(.editStudySession, onSession: running.id, on: running.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertNil(controller.sessionDraft?.end)
+
+        try await clickArrow(later: false, in: window, host)
+        let earlier = opened.shifted(by: -opened.arrowStep)
+        XCTAssertLessThan(earlier.end, store.now, "now is off to the right")
+
+        try await sweep(from: at(17, 0), to: at(18, 0), on: earlier, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(21, 0), "the strip takes hold of nothing")
+
+        window.sendEvent(try event(.leftMouseDown, at: at(21, 0), on: earlier, in: window))
+        window.sendEvent(try event(.leftMouseDragged, at: at(20, 0), on: earlier, in: window))
+        await settle(host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(20, 0), "the window is where it was")
+        window.sendEvent(try event(.leftMouseDragged, at: at(21, 0), on: earlier, in: window))
+        await settle(host)
+        window.sendEvent(try event(.leftMouseUp, at: at(21, 0), on: earlier, in: window))
+        await settle(host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(21, 0))
+
+        try await sweep(from: at(21, 0), to: at(20, 30), on: earlier, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(20, 30), "and still, the drag having set no time")
+    }
+
     /// The strip with `draft` on it, off screen, in light, on a white ground.
     private func renderedStrip(_ controller: AppController, _ draft: SessionDraft) async throws -> RenderedStrip {
         let wide: CGFloat = 480

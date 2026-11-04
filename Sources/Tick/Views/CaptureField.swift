@@ -347,6 +347,15 @@ struct CaptureTextField: NSViewRepresentable {
     /// field into the month grid. The default declines, so the capture bar is unaffected.
     var onVerticalMove: (Int) -> Bool = { _ in false }
 
+    /// `Shift-Up` / `Shift-Down`, passed as -1 / +1, as the session editor's time fields
+    /// take them for a bigger step. Return `true` to take the key; the default declines,
+    /// so the text's selection grows as in any field.
+    var onShiftedVerticalMove: (Int) -> Bool = { _ in false }
+
+    /// The field gave up the keyboard, as when a click or `Tab` moves it on: the session
+    /// editor's time fields keep what was typed then. The default does nothing.
+    var onEndEditing: () -> Void = {}
+
     /// `Tab`, or `Shift-Tab` with `true`. Return `true` to take the key, as the date
     /// popover does to jump to its next or previous part. The default declines.
     var onTab: (_ backward: Bool) -> Bool = { _ in false }
@@ -473,6 +482,10 @@ struct CaptureTextField: NSViewRepresentable {
             parent.onFocus()
         }
 
+        func controlTextDidEndEditing(_ notification: Notification) {
+            parent.onEndEditing()
+        }
+
         func control(
             _ control: NSControl,
             textView: NSTextView,
@@ -493,6 +506,10 @@ struct CaptureTextField: NSViewRepresentable {
                 return parent.onVerticalMove(-1)
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onVerticalMove(1)
+            case #selector(NSResponder.moveUpAndModifySelection(_:)):
+                return parent.onShiftedVerticalMove(-1)
+            case #selector(NSResponder.moveDownAndModifySelection(_:)):
+                return parent.onShiftedVerticalMove(1)
             case #selector(NSResponder.insertTab(_:)):
                 return parent.onTab(false)
             case #selector(NSResponder.insertBacktab(_:)):

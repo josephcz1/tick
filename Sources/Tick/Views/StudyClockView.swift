@@ -292,11 +292,14 @@ private struct StudyLengthStepper: View {
     }
 }
 
-/// One of the stepper's ends: a quiet glyph that darkens while hovered.
-private struct StudyLengthStep: View {
+/// One of the stepper's ends: a quiet glyph that darkens while hovered. The session
+/// editor's time controls share it.
+struct StudyLengthStep: View {
     let symbol: String
     let label: String
     let enabled: Bool
+    /// The control's height: the clock's, or the session editor's taller one.
+    var height: CGFloat = Theme.studyControlHeight
     let action: () -> Void
 
     @State private var isHovering = false
@@ -306,7 +309,7 @@ private struct StudyLengthStep: View {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(!enabled ? AnyShapeStyle(.quaternary) : isHovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                .frame(width: Theme.studyLengthButtonWidth, height: Theme.studyControlHeight)
+                .frame(width: Theme.studyLengthButtonWidth, height: height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -472,20 +475,49 @@ struct StudyClassPicker: View {
     @Bindable var controller: AppController
 
     var body: some View {
-        let matches = controller.classPickerMatches
-        let picked = controller.studyCardSetup.pageTag
-        let highlight = controller.classPickerHighlight
+        StudyClassList(
+            query: Binding(get: { controller.classPickerQuery }, set: { controller.typeInClassPicker($0) }),
+            matches: controller.classPickerMatches,
+            picked: controller.studyCardSetup.pageTag,
+            highlight: controller.classPickerHighlight,
+            holdsKeyboard: controller.isClassPickerOpen,
+            choose: { controller.chooseClass($0) },
+            chooseHighlighted: { controller.chooseHighlightedClass() },
+            close: { controller.closeClassPicker() },
+            moveHighlight: { controller.moveClassPickerHighlight(by: $0) },
+            highlightRow: { controller.highlightClassPickerRow($0) })
+            .accessibilityIdentifier("study-class-picker")
+    }
+}
+
+/// The picker's find field and rows, for whoever holds its query and highlight: the
+/// clock's class picker, and the session editor's Class.
+struct StudyClassList: View {
+    @Binding var query: String
+    let matches: [StudyClassChoice]
+    /// The class picked now, ticked: a page's tag, or `nil` for No class.
+    let picked: String?
+    let highlight: Int
+    /// `true` while the find field should hold the keyboard: while the picker is open.
+    let holdsKeyboard: Bool
+    let choose: (String?) -> Void
+    let chooseHighlighted: () -> Void
+    let close: () -> Void
+    let moveHighlight: (Int) -> Void
+    let highlightRow: (Int) -> Void
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             CaptureTextField(
-                text: Binding(get: { controller.classPickerQuery }, set: { controller.typeInClassPicker($0) }),
+                text: $query,
                 placeholder: "Find a class",
-                isFirstResponder: controller.isClassPickerOpen,
+                isFirstResponder: holdsKeyboard,
                 fontSize: Theme.studyControlFontSize,
-                onSubmit: { _ in controller.chooseHighlightedClass() },
-                onCancel: { controller.closeClassPicker() },
+                onSubmit: { _ in chooseHighlighted() },
+                onCancel: { close() },
                 onFocus: {},
                 onVerticalMove: { delta in
-                    controller.moveClassPickerHighlight(by: delta)
+                    moveHighlight(delta)
                     return true
                 }
             )
@@ -510,8 +542,8 @@ struct StudyClassPicker: View {
                             ForEach(Array(matches.enumerated()), id: \.element.id) { index, choice in
                                 StudyClassPickerRow(
                                     choice: choice, isPicked: choice.tag == picked, isHighlighted: index == highlight,
-                                    action: { controller.chooseClass(choice.tag) },
-                                    hover: { controller.highlightClassPickerRow(index) })
+                                    action: { choose(choice.tag) },
+                                    hover: { highlightRow(index) })
                                 .id(choice.id)
                             }
                         }
@@ -519,17 +551,16 @@ struct StudyClassPicker: View {
                     .scrollIndicators(matches.count > Theme.studyPickerMaxRows ? .automatic : .never)
                     .scrollDisabled(matches.count <= Theme.studyPickerMaxRows)
                     .frame(height: CGFloat(min(matches.count, Theme.studyPickerMaxRows)) * Theme.studyPickerRowHeight)
-                    .onAppear { scroll(proxy, to: highlight, in: matches) }
-                    .onChange(of: highlight) { _, next in scroll(proxy, to: next, in: matches) }
+                    .onAppear { scroll(proxy, to: highlight) }
+                    .onChange(of: highlight) { _, next in scroll(proxy, to: next) }
                 }
             }
         }
         .padding(Theme.studyPickerPadding)
         .frame(width: Theme.studyPickerWidth)
-        .accessibilityIdentifier("study-class-picker")
     }
 
-    private func scroll(_ proxy: ScrollViewProxy, to index: Int, in matches: [StudyClassChoice]) {
+    private func scroll(_ proxy: ScrollViewProxy, to index: Int) {
         guard matches.indices.contains(index), matches.count > Theme.studyPickerMaxRows else { return }
         proxy.scrollTo(matches[index].id)
     }

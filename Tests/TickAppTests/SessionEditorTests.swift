@@ -404,7 +404,7 @@ final class SessionEditorTests: XCTestCase {
     private func mountEditor(_ controller: AppController) async -> (NSWindow, NSView) {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: SessionEditorSheet(controller: controller))
-        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 320),
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.sessionEditorWidth, height: 480),
                                      styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -439,9 +439,8 @@ final class SessionEditorTests: XCTestCase {
             controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
             let (window, host) = await mountEditor(controller)
             defer { window.close() }
-            let picker = try XCTUnwrap(window.firstResponder as? NSDatePicker, "\(name): a time field holds the keyboard")
-            XCTAssertEqual(picker.datePickerElements, .hourMinute, "\(name): a time, not the day")
-            XCTAssertEqual(picker.dateValue, session.startedAt, "\(name): the Start field")
+            let field = try XCTUnwrap(typingField(in: window), "\(name): a time field holds the keyboard")
+            XCTAssertEqual(field.stringValue, StudyText.time(session.startedAt, calendar: calendar), "\(name): the Start field")
             controller.sessionDraft?.pageTag = "calc"
 
             await settle(host)
@@ -450,6 +449,81 @@ final class SessionEditorTests: XCTestCase {
             XCTAssertNil(controller.sessionDraft, "\(name) closed the editor")
             XCTAssertEqual(store.sessions[session.id]?.pageTag, name == "Return" ? "calc" : session.pageTag,
                            name == "Return" ? "Return saved" : "Esc changed nothing")
+        }
+    }
+
+    /// The text field holding the keyboard in `window`: the field whose field editor is its
+    /// first responder.
+    private func typingField(in window: NSWindow) -> NSTextField? {
+        (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+    }
+
+    /// A time is typed as it is said, `4p` or `1630`: `Up` and `Down` move the field a
+    /// minute, `Tab` goes on to End, and `Return` keeps what is typed and saves; `Esc` drops
+    /// what is typed before it closes anything, and a time it cannot read beeps and stays.
+    func testATimeIsTypedAsItIsSaidAndTabAndReturnKeepIt() async throws {
+        let store = fixture()
+        let controller = studyView(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountEditor(controller)
+        defer { window.close() }
+        func press(_ characters: String, _ code: UInt16, shift: Bool = false) async throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+            await settle(host)
+        }
+        func type(_ text: String) async throws {
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            await settle(host)
+        }
+
+        try await press(String(UnicodeScalar(NSUpArrowFunctionKey)!), 126)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 21), "Up: a minute later")
+        try await press(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125, shift: true)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 6), "Shift-Down: a quarter of an hour earlier")
+        XCTAssertEqual(typingField(in: window)?.stringValue, StudyText.time(AppFixtures.date(2026, 9, 24, 14, 6), calendar: calendar))
+
+        try await type("2pm")
+        try await press("\u{1b}", 53)
+        XCTAssertNotNil(controller.sessionDraft, "Esc dropped what was typed, and the editor stays")
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 6))
+
+        try await type("2")
+        try await press("\t", 48)
+        XCTAssertEqual(controller.sessionDraft?.start, AppFixtures.date(2026, 9, 24, 14, 0), "2 over 2:06 PM is 2 PM, kept at Tab")
+        XCTAssertEqual(typingField(in: window)?.stringValue, StudyText.time(session.endedAt!, calendar: calendar), "End holds the keyboard")
+
+        try await type("25:00")
+        try await press("\r", 36)
+        XCTAssertNotNil(controller.sessionDraft, "no time by that name: nothing saved")
+        XCTAssertEqual(typingField(in: window)?.stringValue, "25:00", "it stays to be put right")
+        try await type("4p")
+        try await press("\r", 36)
+        XCTAssertNil(controller.sessionDraft, "Return kept 4p and saved")
+        XCTAssertEqual(store.sessions[session.id]?.startedAt, AppFixtures.date(2026, 9, 24, 14, 0))
+        XCTAssertEqual(store.sessions[session.id]?.endedAt, AppFixtures.date(2026, 9, 24, 16, 0))
+    }
+
+    /// The words a time field reads: an hour from 1 to 12 with no AM or PM is the one nearer
+    /// the time it replaces.
+    func testTheTimeFieldsReadATimeAsItIsSaid() {
+        let afternoon = AppFixtures.date(2026, 9, 24, 14, 20)
+        let night = AppFixtures.date(2026, 9, 24, 23, 40)
+        let cases: [(String, Date, (Int, Int)?)] = [
+            ("2:30", afternoon, (14, 30)), ("230", afternoon, (14, 30)), ("2.30", afternoon, (14, 30)),
+            ("14:30", night, (14, 30)), ("1430", night, (14, 30)), ("9", afternoon, (9, 0)), ("8", afternoon, (20, 0)),
+            ("2:30am", afternoon, (2, 30)), ("2:30 P", night, (14, 30)), ("12a", afternoon, (0, 0)), ("12pm", night, (12, 0)),
+            ("1", night, (1, 0)), ("0:15", afternoon, (0, 15)), ("noon", night, (12, 0)), ("Midnight", afternoon, (0, 0)),
+            ("", afternoon, nil), ("25:00", afternoon, nil), ("2:3", afternoon, nil), ("13pm", afternoon, nil),
+            ("2:60", afternoon, nil), ("soon", afternoon, nil), ("12345", afternoon, nil),
+        ]
+        for (text, near, expected) in cases {
+            let read = SessionTimeText.clock(text, near: near, calendar: calendar)
+            XCTAssertEqual(read.map { [$0.hour, $0.minute] }, expected.map { [$0.0, $0.1] }, "\(text) near \(near)")
         }
     }
 

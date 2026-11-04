@@ -4,8 +4,9 @@ import XCTest
 @testable import Tick
 @testable import TickCore
 
-/// The session editor's track: the day's hours as a strip, the session's block whose ends
-/// and middle drag, a sweep giving new times, the snapping, and the limits, now and the strip.
+/// The session editor's track: a window of six hours onto the day around the session, the
+/// session's block whose ends and middle drag, a sweep giving new times, the snapping, the
+/// limits, now and the day, and the window moving with a drag, a scroll and the fields.
 ///
 /// "Now" is Thursday 24 September 2026, 9:40 PM, with History running since 9 PM; that day
 /// also has Spanish 10:00 to 10:45 AM and History 2:20 to 3:25 PM (``StudyFixtures``).
@@ -37,46 +38,73 @@ final class SessionTrackTests: XCTestCase {
     }
 
     private func span(_ draft: SessionDraft, _ store: TaskStore) -> SessionTrackSpan {
-        SessionTrackSpan(draft: draft, now: store.now, calendar: calendar)
+        .around(draft, now: store.now, calendar: calendar)
+    }
+
+    private func drag(_ draft: SessionDraft, in store: TaskStore, from: Date) throws -> SessionTrackDrag {
+        let span = span(draft, store)
+        let press = span.x(of: from, width: width)
+        let grip = try XCTUnwrap(SessionTrackDrag.grip(atX: press, draft: draft, span: span, width: width))
+        return SessionTrackDrag(grip: grip, span: span, width: width, start: draft.start, end: draft.end,
+                                anchor: span.date(atX: press, width: width))
     }
 
     /// The times a drag on `draft`'s track sets, pressing at `from` and let go at `to`.
     private func dragged(_ draft: SessionDraft, in store: TaskStore, from: Date, to: Date,
                          precise: Bool = false) throws -> (start: Date, end: Date?) {
-        let span = span(draft, store)
-        let press = span.x(of: from, width: width)
-        let grip = try XCTUnwrap(SessionTrackDrag.grip(atX: press, draft: draft, span: span, width: width, now: store.now))
-        let drag = SessionTrackDrag(grip: grip, span: span, width: width, start: draft.start, end: draft.end,
-                                    anchor: span.date(atX: press, width: width))
-        return drag.times(atX: span.x(of: to, width: width), precise: precise,
+        let drag = try drag(draft, in: store, from: from)
+        return drag.times(atX: drag.span.x(of: to, width: width), precise: precise,
                           edges: SessionTrack.edges(of: SessionTrack.others(of: draft, in: store), now: store.now),
                           latest: SessionDraft.minute(of: store.now, calendar: calendar))
     }
 
-    // MARK: - The strip
+    // MARK: - The window
 
-    /// The strip spans 6 AM to midnight, as the week's lines do, and reaches further for a
-    /// session past either; the day's other sessions are the ones beside it, never itself.
-    func testTheStripSpansTheDayAndReachesASessionPastIt() throws {
+    /// The window is six hours of the day centred on the session, its start on the quarter
+    /// hour; wider for a long session, so it fits with half an hour either side; and kept
+    /// between the day's midnight and 6 AM the next day.
+    func testTheWindowIsSixHoursAroundTheSession() throws {
         let store = fixture()
         let draft = SessionDraft.editing(try afternoon(store), in: store)
-        let day = span(draft, store)
-        XCTAssertEqual([day.firstHour, day.lastHour], [6, 24])
-        XCTAssertEqual(day.start, at(6, 0))
-        XCTAssertEqual(day.end, at(0, 0, day: 25))
-        XCTAssertEqual(day.ticks(width: width), [6, 9, 12, 15, 18, 21, 24])
+        let window = span(draft, store)
+        XCTAssertEqual([window.start, window.end], [at(12, 0), at(18, 0)], "2:20 to 3:25, in the middle")
+        XCTAssertEqual(window.ticks(width: 460, calendar: calendar).map(\.hour), Array(12...18), "every hour, where an hour has room")
+        XCTAssertEqual(window.ticks(width: 160, calendar: calendar).map(\.hour), [12, 14, 16, 18])
         XCTAssertEqual(SessionTrack.others(of: draft, in: store).map(\.startedAt).sorted(), [at(10, 0), at(21, 0)],
                        "Spanish and the running session, not the session itself")
 
-        // Tuesday's History, 11:30 PM to 12:40 AM, reaches 1 AM.
+        // Tuesday's History, 11:30 PM to 12:40 AM, sits across midnight.
         let late = try XCTUnwrap(store.sessions.values.first { $0.startedAt == at(23, 30, day: 22) })
-        XCTAssertEqual(span(.editing(late, in: store), store).lastHour, 25)
+        XCTAssertEqual([span(.editing(late, in: store), store).start, span(.editing(late, in: store), store).end],
+                       [at(21, 0, day: 22), at(3, 0, day: 23)])
 
-        // Wednesday has the end of Tuesday's, to 12:40 AM, which is clipped, not reached.
-        var early = SessionDraft.adding(on: at(12, 0, day: 23), in: store)
-        XCTAssertEqual([span(early, store).firstHour, span(early, store).lastHour], [6, 24])
-        early.setTimes(start: at(4, 50, day: 23), end: at(5, 30, day: 23))
-        XCTAssertEqual(span(early, store).firstHour, 4)
+        var long = draft
+        long.setTimes(start: at(8, 0), end: at(15, 0))
+        XCTAssertEqual([span(long, store).start, span(long, store).end], [at(7, 30), at(15, 30)], "eight hours for seven")
+        var early = draft
+        early.setTimes(start: at(1, 0), end: at(1, 30))
+        XCTAssertEqual([span(early, store).start, span(early, store).end], [at(0, 0), at(6, 0)], "never before midnight")
+        XCTAssertFalse(span(early, store).reachesEarlier)
+        XCTAssertTrue(span(early, store).reachesLater)
+        XCTAssertEqual(window.shifted(by: 86_400).end, at(6, 0, day: 25), "never past 6 AM the next day")
+    }
+
+    /// The window keeps where it was put while the session's times stay; when they change,
+    /// as a field moves them, it moves as little as it must to show them, with half an hour
+    /// to spare; on another day it starts again around the session.
+    func testTheWindowStaysPutUntilTheSessionMovesOutOfIt() throws {
+        let store = fixture()
+        var draft = SessionDraft.editing(try afternoon(store), in: store)
+        let panned = span(draft, store).shifted(by: -3 * 3_600)
+        let placed = SessionTrack.Placed(span: panned, start: draft.start, end: draft.end)
+        XCTAssertEqual(SessionTrack.window(for: draft, placed: placed, now: store.now, calendar: calendar), panned,
+                       "scrolled away from the session, it stays")
+        draft.setTimes(start: at(14, 20), end: at(16, 0))
+        let shown = SessionTrack.window(for: draft, placed: placed, now: store.now, calendar: calendar)
+        XCTAssertEqual([shown.start, shown.end], [at(10, 30), at(16, 30)], "moved to show the new end")
+        draft.setDay(at(12, 0, day: 23), calendar: calendar)
+        let wednesday = SessionTrack.window(for: draft, placed: placed, now: store.now, calendar: calendar)
+        XCTAssertEqual(wednesday.day, at(0, 0, day: 23))
     }
 
     /// A press near an end takes that end, in the block takes the whole block, and outside
@@ -85,29 +113,30 @@ final class SessionTrackTests: XCTestCase {
     func testAPressTakesHoldOfAnEndTheBlockOrTheStrip() throws {
         let store = fixture()
         let draft = SessionDraft.editing(try afternoon(store), in: store)
-        let day = span(draft, store)
-        func grip(_ date: Date, _ draft: SessionDraft) -> SessionTrackGrip? {
-            SessionTrackDrag.grip(atX: day.x(of: date, width: width), draft: draft, span: day, width: width, now: store.now)
+        let window = span(draft, store)
+        func grip(_ date: Date, _ draft: SessionDraft, in window: SessionTrackSpan) -> SessionTrackGrip? {
+            SessionTrackDrag.grip(atX: window.x(of: date, width: width), draft: draft, span: window, width: width)
         }
-        XCTAssertEqual(grip(at(14, 20), draft), .start)
-        XCTAssertEqual(grip(at(15, 25), draft), .end)
-        XCTAssertEqual(grip(at(14, 52), draft), .whole)
-        XCTAssertEqual(grip(at(18, 0), draft), .sweep)
+        XCTAssertEqual(grip(at(14, 20), draft, in: window), .start)
+        XCTAssertEqual(grip(at(15, 25), draft, in: window), .end)
+        XCTAssertEqual(grip(at(14, 52), draft, in: window), .whole)
+        XCTAssertEqual(grip(at(17, 0), draft, in: window), .sweep)
 
         let running = SessionDraft.editing(try XCTUnwrap(store.runningSession), in: store)
-        XCTAssertEqual(grip(at(21, 0), running), .start)
-        XCTAssertNil(grip(at(21, 25), running), "only the timer ends it")
-        XCTAssertNil(grip(at(16, 0), running))
+        let runningWindow = span(running, store)
+        XCTAssertEqual(grip(at(21, 0), running, in: runningWindow), .start)
+        XCTAssertNil(grip(at(21, 25), running, in: runningWindow), "only the timer ends it")
+        XCTAssertNil(grip(at(19, 0), running, in: runningWindow))
 
         var conflict = draft
         conflict.setTimes(start: at(15, 0), end: at(14, 0))
-        XCTAssertEqual(grip(at(14, 30), conflict), .sweep, "no block to hold, so a sweep gives it times")
+        XCTAssertEqual(grip(at(14, 30), conflict, in: window), .sweep, "no block to hold, so a sweep gives it times")
     }
 
     // MARK: - Dragging
 
     /// An end lands on five minutes, or on the minute with Option, never past the other
-    /// end less five minutes, and never past now.
+    /// end less five minutes, never past now, and never off the day.
     func testDraggingAnEndSnapsToFiveMinutesAndKeepsItsLimits() throws {
         let store = fixture()
         let draft = SessionDraft.editing(try afternoon(store), in: store)
@@ -117,7 +146,30 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(try dragged(draft, in: store, from: at(15, 25), to: at(23, 30)).end, at(21, 40), "never past now")
         XCTAssertEqual(try dragged(draft, in: store, from: at(14, 20), to: at(13, 3)).start, at(13, 5))
         XCTAssertEqual(try dragged(draft, in: store, from: at(14, 20), to: at(17, 0)).start, at(15, 20), "never past the end")
-        XCTAssertEqual(try dragged(draft, in: store, from: at(14, 20), to: at(3, 0)).start, at(6, 0), "never off the strip")
+        XCTAssertEqual(try dragged(draft, in: store, from: at(14, 20), to: at(8, 0)).start, at(8, 0), "past the window's edge")
+        XCTAssertEqual(try dragged(draft, in: store, from: at(14, 20), to: at(22, 0, day: 23)).start, at(0, 0), "never off the day")
+    }
+
+    /// Past the window's edge a drag takes the window along, as far as the time it moves,
+    /// and brings it back as the pointer comes back; the times are read against the window
+    /// as the drag began, so they never jump.
+    func testADragPastTheEdgeTakesTheWindowAlong() throws {
+        let store = fixture()
+        let draft = SessionDraft.editing(try afternoon(store), in: store)
+        let drag = try drag(draft, in: store, from: at(15, 25))
+        func window(at date: Date) -> SessionTrackSpan {
+            let x = drag.span.x(of: date, width: width)
+            let times = drag.times(atX: x, precise: false, edges: [], latest: SessionDraft.minute(of: store.now, calendar: calendar))
+            return drag.window(atX: x, times: times)
+        }
+        XCTAssertEqual(window(at: at(17, 0)), drag.span, "inside the window, it stays")
+        XCTAssertEqual([window(at: at(19, 30)).start, window(at: at(19, 30)).end], [at(13, 30), at(19, 30)])
+        XCTAssertEqual(window(at: at(16, 0)), drag.span, "back inside, back where it was")
+
+        let start = try self.drag(draft, in: store, from: at(14, 20))
+        let x = start.span.x(of: at(9, 0), width: width)
+        let times = start.times(atX: x, precise: false, edges: [], latest: store.now)
+        XCTAssertEqual(start.window(atX: x, times: times).start, at(9, 0))
     }
 
     /// A time lands on the edge of another of the day's sessions when that is nearer than
@@ -134,7 +186,7 @@ final class SessionTrackTests: XCTestCase {
     }
 
     /// The whole block moves in steps of five minutes, keeping its length and its minute,
-    /// and stops at now and at the strip's start.
+    /// and stops at now and at the day's midnight.
     func testMovingTheBlockKeepsItsLengthAndStopsAtNow() throws {
         let store = fixture()
         let draft = SessionDraft.editing(try afternoon(store), in: store)
@@ -145,8 +197,10 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(late.end, at(21, 40), "stops at now")
         XCTAssertEqual(late.start, at(20, 35))
         let early = try dragged(draft, in: store, from: at(14, 50), to: at(1, 0))
-        XCTAssertEqual(early.start, at(6, 0))
-        XCTAssertEqual(early.end, at(7, 5))
+        XCTAssertEqual(early.start, at(0, 30))
+        XCTAssertEqual(early.end, at(1, 35))
+        let earliest = try dragged(draft, in: store, from: at(14, 50), to: at(20, 0, day: 23))
+        XCTAssertEqual(earliest.start, at(0, 0), "stops at midnight")
     }
 
     /// A sweep across the strip gives the session the times swept, either way, at least five
@@ -177,8 +231,9 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(try dragged(draft, in: store, from: at(21, 0), to: at(23, 0)).start, at(21, 40), "never past now")
     }
 
-    /// VoiceOver steps the start or the end by five minutes, within the same limits.
-    func testVoiceOverStepsEachTimeByFiveMinutes() throws {
+    /// VoiceOver, and the time fields' steps, move the start or the end to the minute, within
+    /// the same limits.
+    func testASteppedTimeKeepsTheTracksLimits() throws {
         let store = fixture()
         let draft = SessionDraft.editing(try afternoon(store), in: store)
         XCTAssertEqual(SessionTrack.nudged(draft, .start, by: -300, in: store).start, at(14, 15))
@@ -210,10 +265,11 @@ final class SessionTrackTests: XCTestCase {
         defer { window.close() }
         await settle(host)
 
-        let day = span(try XCTUnwrap(controller.sessionDraft), store)
-        let y = height - Theme.sessionTrackAxisHeight - Theme.sessionTrackHeight / 2
+        let shown = span(try XCTUnwrap(controller.sessionDraft), store)
+        // The strip's middle, from the window's bottom: the strip sits under the axis.
+        let y = Theme.sessionTrackHeight / 2
         func event(_ type: NSEvent.EventType, at date: Date) throws -> NSEvent {
-            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: day.x(of: date, width: width), y: y),
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: shown.x(of: date, width: width), y: y),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         }

@@ -822,6 +822,8 @@ A session is changed or deleted from the Study view, and time studied without th
   An hour the clocks skip has no label.
   Dragging an end moves that time, dragging the block moves the session and keeps its length, and dragging across the strip outside it gives it the times swept; the cursor says which, and while a drag runs its time shows over the axis and the fields follow.
   Each time lands on the nearest five minutes, or minute while `Option` is held, or edge of another session on the strip, so time added can meet the session beside it; a moved block keeps its minute.
+  A press becomes a drag only once the pointer has moved 3 points, so a sloppy click sets nothing.
+  A dragged end moves as far as the pointer does, not to the pointer, as its grip is drawn inside the block's edge, and the time it had is a place to land too, so a drag that comes back leaves a time typed to the minute as it was.
   A drag keeps a session five minutes long, or a minute with `Option`, never goes past now or off the day, and keeps the start on its day; the store's rules still decide whether Save can keep it.
   A sweep that runs up against now keeps that length by moving its start earlier, either way it is swept, as far as the day's midnight.
   Where that length and now still cannot both hold, now wins: the end stops at now's minute, in a drag, a sweep or a step, and a session then too short says so in the line under the fields.

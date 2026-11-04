@@ -770,6 +770,92 @@ final class SessionTrackTests: XCTestCase {
         XCTAssertEqual(controller.sessionDraft?.start, at(20, 30), "and still, the drag having set no time")
     }
 
+    /// A sloppy click on a grip's bar, which is drawn inside the block's edge and a few minutes
+    /// from the time it holds, leaves that time as it is, an exact one too, and a window moved
+    /// off the session; so does one on the empty strip, which is no sweep.
+    func testAWobbleOnAGripLeavesItsTimeAlone() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+        XCTAssertEqual(opened.x(of: at(15, 25), width: width) - opened.x(of: at(15, 24), width: width), 1, accuracy: 0.001,
+                       "a point is a minute here")
+
+        try await sweep(from: at(15, 20), to: at(15, 21), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 25), "the end's bar")
+        try await sweep(from: at(14, 25), to: at(14, 26), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20), "the start's bar")
+        try await sweep(from: at(17, 0), to: at(17, 2), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20), "the empty strip")
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 25))
+
+        controller.sessionDraft?.setTimes(start: at(14, 20), end: at(15, 27))
+        await settle(host)
+        try await sweep(from: at(15, 27), to: at(15, 28), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 27), "an exact time, a point off")
+        try await sweep(from: at(15, 27), to: at(15, 29), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 27), "two points off")
+
+        try await clickArrow(later: false, in: window, host)
+        let earlier = opened.shifted(by: -opened.arrowStep)
+        XCTAssertEqual([earlier.start, earlier.end], [at(9, 0), at(15, 0)], "the session's end is off to the right")
+        try await sweep(from: at(14, 25), to: at(14, 26), on: earlier, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20), "the start's bar, on a window moved off the session")
+        try await sweep(from: at(10, 0), to: at(11, 0), on: earlier, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(10, 0), "and the window stayed")
+        XCTAssertEqual(controller.sessionDraft?.end, at(11, 0))
+    }
+
+    /// A drag from a grip's bar moves the time as far as the pointer moves, not to the pointer.
+    func testAGripKeepsItsDistanceFromThePointer() async throws {
+        let store = fixture()
+        let controller = controller(store)
+        let session = try afternoon(store)
+        controller.perform(.editStudySession, onSession: session.id, on: session.startedAt)
+        let (window, host) = await mountTrack(controller)
+        defer { window.close() }
+        let opened = span(try XCTUnwrap(controller.sessionDraft), store)
+
+        try await sweep(from: at(15, 20), to: at(15, 50), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 55), "the end, thirty minutes on from where it was")
+        XCTAssertEqual(controller.sessionDraft?.start, at(14, 20))
+        controller.sessionDraft?.setTimes(start: at(14, 20), end: at(15, 25))
+        await settle(host)
+        try await sweep(from: at(14, 25), to: at(13, 25), on: opened, in: window, host)
+        XCTAssertEqual(controller.sessionDraft?.start, at(13, 20), "the start, an hour back from where it was")
+        XCTAssertEqual(controller.sessionDraft?.end, at(15, 25))
+    }
+
+    /// Back at the press, a time is exactly what it was, though it is off the five minutes;
+    /// with Option a grip's bar moves its time by the minute; and a press beside a time still
+    /// reaches the day's limits.
+    func testAGripComesBackToItsTimeAndReachesItsLimits() throws {
+        let store = fixture()
+        var draft = SessionDraft.editing(try afternoon(store), in: store)
+        draft.setTimes(start: at(14, 20), end: at(15, 27))
+        let window = span(draft, store)
+        let latest = SessionDraft.minute(of: store.now, calendar: calendar)
+        let bar = SessionTrackDrag(grip: .end, span: window, width: width, start: draft.start, end: draft.end, anchor: at(15, 22))
+        func x(_ date: Date, on span: SessionTrackSpan) -> CGFloat { span.x(of: date, width: width) }
+
+        XCTAssertEqual(bar.times(atX: x(at(16, 0), on: window), precise: false, edges: [], latest: latest).end, at(16, 5))
+        let back = bar.times(atX: x(at(15, 22), on: window), precise: false, edges: [], latest: latest)
+        XCTAssertEqual(back.end, at(15, 27))
+        XCTAssertEqual(bar.window(atX: x(at(15, 22), on: window), times: back), window)
+        XCTAssertEqual(bar.times(atX: x(at(15, 23), on: window), precise: true, edges: [], latest: latest).end, at(15, 28))
+        XCTAssertEqual(bar.times(atX: x(at(23, 0), on: window), precise: false, edges: [], latest: latest).end, latest, "never past now")
+
+        var early = draft
+        early.setTimes(start: at(0, 5), end: at(1, 0))
+        let morning = span(early, store)
+        XCTAssertEqual(morning.start, at(0, 0))
+        let beside = SessionTrackDrag(grip: .start, span: morning, width: width, start: early.start, end: early.end, anchor: at(0, 0))
+        XCTAssertEqual(beside.times(atX: -40, precise: false, edges: [], latest: latest).start, at(0, 0), "as far as the day's midnight")
+    }
+
     /// The strip with `draft` on it, off screen, in light, on a white ground.
     private func renderedStrip(_ controller: AppController, _ draft: SessionDraft) async throws -> RenderedStrip {
         let wide: CGFloat = 480

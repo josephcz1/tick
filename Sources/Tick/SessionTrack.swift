@@ -178,6 +178,11 @@ enum SessionTrackGrip: Equatable {
 /// The pointer is read against the window as the drag began, so the times never jump as the
 /// window moves; past the window's edge it takes the window along, as far as the time it
 /// moves, and back as the pointer comes back.
+///
+/// An end stays as far from the pointer as the press was, as its grip is drawn inside the
+/// block's edge, and the time it had is a place to land as well, so a press that wobbles, or
+/// a drag that comes back, leaves a time at 3:27 at 3:27. A press is no drag at all until the
+/// pointer has moved ``threshold``.
 struct SessionTrackDrag: Equatable {
     let grip: SessionTrackGrip
     /// The window as the drag began.
@@ -191,6 +196,10 @@ struct SessionTrackDrag: Equatable {
 
     /// How near, in points, a press must be to an end of the block to take hold of it.
     static let reach: CGFloat = 8
+    /// How far, in points, the pointer must move from a press for it to become a drag, so a
+    /// sloppy click sets nothing. Once it has, the pointer may come back as near as it likes,
+    /// and Option can set a time a minute from where it was.
+    static let threshold: CGFloat = 3
 
     /// The draft's start and end with the pointer at `x`. `edges` are the starts and ends of
     /// the other sessions on the strip, and `latest` the latest time an end may take, now to
@@ -205,10 +214,12 @@ struct SessionTrackDrag: Equatable {
         let earliest = span.bounds.start
         switch grip {
         case .start:
-            return (Self.limitedStart(snapped(pointer, step: step, edges: edges), day: earliest, lastStart: lastStart,
-                                      end: end, least: least), end)
+            return (Self.limitedStart(snapped(held(start, atX: x), step: step, edges: edges + [start]), day: earliest,
+                                      lastStart: lastStart, end: end, least: least), end)
         case .end:
-            return (start, Self.limitedEnd(snapped(pointer, step: step, edges: edges), start: start, least: least, ceiling: ceiling))
+            guard let end else { return (start, nil) }
+            return (start, Self.limitedEnd(snapped(held(end, atX: x), step: step, edges: edges + [end]), start: start,
+                                           least: least, ceiling: ceiling))
         case .whole:
             guard let end else { return (start, nil) }
             let length = end.timeIntervalSince(start)
@@ -250,6 +261,12 @@ struct SessionTrackDrag: Equatable {
             let pointer = span.date(atX: x, width: width)
             return span.following(pointer >= anchor ? times.end ?? times.start : times.start)
         }
+    }
+
+    /// Where the pointer at `x` holds `date`, the time the press took hold of: as far from it
+    /// as the press was, kept inside the ``SessionTrackSpan/bounds``.
+    private func held(_ date: Date, atX x: CGFloat) -> Date {
+        span.date(atX: x + span.x(of: date, width: width) - span.x(of: anchor, width: width), width: width)
     }
 
     /// The nearest to `date` of the `step`s from its day's midnight and `edges`.
@@ -610,7 +627,7 @@ struct SessionTrack: View {
     // MARK: The pointer
 
     private func dragGesture(span: SessionTrackSpan, width: CGFloat, others: [StudySession], store: TaskStore) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .local)
+        DragGesture(minimumDistance: SessionTrackDrag.threshold, coordinateSpace: .local)
             .onChanged { value in
                 guard let draft = controller.sessionDraft else { return }
                 if drag == nil {

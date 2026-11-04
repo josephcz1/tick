@@ -172,8 +172,9 @@ enum SessionTrackGrip: Equatable {
 /// beside it at 10:47 as well as at 10:45; a session keeps five minutes at the least, or
 /// one while Option is held, and nothing is dragged past now or off the day. A sweep against
 /// now moves its start back to keep the least; where the least and now still cannot both hold,
-/// now wins, and the store's rules judge the shorter session. The whole block keeps its length and moves in steps of five minutes, so a session at 2:17 moves
-/// to 2:22, keeping the minute it has, unless its start or end comes nearer an edge.
+/// now wins, and the store's rules judge the shorter session. The whole block keeps its
+/// length and moves in steps of five minutes, so a session at 2:17 moves to 2:22, keeping the
+/// minute it has, unless its start or end comes nearer an edge.
 ///
 /// The pointer is read against the window as the drag began, so the times never jump as the
 /// window moves; past the window's edge it takes the window along, as far as the time it

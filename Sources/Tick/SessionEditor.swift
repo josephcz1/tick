@@ -8,11 +8,12 @@ import TickCore
 /// Time… on time studied without the timer.
 ///
 /// The start is a whole instant, its day set by the Day field and its time by the Start
-/// field. The end is set by its time of day alone, and lands on the start's day or, when
-/// that time comes before the start, the next day, so a session past midnight is written
-/// as it is said, `11:30 PM` to `12:40 AM`. Moving the start keeps the end's time of day
-/// and lands it again after the new start; a field left alone keeps its instant to the
-/// second, so changing only the class never moves a session.
+/// field. A typed end is a time of day alone, and lands on the start's day or, when that
+/// time comes before the start, the next day, so a session past midnight is written as it
+/// is said, `11:30 PM` to `12:40 AM`. Moving the start keeps the end's time of day and lands
+/// it again after the new start; a field left alone keeps its instant to the second, so
+/// changing only the class never moves a session. The track sets both times as instants
+/// (``setTimes(start:end:)``).
 struct SessionDraft: Equatable {
     enum Target: Equatable {
         /// A session here, by id.
@@ -141,7 +142,7 @@ struct SessionDraft: Equatable {
         return true
     }
 
-    /// Set Time: give a session running elsewhere, or on no Mac, an end, at now or at the
+    /// Set End: give a session running elsewhere, or on no Mac, an end, at now or at the
     /// start of the session this Mac's timer is running if that came later than this one's
     /// start, so the two do not overlap; to the whole minute, as the field shows it.
     @MainActor
@@ -328,7 +329,8 @@ struct SessionEditorSheet: View {
     let controller: AppController
 
     /// The time field holding the keyboard. The editor opens on Start, the time a correction
-    /// most often moves; `Tab` goes on to End, `Return` saves and `Esc` cancels from either.
+    /// most often moves; `Tab` goes on to End, and `Return` and `Esc` work from either
+    /// (``SessionTimeControl``).
     @State private var typing: SessionTrackGrip? = .start
 
     var body: some View {

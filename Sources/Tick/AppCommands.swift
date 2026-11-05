@@ -628,7 +628,17 @@ final class AppController {
         store.parser.parsePhrase(text, now: store.now)
     }
 
-    /// A preset or a day in the popover's grid: the day to do the task. The deadline stays.
+    /// What `Return` would set for `phrase`, in the words of the sentence on top: the
+    /// deadline it names, or the day it names and the deadline that day would move.
+    func popoverSentence(for phrase: DatePhrase) -> String {
+        let moved = datePopoverTask.flatMap { store.movedDeadline(of: $0, givenDay: phrase.date.date) }
+        return DateColumn.sentence(day: phrase.isDeadline ? nil : phrase.date,
+                                   deadline: phrase.isDeadline ? phrase.date : moved,
+                                   now: store.now, calendar: store.calendar)
+    }
+
+    /// A preset or a day in the popover's grid: the day to do the task. The deadline stays
+    /// unless the day is past it, when it moves to the day.
     func applyPopoverDay(_ resolved: ResolvedDate) {
         guard acceptsInput, let id = datePopoverTaskID else { return }
         touch()
@@ -638,7 +648,7 @@ final class AppController {
 
     /// `Return` in the popover's text field, which reads the words as capture does: a
     /// phrase that says `by`, `due` or `before` sets the deadline and leaves the day to do
-    /// it; any other sets the day and leaves the deadline.
+    /// it; any other sets the day and leaves the deadline, unless the day is past it.
     func applyPopoverPhrase(_ phrase: DatePhrase) {
         guard acceptsInput, let id = datePopoverTaskID else { return }
         guard phrase.isDeadline else { return applyPopoverDay(phrase.date) }

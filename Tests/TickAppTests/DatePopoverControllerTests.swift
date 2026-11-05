@@ -34,14 +34,16 @@ final class DatePopoverControllerTests: XCTestCase {
 
     // MARK: - Presets
 
-    func testEachPresetSetsTheDayToDoItKeepsTheDeadlineAndIsOneUndoStep() throws {
-        let presets: [(DateShortcut, Date)] = [
-            (.today, AppFixtures.date(2026, 9, 22)),
-            (.tomorrow, AppFixtures.date(2026, 9, 23)),
-            (.thisWeekend, AppFixtures.date(2026, 9, 26)),
-            (.nextWeek, AppFixtures.date(2026, 9, 28)),
+    /// Today and Tomorrow come before Friday's deadline and leave it; This weekend and Next
+    /// week are past it and take it along.
+    func testEachPresetSetsTheDayToDoItKeepsAnyLaterDeadlineAndIsOneUndoStep() throws {
+        let presets: [(DateShortcut, Date, ResolvedDate)] = [
+            (.today, AppFixtures.date(2026, 9, 22), friday),
+            (.tomorrow, AppFixtures.date(2026, 9, 23), friday),
+            (.thisWeekend, AppFixtures.date(2026, 9, 26), ResolvedDate(date: AppFixtures.date(2026, 9, 26), hasTime: false)),
+            (.nextWeek, AppFixtures.date(2026, 9, 28), ResolvedDate(date: AppFixtures.date(2026, 9, 28), hasTime: false)),
         ]
-        for (preset, day) in presets {
+        for (preset, day, deadline) in presets {
             let task = withDeadline("essay", deadline: friday)
             let controller = makeController(task)
             XCTAssertTrue(controller.handle(.letter("d")))
@@ -52,7 +54,7 @@ final class DatePopoverControllerTests: XCTestCase {
             XCTAssertEqual(after.dueAt, day, "\(preset) sets the day to do it")
             XCTAssertEqual(after.plannedFor, day, "\(preset) is a fresh choice, so the carry starts again")
             XCTAssertFalse(after.dueHasTime)
-            XCTAssertEqual(after.deadline, friday, "\(preset) leaves the deadline")
+            XCTAssertEqual(after.deadline, deadline, "\(preset) keeps a later deadline, else takes it along")
             XCTAssertNil(controller.datePopoverTaskID, "choosing closes the popover")
 
             controller.perform(.undo)
@@ -61,18 +63,67 @@ final class DatePopoverControllerTests: XCTestCase {
         }
     }
 
-    func testADayInTheGridSetsTheDayAndKeepsTheDeadline() throws {
+    func testADayInTheGridSetsTheDayAndKeepsALaterDeadline() throws {
         let task = withDeadline("essay", due: thursday, deadline: friday)
         let controller = makeController(task)
         controller.perform(.openDatePopover)
         XCTAssertEqual(controller.datePopoverDay?.date, thursday, "the grid fills the day to do it")
 
+        controller.applyPopoverDay(ResolvedDate(date: AppFixtures.date(2026, 9, 23), hasTime: false))
+        var after = try XCTUnwrap(controller.store.task(id: task.id))
+        XCTAssertEqual(after.dueAt, AppFixtures.date(2026, 9, 23))
+        XCTAssertEqual(after.deadline, friday, "a day before the deadline leaves it")
+        controller.perform(.undo)
+        XCTAssertEqual(controller.store.task(id: task.id), task)
+        XCTAssertFalse(controller.store.canUndo)
+
+        controller.perform(.openDatePopover)
+        controller.applyPopoverDay(friday)
+        after = try XCTUnwrap(controller.store.task(id: task.id))
+        XCTAssertEqual(after.deadline, friday, "the deadline's own day leaves it too")
+        controller.perform(.undo)
+        XCTAssertEqual(controller.store.task(id: task.id), task)
+    }
+
+    /// A timed deadline keeps its time on the day it moves to.
+    func testADayPastATimedDeadlineMovesItAndKeepsItsTime() throws {
+        let threePM = ResolvedDate(date: AppFixtures.date(2026, 9, 25, 15, 0), hasTime: true)
+        let task = withDeadline("essay", due: thursday, deadline: threePM)
+        let controller = makeController(task)
+        controller.perform(.openDatePopover)
         controller.applyPopoverDay(ResolvedDate(date: AppFixtures.date(2026, 10, 2), hasTime: false))
         let after = try XCTUnwrap(controller.store.task(id: task.id))
         XCTAssertEqual(after.dueAt, AppFixtures.date(2026, 10, 2))
-        XCTAssertEqual(after.deadline, friday)
+        XCTAssertEqual(after.deadline, ResolvedDate(date: AppFixtures.date(2026, 10, 2, 15, 0), hasTime: true))
         controller.perform(.undo)
-        XCTAssertEqual(controller.store.task(id: task.id), task)
+        XCTAssertEqual(controller.store.task(id: task.id), task, "one undo step")
+        XCTAssertFalse(controller.store.canUndo)
+    }
+
+    /// The bug as it was met: a task missed its deadline, was given a later day in the
+    /// popover, and stayed at the top of Today reading `was due Mon` in red, as if nothing
+    /// had changed. A day past the deadline now takes the deadline with it.
+    func testALaterDayOnAMissedDeadlineMovesTheDeadlineAndTheTaskLeavesToday() throws {
+        let monday = ResolvedDate(date: AppFixtures.date(2026, 9, 21), hasTime: false)
+        let task = withDeadline("read the reachbot papers", deadline: monday)
+        let controller = makeController(task)
+        XCTAssertEqual(controller.store.todayRows().map(\.id), [task.id], "missed, it sits in Today")
+
+        controller.perform(.openDatePopover)
+        controller.applyPopoverDay(ResolvedDate(date: AppFixtures.date(2026, 10, 1), hasTime: false))
+        let after = try XCTUnwrap(controller.store.task(id: task.id))
+        XCTAssertEqual(after.dueAt, AppFixtures.date(2026, 10, 1))
+        XCTAssertEqual(after.deadline, ResolvedDate(date: AppFixtures.date(2026, 10, 1), hasTime: false),
+                       "the deadline moves to the day")
+        XCTAssertTrue(controller.store.todayRows().isEmpty, "so it leaves Today until Thursday")
+        let row = DateColumn.presentation(for: after, carriedDays: 0, now: controller.store.now,
+                                          calendar: controller.store.calendar)
+        XCTAssertNotEqual(row.emphasis, .pastDue, "and no longer reads in red")
+        XCTAssertNil(row.badge)
+
+        XCTAssertEqual(undo?.undoActionName, "Change Date")
+        controller.perform(.undo)
+        XCTAssertEqual(controller.store.task(id: task.id), task, "one Cmd-Z brings both back")
         XCTAssertFalse(controller.store.canUndo)
     }
 
@@ -102,6 +153,37 @@ final class DatePopoverControllerTests: XCTestCase {
         controller.perform(.undo)
         XCTAssertEqual(controller.store.task(id: task.id), task, "one undo step")
         XCTAssertFalse(controller.store.canUndo)
+    }
+
+    /// The line under the field says the deadline `Return` would leave when a typed day
+    /// moves it, by the store's own rule, and `Return` does what it said.
+    func testTheLineUnderTheFieldSaysTheDeadlineATypedDayMoves() throws {
+        let saturday = AppFixtures.date(2026, 9, 26)
+        let threePM = ResolvedDate(date: AppFixtures.date(2026, 9, 25, 15, 0), hasTime: true)
+        let cases: [(ResolvedDate, String, String, ResolvedDate)] = [
+            (friday, "saturday", "Do Sat · due Sat", ResolvedDate(date: saturday, hasTime: false)),
+            (friday, "thursday", "Do Thu", friday),
+            (friday, "friday", "Do Fri", friday),
+            (friday, "by saturday", "Due Sat", ResolvedDate(date: saturday, hasTime: false)),
+            (threePM, "saturday", "Do Sat · due Sat at 3 PM",
+             ResolvedDate(date: AppFixtures.date(2026, 9, 26, 15, 0), hasTime: true)),
+        ]
+        for (deadline, words, sentence, after) in cases {
+            let task = withDeadline("essay", deadline: deadline)
+            let controller = makeController(task)
+            controller.perform(.openDatePopover)
+            let phrase = try XCTUnwrap(controller.popoverPhrase(for: words), words)
+            // The formatter puts a narrow no-break space before AM and PM.
+            XCTAssertEqual(controller.popoverSentence(for: phrase).replacingOccurrences(of: "\u{202F}", with: " "),
+                           sentence, words)
+            controller.applyPopoverPhrase(phrase)
+            XCTAssertEqual(controller.store.task(id: task.id)?.deadline, after, words)
+        }
+
+        let controller = makeController(AppFixtures.task("essay"))
+        controller.perform(.openDatePopover)
+        let phrase = try XCTUnwrap(controller.popoverPhrase(for: "saturday"))
+        XCTAssertEqual(controller.popoverSentence(for: phrase), "Do Sat", "no deadline to move")
     }
 
     func testTheFieldReadsDueAndBeforeAsCaptureDoes() throws {

@@ -3221,6 +3221,172 @@ final class NativeEvidenceTests: XCTestCase {
             .contains("Keyboard Shortcuts"))
     }
 
+    /// The bug as it was reported, on the rendered app and a real database: `read the reachbot
+    /// papers` missed its deadline, was given a later day in the popover, and looked unchanged
+    /// because it stayed at the top of Today reading `was due Mon` in red. A day past the
+    /// deadline now takes the deadline along, as one undo step, and a day on or before it, or
+    /// No date, does what it always did.
+    func testALaterDayTakesAMissedDeadlineAlongAndTheRowLeavesToday() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("later-day")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        // Wednesday 4 November 2026, two days after the missed deadline.
+        let now = AppFixtures.date(2026, 11, 4, 10)
+        func row(_ title: String, due: Date? = nil, deadline: Date? = nil, timed: Bool = false, sortKey: Double) -> TickTask {
+            var task = AppFixtures.task(title, dueAt: due, sortKey: sortKey)
+            task.deadlineAt = deadline
+            task.deadlineHasTime = timed
+            return task
+        }
+        let reachbot = row("read the reachbot papers", deadline: AppFixtures.date(2026, 11, 2), sortKey: 1000)
+        let expenses = row("file the expenses", deadline: AppFixtures.date(2026, 11, 3, 17), timed: true, sortKey: 2000)
+        let abstract = row("draft the abstract", due: AppFixtures.date(2026, 11, 4), deadline: AppFixtures.date(2026, 11, 20), sortKey: 3000)
+        let forms = row("sign the forms", deadline: AppFixtures.date(2026, 11, 1), sortKey: 4000)
+        let milk = row("buy milk", due: AppFixtures.date(2026, 11, 4), sortKey: 5000)
+
+        let databaseURL = output.appendingPathComponent("tasks.sqlite")
+        let database = try TaskDatabase.open(at: databaseURL)
+        XCTAssertTrue(try database.loadAll().isEmpty, "Use a fresh evidence directory")
+        try database.apply([reachbot, expenses, abstract, forms, milk].map { .upsert($0, .created) })
+        let store = TaskStore(clock: FixedClock(now: now, calendar: AppFixtures.calendar), database: database,
+                              writeQueue: WriteQueue(database: database))
+        try await store.load()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        store.undoManager = undo
+        store.focus = .browsing
+        store.destination = .today
+        let controller = AppController(store: store)
+        _ = NSApplication.shared
+        let width = Theme.windowMinWidth(sidebar: true)
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller, sidebar: true))
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        func frame(_ name: String) async throws -> String {
+            await settle(host)
+            let file = output.appendingPathComponent("\(name).png")
+            try snapshot(host, to: file)
+            return try recognizedText(file)
+        }
+        func popover(on task: TickTask) async -> (NSHostingView<AnyView>, NSWindow) {
+            controller.requestDatePopover(for: task.id)
+            let popoverHost = NSHostingView(rootView: AnyView(DatePopover(controller: controller)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .environment(\.colorScheme, .light)))
+            let popoverWindow = OffScreenWindow(contentRect: NSRect(origin: .zero, size: popoverHost.fittingSize),
+                                                styleMask: [.titled], backing: .buffered, defer: false)
+            popoverWindow.contentView = popoverHost
+            popoverWindow.appearance = NSAppearance(named: .aqua)
+            popoverWindow.orderFrontRegardless()
+            await settle(popoverHost)
+            return (popoverHost, popoverWindow)
+        }
+        /// Types `words` into the popover's field, records the line under it, and presses `Return`.
+        func type(_ words: String, on task: TickTask, name: String) async throws -> String {
+            let (popoverHost, popoverWindow) = await popover(on: task)
+            defer { popoverWindow.close() }
+            let field = try XCTUnwrap(descendants(popoverHost).compactMap { $0 as? NSTextField }
+                .first { $0.placeholderString == "or type a date" })
+            XCTAssertTrue(popoverWindow.makeFirstResponder(field))
+            await settle(popoverHost)
+            try XCTUnwrap(field.currentEditor() as? NSTextView)
+                .insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
+            await settle(popoverHost)
+            let file = output.appendingPathComponent("\(name).png")
+            try snapshot(popoverHost, to: file)
+            let line = try recognizedText(file)
+            try XCTUnwrap(field.currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            await settle(popoverHost)
+            return line
+        }
+        /// What the database file itself holds, read through a connection of its own.
+        func persisted() async throws -> [String: [String: String]] {
+            try await store.flush()
+            let formatter = ISO8601DateFormatter()
+            return try Dictionary(uniqueKeysWithValues: TaskDatabase.open(at: databaseURL).loadAll().map { task in
+                (task.title, ["day": task.dueAt.map(formatter.string(from:)) ?? "none",
+                              "deadline": task.deadlineAt.map(formatter.string(from:)) ?? "none",
+                              "deadline_has_time": String(task.deadlineHasTime)])
+            })
+        }
+        var report: [String: [String: [String: String]]] = [:]
+        report["01-before"] = try await persisted()
+
+        // Before: missed, at the top of Today, in red.
+        let before = try await frame("01-today-before")
+        XCTAssertTrue(before.contains("papers") && before.contains("was due Mon"), before)
+
+        // The popover's grid: a real click on Thursday the 12th.
+        let (gridHost, gridWindow) = await popover(on: reachbot)
+        try snapshot(gridHost, to: output.appendingPathComponent("02-popover-open.png"))
+        try await clickText("12", in: gridHost, window: gridWindow, scratch: output)
+        gridWindow.close()
+        XCTAssertEqual(store.task(id: reachbot.id)?.dueAt, AppFixtures.date(2026, 11, 12), "the click gave the day")
+        XCTAssertEqual(store.task(id: reachbot.id)?.deadline,
+                       ResolvedDate(date: AppFixtures.date(2026, 11, 12), hasTime: false), "and moved the deadline")
+        XCTAssertNil(controller.datePopoverTaskID, "choosing closes the popover")
+
+        // After: it has left Today, and waits under November in the Inbox, not in red.
+        let after = try await frame("03-today-after")
+        XCTAssertFalse(after.contains("papers"), after)
+        XCTAssertFalse(after.contains("was due Mon"), after)
+        XCTAssertTrue(after.contains("was due Tue"), "the other missed row stays: \(after)")
+        report["03-after-grid"] = try await persisted()
+        XCTAssertEqual(report["03-after-grid"]?["read the reachbot papers"]?["deadline"], "2026-11-12T08:00:00Z", "on disk")
+        controller.perform(.show(.inbox))
+        let inbox = try await frame("04-inbox-after")
+        XCTAssertTrue(inbox.contains("papers") && inbox.contains("NOVEMBER") && inbox.contains("Nov 12"), inbox)
+        XCTAssertFalse(inbox.contains("was due Mon"), inbox)
+        controller.perform(.show(.today))
+
+        // One Cmd-Z brings back both the day and the deadline, on disk too.
+        XCTAssertTrue(controller.handle(KeyChord(.character("z"), .command)))
+        XCTAssertEqual(store.task(id: reachbot.id), reachbot)
+        let undone = try await frame("05-today-undone")
+        XCTAssertTrue(undone.contains("was due Mon"), undone)
+        report["05-after-undo"] = try await persisted()
+        XCTAssertEqual(report["05-after-undo"]?["read the reachbot papers"]?["day"], "none")
+
+        // A typed day: the line under the field says the deadline moves, and Return does it.
+        let typed = try await type("nov 12", on: reachbot, name: "06-popover-typed-later-day")
+        XCTAssertTrue(typed.contains("due Nov 12"), typed)
+        XCTAssertEqual(store.task(id: reachbot.id)?.deadlineAt, AppFixtures.date(2026, 11, 12))
+
+        // A timed deadline keeps its time of day on the day it moves to.
+        let timedLine = try await type("friday", on: expenses, name: "07-popover-typed-timed-deadline")
+        XCTAssertTrue(timedLine.contains("due Fri at 5"), timedLine)
+        XCTAssertEqual(store.task(id: expenses.id)?.deadline,
+                       ResolvedDate(date: AppFixtures.date(2026, 11, 6, 17), hasTime: true))
+
+        // A day before the deadline leaves it, and the line says only the day.
+        let earlierLine = try await type("friday", on: abstract, name: "08-popover-typed-day-before-deadline")
+        XCTAssertTrue(earlierLine.contains("Do Fri"), earlierLine)
+        XCTAssertFalse(earlierLine.contains("Do Fri · due"), earlierLine)
+        XCTAssertEqual(store.task(id: abstract.id)?.dueAt, AppFixtures.date(2026, 11, 6))
+        XCTAssertEqual(store.task(id: abstract.id)?.deadlineAt, AppFixtures.date(2026, 11, 20), "the deadline stays")
+
+        // No date is unchanged: both go.
+        let (noDateHost, noDateWindow) = await popover(on: forms)
+        try await clickText("No date", in: noDateHost, window: noDateWindow, scratch: output)
+        noDateWindow.close()
+        XCTAssertEqual(store.task(id: forms.id)?.isUndated, true)
+        XCTAssertNil(store.task(id: forms.id)?.deadlineAt)
+
+        let final = try await frame("09-today-final")
+        XCTAssertFalse(final.contains("was due"), final)
+        report["09-final"] = try await persisted()
+        try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            .write(to: output.appendingPathComponent("persisted-state.json"))
+    }
+
     /// Today with a due-today row, a timed one, a missed row and a carried row together, and
     /// the Inbox with a countdown row under its deadline's day; the date popover on an
     /// undated task, one with a day, one with a deadline and one with both, light and dark,

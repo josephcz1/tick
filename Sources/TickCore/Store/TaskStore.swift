@@ -705,13 +705,30 @@ public final class TaskStore {
     ///
     /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
     /// Passing `nil` clears the day, which ``clearDayAndDeadline(_:)`` does with the deadline.
+    /// A day past the deadline moves the deadline too, in the same undo step
+    /// (``deadlineFollowing(_:to:undoName:)``).
     ///
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
     public func reschedule(_ id: UUID, to date: Date?, hasTime: Bool, undoName: String = "Reschedule") {
         // A step has no day; a loose one, whose task is missing, is a task like any other.
         guard let task = task(id: id), isListRow(task) else { return }
-        perform(rescheduling(task, to: .chosen(date, hasTime: hasTime), undoName: undoName))
+        let move = rescheduling(task, to: .chosen(date, hasTime: hasTime), undoName: undoName)
+        guard let follow = deadlineFollowing(task, to: date, undoName: undoName) else { return perform(move) }
+        perform(CompositeCommand(undoName: undoName, [move, follow]))
+    }
+
+    /// The deadline moving to `day` when `day` is past it: a task is never planned for
+    /// after it is due, so giving it a later day takes the deadline along, keeping a timed
+    /// deadline's time. `nil` when the day is on or before the deadline's, or there is
+    /// none.
+    func deadlineFollowing(_ task: Task, to day: Date?, undoName: String) -> SetDeadline? {
+        guard let day, let deadline = task.deadline,
+              calendar.startOfDay(for: day) > calendar.startOfDay(for: deadline.date) else { return nil }
+        let start = calendar.startOfDay(for: day)
+        let time = calendar.dateComponents([.hour, .minute, .second], from: deadline.date)
+        let moved = deadline.hasTime ? calendar.date(byAdding: time, to: start) ?? start : start
+        return settingDeadline(task, to: ResolvedDate(date: moved, hasTime: deadline.hasTime), undoName: undoName)
     }
 
     /// The ``Reschedule`` that moves `task` to `schedule`, placing it one gap below the
@@ -813,7 +830,8 @@ public final class TaskStore {
         }
 
         let reschedule = rescheduling(task, to: .chosen(resolved.date, hasTime: resolved.hasTime), undoName: edit.undoName)
-        perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule]))
+        let follow = deadlineFollowing(task, to: resolved.date, undoName: edit.undoName)
+        perform(CompositeCommand(undoName: edit.undoName, [edit, reschedule] + (follow.map { [$0] } ?? [])))
     }
 
     /// Set the task's deadline, or clear it with `nil`. The day to do it stays as it is.

@@ -355,6 +355,30 @@ final class DeadlineTests: XCTestCase {
         XCTAssertNil(store.task(id: row.id)?.dueAt)
     }
 
+    /// A day past the deadline takes the deadline along, by every path that gives a day,
+    /// in the same undo step: a task is never planned for after it is due.
+    func testEveryPathGivingADayPastTheDeadlineMovesTheDeadlineToIt() {
+        let paths: [(String, (TaskStore, UUID) -> Void)] = [
+            ("key", { store, id in store.reschedule(id, to: Fixtures.date(2026, 10, 5), hasTime: false) }),
+            ("nudge", { store, id in store.nudge(id, byDays: 11) }),
+            ("drag", { store, id in
+                store.destination = .inbox
+                store.move(id, toIndex: 0, in: .day(Fixtures.date(2026, 10, 5)))
+            }),
+            ("inline edit", { store, id in store.editTitle(id, to: "essay oct 5") }),
+        ]
+        for (path, give) in paths {
+            let row = task("essay", due: Fixtures.date(2026, 9, 24), deadline: allDay(2026, 9, 30))
+            let store = store([row])
+            give(store, row.id)
+            XCTAssertEqual(store.task(id: row.id)?.dueAt, Fixtures.date(2026, 10, 5), path)
+            XCTAssertEqual(store.task(id: row.id)?.deadline, allDay(2026, 10, 5), "\(path) takes the deadline along")
+            store.undo()
+            XCTAssertEqual(store.task(id: row.id), row, "\(path): one undo brings both back")
+            XCTAssertFalse(store.canUndo, path)
+        }
+    }
+
     /// No Date means one thing everywhere: it takes away the day and the deadline, as one
     /// undo step, and a task with neither records nothing.
     func testNoDateTakesAwayTheDayAndTheDeadlineInOneUndoStep() {

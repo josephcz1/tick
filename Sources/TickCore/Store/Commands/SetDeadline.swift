@@ -1,7 +1,8 @@
 import Foundation
 
 /// Set or clear a task's deadline: `by friday` typed in the date popover's field or into
-/// a title, No Date (with the day), and Clear Deadline.
+/// a title, No Date (with the day), Clear Deadline, and a reschedule to a day past the
+/// deadline, which takes the deadline along (``TaskStore/deadlineFollowing(_:to:undoName:)``).
 ///
 /// A deadline is separate from the day to do the task: nothing here touches `dueAt`,
 /// `plannedFor` or the carry counter, and the day boundary never moves a deadline. Sync

@@ -175,18 +175,20 @@ extension TaskStore {
             return reorder(task, among: peers, at: position)
         case .reorder(let peers, let position, let day?):
             let move = reorder(task, among: peers, at: position)
-            return CompositeCommand(undoName: move.undoName, [reschedule(task, to: day), move])
+            return CompositeCommand(undoName: move.undoName, redating(task, to: day) + [move])
         case .takeDay(let day):
-            return reschedule(task, to: day)
+            let commands = redating(task, to: day)
+            return commands.count == 1 ? commands[0] : CompositeCommand(undoName: "Move Task", commands)
         case .clearDates(let peers, let position):
             let move = reorder(task, among: peers, at: position)
             return CompositeCommand(undoName: move.undoName, clearingDates(of: task, undoName: move.undoName) + [move])
         }
     }
 
-    /// `task` given `day`, all-day: the date half of a drop that re-dates it.
-    private func reschedule(_ task: Task, to day: Date) -> Reschedule {
-        Reschedule(
+    /// `task` given `day`, all-day, and its deadline with it when `day` is past it: the
+    /// date half of a drop that re-dates it.
+    private func redating(_ task: Task, to day: Date) -> [any Command] {
+        let move = Reschedule(
             taskID: task.id,
             before: Reschedule.Schedule(of: task),
             after: .chosen(day, hasTime: false),
@@ -194,6 +196,7 @@ extension TaskStore {
             newUpdatedAt: now,
             undoName: "Move Task"
         )
+        return [move] + (deadlineFollowing(task, to: day, undoName: "Move Task").map { [$0] } ?? [])
     }
 
     // MARK: - The rule, list by list

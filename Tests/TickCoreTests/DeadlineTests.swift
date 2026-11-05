@@ -379,6 +379,49 @@ final class DeadlineTests: XCTestCase {
         }
     }
 
+    /// A drag onto a day that already has rows goes through the rule's other branch, a reorder
+    /// that also gives the day: it moves the deadline too, in the one undo step.
+    func testADragAmongADaysRowsMovesTheDeadlineInOneUndoStep() {
+        let day = Fixtures.date(2026, 10, 5)
+        let row = task("essay", due: Fixtures.date(2026, 9, 24), deadline: allDay(2026, 9, 30))
+        let peer = task("peer", due: day)
+        let store = store([row, peer])
+        store.destination = .inbox
+        store.move(row.id, toIndex: 0, in: .day(day))
+        XCTAssertEqual(store.task(id: row.id)?.dueAt, day)
+        XCTAssertEqual(store.task(id: row.id)?.deadline, allDay(2026, 10, 5))
+        store.undo()
+        XCTAssertEqual(store.task(id: row.id), row)
+        XCTAssertFalse(store.canUndo)
+    }
+
+    /// By a drag and an inline edit too, a day on or before the deadline's leaves it, timed or
+    /// not: days are compared by the calendar, so 5 PM on a 3 PM deadline's day is no later day.
+    func testADragOrAnEditGivingADayOnOrBeforeTheDeadlineLeavesIt() {
+        let threePM = timed(2026, 9, 30, 15)
+        let paths: [(String, ResolvedDate, (TaskStore, UUID) -> Void)] = [
+            ("drag before", allDay(2026, 9, 30), { store, id in
+                store.destination = .inbox
+                store.move(id, toIndex: 0, in: .day(Fixtures.date(2026, 9, 29)))
+            }),
+            ("drag onto its day", threePM, { store, id in
+                store.destination = .inbox
+                store.move(id, toIndex: 0, in: .day(Fixtures.date(2026, 9, 30)))
+            }),
+            ("edit before", allDay(2026, 9, 30), { store, id in store.editTitle(id, to: "essay sep 29") }),
+            ("a later hour of its day", threePM, { store, id in
+                store.reschedule(id, to: Fixtures.date(2026, 9, 30, 17), hasTime: true)
+            }),
+        ]
+        for (path, deadline, give) in paths {
+            let row = task("essay", due: Fixtures.date(2026, 9, 24), deadline: deadline)
+            let store = store([row])
+            give(store, row.id)
+            XCTAssertNotEqual(store.task(id: row.id)?.dueAt, row.dueAt, "\(path) gave the day")
+            XCTAssertEqual(store.task(id: row.id)?.deadline, deadline, path)
+        }
+    }
+
     /// A timed deadline keeps its time on the clock, not its hours since midnight, on the
     /// days the clocks change.
     func testADeadlineMovedOntoAClockChangeDayKeepsItsTimeOfDay() {

@@ -432,7 +432,7 @@ The date cell is a real control at a fixed position on every row, the row's full
 
 A task can have a deadline as well as a day to do it.
 The two are separate: the date keys, nudges and every reschedule path above change only the day to do it, except No Date, and the day boundary never moves a deadline.
-The one exception is a day after the deadline's: giving a task such a day, by any of those paths, moves the deadline to that day too, keeping a timed deadline's time, in the same undo step.
+The other exception is a day after the deadline's: giving a task such a day, by any of those paths, moves the deadline to that day too, keeping a timed deadline's time, in the same undo step.
 A timed deadline whose time would already be past moves as an all-day deadline instead, so a 3 PM deadline moved to today at 5 PM reads `due today`, not missed.
 Without this exception, a task that missed its deadline and was given a later day stayed at the top of Today reading `was due Mon` in red, as if the change had not taken.
 A task with only a deadline has no day of its own, so it is never carried and never gets a carry badge.

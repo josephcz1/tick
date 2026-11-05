@@ -40,6 +40,49 @@ final class DeadlineControllerTests: XCTestCase {
         XCTAssertEqual(controller.store.task(id: task.id)?.deadline, friday)
     }
 
+    /// The real date keys and nudge chords on a task whose day passes its deadline: each moves
+    /// the deadline to the day in one undo step. On the pinned Tuesday 22 September 2026.
+    func testTheDateKeysAndNudgesTakeAMissedDeadlineToTheDayInOneUndoStep() throws {
+        let monday = AppFixtures.date(2026, 9, 21)
+        let paths: [(String, KeyChord, Date?, Date)] = [
+            ("T", .letter("t"), nil, AppFixtures.date(2026, 9, 22)),
+            ("M", .letter("m"), nil, AppFixtures.date(2026, 9, 23)),
+            ("W", .letter("w"), nil, AppFixtures.date(2026, 9, 26)),
+            ("N", .letter("n"), nil, AppFixtures.date(2026, 9, 28)),
+            ("Cmd-Right", KeyChord(.rightArrow, .command), monday, AppFixtures.date(2026, 9, 22)),
+            ("Cmd-Shift-Right", KeyChord(.rightArrow, [.command, .shift]), monday, AppFixtures.date(2026, 9, 28)),
+            ("Cmd-Left", KeyChord(.leftArrow, .command), AppFixtures.date(2026, 9, 25), AppFixtures.date(2026, 9, 24)),
+        ]
+        for (name, chord, due, day) in paths {
+            let (controller, task) = selected("essay", due: due)
+            controller.store.setDeadline(task.id, to: ResolvedDate(date: monday, hasTime: false))
+            let start = try XCTUnwrap(controller.store.task(id: task.id))
+            XCTAssertTrue(controller.handle(chord), name)
+            XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, day, name)
+            XCTAssertEqual(controller.store.task(id: task.id)?.deadline, ResolvedDate(date: day, hasTime: false), name)
+            controller.perform(.undo)
+            XCTAssertEqual(controller.store.task(id: task.id), start, "\(name): one undo brings both back")
+        }
+    }
+
+    /// The same keys leave a deadline on or after the day they give.
+    func testTheDateKeysAndNudgesLeaveADeadlineOnOrAfterTheDay() throws {
+        let saturday = ResolvedDate(date: AppFixtures.date(2026, 9, 26), hasTime: false)
+        let paths: [(String, KeyChord, Date?, Date)] = [
+            ("T", .letter("t"), nil, AppFixtures.date(2026, 9, 22)),
+            ("M", .letter("m"), nil, AppFixtures.date(2026, 9, 23)),
+            ("W, the deadline's own day", .letter("w"), nil, AppFixtures.date(2026, 9, 26)),
+            ("Cmd-Right", KeyChord(.rightArrow, .command), AppFixtures.date(2026, 9, 25), AppFixtures.date(2026, 9, 26)),
+        ]
+        for (name, chord, due, day) in paths {
+            let (controller, task) = selected("essay", due: due)
+            controller.store.setDeadline(task.id, to: saturday)
+            XCTAssertTrue(controller.handle(chord), name)
+            XCTAssertEqual(controller.store.task(id: task.id)?.dueAt, day, name)
+            XCTAssertEqual(controller.store.task(id: task.id)?.deadline, saturday, name)
+        }
+    }
+
     /// No Date means one thing everywhere: the `X` key, the Date menu's No Date and the row
     /// menu's take away the day and the deadline, as the popover's No date does, in one
     /// undo step. A deadline-only task offers it too; an undated one records nothing.

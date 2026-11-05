@@ -155,6 +155,37 @@ final class DatePopoverControllerTests: XCTestCase {
         XCTAssertFalse(controller.store.canUndo)
     }
 
+    /// The line under the field says the deadline `Return` would leave when a typed day
+    /// moves it, by the store's own rule, and `Return` does what it said.
+    func testTheLineUnderTheFieldSaysTheDeadlineATypedDayMoves() throws {
+        let saturday = AppFixtures.date(2026, 9, 26)
+        let threePM = ResolvedDate(date: AppFixtures.date(2026, 9, 25, 15, 0), hasTime: true)
+        let cases: [(ResolvedDate, String, String, ResolvedDate)] = [
+            (friday, "saturday", "Do Sat · due Sat", ResolvedDate(date: saturday, hasTime: false)),
+            (friday, "thursday", "Do Thu", friday),
+            (friday, "friday", "Do Fri", friday),
+            (friday, "by saturday", "Due Sat", ResolvedDate(date: saturday, hasTime: false)),
+            (threePM, "saturday", "Do Sat · due Sat at 3 PM",
+             ResolvedDate(date: AppFixtures.date(2026, 9, 26, 15, 0), hasTime: true)),
+        ]
+        for (deadline, words, sentence, after) in cases {
+            let task = withDeadline("essay", deadline: deadline)
+            let controller = makeController(task)
+            controller.perform(.openDatePopover)
+            let phrase = try XCTUnwrap(controller.popoverPhrase(for: words), words)
+            // The formatter puts a narrow no-break space before AM and PM.
+            XCTAssertEqual(controller.popoverSentence(for: phrase).replacingOccurrences(of: "\u{202F}", with: " "),
+                           sentence, words)
+            controller.applyPopoverPhrase(phrase)
+            XCTAssertEqual(controller.store.task(id: task.id)?.deadline, after, words)
+        }
+
+        let controller = makeController(AppFixtures.task("essay"))
+        controller.perform(.openDatePopover)
+        let phrase = try XCTUnwrap(controller.popoverPhrase(for: "saturday"))
+        XCTAssertEqual(controller.popoverSentence(for: phrase), "Do Sat", "no deadline to move")
+    }
+
     func testTheFieldReadsDueAndBeforeAsCaptureDoes() throws {
         let cases: [(String, Date)] = [
             ("due friday", AppFixtures.date(2026, 9, 25)),

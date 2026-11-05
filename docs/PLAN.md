@@ -432,8 +432,9 @@ The date cell is a real control at a fixed position on every row, the row's full
 
 A task can have a deadline as well as a day to do it.
 The two are separate: the date keys, nudges and every reschedule path above change only the day to do it, except No Date, and the day boundary never moves a deadline.
-The one exception is a day after the deadline's: a task is never planned for after it is due, so giving it a later day, by any of those paths, moves the deadline to that day too, keeping a timed deadline's time, in the same undo step.
-Without it, a task that missed its deadline and was given a later day stayed at the top of Today reading `was due Mon` in red, as if the change had not taken.
+The one exception is a day after the deadline's: giving a task such a day, by any of those paths, moves the deadline to that day too, keeping a timed deadline's time, in the same undo step.
+A timed deadline whose time would already be past moves as an all-day deadline instead, so a 3 PM deadline moved to today at 5 PM reads `due today`, not missed.
+Without this exception, a task that missed its deadline and was given a later day stayed at the top of Today reading `was due Mon` in red, as if the change had not taken.
 A task with only a deadline has no day of its own, so it is never carried and never gets a carry badge.
 A deadline brings its task into Today on its day (see [The Today lens](#the-today-lens)) and keeps it there once missed; before that the task waits under its deadline's day in the Inbox, its countdown showing from three days out.
 An all-day deadline is missed once its day is over, a timed one once its time is, counted in calendar days as the carry rule counts (`DeadlineState`).
@@ -447,7 +448,7 @@ Each is one undo step and sends only what changed, and No Date on a task with ne
 On top, a sentence says what the task has: `Do today`, `Due Fri`, `Do Mon · due Fri`, `Was due Sat`, or `No date`.
 Then four presets showing their resolved dates so "next week" is never a guess: Today, Tomorrow, This weekend, Next week; each sets the day to do the task.
 A preset whose day has its own name shows nothing after it, so Today and Tomorrow do not say their name twice, while This weekend reads `Sat` and, on a Friday, `Tomorrow`.
-A text field reads the same words as capture: `friday` sets the day to do it and leaves the deadline unless Friday is past it (see [Deadlines](#deadlines)), and `by friday`, `due friday` or `before friday` set the deadline and leave the day; under it a line says what `Return` would set, in the sentence's words (`Do Fri`, `Due Fri`).
+A text field reads the same words as capture: `friday` sets the day to do it and leaves the deadline unless Friday is past it (see [Deadlines](#deadlines)), and `by friday`, `due friday` or `before friday` set the deadline and leave the day; under it a line says what `Return` would set, in the sentence's words (`Do Fri`, `Due Fri`, or `Do Fri · due Fri` when the day moves the deadline).
 A mini month grid with today outlined and the day to do it filled; a click sets that day.
 `No date` at the bottom takes away both the day and the deadline.
 Each choice is one undo step, sends only what changed, and closes the popover.

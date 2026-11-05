@@ -168,11 +168,7 @@ struct DatePopover: View {
             )
 
             // What `Return` would set, in the words of the sentence on top.
-            Text(phraseResult.map { result in
-                     DateColumn.sentence(day: result.isDeadline ? nil : result.date,
-                                         deadline: result.isDeadline ? result.date : nil,
-                                         now: store.now, calendar: calendar)
-                 }
+            Text(phraseResult.map(controller.popoverSentence(for:))
                  ?? (phrase.isEmpty ? " " : "No date in that"))
                 .font(.system(size: Theme.popoverHeaderFontSize))
                 .foregroundStyle(

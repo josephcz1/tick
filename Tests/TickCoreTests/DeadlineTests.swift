@@ -356,7 +356,7 @@ final class DeadlineTests: XCTestCase {
     }
 
     /// A day past the deadline takes the deadline along, by every path that gives a day,
-    /// in the same undo step: a task is never planned for after it is due.
+    /// in the same undo step.
     func testEveryPathGivingADayPastTheDeadlineMovesTheDeadlineToIt() {
         let paths: [(String, (TaskStore, UUID) -> Void)] = [
             ("key", { store, id in store.reschedule(id, to: Fixtures.date(2026, 10, 5), hasTime: false) }),
@@ -377,6 +377,43 @@ final class DeadlineTests: XCTestCase {
             XCTAssertEqual(store.task(id: row.id), row, "\(path): one undo brings both back")
             XCTAssertFalse(store.canUndo, path)
         }
+    }
+
+    /// A timed deadline keeps its time on the clock, not its hours since midnight, on the
+    /// days the clocks change.
+    func testADeadlineMovedOntoAClockChangeDayKeepsItsTimeOfDay() {
+        let cases: [(ResolvedDate, Date, ResolvedDate)] = [
+            (timed(2026, 10, 30, 15), Fixtures.date(2026, 11, 1), timed(2026, 11, 1, 15)),
+            (timed(2027, 3, 10, 15), Fixtures.date(2027, 3, 14), timed(2027, 3, 14, 15)),
+        ]
+        for (deadline, day, moved) in cases {
+            let row = task("essay", deadline: deadline)
+            let store = store([row])
+            store.reschedule(row.id, to: day, hasTime: false)
+            XCTAssertEqual(store.task(id: row.id)?.deadline, moved)
+        }
+    }
+
+    /// A timed deadline whose time would already be past moves as an all-day one, so it
+    /// reads as due today rather than still missed. Its time is kept while that is ahead.
+    func testADeadlineMovedPastItsTimeTodayBecomesAllDayAndIsNoLongerMissed() {
+        let now = Fixtures.date(2026, 9, 22, 17)
+        let clock = FixedClock(now: now, calendar: Fixtures.calendar)
+        let today = Fixtures.date(2026, 9, 22)
+
+        let threePM = task("essay", deadline: timed(2026, 9, 21, 15))
+        let passed = store([threePM], clock: clock)
+        passed.reschedule(threePM.id, to: today, hasTime: false)
+        let moved = passed.task(id: threePM.id)?.deadline
+        XCTAssertEqual(moved, allDay(2026, 9, 22))
+        XCTAssertEqual(moved.map { DeadlineState(deadline: $0, now: now, calendar: Fixtures.calendar) }, .dueToday)
+        passed.undo()
+        XCTAssertEqual(passed.task(id: threePM.id), threePM, "one undo brings the timed deadline back")
+
+        let sixPM = task("slides", deadline: timed(2026, 9, 21, 18))
+        let ahead = store([sixPM], clock: clock)
+        ahead.reschedule(sixPM.id, to: today, hasTime: false)
+        XCTAssertEqual(ahead.task(id: sixPM.id)?.deadline, timed(2026, 9, 22, 18), "6 PM has not passed")
     }
 
     /// No Date means one thing everywhere: it takes away the day and the deadline, as one

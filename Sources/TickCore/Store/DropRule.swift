@@ -67,7 +67,7 @@ public struct DropRule: Sendable {
     enum Outcome {
         /// Placed at `position` among `peers`, after taking `day`, all-day, when there is one.
         case reorder(peers: [Task], position: Int, day: Date?)
-        /// Takes `day`, all-day, and nothing else.
+        /// Takes `day`, all-day, and its deadline moves to `day` when `day` is after it.
         case takeDay(Date)
         /// Loses its day and its deadline, then is placed at `position` among `peers`.
         case clearDates(peers: [Task], position: Int)

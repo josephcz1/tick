@@ -705,8 +705,8 @@ public final class TaskStore {
     ///
     /// Always sets `plannedFor` to `date`, which is what resets the carry counter to zero.
     /// Passing `nil` clears the day, which ``clearDayAndDeadline(_:)`` does with the deadline.
-    /// A day past the deadline moves the deadline too, in the same undo step
-    /// (``deadlineFollowing(_:to:undoName:)``).
+    /// A day after the deadline moves the deadline too, in the same undo step
+    /// (``movedDeadline(of:givenDay:)``).
     ///
     /// - Parameter undoName: Lets each entry point name itself in the Edit menu while
     ///   sharing one command, one counter reset and one test.
@@ -718,17 +718,30 @@ public final class TaskStore {
         perform(CompositeCommand(undoName: undoName, [move, follow]))
     }
 
-    /// The deadline moving to `day` when `day` is past it: a task is never planned for
-    /// after it is due, so giving it a later day takes the deadline along, keeping a timed
-    /// deadline's time. `nil` when the day is on or before the deadline's, or there is
-    /// none.
+    /// The ``SetDeadline`` that moves `task`'s deadline when it is given `day`, as
+    /// ``movedDeadline(of:givenDay:)`` says, or `nil` when the deadline stays.
     func deadlineFollowing(_ task: Task, to day: Date?, undoName: String) -> SetDeadline? {
-        guard let day, let deadline = task.deadline,
-              calendar.startOfDay(for: day) > calendar.startOfDay(for: deadline.date) else { return nil }
+        movedDeadline(of: task, givenDay: day).map { settingDeadline(task, to: $0, undoName: undoName) }
+    }
+
+    /// Where `task`'s deadline goes when it is given `day`: giving a day after the deadline
+    /// moves the deadline to that day. `nil` when the day is on or before the deadline's,
+    /// or there is none.
+    ///
+    /// A timed deadline keeps its time of day, unless that time would already be past at
+    /// ``now``, when it moves as an all-day deadline, so a deadline just moved to today
+    /// reads `due today` rather than missed.
+    public func movedDeadline(of task: Task, givenDay day: Date?) -> ResolvedDate? {
+        guard let day, let deadline = task.deadline else { return nil }
         let start = calendar.startOfDay(for: day)
+        guard start > calendar.startOfDay(for: deadline.date) else { return nil }
+        let allDay = ResolvedDate(date: start, hasTime: false)
+        guard deadline.hasTime else { return allDay }
         let time = calendar.dateComponents([.hour, .minute, .second], from: deadline.date)
-        let moved = deadline.hasTime ? calendar.date(byAdding: time, to: start) ?? start : start
-        return settingDeadline(task, to: ResolvedDate(date: moved, hasTime: deadline.hasTime), undoName: undoName)
+        guard let moved = calendar.date(bySettingHour: time.hour ?? 0, minute: time.minute ?? 0,
+                                        second: time.second ?? 0, of: start) else { return allDay }
+        let timed = ResolvedDate(date: moved, hasTime: true)
+        return DeadlineState(deadline: timed, now: now, calendar: calendar).isMissed ? allDay : timed
     }
 
     /// The ``Reschedule`` that moves `task` to `schedule`, placing it one gap below the

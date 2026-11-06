@@ -510,13 +510,11 @@ List: `Up`/`Down` move selection skipping headers, through subtask rows as well;
 On a subtask's row the same keys work on the subtask (see [Subtasks](#subtasks)).
 A subtask is added with the mouse, from the `+` on its task's row; the row that opens takes the keyboard as an inline edit does (see [Subtasks](#subtasks)).
 
-A row's right-click menu is the full mouse path: Complete, Edit Title, Notes… (`Cmd-I`), the four date presets with their resolved days, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
+A row's right-click menu is the full mouse path: Complete, Edit Title, Notes…, the four date presets, No Date (hidden on a row with neither a day nor a deadline), Clear Deadline (hidden on a row with no deadline), Choose Date… (opens the date popover on that row), and Delete last after a divider.
 A subtask's menu has Complete and Edit Title, then Delete, since a subtask has no notes and no date.
-It is laid out as a native menu: each item shows its key in the menu's own right-aligned shortcut column, so the menu teaches the keyboard without the title spelling it out.
-Complete and Edit Title show no key, because binding `Space` and `Return` would hijack the open menu's own keys for activating the highlighted item.
-A date preset's resolved day (`Sat`, `Mon`, or a date such as `3 Oct` from a week out, which would otherwise share today's weekday) follows its title in secondary text, and only where it adds something, so Today and Tomorrow carry none.
-Items also carry an SF Symbol; macOS 15 does not draw icons in context menus, and later releases that do will pick them up.
-The shortcuts are live only while the menu is open, so a bare `T` never competes with typing; a test sends real key events through the window's key-equivalent path to hold that.
+Every right-click menu (a row's, a page's, a study session's) is its items' words alone, so it reads at a glance: no icons, no keys in the shortcut column, and no resolved days beside the date presets.
+The keys are taught by the shortcut sheet and the menu bar, and the days by the date popover.
+Delete, Delete Page… and Delete Session are red, the one colour in these menus, so the item that removes something stands apart; the Color menu's swatches are the other exception, since a colour is what it offers.
 Every item goes through `AppController.perform(_:onRow:)`, which selects that row, commits any open inline edit, and dismisses capture focus without clearing the draft.
 Committing is what clicking away from an edit does, so typed work is never thrown away.
 The commit is its own undo entry, even under the app's group-by-event undo manager: the first `Cmd-Z` reverts the menu item and the second the title.
@@ -806,7 +804,7 @@ The countdown is this Mac's alone: what reaches the other Mac is the session, ex
 
 A session is changed or deleted from the Study view, and time studied without the timer is added there, each one undo step sent to the other Mac (`TaskStore` `+FixingTheRecord`).
 
-- A session's right-click menu, on its row or on its block, offers Edit Session… and Delete Session (`Cmd-Delete`); each picks the session first, as a click would, and runs the Study menu's own action.
+- A session's right-click menu, on its row or on its block, offers Edit Session… and Delete Session; each picks the session first, as a click would, and runs the Study menu's own action.
 - `Cmd-Delete` deletes the picked session while the Study view shows it, as it deletes a selected task; a bare `Delete` destroys nothing, here as in the list.
   Deleting the session this Mac's timer is running leaves the timer idle and lets its process activity go; undo brings it back running from the same start.
 - The Study menu holds Add Time…, Edit Session… and Delete Session; Add Time… works from any list, the others while the Study view shows a picked session.

@@ -434,20 +434,11 @@ struct TaskListView: View {
         ForEach(groups.indices, id: \.self) { index in
             if index > 0 { Divider() }
             ForEach(groups[index]) { item in
-                Button(role: item.isDestructive ? .destructive : nil) {
-                    rowMenu.perform(item.action, task.id)
-                } label: {
-                    Label {
-                        if let detail = item.detail {
-                            Text(item.title) + Text("  \(detail)").foregroundStyle(.secondary)
-                        } else {
-                            Text(item.title)
-                        }
-                    } icon: {
-                        Image(systemName: item.symbol)
-                    }
+                if item.isDestructive {
+                    DeleteMenuButton(title: item.title) { rowMenu.perform(item.action, task.id) }
+                } else {
+                    Button(item.title) { rowMenu.perform(item.action, task.id) }
                 }
-                .keyboardShortcut(item.key?.menuShortcut)
             }
         }
     }

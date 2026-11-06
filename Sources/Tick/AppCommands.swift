@@ -1065,6 +1065,13 @@ final class AppController {
     }
 
     /// Ask before Delete Page. The question names how many tasks the page holds.
+    /// A colour from the page's Color menu.
+    func setTagColor(_ tag: String, to slot: Int) {
+        guard acceptsInput, !isShowingShortcuts else { return }
+        touch()
+        store.setTagColor(tag, to: slot)
+    }
+
     func requestDeletePage(_ tag: String) {
         guard acceptsInput, !isShowingShortcuts else { return }
         cancelPageName()

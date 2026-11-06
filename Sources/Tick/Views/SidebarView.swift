@@ -105,8 +105,23 @@ struct SidebarView: View {
         )
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
+            colorMenu(page.tag)
             Divider()
             Button("Delete Page…", role: .destructive) { controller.requestDeletePage(page.tag) }
+        }
+    }
+
+    /// The page's colours, the one its tag wears checked. Choosing one a tag wears
+    /// already swaps the two (``TaskStore/setTagColor(_:to:)``).
+    private func colorMenu(_ tag: String) -> some View {
+        Picker("Color", selection: Binding(
+            get: { store.tagColors.slot(for: tag) ?? -1 },
+            set: { controller.setTagColor(tag, to: $0) }
+        )) {
+            ForEach(Theme.tagColorNames.indices, id: \.self) { slot in
+                Label { Text(Theme.tagColorNames[slot]) } icon: { Image(nsImage: Theme.tagSwatch(slot: slot)) }
+                    .tag(slot)
+            }
         }
     }
 

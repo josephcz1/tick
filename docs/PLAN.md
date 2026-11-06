@@ -188,6 +188,7 @@ When tasks write a tag differently, the newest task's way wins, so writing `#SBP
 The capture chip already names it as the field writes it.
 
 Rename (the page row's right-click menu, or Page ▸ Rename Page) opens the same field on the page's row and changes only the name the page shows, never its tag.
+Color (the same menu) lists the seven tag colours by name, each with its swatch and the page's own checked; choosing one gives the page's tag that colour, and a tag already wearing it takes the page's old one, so two tags never come to share a colour by a choice, in one undo step that syncs like any other.
 Delete Page (the same menu, or Page ▸ Delete Page) asks first, naming how many tasks go and how many keep their other pages, then, as one undo step, deletes the page's record, every task only it holds, done ones included, and just its tag from tasks in another page as well.
 
 Typing into the capture field inside a page adds the page's tag when the text does not name it, and an undated capture stays undated there, as it would in the Inbox; a dated one lands on its day as well.
@@ -618,7 +619,7 @@ They are part of the title, not a column of their own, so editing the title edit
 A row shows its title without its tags and draws each tag as a label after it: `#tag` in the tag's own colour with no box.
 Hovering a label tints a box in behind it, which says it can be clicked.
 The title truncates before the labels do; while the title is being edited the labels step aside, because the tags are in the text field.
-A tag gets its colour automatically the first time it appears and keeps it for good, across launches.
+A tag gets its colour automatically the first time it appears and keeps it for good, across launches, unless the user picks another from its page's Color menu (see [Pages](#pages)).
 A new tag takes the colour fewest current tags wear, so no two tags on the list share a colour until there are more tags than the palette's seven colours.
 A tag that disappears keeps its colour in case it comes back, but frees it for the next new tag.
 The palette avoids red, amber and blue, so a tag never reads as past due, carried or selected.

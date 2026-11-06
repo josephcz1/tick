@@ -1506,6 +1506,17 @@ public final class TaskStore {
         }
     }
 
+    /// Wear `changed`, the user's choice of colour or its undo: remembered on this Mac and,
+    /// with sync on, chosen anew for the other Mac to hear about. See ``SetTagColors``.
+    func wearTagColors(_ changed: [String: Int]) {
+        tagColors.wear(changed)
+        session?.tagColorSlots = tagColors.slots
+        guard let syncReplica else { return }
+        persist([], sync: syncReplica.chooseTagColors(changed, now: now))
+        didQueueSyncWork?()
+        refreshTagColors()
+    }
+
     /// Show the colours sync resolves from both Macs' choices and the tags live now.
     func refreshTagColors() {
         guard let syncReplica else { return }

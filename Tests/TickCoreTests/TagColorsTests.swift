@@ -113,6 +113,14 @@ final class TagColorsTests: XCTestCase {
         XCTAssertEqual(colors.picking(5, for: "lab"), ["lab": 5], "a colour nobody wears is just taken")
     }
 
+    func testPickingAColourChoosesAnewATagSyncMovedOffEitherColour() {
+        // `family` chose 1 too but sync showed it 4; `lab` chose 0 but shows 2.
+        let colors = TagColors(slots: ["pset": 0, "email": 1, "family": 4, "lab": 2])
+        let chosen = ["pset": 0, "email": 1, "family": 1, "lab": 0]
+        XCTAssertEqual(colors.picking(1, for: "pset", chosen: chosen), ["pset": 1, "email": 0, "family": 4, "lab": 2],
+                       "each keeps the colour it shows, now as its newest choice")
+    }
+
     func testSetTagColorSwapsRemembersAndIsOneUndoStep() {
         let session = RememberedSession()
         let undo = UndoManager()

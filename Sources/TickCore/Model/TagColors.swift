@@ -73,11 +73,19 @@ public struct TagColors: Equatable, Sendable {
     /// to come back still wearing `slot`, sync would move the later choice, the user's.
     /// Empty when `tag` already wears `slot`, has no colour yet, or `slot` is outside the
     /// palette.
-    public func picking(_ slot: Int, for tag: String) -> [String: Int] {
+    ///
+    /// With sync on, `chosen` is each tag's stored choice (``SyncReplica/tagColors``). A tag
+    /// whose choice is either of the two colours, though sync shows it another, is chosen
+    /// anew at the colour it shows: its older choice would otherwise win that colour back.
+    public func picking(_ slot: Int, for tag: String, chosen: [String: Int] = [:]) -> [String: Int] {
         guard (0..<Self.slotCount).contains(slot), let old = slots[tag], old != slot else { return [:] }
         var changed = [tag: slot]
         for (other, worn) in slots where worn == slot && other != tag {
             changed[other] = old
+        }
+        for (other, choice) in chosen where choice == slot || choice == old {
+            guard changed[other] == nil, let worn = slots[other], worn != choice else { continue }
+            changed[other] = worn
         }
         return changed
     }

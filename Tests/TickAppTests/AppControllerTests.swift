@@ -1021,12 +1021,9 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(store.task(id: target.id), target)
     }
 
-    func testTheRowMenuOffersEveryRowCommandAndNamesItsKey() {
+    func testTheRowMenuOffersEveryRowCommandByNameAlone() {
         let open = AppFixtures.task("open", dueAt: AppFixtures.date(2026, 9, 22))
         let controller = makeController(tasks: [open])
-        let calendar = controller.store.calendar
-        let now = controller.store.now
-        func day(_ date: Date) -> String { InputDateFormatting.day(date, now: now, calendar: calendar) }
 
         let menu = controller.rowMenu(for: open)
 
@@ -1035,22 +1032,6 @@ final class AppControllerTests: XCTestCase {
             ["Today", "Tomorrow", "This Weekend", "Next Week", "No Date", "Choose Date…"],
             ["Delete"],
         ])
-        // The day goes in the quiet subtitle, and only where it adds something.
-        XCTAssertEqual(menu[1].map(\.detail), [
-            nil, nil, day(AppFixtures.date(2026, 9, 26)), day(AppFixtures.date(2026, 9, 28)), nil, nil,
-        ])
-        XCTAssertEqual(menu.flatMap { $0 }.map { $0.key?.capLabel }, [
-            nil, nil, "⌘I", "T", "M", "W", "N", "X", "D", "⌘⌫",
-        ])
-        // Every key the menu shows is the key the list answers to for that same action.
-        for item in menu.flatMap({ $0 }) {
-            guard let key = item.key else { continue }
-            XCTAssertEqual(
-                KeyRouter.action(for: key, in: .browsing, hasSelection: true),
-                item.action,
-                item.title
-            )
-        }
         XCTAssertEqual(menu.map { $0.map(\.action) }, [
             [.toggleComplete, .beginInlineEdit, .openNotes],
             [.schedule(.today), .schedule(.tomorrow), .schedule(.thisWeekend), .schedule(.nextWeek),
@@ -1068,7 +1049,6 @@ final class AppControllerTests: XCTestCase {
         let actions = menu.flatMap { $0 }.map(\.action)
 
         XCTAssertEqual(menu.first?.first?.title, "Complete")
-        XCTAssertEqual(menu.first?.first?.symbol, "checkmark.circle")
         XCTAssertFalse(actions.contains(.schedule(.clear)), "clearing an undated row's date does nothing")
         XCTAssertTrue(actions.contains(.schedule(.today)))
         XCTAssertTrue(actions.contains(.openDatePopover))

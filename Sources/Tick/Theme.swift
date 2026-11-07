@@ -598,7 +598,9 @@ enum Theme {
     /// Green, teal, indigo, purple, magenta, brown and olive: no red, orange, amber or
     /// blue, which already mean past due, carried and the default accent. Hand-tuned per
     /// appearance like ``carryColors(days:)``, so 11 pt text stays legible on white and on black.
-    static let tagPalette: [Color] = [
+    static let tagPalette: [Color] = tagNSPalette.map { Color(nsColor: $0) }
+
+    private static let tagNSPalette: [NSColor] = [
         tagColor(light: (0.10, 0.52, 0.24), dark: (0.42, 0.83, 0.52)),
         tagColor(light: (0.00, 0.48, 0.52), dark: (0.33, 0.80, 0.82)),
         tagColor(light: (0.30, 0.32, 0.82), dark: (0.60, 0.63, 1.00)),
@@ -608,21 +610,41 @@ enum Theme {
         tagColor(light: (0.40, 0.46, 0.06), dark: (0.73, 0.80, 0.36)),
     ]
 
+    /// Each palette colour's name, in a page's Color menu.
+    static let tagColorNames = ["Green", "Teal", "Indigo", "Purple", "Pink", "Brown", "Olive"]
+
     /// The colour for a tag's slot, or grey for a tag that has none.
     static func tagColor(slot: Int?) -> Color {
         guard let slot, tagPalette.indices.contains(slot) else { return .secondary }
         return tagPalette[slot]
     }
 
+    /// The swatch beside a colour's name in a page's Color menu: a dot drawn in full
+    /// colour, since a menu tints a template image. Drawn when shown, so it follows the
+    /// menu's light or dark appearance.
+    static func tagSwatch(slot: Int) -> NSImage {
+        let color = tagNSPalette[slot]
+        let image = NSImage(size: NSSize(width: tagSwatchSize, height: tagSwatchSize), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    /// A swatch's side in a menu, dot and margin.
+    static let tagSwatchSize: CGFloat = 12
+
     private static func tagColor(
         light: (CGFloat, CGFloat, CGFloat),
         dark: (CGFloat, CGFloat, CGFloat)
-    ) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             let rgb = isDark ? dark : light
             return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1.0)
-        })
+        }
     }
 
     // MARK: - Neutrals

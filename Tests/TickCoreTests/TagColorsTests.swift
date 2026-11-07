@@ -101,6 +101,50 @@ final class TagColorsTests: XCTestCase {
         XCTAssertEqual(second.tagColors.slot(for: "email"), 1)
     }
 
+    // MARK: - Choosing a colour
+
+    func testPickingAColourSwapsItWithEveryTagWearingIt() {
+        let colors = TagColors(slots: ["pset": 0, "email": 1, "old": 1, "lab": 2])
+        XCTAssertEqual(colors.picking(1, for: "pset"), ["pset": 1, "email": 0, "old": 0],
+                       "a tag on no task swaps too, so it never comes back sharing the choice")
+        XCTAssertEqual(colors.picking(0, for: "pset"), [:], "the colour it wears already")
+        XCTAssertEqual(colors.picking(TagColors.slotCount, for: "pset"), [:], "outside the palette")
+        XCTAssertEqual(colors.picking(1, for: "unseen"), [:], "a tag with no colour yet")
+        XCTAssertEqual(colors.picking(5, for: "lab"), ["lab": 5], "a colour nobody wears is just taken")
+    }
+
+    func testPickingAColourChoosesAnewATagSyncMovedOffEitherColour() {
+        // `family` chose 1 too but sync showed it 4; `lab` chose 0 but shows 2.
+        let colors = TagColors(slots: ["pset": 0, "email": 1, "family": 4, "lab": 2])
+        let chosen = ["pset": 0, "email": 1, "family": 1, "lab": 0]
+        XCTAssertEqual(colors.picking(1, for: "pset", chosen: chosen), ["pset": 1, "email": 0, "family": 4, "lab": 2],
+                       "each keeps the colour it shows, now as its newest choice")
+    }
+
+    func testSetTagColorSwapsRemembersAndIsOneUndoStep() {
+        let session = RememberedSession()
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let store = TaskStore(clock: Fixtures.clock, session: session)
+        store.undoManager = undo
+        _ = store.add(title: "math pset #pset")
+        _ = store.add(title: "email the TA #email")
+        XCTAssertEqual(store.tagColors.slots, ["pset": 0, "email": 1])
+
+        store.setTagColor("pset", to: 0)
+        XCTAssertNotEqual(undo.undoActionName, "Change Color", "the colour it wears already records nothing")
+        store.setTagColor("pset", to: 1)
+        XCTAssertEqual(store.tagColors.slots, ["pset": 1, "email": 0])
+        XCTAssertEqual(session.tagColorSlots, ["pset": 1, "email": 0], "remembered across launches")
+        XCTAssertEqual(undo.undoActionName, "Change Color")
+
+        store.undo()
+        XCTAssertEqual(store.tagColors.slots, ["pset": 0, "email": 1], "one undo puts both back")
+        XCTAssertEqual(session.tagColorSlots, ["pset": 0, "email": 1])
+        store.redo()
+        XCTAssertEqual(store.tagColors.slots, ["pset": 1, "email": 0])
+    }
+
     func testTheUserDefaultsSessionRoundTripsTagColours() throws {
         let suite = "tick.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

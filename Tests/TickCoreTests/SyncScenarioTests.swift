@@ -217,6 +217,72 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(macs.a.store.tagColors, macs.b.store.tagColors, "and both Macs show the same colours")
     }
 
+    /// A colour chosen from a page's Color menu, swap and undo included, is the colour on
+    /// the other Mac too, and sync never moves it away again.
+    func testAChosenTagColourReachesTheOtherMacAndItsUndoDoesToo() async throws {
+        let macs = try await makeMacs()
+        macs.a.store.add(title: "math pset #pset")
+        macs.a.store.add(title: "email Dieter #email")
+        macs.a.store.add(title: "call mom #family")
+        try await macs.sync()
+        let email = try XCTUnwrap(macs.a.store.tagColors.slot(for: "email"))
+        let pset = try XCTUnwrap(macs.a.store.tagColors.slot(for: "pset"))
+
+        macs.a.advance(by: minute)
+        macs.a.store.setTagColor("pset", to: email)
+        try await macs.sync()
+        try await macs.sync()
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.tagColors.slot(for: "pset"), email, mac.name)
+            XCTAssertEqual(mac.store.tagColors.slot(for: "email"), pset, "the two swapped on \(mac.name)")
+        }
+
+        macs.a.advance(by: minute)
+        macs.a.store.undo()
+        try await macs.sync()
+        try await macs.sync()
+        XCTAssertEqual(macs.b.store.tagColors.slot(for: "pset"), pset, "the undo reaches B too")
+        XCTAssertEqual(macs.b.store.tagColors.slot(for: "email"), email)
+        XCTAssertEqual(macs.a.store.tagColors, macs.b.store.tagColors)
+    }
+
+    /// A tag sync moved off a contested colour still holds its older choice of it. Picking
+    /// that colour for another tag must not let the older choice win it back.
+    func testAChosenTagColourHoldsAgainstATagSyncMovedOffIt() async throws {
+        let macs = try await makeMacs()
+        macs.a.store.add(title: "math pset #pset")
+        try await macs.sync()
+        macs.a.store.add(title: "email Dieter #email")
+        macs.b.advance(by: minute)
+        macs.b.store.add(title: "call mom #family")
+        try await macs.sync()
+        try await macs.sync()
+        let email = try XCTUnwrap(macs.a.store.tagColors.slot(for: "email"))
+        let pset = try XCTUnwrap(macs.a.store.tagColors.slot(for: "pset"))
+        let family = try XCTUnwrap(macs.a.store.tagColors.slot(for: "family"))
+        XCTAssertNotEqual(family, email, "the clash this test is about: family chose email's colour and was moved")
+
+        macs.a.advance(by: minute)
+        macs.a.store.setTagColor("pset", to: email)
+        try await macs.sync()
+        try await macs.sync()
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.tagColors.slot(for: "pset"), email, "\(mac.name): the user's choice holds")
+            XCTAssertEqual(mac.store.tagColors.slot(for: "email"), pset, mac.name)
+            XCTAssertEqual(mac.store.tagColors.slot(for: "family"), family, mac.name)
+        }
+
+        macs.a.advance(by: minute)
+        macs.a.store.undo()
+        try await macs.sync()
+        try await macs.sync()
+        for mac in [macs.a, macs.b] {
+            XCTAssertEqual(mac.store.tagColors.slot(for: "pset"), pset, "\(mac.name): one undo puts all three back")
+            XCTAssertEqual(mac.store.tagColors.slot(for: "email"), email, mac.name)
+            XCTAssertEqual(mac.store.tagColors.slot(for: "family"), family, mac.name)
+        }
+    }
+
     func testTwoMacsInsertingAtOneSpotPickDifferentKeysAndRebalancingKeepsOneOrder() async throws {
         let macs = try await makeMacs()
         // Placed by hand: two tasks due the same day would otherwise order by their

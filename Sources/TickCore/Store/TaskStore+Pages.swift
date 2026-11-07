@@ -33,6 +33,17 @@ extension TaskStore {
         editPage(tag, undoName: "Rename Page", [.title]) { $0.title = title }
     }
 
+    /// Give `tag` the colour `slot`, from a page's Color menu. A tag already wearing
+    /// it takes `tag`'s old colour (``TagColors/picking(_:for:chosen:)``), in one undo step.
+    public func setTagColor(_ tag: String, to slot: Int) {
+        let chosen = syncReplica?.tagColors.mapValues(\.value) ?? [:]
+        let after = tagColors.picking(slot, for: tag, chosen: chosen)
+        guard !after.isEmpty else { return }
+        // Every tag `picking` changes wears a colour now, so each has one to go back to.
+        let before = tagColors.slots.filter { after[$0.key] != nil }
+        perform(SetTagColors(before: before, after: after))
+    }
+
     /// Remove the page's own record, its name. Its tasks are untouched, so a tag still on
     /// some task still shows as a page.
     public func deletePageRecord(_ tag: String) {

@@ -1284,18 +1284,13 @@ struct StudySessionMenu: View {
     let day: Date
 
     var body: some View {
-        Button {
+        Button("Edit Session…") {
             controller.perform(.editStudySession, onSession: session, on: day)
-        } label: {
-            Label("Edit Session…", systemImage: "pencil")
         }
         Divider()
-        Button(role: .destructive) {
+        DeleteMenuButton(title: "Delete Session") {
             controller.perform(.deleteStudySession, onSession: session, on: day)
-        } label: {
-            Label("Delete Session", systemImage: "trash")
         }
-        .keyboardShortcut(KeyChord(.delete, .command).menuShortcut)
     }
 }
 

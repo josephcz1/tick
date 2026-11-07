@@ -105,8 +105,26 @@ struct SidebarView: View {
         )
         .contextMenu {
             Button("Rename…") { controller.beginRenamingPage(page.tag) }
+            colorMenu(page.tag)
             Divider()
-            Button("Delete Page…", role: .destructive) { controller.requestDeletePage(page.tag) }
+            DeleteMenuButton(title: "Delete Page…") { controller.requestDeletePage(page.tag) }
+        }
+    }
+
+    /// The page's colours, each a dot and its name, the one its tag wears checked. Choosing
+    /// one a tag wears already swaps the two (``TaskStore/setTagColor(_:to:)``).
+    ///
+    /// A menu drops a label's icon unless asked to keep it, and the dot is the point here.
+    private func colorMenu(_ tag: String) -> some View {
+        Picker("Color", selection: Binding(
+            get: { store.tagColors.slot(for: tag) ?? -1 },
+            set: { controller.setTagColor(tag, to: $0) }
+        )) {
+            ForEach(Theme.tagColorNames.indices, id: \.self) { slot in
+                Label { Text(Theme.tagColorNames[slot]) } icon: { Image(nsImage: Theme.tagSwatch(slot: slot)) }
+                    .labelStyle(.titleAndIcon)
+                    .tag(slot)
+            }
         }
     }
 

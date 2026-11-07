@@ -67,6 +67,36 @@ public struct TagColors: Equatable, Sendable {
         return slots
     }
 
+    /// The slots that change when the user gives `tag` the colour `slot`: `tag` takes it,
+    /// and every other tag wearing it takes the colour `tag` had, so a choice swaps two
+    /// colours rather than making two tags share one. A tag on no task swaps too: were it
+    /// to come back still wearing `slot`, sync would move the later choice, the user's.
+    /// Empty when `tag` already wears `slot`, has no colour yet, or `slot` is outside the
+    /// palette.
+    ///
+    /// With sync on, `chosen` is each tag's stored choice (``SyncReplica/tagColors``). A tag
+    /// whose choice is either of the two colours, though sync shows it another, is chosen
+    /// anew at the colour it shows: its older choice would otherwise win that colour back.
+    public func picking(_ slot: Int, for tag: String, chosen: [String: Int] = [:]) -> [String: Int] {
+        guard (0..<Self.slotCount).contains(slot), let old = slots[tag], old != slot else { return [:] }
+        var changed = [tag: slot]
+        for (other, worn) in slots where worn == slot && other != tag {
+            changed[other] = old
+        }
+        for (other, choice) in chosen where choice == slot || choice == old {
+            guard changed[other] == nil, let worn = slots[other], worn != choice else { continue }
+            changed[other] = worn
+        }
+        return changed
+    }
+
+    /// Wears `changed` over the slots there are, dropping any outside the palette.
+    public mutating func wear(_ changed: [String: Int]) {
+        for (tag, slot) in changed where (0..<Self.slotCount).contains(slot) {
+            slots[tag] = slot
+        }
+    }
+
     /// Gives each of `tags` that has no slot yet the least used one, in order.
     ///
     /// - Parameters:

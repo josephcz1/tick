@@ -329,46 +329,6 @@ final class CaptureFocusHandoffTests: XCTestCase {
 
         XCTAssertEqual(controller.captureText, "alpha task tomorrow")
     }
-
-    /// The row menu draws its keys as real menu shortcuts, bare letters included. AppKit
-    /// offers every key press to the window's key equivalents before the text field sees
-    /// it, so if those shortcuts were live while the menu is closed, typing `t` in the
-    /// capture field would reschedule a row instead. Each key goes through that real
-    /// dispatch here, with rows (and their menus) on screen and the field focused.
-    func testRowMenuShortcutsNeverClaimKeysWhileTheMenuIsClosed() async throws {
-        let task = TickTask(
-            title: "renew passport",
-            dueAt: AppFixtures.date(2026, 9, 24),
-            plannedFor: AppFixtures.date(2026, 9, 24),
-            createdAt: AppFixtures.now,
-            updatedAt: AppFixtures.now
-        )
-        try await mount(tasks: [task])
-        controller.store.selectedTaskID = task.id
-        controller.perform(.focusCapture)
-        await settle()
-        let before = controller.store.tasks
-
-        let keys = controller.rowMenu(for: task).flatMap { $0 }.compactMap(\.key)
-        XCTAssertFalse(keys.isEmpty)
-        for key in keys {
-            let shortcut = key.menuShortcut
-            var flags: NSEvent.ModifierFlags = []
-            if shortcut.modifiers.contains(.command) { flags.insert(.command) }
-            let characters = String(shortcut.key.character)
-            let event = try XCTUnwrap(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: flags,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: 0
-            ))
-            XCTAssertFalse(window.performKeyEquivalent(with: event), "\(key.capLabel) was claimed by a closed menu")
-            await settle()
-        }
-
-        XCTAssertEqual(controller.store.tasks, before, "a closed row menu changed a task")
-        XCTAssertEqual(controller.store.focus, .capturing)
-    }
 }
 
 /// `RootView`'s focus wiring, without its global app lifecycle or frame autosave.

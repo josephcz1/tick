@@ -22,7 +22,14 @@ final class AppController {
     let store: TaskStore
 
     /// The capture field's text, re-parsed on every keystroke by the field itself.
-    var captureText: String = ""
+    var captureText: String = "" {
+        // An emptied field starts over: a date picked for one draft is not the next one's.
+        didSet { if capturePick != nil, captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { capturePick = nil } }
+    }
+
+    /// The date picked for the draft from the capture chip's date popover, which wins over
+    /// what its words name, or `nil` for the words alone. See ``CapturePick``.
+    private(set) var capturePick: CapturePick?
     var persistenceMessage: String?
     /// What is wrong with sync, for the footer, or `nil` while it works or is off.
     var syncProblem: SyncProblem?
@@ -106,9 +113,17 @@ final class AppController {
     /// The notes the box opened with. Closing it with the draft unchanged writes nothing.
     private var notesAtOpen: String = ""
 
+    /// Whether the date popover is open on the capture chip, for the draft, rather than on
+    /// a row. Opened by ``requestCaptureDatePopover()``.
+    private(set) var isCaptureDatePopoverOpen = false
+
     /// `true` while either row popover is open. Each one owns the keyboard, so every
     /// list command waits for it to close.
     var isRowPopoverOpen: Bool { datePopoverTaskID != nil || notesTaskID != nil }
+
+    /// `true` while any popover is open, a row's or the capture chip's, so every other
+    /// command waits for it to close.
+    var isPopoverOpen: Bool { isRowPopoverOpen || isCaptureDatePopoverOpen }
 
     /// `true` while the keyboard shortcut sheet covers the window.
     ///
@@ -296,7 +311,7 @@ final class AppController {
         if action.isShortcutSheetAction { return canPerformShortcutSheet(action) }
         // `Cmd-K`, Choose Class…, also closes the picker it opened.
         if action == .openClassPicker, isClassPickerOpen { return acceptsInput }
-        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
+        guard acceptsInput, !isPopoverOpen, !isShowingShortcuts, pageToDelete == nil, sessionDraft == nil,
               !isClassPickerOpen, FocusMachine.allows(action, in: store.focus) else { return false }
         if action.requiresSelection && store.selectedTaskID == nil { return false }
 
@@ -340,7 +355,7 @@ final class AppController {
     /// shortcuts while saved tasks are still loading. It never stacks on a row popover,
     /// which already owns the keyboard.
     private func canPerformShortcutSheet(_ action: AppAction) -> Bool {
-        guard !isRowPopoverOpen, sessionDraft == nil, FocusMachine.allows(action, in: store.focus) else { return false }
+        guard !isPopoverOpen, sessionDraft == nil, FocusMachine.allows(action, in: store.focus) else { return false }
         switch action {
         case .showShortcutSheet: return !isShowingShortcuts
         case .hideShortcutSheet: return isShowingShortcuts
@@ -581,7 +596,8 @@ final class AppController {
         selectedTask.map(store.isSubtask) ?? false
     }
 
-    /// The live parse of whatever is in the capture field right now.
+    /// The live parse of whatever is in the capture field right now, with the date picked
+    /// from the chip in place of the one its words name (``picked(_:)``).
     ///
     /// Recomputed on every keystroke, which is the 4 ms budget in the performance
     /// contract. The chip says where it lands through ``captureChipText(for:)``.
@@ -589,7 +605,31 @@ final class AppController {
         let signpost = OSSignpostID(log: TickLog.signposts)
         os_signpost(.begin, log: TickLog.signposts, name: "capture.parse", signpostID: signpost)
         defer { os_signpost(.end, log: TickLog.signposts, name: "capture.parse", signpostID: signpost) }
-        return store.parser.parse(captureText, now: store.now)
+        return picked(store.parser.parse(captureText, now: store.now))
+    }
+
+    /// `parse` with the date picked from the capture chip in place of its own. The title
+    /// is the parse's either way, so date words typed as well still come out of it.
+    ///
+    /// A day picked past the deadline the words name moves the deadline to it, as a day
+    /// given to a task does (``TaskStore/movedDeadline(_:givenDay:)``).
+    func picked(_ parse: DueDateParse) -> DueDateParse {
+        var parse = parse
+        switch capturePick {
+        case nil:
+            break
+        case .day(let day):
+            parse.deadline = store.movedDeadline(parse.deadline, givenDay: day.date) ?? parse.deadline
+            parse.dueAt = day.date
+            parse.hasTime = day.hasTime
+        case .deadline(let deadline):
+            parse.deadline = deadline
+        case .noDate:
+            parse.dueAt = nil
+            parse.hasTime = false
+            parse.deadline = nil
+        }
+        return parse
     }
 
     /// The task the date popover is open on, or `nil`.
@@ -597,10 +637,20 @@ final class AppController {
         datePopoverTaskID.flatMap { store.task(id: $0) }
     }
 
-    /// The day to do the task the popover is open on: what its grid fills.
+    /// The day to do what the popover is open on: what its grid fills. For the capture
+    /// chip, the day the draft would be added with.
     var datePopoverDay: ResolvedDate? {
+        if isCaptureDatePopoverOpen {
+            let day = captureDay(for: capturePreview)
+            return day.date.map { ResolvedDate(date: $0, hasTime: day.hasTime) }
+        }
         guard let task = datePopoverTask, let dueAt = task.dueAt else { return nil }
         return ResolvedDate(date: dueAt, hasTime: task.dueHasTime)
+    }
+
+    /// The deadline of what the popover is open on: the task's, or the draft's.
+    var datePopoverDeadline: ResolvedDate? {
+        isCaptureDatePopoverOpen ? capturePreview.deadline : datePopoverTask?.deadline
     }
 
     /// Resolve one of the four presets against the store's clock, so the popover can
@@ -631,7 +681,7 @@ final class AppController {
     /// What `Return` would set for `phrase`, in the words of the sentence on top: the
     /// deadline it names, or the day it names and the deadline that day would move.
     func popoverSentence(for phrase: DatePhrase) -> String {
-        let moved = datePopoverTask.flatMap { store.movedDeadline(of: $0, givenDay: phrase.date.date) }
+        let moved = store.movedDeadline(datePopoverDeadline, givenDay: phrase.date.date)
         return DateColumn.sentence(day: phrase.isDeadline ? nil : phrase.date,
                                    deadline: phrase.isDeadline ? phrase.date : moved,
                                    now: store.now, calendar: store.calendar)
@@ -640,7 +690,9 @@ final class AppController {
     /// A preset or a day in the popover's grid: the day to do the task. The deadline stays
     /// unless the day is past it, when it moves to the day.
     func applyPopoverDay(_ resolved: ResolvedDate) {
-        guard acceptsInput, let id = datePopoverTaskID else { return }
+        guard acceptsInput else { return }
+        if isCaptureDatePopoverOpen { return pickForCapture(.day(resolved)) }
+        guard let id = datePopoverTaskID else { return }
         touch()
         store.reschedule(id, to: resolved.date, hasTime: resolved.hasTime, undoName: "Change Date")
         dismissDatePopover()
@@ -650,8 +702,10 @@ final class AppController {
     /// phrase that says `by`, `due` or `before` sets the deadline and leaves the day to do
     /// it; any other sets the day and leaves the deadline, unless the day is past it.
     func applyPopoverPhrase(_ phrase: DatePhrase) {
-        guard acceptsInput, let id = datePopoverTaskID else { return }
+        guard acceptsInput else { return }
         guard phrase.isDeadline else { return applyPopoverDay(phrase.date) }
+        if isCaptureDatePopoverOpen { return pickForCapture(.deadline(phrase.date)) }
+        guard let id = datePopoverTaskID else { return }
         touch()
         store.setDeadline(id, to: phrase.date)
         dismissDatePopover()
@@ -659,10 +713,38 @@ final class AppController {
 
     /// The popover's No Date: takes away the day and the deadline, as one undo step.
     func clearPopoverDates() {
-        guard acceptsInput, let id = datePopoverTaskID else { return }
+        guard acceptsInput else { return }
+        if isCaptureDatePopoverOpen { return pickForCapture(.noDate) }
+        guard let id = datePopoverTaskID else { return }
         touch()
         store.clearDayAndDeadline(id)
         dismissDatePopover()
+    }
+
+    /// A choice in the capture chip's popover: the draft's date, until the field is
+    /// emptied. Nothing is added; `Return` in the field still does that.
+    private func pickForCapture(_ pick: CapturePick) {
+        touch()
+        capturePick = pick
+        dismissDatePopover()
+    }
+
+    /// Open the date popover on the capture chip, for the draft: a click on the chip.
+    ///
+    /// The keyboard stays with the capture field's draft: a popover on a row closes first,
+    /// as do the notes and an inline edit, keeping what was typed in each.
+    func requestCaptureDatePopover() {
+        guard acceptsInput, !isShowingShortcuts, !isCaptureBarHidden,
+              !captureText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        closeNotes()
+        dismissDatePopover()
+        if store.focus.editingTaskID != nil {
+            finishInlineEdit()
+            store.endUndoEntry()
+        }
+        transition(.focusCapture)
+        beginPopoverSignpost()
+        isCaptureDatePopoverOpen = true
     }
 
     /// Close the date popover without choosing anything: `Esc`, a click outside, or
@@ -672,6 +754,11 @@ final class AppController {
     /// an open that was abandoned is not measured as one that is still in flight.
     func dismissDatePopover() {
         endPopoverSignpost(abandoned: true)
+        if isCaptureDatePopoverOpen {
+            // The capture field never gave up the window's keyboard, so it has it back.
+            isCaptureDatePopoverOpen = false
+            return
+        }
         guard datePopoverTaskID != nil else { return }
         datePopoverTaskID = nil
         // The list takes the keyboard back from the popover, which had it while open:
@@ -1165,11 +1252,17 @@ final class AppController {
     }
 
     private func openDatePopover(for id: UUID) {
+        beginPopoverSignpost()
+        // One popover at a time: a row's date takes over from the chip's.
+        isCaptureDatePopoverOpen = false
+        datePopoverTaskID = id
+    }
+
+    private func beginPopoverSignpost() {
         endPopoverSignpost(abandoned: true)
         let signpost = OSSignpostID(log: TickLog.signposts)
         popoverSignpost = signpost
         os_signpost(.begin, log: TickLog.signposts, name: "popover.open", signpostID: signpost)
-        datePopoverTaskID = id
     }
 
     // MARK: - Internals
@@ -1229,9 +1322,10 @@ final class AppController {
         let trimmed = captureText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        let parse = verbatim
+        // A date picked from the chip is no word, so it holds for a verbatim capture too.
+        let parse = picked(verbatim
             ? DueDateParse.verbatim(captureText)
-            : store.parser.parse(captureText, now: store.now)
+            : store.parser.parse(captureText, now: store.now))
 
         // `Return` to the new row on screen is a 16 ms budget.
         let signpost = OSSignpostID(log: TickLog.signposts)
@@ -1255,10 +1349,11 @@ final class AppController {
     /// today while Today is on screen, so it lands where it was typed, and none anywhere
     /// else, so it lands under the Inbox's No date, and in its page when it has a tag.
     /// `Option-Return` reads no words, so a verbatim capture is dated as one with no date
-    /// words: today in Today, none anywhere else.
+    /// words: today in Today, none anywhere else. No Date picked from the chip means none,
+    /// in Today as well.
     func captureDay(for parse: DueDateParse) -> (date: Date?, hasTime: Bool) {
         if let day = parse.dueAt { return (day, parse.hasTime) }
-        guard store.destination == .today, parse.deadline == nil else { return (nil, false) }
+        guard store.destination == .today, parse.deadline == nil, capturePick != .noDate else { return (nil, false) }
         return (store.calendar.startOfDay(for: store.now), false)
     }
 
@@ -1329,7 +1424,7 @@ final class AppController {
     ///   row may be gone, or Complete may now be on a task already ticked off there: then
     ///   the item does nothing rather than act on a row the user no longer sees.
     func perform(_ action: AppAction, onRow taskID: UUID) {
-        guard acceptsInput, !isRowPopoverOpen, !isShowingShortcuts, action.requiresSelection,
+        guard acceptsInput, !isPopoverOpen, !isShowingShortcuts, action.requiresSelection,
               let shown = store.task(id: taskID) else { return }
         if let editingID = store.focus.editingTaskID {
             if action == .beginInlineEdit, editingID == taskID { return }

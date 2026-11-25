@@ -3929,6 +3929,255 @@ final class NativeEvidenceTests: XCTestCase {
         try report.joined(separator: "\n\n").write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// A date picked from the capture chip: a real click on the chip opens the date popover
+    /// over the window, real arrow presses (with the numeric-pad and function flags every
+    /// arrow carries) walk its grid, and `Return` picks the day. The text stays as typed,
+    /// the chip says the picked day, and `Return` in the bar adds the task on it, the typed
+    /// date words still out of the title. `Option-Return` keeps the words and the pick, and
+    /// No date picked in Today lands undated. Light and dark.
+    func testTheCaptureChipPicksADateForTheDraft() async throws {
+        guard let path = ProcessInfo.processInfo.environment["TICK_UI_EVIDENCE_DIR"] else {
+            throw XCTSkip("Set TICK_UI_EVIDENCE_DIR to collect native UI evidence")
+        }
+        let output = URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent("capture-chip-date-pick")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        // The chip is found as VoiceOver finds it, so its frame is where it is drawn.
+        NSApplication.shared.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        addTeardownBlock { @MainActor in
+            NSApplication.shared.setValue(false, forKey: "accessibilityEnhancedUserInterface")
+        }
+        let (store, undo) = AppFixtures.store(tasks: [AppFixtures.task("pay rent", dueAt: AppFixtures.date(2026, 9, 22))])
+        _ = undo
+        let controller = AppController(store: store)
+        controller.perform(.show(.inbox))
+        let host = NSHostingView(rootView: EvidenceSurface(controller: controller))
+        let window = OffScreenWindow(contentRect: NSRect(x: 100, y: 100, width: Theme.windowMinWidth, height: Theme.windowMinHeight),
+                                     styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.appearance = NSAppearance(named: .aqua)
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await settle(host)
+
+        var report: [String] = []
+        func show(dark: Bool) async {
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            host.rootView = EvidenceSurface(controller: controller, dark: dark)
+            await settle(host)
+        }
+        func captureField() throws -> NSTextField {
+            try XCTUnwrap(descendants(host).compactMap { $0 as? NSTextField }
+                .first { ["What needs doing?", "Add a task…"].contains($0.placeholderString) })
+        }
+        func type(_ text: String) async throws {
+            controller.perform(.focusCapture)
+            await settle(host)
+            let field = try captureField()
+            // Typed on in the field that already has the keyboard, as a person goes on typing.
+            if field.currentEditor() == nil { XCTAssertTrue(window.makeFirstResponder(field)) }
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            await settle(host)
+        }
+        /// Light, and dark as well unless `dark` is false: each swap of the root view under
+        /// a field still editing rebuilds it, which AppKit takes only so many times before
+        /// its field editor's teardown recurses without end, something only a test does.
+        func frames(_ name: String, dark: Bool = true) async throws -> String {
+            if dark {
+                await show(dark: true)
+                try snapshot(host, to: output.appendingPathComponent("\(name)-dark.png"))
+                await show(dark: false)
+            }
+            let light = output.appendingPathComponent("\(name)-light.png")
+            try snapshot(host, to: light)
+            return try recognizedText(light)
+        }
+        func clickTheChip() async throws {
+            var stack: [AnyObject] = [host]
+            var chip: AnyObject?
+            while let element = stack.popLast(), chip == nil {
+                if element.accessibilityIdentifier?() == "capture-chip" { chip = element }
+                stack.append(contentsOf: (element.accessibilityChildren?() ?? nil)?.map { $0 as AnyObject } ?? [])
+            }
+            let frame = try XCTUnwrap(chip?.accessibilityFrame?(), "the chip is on screen")
+            let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            window.postEvent(try event(.leftMouseUp), atStart: false)
+            window.sendEvent(try event(.leftMouseDown))
+            if let release = window.nextEvent(matching: .leftMouseUp, until: .now, inMode: .default, dequeue: true) {
+                window.sendEvent(release)
+            }
+            await settle(host)
+        }
+        func popoverWindow() async throws -> NSWindow {
+            for _ in 0..<40 {
+                await settle(host)
+                for candidate in NSApp.windows where candidate.isVisible && candidate.parent === window {
+                    let fields = descendants(candidate.contentView ?? NSView()).compactMap { $0 as? NSTextField }
+                    if fields.contains(where: { $0.placeholderString == "or type a date" }) { return candidate }
+                }
+                try await _Concurrency.Task.sleep(for: .milliseconds(25))
+            }
+            XCTFail("the chip's date popover never opened")
+            throw CancellationError()
+        }
+        func bases() async throws -> (dark: NSBitmapImageRep, light: NSBitmapImageRep) {
+            func one(_ dark: Bool) async throws -> NSBitmapImageRep {
+                await show(dark: dark)
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                return rep
+            }
+            let dark = try await one(true)
+            let light = try await one(false)
+            return (dark, light)
+        }
+        /// The window as it was with the popover laid over it where it opened, as on screen.
+        func popoverFrame(_ name: String, base: NSBitmapImageRep) async throws -> String {
+            try await _Concurrency.Task.sleep(for: .milliseconds(300))
+            await settle(host)
+            let popover = try await popoverWindow()
+            let file = output.appendingPathComponent("\(name).png")
+            // The popover opens below the chip, at the window's trailing edge, and runs past
+            // it, as it does on screen: a canvas around both, each drawn as AppKit draws it.
+            let frame = try XCTUnwrap(popover.contentView?.superview ?? popover.contentView)
+            let piece = try XCTUnwrap(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
+            frame.cacheDisplay(in: frame.bounds, to: piece)
+            let hostFrame = window.convertToScreen(host.convert(host.bounds, to: nil))
+            let union = hostFrame.union(popover.frame)
+            let scale = CGFloat(base.pixelsWide) / host.bounds.width
+            let canvas = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(union.width * scale),
+                pixelsHigh: Int(union.height * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            canvas.size = union.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: canvas)
+            NSColor(white: 0.5, alpha: 1).setFill()
+            NSRect(origin: .zero, size: union.size).fill()
+            base.draw(in: hostFrame.offsetBy(dx: -union.minX, dy: -union.minY))
+            piece.draw(in: popover.frame.offsetBy(dx: -union.minX, dy: -union.minY))
+            NSGraphicsContext.restoreGraphicsState()
+            try XCTUnwrap(canvas.representation(using: .png, properties: [:])).write(to: file)
+            return try recognizedText(file)
+        }
+        func press(_ window: NSWindow, _ code: UInt16, _ characters: String) async throws {
+            let flags: NSEvent.ModifierFlags = (123...126).contains(code) ? [.numericPad, .function] : []
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+            window.sendEvent(event)
+            await settle(host)
+        }
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey).map(Character.init) ?? " ")
+        let right = String(UnicodeScalar(NSRightArrowFunctionKey).map(Character.init) ?? " ")
+
+        // 1. Typed with a date word: the chip names Friday.
+        try await type("call mom friday")
+        let typed = try await frames("01-typed-chip-friday")
+        XCTAssertTrue(typed.contains("Fri"), "the chip names the typed day: \(typed)")
+        report.append("01 chip: \(controller.captureChipText(for: controller.capturePreview))")
+
+        // 2. A real click on the chip opens the date popover over the window.
+        let base = try await bases()
+        try await clickTheChip()
+        XCTAssertTrue(controller.isCaptureDatePopoverOpen, "a click on the chip opens its popover")
+        XCTAssertEqual(controller.datePopoverDay?.date, AppFixtures.date(2026, 9, 25), "the grid opens on the typed Friday")
+        let open = try await popoverFrame("02-chip-popover-open-light", base: base.light)
+        for word in ["Today", "Tomorrow", "No date"] {
+            XCTAssertTrue(open.contains(word), "\(word) is in the popover: \(open)")
+        }
+        report.append("02 popover OCR:\n\(open)")
+
+        // 3. Real arrows walk the grid, open on Friday: Down a week, Right a day.
+        var popover = try await popoverWindow()
+        try await press(popover, 125, down)
+        try await press(popover, 124, right)
+        let walked = try await popoverFrame("03-chip-popover-arrows-on-oct-3-light", base: base.light)
+        report.append("03 after Down, Right OCR:\n\(walked)")
+        popover = try await popoverWindow()
+        try await press(popover, 36, "\r")
+        try await _Concurrency.Task.sleep(for: .milliseconds(400))
+        await settle(host)
+        let saturday = AppFixtures.date(2026, 10, 3)
+        XCTAssertEqual(controller.capturePick, .day(ResolvedDate(date: saturday, hasTime: false)),
+                       "Down, Right, Return: Saturday 3 October")
+        XCTAssertFalse(controller.isCaptureDatePopoverOpen)
+        XCTAssertEqual(try captureField().stringValue, "call mom friday", "the text stays as typed")
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "the bar has the keyboard back")
+        XCTAssertTrue(editor.delegate as? NSTextField === (try captureField()))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: "call mom friday".count, length: 0), "the caret at the end")
+
+        // 4. The chip says the picked day, the text as typed.
+        let pickedText = try await frames("04-picked-chip-oct-3", dark: false)
+        report.append("04 chip: \(controller.captureChipText(for: controller.capturePreview))\nOCR:\n\(pickedText)")
+        XCTAssertTrue(pickedText.contains("call mom friday"), pickedText)
+
+        // 5. Return adds it on the picked day; the typed date word still comes out of the title.
+        try XCTUnwrap(try captureField().currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(host)
+        let added = try XCTUnwrap(store.tasks.first { $0.title == "call mom" })
+        XCTAssertEqual(added.dueAt, saturday)
+        XCTAssertNil(controller.capturePick, "the next draft starts with no pick")
+        _ = try await frames("05-added-on-oct-3", dark: false)
+        report.append("05 added: \(added.title) due \(String(describing: added.dueAt))")
+
+        // 6. Option-Return keeps the words and the pick: the grid opens on tomorrow, Down a week.
+        try await type("read ch 5 tomorrow")
+        try await clickTheChip()
+        popover = try await popoverWindow()
+        try await press(popover, 125, down)
+        try await press(popover, 36, "\r")
+        await settle(host)
+        XCTAssertEqual(controller.capturePick, .day(ResolvedDate(date: AppFixtures.date(2026, 9, 30), hasTime: false)))
+        try XCTUnwrap(try captureField().currentEditor() as? NSTextView)
+            .doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+        await settle(host)
+        let verbatim = try XCTUnwrap(store.tasks.first { $0.title == "read ch 5 tomorrow" }, "the words kept verbatim")
+        XCTAssertEqual(verbatim.dueAt, AppFixtures.date(2026, 9, 30), "and the pick still holds")
+        report.append("06 verbatim: \(verbatim.title) due \(String(describing: verbatim.dueAt))")
+
+        // 7. No date picked in Today lands undated.
+        controller.perform(.show(.today))
+        await settle(host)
+        try await type("water the plants")
+        XCTAssertEqual(controller.captureChipText(for: controller.capturePreview), "Today")
+        let todayBase = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: todayBase)
+        try await clickTheChip()
+        let todayOpen = try await popoverFrame("07-today-chip-popover-light", base: todayBase)
+        report.append("07 Today popover OCR:\n\(todayOpen)")
+        controller.clearPopoverDates()
+        await settle(host)
+        XCTAssertEqual(controller.capturePick, .noDate)
+        let noDate = try await frames("08-today-picked-no-date", dark: false)
+        // Undated in Today lands in the Inbox, and the chip says so.
+        XCTAssertTrue(noDate.contains("Inbox"), "the chip says Inbox: \(noDate)")
+        try XCTUnwrap(try captureField().currentEditor() as? NSTextView).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(host)
+        let plants = try XCTUnwrap(store.tasks.first { $0.title == "water the plants" })
+        XCTAssertNil(plants.dueAt, "No date picked in Today is undated")
+        _ = try await frames("09-today-added-undated", dark: false)
+        report.append("08 Today + No date: \(plants.title) due \(String(describing: plants.dueAt))")
+
+        // 10. The chip's popover in dark, on a draft with a deadline typed.
+        try await type("essay by friday")
+        await show(dark: true)
+        let darkBase = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: darkBase)
+        try await clickTheChip()
+        XCTAssertEqual(controller.datePopoverDeadline?.date, AppFixtures.date(2026, 9, 25), "the draft's deadline")
+        let darkOpen = try await popoverFrame("10-chip-popover-deadline-dark", base: darkBase)
+        report.append("10 dark popover on 'essay by friday' OCR:\n\(darkOpen)")
+        XCTAssertTrue(darkOpen.contains("Due Fri") || darkOpen.contains("due Fri"), "the sentence names the deadline: \(darkOpen)")
+        controller.dismissDatePopover()
+        try report.joined(separator: "\n\n").write(to: output.appendingPathComponent("behavior.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// The card's scroll view. The list's own scroll view spans the window, so it is the
     /// one no wider than the card.
     private func sheetScrollView(in host: NSView) -> NSScrollView? {

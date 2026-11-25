@@ -123,6 +123,14 @@ The popover had the keyboard while open and nothing gave it back, since the focu
 Fixed in `AppCommands.swift` and `RootView.swift`: closing either asks the list to take the keyboard back, as the class picker already did, and the list lets go and takes it again on the next turn, because the notes box takes the keyboard without SwiftUI hearing of it.
 Covered by `RootKeyboardTests.testEscInTheDatePopoverGivesTheListTheKeyboard` and `testEscInTheNotesBoxGivesTheListTheKeyboard`, which fail without the fix.
 
+### The arrows did nothing in the date popover
+
+Found by driving `Tick Preview.app` with real key presses on 2026-11-25.
+In the date popover every arrow key was ignored, so `Return` chose whatever the popover had opened on.
+A real arrow press carries the numeric-pad and function flags, and the popover took them for held modifiers.
+Fixed in `DatePopover.swift`: it reads the modifiers through `KeyChord`, as the list does.
+Covered by `RootKeyboardTests.testTheArrowsWalkARowsDatePopover`, whose `press` sends arrows with those flags.
+
 ### A long line typed fast into the capture bar hid its own end
 
 Found by driving `Tick Preview.app` with real key presses on 2026-10-27.

@@ -9,8 +9,8 @@ One window with a sidebar: Inbox, Today, Study, then pages.
 The Inbox is everything still to do; Today is only what is for today.
 Today is a lens, not a box: it shows only what needs you today, wherever the task lives.
 You type a sentence like `ship the deck by friday 3pm` and it becomes a task with a deadline on it.
-Dates come only from the words you type, and from Today: a task typed into Today with no date words is for today.
-Anywhere else a task whose words name no date has none, and waits under the Inbox's No date, and in its page as well when it carries a tag.
+Dates come only from the words you type or a date you pick for them from the capture chip, and from Today: a task typed into Today with neither is for today.
+Anywhere else a task with neither has none, and waits under the Inbox's No date, and in its page as well when it carries a tag.
 
 ## Non-goals
 
@@ -454,8 +454,9 @@ A mini month grid with today outlined and the day to do it filled; a click sets 
 `No date` at the bottom takes away both the day and the deadline.
 Each choice is one undo step, sends only what changed, and closes the popover.
 `D` and a click on the date cell open it with the keyboard on the day to do it in the grid when the task has one, else on Today.
+A click on the capture chip opens it for the text being typed instead (see [Keyboard](#keyboard)).
 Arrow keys walk all of it, `Tab` jumps to its next part and `Shift-Tab` to the one before (the presets, the field, the grid, No date, round in a loop), `Return` chooses and `Esc` closes.
-It keeps its 268 pt width and its arrow on the row's date cell, and must open within 60 ms.
+It keeps its 268 pt width and its arrow on the row's date cell or the chip, and must open within 60 ms.
 
 ## Keyboard
 
@@ -493,10 +494,10 @@ If another app already owns the chord, registration fails quietly with a log lin
 File > Quick Capture shows the chord and runs the same summon; `AppController.summonCapture` owns the focus half.
 `Control-Option-Space` was rejected because macOS binds it by default to "Select next source in Input menu", so it would collide with the input-source switch for anyone with more than one input source.
 
-A capture gets a date only when its words name one, or when it is typed into Today.
+A capture gets a date only when its words name one, a date is picked for it from the chip (below), or it is typed into Today.
 In Today one with no date words is for today, all-day, and one whose words name only a deadline keeps just the deadline, as anywhere.
 Anywhere else one with no date words has no day and no deadline, and lands under the Inbox's No date, and in its page as well when it carries a tag or is typed into a page.
-`Option-Return` reads no words, so a verbatim capture is dated as one with no date words: today in Today, none anywhere else.
+`Option-Return` reads no words, so a verbatim capture with no date picked is dated as one with no date words: today in Today, none anywhere else.
 The new row is selected when the list on screen shows it; a capture that lands in another list leaves the selection where it was, so no key acts on a row out of sight.
 Inline edits without a date keep the existing schedule.
 The chip, at the field's trailing edge, shows where the task goes before `Return`: the day its words name (`Today`, `Fri`) or its deadline (`due Fri`), `Today` for words with no date typed into Today, and with neither the page its tag files it into (`school`), else `No date` in the Inbox, the group it lands in there, or `Inbox` from the Study view; inside a page, the page with any day or deadline (`school · Fri`).

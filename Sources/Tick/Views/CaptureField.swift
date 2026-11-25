@@ -131,6 +131,49 @@ struct CaptureLineLayout: Layout {
 
 // MARK: - The capture bar
 
+/// The capture chip as a button that opens the draft's date popover. It holds its own
+/// hover state, so the shade under the pointer goes with the chip when the field empties.
+private struct CaptureChipButton: View {
+    let controller: AppController
+    let chip: CaptureChip
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button { controller.requestCaptureDatePopover() } label: { label }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .onHover { isHovered = $0 }
+    }
+
+    private var label: some View {
+        HStack(spacing: 0) {
+            if let place = chip.place {
+                Text(place)
+                    .truncationMode(.tail)
+            }
+            if let day = chip.day {
+                Text(chip.place == nil ? day : CaptureChip.separator + day)
+                    .layoutPriority(1)
+            }
+        }
+        .font(.system(size: Theme.captureChipFontSize, weight: .medium))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                // A shade deeper under the pointer or while its popover is open, as a
+                // button the user can press.
+                .fill(Color.accentColor.opacity(isHovered || controller.isCaptureDatePopoverOpen
+                                                ? Theme.captureChipHoverOpacity : Theme.captureChipOpacity))
+        )
+        .foregroundStyle(Color.accentColor)
+        .contentShape(Rectangle())
+    }
+}
+
 /// The capture bar: the field, with the live parse chip at its trailing edge, and the
 /// search field under it while a search is open.
 ///
@@ -140,8 +183,6 @@ struct CaptureLineLayout: Layout {
 /// field.
 struct CaptureBar: View {
     @Bindable var controller: AppController
-
-    @State private var isChipHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.captureStackSpacing) {
@@ -216,10 +257,7 @@ struct CaptureBar: View {
     @ViewBuilder
     private var chip: some View {
         if let chip = currentChip {
-            Button { controller.requestCaptureDatePopover() } label: { chipLabel(chip) }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .onHover { isChipHovered = $0 }
+            CaptureChipButton(controller: controller, chip: chip)
                 .popover(isPresented: isDatePopoverPresented, arrowEdge: .bottom) {
                     DatePopover(controller: controller)
                 }
@@ -242,33 +280,6 @@ struct CaptureBar: View {
                 controller.dismissDatePopover()
             }
         )
-    }
-
-    private func chipLabel(_ chip: CaptureChip) -> some View {
-        HStack(spacing: 0) {
-            if let place = chip.place {
-                Text(place)
-                    .truncationMode(.tail)
-            }
-            if let day = chip.day {
-                Text(chip.place == nil ? day : CaptureChip.separator + day)
-                    .layoutPriority(1)
-            }
-        }
-        .font(.system(size: Theme.captureChipFontSize, weight: .medium))
-        .monospacedDigit()
-        .lineLimit(1)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
-                // A shade deeper under the pointer or while its popover is open, as a
-                // button the user can press.
-                .fill(Color.accentColor.opacity(isChipHovered || controller.isCaptureDatePopoverOpen
-                                                ? Theme.captureChipHoverOpacity : Theme.captureChipOpacity))
-        )
-        .foregroundStyle(Color.accentColor)
-        .contentShape(Rectangle())
     }
 
     /// Where the current text will land, or `nil` while the field is empty.

@@ -242,9 +242,6 @@ final class RootKeyboardTests: XCTestCase {
         XCTAssertEqual(try captureField.stringValue, "")
     }
 
-    /// `Esc` in the date popover gives the keyboard back to the list: the next key moves
-    /// the selection, and `D` opens the popover again. The keyboard stayed with the
-    /// popover gone, and every key after it went nowhere until a click.
     /// The arrows walk a row's date popover: on a row done today it opens on today's cell,
     /// `Down` goes a week on, and `Return` gives the row that day. The popover took an
     /// arrow's numeric-pad flag for a held modifier, so it ignored every arrow and `Return`
@@ -262,6 +259,9 @@ final class RootKeyboardTests: XCTestCase {
         XCTAssertEqual(controller.store.task(id: tasks[0].id)?.dueAt, AppFixtures.date(2026, 9, 29))
     }
 
+    /// `Esc` in the date popover gives the keyboard back to the list: the next key moves
+    /// the selection, and `D` opens the popover again. The keyboard stayed with the
+    /// popover gone, and every key after it went nowhere until a click.
     func testEscInTheDatePopoverGivesTheListTheKeyboard() async throws {
         let tasks = try await mount(["call mom", "pay rent", "buy milk"])
         controller.perform(.clearCaptureAndBrowse)

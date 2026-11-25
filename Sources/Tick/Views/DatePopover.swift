@@ -103,12 +103,12 @@ struct DatePopover: View {
     // MARK: What the task has
 
     private var summary: some View {
-        let task = controller.datePopoverTask
-        let text = DateColumn.sentence(day: controller.datePopoverDay, deadline: task?.deadline,
-                                       now: store.now, calendar: calendar)
+        let day = controller.datePopoverDay
+        let deadline = controller.datePopoverDeadline
+        let text = DateColumn.sentence(day: day, deadline: deadline, now: store.now, calendar: calendar)
         return Text(text)
             .font(.system(size: Theme.popoverPresetFontSize, weight: .semibold))
-            .foregroundStyle(task?.isUndated ?? true ? .secondary : .primary)
+            .foregroundStyle(day == nil && deadline == nil ? .secondary : .primary)
             .lineLimit(1)
             .padding(.horizontal, 6)
             .padding(.top, 2)
@@ -352,7 +352,9 @@ struct DatePopover: View {
             tab(backward: press.modifiers.contains(.shift))
             return .handled
         }
-        guard press.modifiers.isEmpty else { return .ignored }
+        // The modifiers a person holds, as the list reads them: an arrow key's press always
+        // carries the numeric-pad and function flags, which held every arrow off the popover.
+        guard KeyChord(press).modifiers.isEmpty else { return .ignored }
 
         switch press.key {
         case .upArrow: move(-1, vertical: true)

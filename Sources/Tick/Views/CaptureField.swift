@@ -88,6 +88,15 @@ struct CaptureChip: Equatable {
     static let separator = " · "
 }
 
+/// A date picked for the capture draft from the chip's date popover, as the popover sets
+/// one for a task: the day to do it, a deadline (the popover's field read `by friday`),
+/// or No date. It stands in for the date the draft's words name, never for its title.
+enum CapturePick: Equatable {
+    case day(ResolvedDate)
+    case deadline(ResolvedDate)
+    case noDate
+}
+
 /// Lays out the capture field and its chip on one line: the chip takes its own width up
 /// to ``Theme/captureChipMaxFraction`` of the line, and the field always takes the rest,
 /// so a long page name never squeezes the field or spills past the border.
@@ -132,6 +141,8 @@ struct CaptureLineLayout: Layout {
 struct CaptureBar: View {
     @Bindable var controller: AppController
 
+    @State private var isChipHovered = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.captureStackSpacing) {
             field
@@ -145,8 +156,12 @@ struct CaptureBar: View {
 
     /// The sidebar's page name field and the search field each take the keyboard in turn
     /// while the focus machine is capturing; the capture field has it otherwise.
+    ///
+    /// A popover open, the chip's or a row's, has it instead, and the field takes it back,
+    /// the caret after its text, once the popover closes.
     private var isFocused: Bool {
         controller.store.focus == .capturing && !controller.isFilterActive && !controller.isSideFieldActive
+            && !controller.isPopoverOpen
     }
 
     private var field: some View {
@@ -195,35 +210,65 @@ struct CaptureBar: View {
     /// nothing sits under the field while it is empty. It keeps its own width up to a cap
     /// (``CaptureLineLayout``); past it a long page name ends in `…` and the day stays
     /// whole, and a long title scrolls under the caret.
+    ///
+    /// A click on it opens the date popover for the draft, so a date can be picked rather
+    /// than typed; the chip then says the picked date (``CapturePick``).
     @ViewBuilder
     private var chip: some View {
         if let chip = currentChip {
-            HStack(spacing: 0) {
-                if let place = chip.place {
-                    Text(place)
-                        .truncationMode(.tail)
+            Button { controller.requestCaptureDatePopover() } label: { chipLabel(chip) }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .onHover { isChipHovered = $0 }
+                .popover(isPresented: isDatePopoverPresented, arrowEdge: .bottom) {
+                    DatePopover(controller: controller)
                 }
-                if let day = chip.day {
-                    Text(chip.place == nil ? day : CaptureChip.separator + day)
-                        .layoutPriority(1)
-                }
-            }
-            .font(.system(size: Theme.captureChipFontSize, weight: .medium))
-            .monospacedDigit()
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
-                    .fill(Color.accentColor.opacity(Theme.captureChipOpacity))
-            )
-            .foregroundStyle(Color.accentColor)
-            .transition(.opacity)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(chip.text)
-            .accessibilityIdentifier("capture-chip")
-            .help(chip.text)
+                .transition(.opacity)
+                .accessibilityLabel(chip.text)
+                .accessibilityHint("Choose a date")
+                .accessibilityIdentifier("capture-chip")
+                // The whole of a page name the chip had to cut short.
+                .help(chip.text)
         }
+    }
+
+    /// Open while the controller says so; SwiftUI's report of a click outside or `Esc`
+    /// closes it, only while it is still the chip's, never a row's opened since.
+    private var isDatePopoverPresented: Binding<Bool> {
+        Binding(
+            get: { controller.isCaptureDatePopoverOpen },
+            set: { presented in
+                guard !presented, controller.isCaptureDatePopoverOpen else { return }
+                controller.dismissDatePopover()
+            }
+        )
+    }
+
+    private func chipLabel(_ chip: CaptureChip) -> some View {
+        HStack(spacing: 0) {
+            if let place = chip.place {
+                Text(place)
+                    .truncationMode(.tail)
+            }
+            if let day = chip.day {
+                Text(chip.place == nil ? day : CaptureChip.separator + day)
+                    .layoutPriority(1)
+            }
+        }
+        .font(.system(size: Theme.captureChipFontSize, weight: .medium))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.captureChipCornerRadius, style: .continuous)
+                // A shade deeper under the pointer or while its popover is open, as a
+                // button the user can press.
+                .fill(Color.accentColor.opacity(isChipHovered || controller.isCaptureDatePopoverOpen
+                                                ? Theme.captureChipHoverOpacity : Theme.captureChipOpacity))
+        )
+        .foregroundStyle(Color.accentColor)
+        .contentShape(Rectangle())
     }
 
     /// Where the current text will land, or `nil` while the field is empty.

@@ -732,7 +732,13 @@ public final class TaskStore {
     /// ``now``, when it moves as an all-day deadline, so a deadline just moved to today
     /// reads `due today` rather than missed.
     public func movedDeadline(of task: Task, givenDay day: Date?) -> ResolvedDate? {
-        guard let day, let deadline = task.deadline else { return nil }
+        movedDeadline(task.deadline, givenDay: day)
+    }
+
+    /// The same for a deadline no task has yet: the one a capture's words name, given the
+    /// day picked for it from the capture chip.
+    public func movedDeadline(_ deadline: ResolvedDate?, givenDay day: Date?) -> ResolvedDate? {
+        guard let day, let deadline else { return nil }
         let start = calendar.startOfDay(for: day)
         guard start > calendar.startOfDay(for: deadline.date) else { return nil }
         let allDay = ResolvedDate(date: start, hasTime: false)

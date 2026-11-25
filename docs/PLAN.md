@@ -503,6 +503,10 @@ The chip, at the field's trailing edge, shows where the task goes before `Return
 It is hidden when the field is empty.
 It takes at most 45 % of the line (`Theme.captureChipMaxFraction`), so the field always keeps the larger part to type in; past that a long page name ends in `…` and the day or deadline stays whole (`Introducti… · due Fri, 3:00 PM`).
 A long title scrolls under the caret and is clipped at the field's edge.
+A click on the chip opens the date popover for the text being typed, so a date can be picked instead of typed: its presets and grid pick the day, its field reads `by friday` as the deadline, and No date picks none, in Today as well.
+The picked date stands in for the one the words name and the text stays exactly as typed; the chip then names the picked date, `Return` (or `Option-Return`, which keeps any date words in the title) adds the task with it, and emptying the field drops it.
+A day picked past a deadline the words name moves the deadline to it, as a day given to a task does.
+While the popover is open it holds the keyboard, and closing it gives the keyboard back to the field with the caret after the text.
 The placeholder says `Add a task…` in the Inbox and `Add to school…` in a page, and `What needs doing?` in Today, and on the Study view while a search shows the bar there.
 To take a task's day and deadline away, select its row and press `X`.
 

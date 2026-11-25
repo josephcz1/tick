@@ -168,6 +168,8 @@ enum Theme {
     static let captureBorderWidth: CGFloat = 1
     static let captureChipCornerRadius: CGFloat = 5
     static let captureChipOpacity: Double = 0.09
+    /// The chip under the pointer, or with its date popover open: it is a button.
+    static let captureChipHoverOpacity: Double = 0.16
     static let captureFontSize: CGFloat = 13
     static let captureFieldHeight: CGFloat = 28
     static let capturePaddingX: CGFloat = 12

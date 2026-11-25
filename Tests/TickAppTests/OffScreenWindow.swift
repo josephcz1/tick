@@ -37,6 +37,12 @@ class OffScreenWindow: NSWindow {
 
     override var isKeyWindow: Bool { drawsAsKey || super.isKeyWindow }
 
+    /// Always a Retina window's, the hardware the app targets, whatever display the Mac shows
+    /// on: off every screen, AppKit otherwise takes the main screen's scale, and with a 1x
+    /// external display as the main one, `cacheDisplay` reads every probe at half the pixels,
+    /// so a pixel count, a hairline or a measured edge reads differently from run to run.
+    override var backingScaleFactor: CGFloat { 2 }
+
     /// Unchanged: AppKit keeps a titled window's title bar on a screen, and would pull the
     /// window back onto one as it is ordered in or moved.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
